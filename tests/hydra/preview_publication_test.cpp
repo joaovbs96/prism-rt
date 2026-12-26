@@ -245,6 +245,60 @@ void CardPreviewsMatchImmediate()
     Require(presentation.NextPreview() && other.NextPreview(), "turning the setting on again does not try again");
 }
 
+// Previews change between the card and host memory in the middle of a move: the setting is turned
+// off and on, a CPU that rendered for the GPU hands over, or the device is lost.
+void PreviewsChangeTheirWay()
+{
+    auto const presentation = std::make_shared<CardPresentation>();
+    PrismRenderBuffer buffer(SdfPath("/way"), nullptr);
+    buffer.Allocate(GfVec3i(16, 8, 1), HdFormatFloat32Vec4, false);
+    auto frameOf = [](uint64_t revision) {
+        auto frame = std::make_shared<PublishedFrame>();
+        frame->cameraRevision = revision;
+        return frame;
+    };
+    auto host = [&](float value, uint64_t revision) {
+        buffer.PublishPreviewFloat(4, 2, std::vector<float>(32, value), 4, frameOf(revision), true);
+    };
+    auto card = [&](float value, uint64_t revision, bool lost = false) {
+        auto pixels = std::make_shared<prism::device::CardPixels>();
+        pixels->width = 4;
+        pixels->height = 2;
+        pixels->colour.assign(32, value);
+        auto const picture = std::make_shared<HostPicture>(lost ? nullptr : pixels);
+        buffer.PublishCard(picture, [](prism::device::CardPixels const &read, std::vector<float> *floats,
+                                       std::vector<int> *) { *floats = read.colour; }, presentation, frameOf(revision));
+        Require(buffer.CaptureCard().picture == picture && picture->reads == 0, "a preview on the card is not offered");
+        return std::weak_ptr<HostPicture>(picture);
+    };
+    auto shows = [&](float value, uint64_t revision) {
+        const auto view = buffer.Capture();
+        const auto state = buffer.CapturePresentationState();
+        return view.frame->cameraRevision == revision && state.raw.frame == view.frame &&
+            *reinterpret_cast<const float *>(view.pixels->data()) == value;
+    };
+    host(1.0f, 1);
+    Require(shows(1.0f, 1) && !buffer.CaptureCard().picture, "a preview in host memory");
+    const auto drawn = card(2.0f, 2);
+    host(3.0f, 3);
+    Require(drawn.expired() && !buffer.CaptureCard().picture, "a preview in host memory keeps the card's before it");
+    Require(shows(3.0f, 3), "a preview in host memory after one on the card");
+    (void)card(4.0f, 4);
+    Require(shows(4.0f, 4), "a preview on the card after one in host memory");
+    const auto lost = card(5.0f, 5, true);
+    Require(shows(4.0f, 4), "a lost card's preview changes what is shown");
+    host(6.0f, 6);
+    Require(shows(6.0f, 6) && lost.expired(), "the preview after a lost card");
+    // The first pass of the full render.
+    const auto last = card(7.0f, 7);
+    buffer.BeginFrame(VtValue(GfVec4f(0.0f)), true);
+    const float values[4] = {8.0f, 8.0f, 8.0f, 1.0f};
+    for (unsigned y = 0; y < 8; ++y)
+        for (unsigned x = 0; x < 16; ++x) buffer.WriteFloat(x, y, values, 4, false);
+    buffer.Publish(frameOf(7));
+    Require(shows(8.0f, 7) && last.expired(), "the first pass after a preview on the card");
+}
+
 // Which copies of pictures are checked, and against what (card_copy_check.h).
 void CopiesAreChecked()
 {
@@ -559,6 +613,7 @@ int RunPreviewPublicationTests()
         DeferredMatchesImmediate();
         CardPreviewsMatchImmediate();
         CopiesAreChecked();
+        PreviewsChangeTheirWay();
         ReadsFromTheCardLeaveTheBufferFree();
         UnchangedPreviewsKeepTheirPixels();
         PreviewsPublishWhatIsRead();
