@@ -410,6 +410,7 @@ static bool FilterPreviewOnDevice(device::RenderDevice &renderDevice, float *col
     request.width = width;
     request.height = height;
     request.passes = kApproximatePasses;
+    request.wait = false;
     return renderDevice.FilterPreview(request);
 }
 

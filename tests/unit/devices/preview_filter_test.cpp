@@ -3,8 +3,9 @@
 // synthetic colours and guides (fireflies, non-finite and negative values,
 // zeros of both signs, subnormal values, pixels without a surface) at several
 // sizes. The first argument names the device: vulkan (default) or metal. With
-// `damaged-cache <folder>` the caches are in that folder, whose shader files are
-// cut short first: the filter must run on the device and write them again.
+// `damaged-cache <folder>` the caches are in a folder of the shader path below
+// that one, emptied first. A first filter fills it, its shader files are cut
+// short, and the filter must run on the device and write them again.
 // Exit code 77: no such device.
 
 #include "device/device.h"
@@ -118,11 +119,16 @@ int main(int argc, char **argv)
     std::vector<CachedFile> damaged;
     const bool damage = argc > 3 && std::string(argv[2]) == "damaged-cache";
     if (damage) {
+        const char *value = std::getenv("PRISM_METAL_SHADER_PATH");
+        const std::string shaderPath = value ? value : "";
+        const bool known = shaderPath == "converter" || shaderPath == "spirv-cross";
+        const std::string folder = (std::filesystem::path(argv[3]) / (known ? shaderPath : "default")).string();
 #ifdef _WIN32
-        _putenv_s("PRISM_CACHE_DIR", argv[3]);
+        _putenv_s("PRISM_CACHE_DIR", folder.c_str());
 #else
-        setenv("PRISM_CACHE_DIR", argv[3], 1);
+        setenv("PRISM_CACHE_DIR", folder.c_str(), 1);
 #endif
+        std::filesystem::remove_all(gpu::ShaderCacheDirectory(metal ? "metal" : "vulkan"));
     }
     std::string note;
     auto device = CreateDevice(metal ? DevicePreference::Metal : DevicePreference::Vulkan,

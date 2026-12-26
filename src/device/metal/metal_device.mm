@@ -125,6 +125,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -864,13 +865,15 @@ struct MetalDevice::Impl {
     std::shared_ptr<MetalDenoiser> denoiser;
     std::shared_ptr<MetalDenoiser> gpuDenoiser();
 #endif
-    // The approximate preview's filter (metal_preview_filter.h), created at
-    // its first use: null when it cannot run, which is logged once.
+    // The approximate preview's filter (metal_preview_filter.h), set up in the
+    // background from its first use: null when it cannot run, which is logged
+    // once, and without `wait` until it is ready.
     std::mutex previewFilterMutex;
-    bool previewFilterTried = false;
-    std::unique_ptr<metal::MetalPreviewFilter> previewFilter;
-    bool previewFilterFailed = false; // the last filter failed, which is logged
-    metal::MetalPreviewFilter* gpuPreviewFilter();
+    std::future<void> previewFilterSetup;
+    std::unique_ptr<metal::MetalPreviewFilter> previewFilter; // read once previewFilterSetup is ready
+    std::atomic<bool> previewFilterFailed{false}; // a filter failed, which is logged once
+    metal::MetalPreviewFilter* gpuPreviewFilter(bool wait);
+    void setUpPreviewFilter();
     id<MTLComputePipelineState> compilePreviewFilter(std::string* error);
     ~Impl();
 };
@@ -949,6 +952,7 @@ MetalDevice::Impl::~Impl()
     stopCopyWriter = true;
     copyWriter.wait();
     joinAovCompiles(nullptr);
+    if (previewFilterSetup.valid()) previewFilterSetup.wait();
 #if PRISM_HAS_METAL_OIDN
     // A frontend may still hold the denoiser (the delegate's denoise jobs):
     // its Metal and OIDN objects go now, later calls use the CPU device.
@@ -2302,36 +2306,50 @@ id<MTLComputePipelineState> MetalDevice::Impl::compilePreviewFilter(std::string*
     return pipelineOf(code);
 }
 
-metal::MetalPreviewFilter* MetalDevice::Impl::gpuPreviewFilter()
+metal::MetalPreviewFilter* MetalDevice::Impl::gpuPreviewFilter(bool wait)
 {
     std::lock_guard lock(previewFilterMutex);
-    if (!previewFilterTried) {
-        previewFilterTried = true;
-        auto const start = Clock::now();
-        std::string error;
-        id<MTLComputePipelineState> filterPipeline = nil;
-        // Test hook: PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE=1 fails the filter's creation.
-        const char* simulate = std::getenv("PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE");
-        if (simulate && std::string_view(simulate) == "1")
-            error = "simulated failure (PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE)";
-        else
-            filterPipeline = compilePreviewFilter(&error);
-        if (filterPipeline) {
-            metal::PreviewFilterDevice host;
-            host.device = device;
-            host.queue = queue;
-            host.pipeline = filterPipeline;
-            host.spirvCross = SpirvCrossPath();
-            host.freeMemory = [this] { return freeDeviceMemory(); };
-            host.commandError = [this](id<MTLCommandBuffer> commands) { return commandError(commands); };
-            previewFilter = std::make_unique<metal::MetalPreviewFilter>(std::move(host));
-            if (Verbose())
-                std::cerr << std::format("PrismRT Metal: preview filter set up in {:.1f} ms\n", SecondsSince(start) * 1e3);
-        } else {
-            std::cerr << "PrismRT Metal: the approximate preview is filtered on the host (" << error << ")\n";
-        }
-    }
+    if (!previewFilterSetup.valid())
+        previewFilterSetup = std::async(std::launch::async, [this] {
+            @autoreleasepool {
+                try {
+                    setUpPreviewFilter();
+                } catch (std::exception const& failure) {
+                    std::cerr << "PrismRT Metal: the approximate preview is filtered on the host (" << failure.what()
+                              << ")\n";
+                }
+            }
+        });
+    if (!wait && previewFilterSetup.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return nullptr;
+    previewFilterSetup.wait();
     return previewFilter.get();
+}
+
+void MetalDevice::Impl::setUpPreviewFilter()
+{
+    auto const start = Clock::now();
+    std::string error;
+    id<MTLComputePipelineState> filterPipeline = nil;
+    // Test hook: PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE=1 fails the filter's creation.
+    const char* simulate = std::getenv("PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE");
+    if (simulate && std::string_view(simulate) == "1")
+        error = "simulated failure (PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE)";
+    else
+        filterPipeline = compilePreviewFilter(&error);
+    if (!filterPipeline) {
+        std::cerr << "PrismRT Metal: the approximate preview is filtered on the host (" << error << ")\n";
+        return;
+    }
+    metal::PreviewFilterDevice host;
+    host.device = device;
+    host.queue = queue;
+    host.pipeline = filterPipeline;
+    host.spirvCross = SpirvCrossPath();
+    host.freeMemory = [this] { return freeDeviceMemory(); };
+    host.commandError = [this](id<MTLCommandBuffer> commands) { return commandError(commands); };
+    previewFilter = std::make_unique<metal::MetalPreviewFilter>(std::move(host));
+    if (Verbose())
+        std::cerr << std::format("PrismRT Metal: preview filter set up in {:.1f} ms\n", SecondsSince(start) * 1e3);
 }
 
 std::shared_ptr<const gpu::MdlShaderCode> MetalDevice::Impl::layoutCode(std::vector<Material const*> const& materials,
@@ -3524,18 +3542,15 @@ bool MetalDevice::Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuS
 bool MetalDevice::FilterPreview(PreviewFilterRequest const& request)
 {
     if (m_impl->lost.load()) return false;
-    metal::MetalPreviewFilter* filter = m_impl->gpuPreviewFilter();
+    metal::MetalPreviewFilter* filter = m_impl->gpuPreviewFilter(request.wait);
     if (!filter) return false;
     std::string error;
     const bool filtered = filter->Filter(request, &error);
     if (filtered && Verbose())
         std::cerr << std::format("PrismRT Metal: preview filter {}x{}, GPU {:.2f} ms\n", request.width, request.height,
                                  filter->LastGpuMilliseconds());
-    // A failure that every preview repeats is logged once.
-    std::lock_guard lock(m_impl->previewFilterMutex);
-    if (!filtered && !m_impl->previewFilterFailed)
+    if (!filtered && !m_impl->previewFilterFailed.exchange(true))
         std::cerr << "PrismRT Metal: the preview filter failed (" << error << "); filtering on the host\n";
-    m_impl->previewFilterFailed = !filtered;
     return filtered;
 }
 
