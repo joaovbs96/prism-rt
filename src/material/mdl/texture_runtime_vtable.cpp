@@ -5,6 +5,7 @@
 #include "core/render_profile.h"
 #include "core/math_utils.h"
 #include "core/df_table_filter.h"
+#include "core/exit_guard.h"
 #include "core/utf8_path.h"
 
 #include <cstdlib>
@@ -313,7 +314,8 @@ mi::neuraylib::Texture_handler_deriv_vtable const &NativeTextureRuntime::Vtable(
                 ? prism::TextureFiltering::Bilinear : prism::TextureFiltering::Filtered;
             if (!self->m_service->lookup(*resource,q,4,out)) {
                 out[0]=out[2]=out[3]=1.0f; out[1]=0.0f;
-                if (!self->m_reportedLookupFailure.exchange(true))
+                // A host's exit drops textures still being written: not a failure to report.
+                if (!prism::exit_guard::HostExiting() && !self->m_reportedLookupFailure.exchange(true))
                     std::cerr << "MDL TextureSystem lookup failed; affected texels are magenta ("
                               << prism::Utf8(resource->preparedPath()) << ": "
                               << prism::TextureService::lastError() << ")\n";
