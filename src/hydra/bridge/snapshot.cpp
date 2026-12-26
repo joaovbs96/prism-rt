@@ -203,6 +203,7 @@ std::shared_ptr<Material> _ResolveMaterial(
         std::shared_ptr<Material> resolved;
         if (auto variant = MaterialService::BackSurfaceVariant(materialPrim.dataSource, materialPath)) {
             resolved = materials->Resolve(variant, variantPath);
+            snapshot->materialRequests.insert_or_assign(variantPath, MaterialService::Request{variant, variantPath});
             std::lock_guard lock(snapshot->prototypePool->resolutionMutex);
             ++snapshot->prototypePool->materialResolutions[variantPath];
         } else {
@@ -226,6 +227,8 @@ std::shared_ptr<Material> _ResolveMaterial(
         ++snapshot->prototypePool->materialResolutions[materialPath];
     }
     snapshot->resolvedMaterials.emplace(materialPath, resolved);
+    snapshot->materialRequests.insert_or_assign(
+        materialPath, MaterialService::Request{materialPrim.dataSource, materialPath});
     snapshot->displacementDigests[materialPath] =
         MaterialService::DisplacementDigest(materialPrim.dataSource, materialPath);
     return resolved;
