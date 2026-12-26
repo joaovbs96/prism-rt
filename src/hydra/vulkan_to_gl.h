@@ -26,9 +26,11 @@ public:
         Taken,       // another viewport took this picture
         OtherDevice, // with the reason: this viewport draws on another card, which is no fault
         Failed,      // with the reason: nothing further can be imported
+        Wrong,       // with the reason: the driver does not copy pictures as they are
     };
     // Copies the picture into textures of its size (Float32Vec4, and Float32 depth or none).
-    // The picture is held until the card has copied it.
+    // The picture is held until the card has copied it. The first copies from each memory are
+    // checked (card_copy_check.h).
     virtual Result Copy(std::shared_ptr<prism::device::CardPicture> const &picture,
                         pxr::HgiTextureHandle const &colour, pxr::HgiTextureHandle const &depth,
                         std::string *reason) = 0;

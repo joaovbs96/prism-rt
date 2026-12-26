@@ -18,6 +18,7 @@
 // - after convergence every bound output is bit-identical to a render
 //   without a preview.
 #include "integration_fixture.h"
+#include "hydra/card_copy_check.h"
 #include "hydra/card_presentation.h"
 #include "device/card_picture.h"
 
@@ -28,6 +29,7 @@
 #include <cstring>
 #include <future>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -216,13 +218,76 @@ void CardPreviewsMatchImmediate()
     presentation.Fail("a test");
     Require(!presentation.NextPreview() && presentation.Fallback() == "a test",
             "a failure does not end the previews on the card");
+    presentation.Enable(true);
+    Require(!presentation.NextPreview(), "a failure is forgotten though the setting did not change");
     presentation.Enable(false);
     Require(presentation.Fallback().empty() && !presentation.NextPreview(),
             "a preview stays on the card though the setting is off");
+    presentation.Enable(true);
+    Require(presentation.NextPreview(), "turning the setting on again does not try again");
+    presentation.NotePreview(false, "a refusal");
+    Require(presentation.Fallback() == "a refusal", "the device's reason is not reported");
+    presentation.NotePreview(false);
+    Require(presentation.Fallback() != "a refusal", "an old reason of the device is reported");
+    presentation.NotePreview(true);
+    Require(presentation.Fallback().empty() && presentation.Path() == std::string("gpu"),
+            "a reason is reported for a preview on the card");
+    // A driver that copies wrongly does so for every viewport.
+    CardPresentation other;
+    other.Enable(true);
+    other.AddViewport(1);
+    Require(other.NextPreview(), "a second viewport does not get previews on the card");
+    presentation.Reject("wrong copies");
+    Require(presentation.Fallback() == "wrong copies" && !other.NextPreview() && !other.Fallback().empty(),
+            "wrong copies in one viewport leave the others on the card");
+    presentation.Enable(false);
+    presentation.Enable(true);
+    Require(presentation.NextPreview() && other.NextPreview(), "turning the setting on again does not try again");
 }
 
-// A preview with the values of the last one keeps its pixels; any other
-// publication in between, or other values, makes new ones.
+// Which copies of pictures are checked, and against what (card_copy_check.h).
+void CopiesAreChecked()
+{
+    using prism::device::CardSamples;
+    using prism::hydra::CardCopyCheck;
+    for (unsigned size : {1u, 5u, 16u, 270u, 3840u})
+        for (unsigned i = 0; i < CardSamples::kSide; ++i)
+            Require(CardSamples::Place(i, size) < size && (i == 0 || CardSamples::Place(i - 1, size) <= CardSamples::Place(i, size)),
+                    "a sample lies outside the picture");
+    auto samples = [](float colour, float depth) {
+        CardSamples result;
+        result.colour.fill(colour);
+        result.depth.fill(depth);
+        return result;
+    };
+    CardCopyCheck moving;
+    Require(moving.Due() && moving.Fresh(), "a new memory is not checked");
+    moving.Passed(samples(1.0f, 0.5f));
+    Require(moving.Due() && !moving.Fresh(), "a memory's second picture is not checked");
+    moving.Passed(samples(2.0f, 0.5f));
+    Require(moving.Due(), "a second picture of the same depth ends the check");
+    moving.Passed(samples(3.0f, 0.25f));
+    Require(!moving.Due(), "the check does not end");
+    CardCopyCheck still;
+    int looks = 0;
+    for (; looks < 100 && still.Due(); ++looks) still.Passed(samples(1.0f, 1.0f));
+    Require(looks > 2 && looks < 100, "the check of a still view does not end");
+    // Whatever the depths are, one is left that none of them has.
+    CardSamples depths;
+    for (size_t i = 0; i < depths.depth.size(); ++i) depths.depth[i] = (float(i) + 0.5f) / float(depths.depth.size() + 1);
+    const float none = CardCopyCheck::NoDepth(depths);
+    Require(none > 0.0f && none < 1.0f, "the depth before a copy lies outside the range");
+    for (float depth : depths.depth)
+        Require(!CardCopyCheck::Holds(std::array{depth}, std::array{none}, true), "a sample has the depth before a copy");
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    Require(CardCopyCheck::Holds(std::array{1.0f, nan, inf, -0.25f}, std::array{1.0f, nan, inf, -0.25f}, false),
+            "an unchanged copy fails the check");
+    Require(CardCopyCheck::Holds(std::array{-0.25f, 0.5f, 1.5f}, std::array{0.0f, 0.5f, 1.0f}, true),
+            "a clamped depth fails the check");
+    for (float wrong : {0.999f, nan, CardCopyCheck::kNoColour})
+        Require(!CardCopyCheck::Holds(std::array{1.0f}, std::array{wrong}, false), "a changed copy passes the check");
+}
+
 // A picture of one colour whose first read takes until the test lets it end.
 class SlowPicture final : public prism::device::CardPicture {
 public:
@@ -300,6 +365,8 @@ void ReadsFromTheCardLeaveTheBufferFree()
     writer.get();
 }
 
+// A preview with the values of the last one keeps its pixels; any other
+// publication in between, or other values, makes new ones.
 void UnchangedPreviewsKeepTheirPixels()
 {
     const unsigned width = 40, height = 24, previewWidth = 10, previewHeight = 6;
@@ -491,6 +558,7 @@ int RunPreviewPublicationTests()
     try {
         DeferredMatchesImmediate();
         CardPreviewsMatchImmediate();
+        CopiesAreChecked();
         ReadsFromTheCardLeaveTheBufferFree();
         UnchangedPreviewsKeepTheirPixels();
         PreviewsPublishWhatIsRead();
