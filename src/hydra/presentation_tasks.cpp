@@ -316,7 +316,7 @@ private:
         if (!enabled) return;
         std::vector<float> color,depths;
         importer->ReadBack(sourceTexture,depth ? depthTexture : HgiTextureHandle(),&color,&depths);
-        auto difference=[&](std::vector<float> const &texture,PrismRenderBuffer *buffer) {
+        auto difference=[&](std::vector<float> const &texture,PrismRenderBuffer *buffer,bool clamped) {
             auto const published=buffer->Capture();
             auto const &mapped=published.pixels;
             // -1: a newer publication, or no pixels of this size.
@@ -325,14 +325,16 @@ private:
             auto const *expected=reinterpret_cast<float const *>(mapped->data());
             float largest=0; size_t above=0;
             for (size_t i=0;i<texture.size();++i) {
-                const float d=std::abs(texture[i]-expected[i])/std::max(1.0f,std::abs(expected[i]));
+                // OpenGL clamps depth in either path: hits before the near plane lie below 0.
+                const float e=clamped ? std::clamp(expected[i],0.0f,1.0f) : expected[i];
+                const float d=std::abs(texture[i]-e)/std::max(1.0f,std::abs(e));
                 if (!(d<=1e-3f)) ++above;
                 if (!(d<=largest)) largest=d;
             }
             return std::pair{largest,above};
         };
-        auto const c=difference(color,buffer);
-        auto const d=depth ? difference(depths,depth) : std::pair{0.0f,size_t(0)};
+        auto const c=difference(color,buffer,false);
+        auto const d=depth ? difference(depths,depth,true) : std::pair{0.0f,size_t(0)};
         std::fprintf(stderr,"card preview %ux%u: largest difference %g (%zu above) colour, %g (%zu above) depth\n",
             buffer->GetWidth(),buffer->GetHeight(),c.first,c.second,d.first,d.second);
     }
