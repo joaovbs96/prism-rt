@@ -39,7 +39,7 @@ bool ParseDenoiseQuality(std::string_view text, DenoiseQuality* quality)
     return false;
 }
 
-void DenoiseCoverage(Denoiser& denoiser, DenoiseRequest request, float* coverage, size_t stride, bool glass)
+void DenoiseCoverage(Denoiser& denoiser, DenoiseRequest request, float* coverage, size_t stride)
 {
     // The transmittance, zero where an object covers the pixel: its shadows
     // are what the network's low-dynamic-range filter is for.
@@ -51,25 +51,48 @@ void DenoiseCoverage(Denoiser& denoiser, DenoiseRequest request, float* coverage
     request.albedo = request.normal = {};
     request.output = output.data();
     request.outputStride = 3;
-    // With few samples in glass it gives too low a coverage.
-    request.settings.hdr = glass;
+    request.settings.hdr = false;
     request.settings.prefilter = false;
     denoiser.Denoise(request);
-    // Two thirds of the 3x3 pixels around, as at an object's edge.
-    const auto amongCovered = [&](size_t p) {
-        const int px = int(p % request.width), py = int(p / request.width);
-        int covered = 0, seen = 0;
-        for (int y = std::max(py - 1, 0); y <= std::min(py + 1, int(request.height) - 1); ++y)
-            for (int x = std::max(px - 1, 0); x <= std::min(px + 1, int(request.width) - 1); ++x, ++seen)
-                covered += through[3 * (size_t(y) * request.width + x)] <= 0.0f;
-        return 3 * covered >= 2 * seen;
-    };
     constexpr float kNothing = 1.0f / 255.0f;
     for (size_t p = 0; p < pixels; ++p) {
         float& value = coverage[p * stride];
+        if (value >= 1.0f) continue;
         const float alpha = 1.0f - (output[3 * p] + output[3 * p + 1] + output[3 * p + 2]) / 3.0f;
-        if (value >= 1.0f && (!glass || (alpha > 0.75f && amongCovered(p)))) continue;
         value = value <= 0.0f && alpha < kNothing ? 0.0f : std::clamp(alpha, 0.0f, 1.0f);
+    }
+}
+
+void DenoiseThrough(Denoiser& denoiser, DenoiseRequest request, float* through)
+{
+    const size_t pixels = size_t(request.width) * request.height;
+    std::vector<float> input(through, through + 3 * pixels), output(3 * pixels);
+    for (float& value : input) value = std::clamp(value, 0.0f, 1.0f);
+    request.color = {input.data(), 3};
+    request.albedo = request.normal = {};
+    request.output = output.data();
+    request.outputStride = 3;
+    // The low-dynamic-range filter lets too much through where glass has few samples.
+    request.settings.hdr = true;
+    request.settings.prefilter = false;
+    denoiser.Denoise(request);
+    const auto covered = [&](size_t p) { return std::max({input[3 * p], input[3 * p + 1], input[3 * p + 2]}) <= 0.0f; };
+    // Two thirds of the 3x3 pixels around, as at an object's edge.
+    const auto amongCovered = [&](size_t p) {
+        const int px = int(p % request.width), py = int(p / request.width);
+        int count = 0, seen = 0;
+        for (int y = std::max(py - 1, 0); y <= std::min(py + 1, int(request.height) - 1); ++y)
+            for (int x = std::max(px - 1, 0); x <= std::min(px + 1, int(request.width) - 1); ++x, ++seen)
+                count += covered(size_t(y) * request.width + x);
+        return 3 * count >= 2 * seen;
+    };
+    constexpr float kNothing = 1.0f / 255.0f;
+    for (size_t p = 0; p < pixels; ++p) {
+        const float mean = (output[3 * p] + output[3 * p + 1] + output[3 * p + 2]) / 3.0f;
+        if (covered(p) && mean < 0.25f && amongCovered(p)) continue;
+        const bool background = std::min({input[3 * p], input[3 * p + 1], input[3 * p + 2]}) >= 1.0f;
+        for (int c = 0; c < 3; ++c)
+            through[3 * p + c] = background && 1.0f - mean < kNothing ? 1.0f : std::clamp(output[3 * p + c], 0.0f, 1.0f);
     }
 }
 

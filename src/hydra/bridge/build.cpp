@@ -273,6 +273,7 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     result->scene = std::make_unique<SceneManager>(result->device, materialSettings.color);
     result->scene->setBvhQuality(prism::ResolveBvhQuality(settings.bvhQuality, true, false));
     result->materialIdentity = materialSettings.Identity();
+    result->materialSettings = materialSettings;
     result->untaggedColors = materialSettings.untaggedColors;
     result->bindingPurposes = settings.materialBindingPurposes;
     result->backdropLighting = settings.backdrop != prism::BackdropStyle::None;
@@ -288,8 +289,6 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     result->scene->mneeMode = settings.mnee;
     result->scene->causticPassMode = settings.causticPass;
     result->scene->noEnvironment = true; // until a dome comes
-    result->scene->setBackgroundView({settings.transparentGlass, settings.domeLightCameraVisibility,
-                                      settings.backdrop != prism::BackdropStyle::None});
     result->scene->neutralBackdrop = settings.backdropLightBounce == prism::BackdropLightBounce::Neutral;
     result->scene->environmentSampling =
         settings.environmentSampling == RenderSettings::EnvironmentSampling::Mis;

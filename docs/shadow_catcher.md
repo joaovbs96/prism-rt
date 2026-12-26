@@ -72,7 +72,7 @@ def PointInstancer "Tiles"
 
 In usdview, an edit of the primvar restarts the image. `--shadow-catcher` does not work on glTF and OBJ files: use a USD file that marks the object.
 
-If there is glass in the scene, add `--transparent-glass true`: the image then also has the background and the shadows behind the glass in its alpha ([Transparent background](hydra_settings.md#transparent-background)).
+The shadows behind glass are in the alpha too ([Transparent background](hydra_settings.md#transparent-background)).
 
 The image needs an alpha channel, so write an EXR or a PNG. `--output` has one with `--dome-camera-visibility false`, or when the scene has a shadow catcher and no dome. Python and C++ images always have one. A render product has one if its colour `RenderVar` is of type `color4f`.
 

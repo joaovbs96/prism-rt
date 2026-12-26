@@ -40,8 +40,9 @@ struct HlslCompileStats {
 };
 
 // Compiles `stage` of `source`. The source and the output pass through
-// `workDirectory`. When `cancel` turns true, DXC is stopped (Windows) and
-// the compile fails with an error HlslCancelled recognises; nothing is kept.
+// `workDirectory`. When `cancel` turns true, or a host exits, DXC is stopped
+// (Windows, Linux) and the compile fails with an error HlslCancelled
+// recognises; nothing is kept.
 PRISM_INTERNAL_API bool CompileHlsl(std::string const& source, HlslTarget target, std::filesystem::path const& workDirectory,
                  std::vector<char>* binary, std::string* error, HlslStage const& stage = {},
                  HlslCompileStats* stats = nullptr, std::atomic<bool> const* cancel = nullptr);

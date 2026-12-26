@@ -25,6 +25,9 @@ enum class AovKind {
     PrimId, ElementId, InstanceId,
     Albedo, Diffuse, Specular, Emission, Pworld,
     Denoised,
+    // A material's value at the primary hit (the delegate's "shader:<name>"):
+    // named by the front end that binds it, so not in Aovs().
+    Material,
     Unknown
 };
 
@@ -94,6 +97,7 @@ inline bool ColorAov(AovKind kind) { return kind == AovKind::Color || kind == Ao
 
 inline int AovComponents(AovKind kind)
 {
+    if (kind == AovKind::Material) return 3;
     auto const *info = FindAov(kind);
     return info ? info->components : 0;
 }

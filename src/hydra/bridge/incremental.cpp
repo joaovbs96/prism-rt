@@ -375,6 +375,7 @@ bool _RekeyStructuralRenames(HdSceneIndexBaseRefPtr const &index,
     rekeyMap(snapshot->enabledPrototypePlacements);
     rekeyMap(snapshot->displayMaterialsByPath);
     rekeyMap(snapshot->resolvedMaterials);
+    rekeyMap(snapshot->materialRequests);
     rekeyMap(snapshot->displacementDigests);
     rekeyMap(snapshot->prototypeMaterials);
     rekeyMap(snapshot->materialUsers);
@@ -1004,6 +1005,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
     std::unordered_set<SdfPath, SdfPath::Hash> affectedBatchedSpheres;
     if (paths.empty()) {
         snapshot->resolvedMaterials.clear();
+        snapshot->materialRequests.clear();
     } else {
         for (SdfPath const &dirty : paths) {
             // A material's back-surface variant (a property path of it, as
@@ -1011,6 +1013,8 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
             const SdfPath dirtyPath = dirty.GetPrimPath();
             snapshot->resolvedMaterials.erase(dirtyPath);
             snapshot->resolvedMaterials.erase(MaterialService::BackSurfaceVariantPath(dirtyPath));
+            snapshot->materialRequests.erase(dirtyPath);
+            snapshot->materialRequests.erase(MaterialService::BackSurfaceVariantPath(dirtyPath));
             if (snapshot->prototypes.count(dirtyPath))
                 affectedPrototypes.insert(dirtyPath);
             auto users = snapshot->materialUsers.find(dirtyPath);

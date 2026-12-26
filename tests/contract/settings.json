@@ -555,14 +555,6 @@
     "separateDome": false
    }
   },
-  "prism:paths:transparentGlass": {
-   "type": "bool",
-   "default": false,
-   "probe": "true",
-   "cli_effects": {
-    "transparentGlass": true
-   }
-  },
   "prism:preview:adaptive": {
    "type": "bool",
    "default": true,

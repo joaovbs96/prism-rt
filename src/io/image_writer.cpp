@@ -247,8 +247,7 @@ std::vector<std::string> LayerChannels(std::string const &layer, AovKind kind,
     return names;
 }
 
-// Whether files of the path's format hold an alpha channel.
-static bool HoldsAlpha(std::string const &path)
+bool HoldsAlpha(std::string const &path)
 {
     auto const output = OIIO::ImageOutput::create(path);
     return !output || output->supports("alpha");

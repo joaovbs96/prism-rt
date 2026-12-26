@@ -5,6 +5,7 @@
 #include "material/materialx/cached_document.h"
 #include "material/materialx/loader.h"
 #include "cache/disk_guard.h"
+#include "core/exit_guard.h"
 
 #include <algorithm>
 #include <set>
@@ -486,8 +487,10 @@ std::shared_ptr<Material> MaterialService::Impl::CompileImpl(Prepared const& pre
     PublishTemplate(prepared, candidate);
     if (!candidate->is_valid()) {
         ++failures;
-        TF_WARN("[Hydra Material] MDL compile failed for %s; using its magenta error material",
-                prepared.path.GetText());
+        // An exit abandons compiles (core/exit_guard.h).
+        if (!prism::exit_guard::Exiting())
+            TF_WARN("[Hydra Material] MDL compile failed for %s; using its magenta error material",
+                    prepared.path.GetText());
     }
     std::shared_ptr<Material> compiled = candidate;
     {

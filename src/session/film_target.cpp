@@ -150,7 +150,7 @@ public:
         film().colorDenoised = true;
         film().published[Aov::Color] = std::move(image);
     }
-    void ResolvePrimary(output::AovKind kind, RayHit const& hit, float* values, int* id) const override
+    void ResolvePrimary(size_t, output::AovKind kind, RayHit const& hit, float* values, int* id) const override
     {
         if (output::IntegerAov(kind)) {
             *id = -1;
@@ -234,7 +234,7 @@ void FilmTarget::PassBoundary()
         m_impl.stopRun.store(true);
         return;
     }
-    if (!(detail::SceneAccess::renderSettings(m_impl.scene) == SceneSettings(m_options.settings)))
+    if (!(detail::SceneAccess::renderSettings(m_impl.scene) == SceneSettings(m_options.settings, m_impl.outputAlpha)))
         m_impl.stopRun.store(true);
 }
 
@@ -247,7 +247,7 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
     std::lock_guard lock(renderMutex);
     detail::RenderLock sceneLock(scene);
     detail::CommittedRevision revision = detail::SceneAccess::committedRevision(scene);
-    const detail::SceneRenderSettings wanted = SceneSettings(options.settings);
+    const detail::SceneRenderSettings wanted = SceneSettings(options.settings, outputAlpha);
     if (!(detail::SceneAccess::renderSettings(scene) == wanted)) detail::SceneAccess::setRenderSettings(scene, wanted);
     const uint64_t generation = detail::SceneAccess::renderSettingsGeneration(scene);
     if (revision.revision != film.revision.revision || !film.hasView) restart = true;

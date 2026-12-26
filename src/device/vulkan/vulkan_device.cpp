@@ -1514,7 +1514,7 @@ void VulkanDevice::Impl::startAovSpirv(std::shared_ptr<const gpu::MdlShaderCode>
     aovSpirv.Start(base, [this, base] {
         std::vector<uint32_t> variant;
         std::string ignored;
-        CompileVulkanKernel(base->code, &variant, &ignored, base->programCount, true, &cancelled,
+        CompileVulkanKernel(base->code, &variant, &ignored, base->programCount, true, cancelled.flag(),
                             base->kernelFeatures, base->form);
     });
 }
@@ -2039,6 +2039,11 @@ vulkan::VulkanPreviewFilter* VulkanDevice::Impl::gpuPreviewFilter()
             host.queue = queue;
             host.queueFamily = queueFamily;
             host.queueMutex = &queueMutex;
+            host.freeMemory = [this] {
+                uint64_t free = UINT64_MAX;
+                (void)freeDeviceMemory(&free);
+                return free;
+            };
             host.cardClock = cardClock;
             previewFilter = vulkan::VulkanPreviewFilter::Create(host, &previewFilterUnavailable);
         }
@@ -2124,8 +2129,9 @@ bool VulkanDevice::FilterPreview(PreviewFilterRequest const& request)
     std::string error;
     if (filter->Filter(request, &error)) {
         if (gpu::GpuVerbose())
-            std::cerr << std::format("PrismRT Vulkan: preview filter {}x{}, GPU {:.2f} ms\n", request.width,
-                                     request.height, filter->LastGpuMilliseconds());
+            std::cerr << std::format("PrismRT Vulkan: preview filter {}x{}, GPU {:.2f} ms, images in {} memory\n",
+                                     request.width, request.height, filter->LastGpuMilliseconds(),
+                                     filter->LastCopied() ? "device" : "host");
         return true;
     }
     std::cerr << "PrismRT Vulkan: the preview filter failed (" << error << "); filtering on the host\n";

@@ -74,10 +74,9 @@ In the CLI flag column, "Hydra" marks a setting that only exists in Hydra hosts.
 | `prism:paths:mediumGuiding` | true | | `--medium-guiding` | Restart | Samples lights through the surface of a scattering medium. Less noise in subsurface scattering and fog |
 | `prism:paths:mnee` | `auto` (`PRISM_MNEE`) | | `--mnee` | Restart | Finds small lights through smooth solid glass, such as a bulb in a globe. `auto`: when the scene has such a light and such glass. `on`: always. `off`: never. Not for dome, distant or point lights. Only glass that is a triangle mesh counts: analytic USD spheres of glass are skipped. Off in scenes with [volumes](site/usd_support.md#volumes) |
 | `prism:paths:causticPass` | `off` (`PRISM_CAUSTIC_PASS`) | | `--caustic-pass` | Restart | Traces [caustics](#caustic-pass) from the lights. `auto` and `on` do the same: use it when the scene has a small light and a smooth material |
-| `domeLightCameraVisibility` | true | | `--dome-camera-visibility` | Restart | Shows the dome to the camera. A hidden dome still lights the scene, and its pixels have alpha 0. On a `RenderSettings` prim, the attribute is `prism:domeLightCameraVisibility` |
-| `prism:paths:transparentGlass` | false | | `--transparent-glass` | Restart | With the domes hidden from the camera, makes the background transparent behind glass too ([Transparent background](#transparent-background)) |
+| `domeLightCameraVisibility` | true | | `--dome-camera-visibility` | Restart | Shows the dome to the camera. A hidden dome still lights the scene, and its pixels have alpha 0, also behind glass ([Transparent background](#transparent-background)). On a `RenderSettings` prim, the attribute is `prism:domeLightCameraVisibility` |
 
-These settings change the noise and speed, not the converged image, except `maxDepth`, `maxVolumeDepth`, `domeLightCameraVisibility` and `transparentGlass`. `mediumGuiding` can also change the image when a clamp is on.
+These settings change the noise and speed, not the converged image, except `maxDepth`, `maxVolumeDepth` and `domeLightCameraVisibility`. `mediumGuiding` can also change the image when a clamp is on.
 
 <figure class="pr-compare" markdown="span">
   ![Only the ceiling light is visible on black](images/guides/max_depth_1.jpg){ loading=lazy data-label="maxDepth 1" }
@@ -314,27 +313,31 @@ With `on`, a scene that does not use the pass prints a warning with the reason. 
 
 ## Transparent background
 
-To lay a render over a photo or another render, hide the domes from the camera with `domeLightCameraVisibility`: the background becomes transparent, but glass still shows the dome behind it. `prism:paths:transparentGlass` makes the background transparent there too:
+To lay a render over a photo or another render, hide the domes from the camera with `domeLightCameraVisibility`: the background becomes transparent, also behind glass:
 
 ```
-PrismRT --scene glasses.usda --dome-camera-visibility false --transparent-glass true --output glasses.exr
+PrismRT --scene glasses.usda --dome-camera-visibility false --output glasses.exr
 ```
 
-The photo behind the glass is neither bent, blurred nor coloured, because an image has only one alpha per pixel for it. Coloured glass darkens it by the right amount.
+A scene without a dome has a transparent background too. On the command line, still pass `--dome-camera-visibility false` for it: `--output` has an alpha only with this flag, or when the scene has a [shadow catcher](shadow_catcher.md) and no dome.
 
-| Where the camera sees a dome | `domeLightCameraVisibility` false | `transparentGlass` true as well |
-| --- | --- | --- |
-| Directly, or through a cutout | Transparent | Transparent |
-| Through glass, clear or frosted | The dome, opaque | As transparent as the glass. Its reflections stay |
-| In a reflection, or in light that a surface or a volume scatters | The dome | The dome |
+| Where the camera meets the hidden dome | Image |
+| --- | --- |
+| Directly, or through a cutout | Transparent |
+| Through glass, clear or frosted | As transparent as the glass. Its reflections stay |
+| In a reflection, or in light that a surface or a volume scatters | The dome |
 
-The domes still light the scene. Objects, volumes and visible lights behind the glass stay in the image, and a [shadow catcher](shadow_catcher.md) behind it gives its shadow to the alpha. While the camera sees a dome, `transparentGlass` has no effect.
+The domes still light the scene. Objects, volumes and visible lights behind the glass stay in the image, and a [shadow catcher](shadow_catcher.md) behind it gives its shadow to the alpha.
 
-The colour is premultiplied: to lay the image over a photo, add the photo times one minus alpha. Write an EXR or a PNG; formats without alpha show the transparent parts black.
+The colour is premultiplied: to lay the image over a photo, add the photo times one minus alpha. Images in usdview, C++ and Python always have an alpha. For a file, write an EXR or a PNG; in a render product, the colour `RenderVar` must be of type `color4f`. An image without alpha, such as a JPEG, shows the transparent parts black and ordinary glass, with the dome behind it.
 
+An image has one alpha per pixel, so it cannot hold everything that glass does to a photo:
+
+- Coloured glass keeps its colour: the alpha follows the colour that the glass lets through least, and the image adds the rest as if a neutral light stood behind the glass, as bright as the domes and lights on average. Over a background of that brightness it is right. Over a darker one the glass is lighter than real glass.
+- The photo behind the glass is neither bent nor blurred.
 - The alpha includes what a surface reflects. A ball with a `UsdPreviewSurface` opacity of 0.1 has an alpha of 0.25 in the middle, not 0.19, because each of its two sides also reflects 4 % of the light.
 - Hair and other curves are opaque.
-- With the [studio backdrop](backdrop.md) on, the setting has no effect: the backdrop is the background.
+- With the [studio backdrop](backdrop.md) on, glass shows the backdrop: it is the background.
 - The `direct` preview ends at the first glass surface, so solid glass is opaque in it until the full render starts.
 
 ## Pixel filter
@@ -410,7 +413,7 @@ PrismRT --scene scene.usda --material-aov base_color --material-aov rough=specul
 ```
 
 - `SOURCE` is an input of the surface shader, or the path of a MaterialX element. For USD materials the path is the NodeGraph, the shader and the input: `NG/Mul/in2`. Without `SOURCE`, the name is used.
-- Only EXR files get the layers. Hydra has no material AOVs.
+- Only EXR files get the layers. A Hydra host shows the same values as the AOVs `shader:<name>` ([Material AOVs](hydra.md#material-aovs)).
 - Values are taken once, at the first hit of each pixel centre, without colour conversion or denoising.
 - Pixels without the output are 0. A source that cannot be a value, such as a filename or a closure, gives NaN and a warning.
 - Channels are `NAME.Y`, `NAME.R/G/B` for colours and `NAME.X/Y/Z` for vectors.

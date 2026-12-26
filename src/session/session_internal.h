@@ -117,6 +117,9 @@ struct PRISM_INTERNAL_API SessionAccess {
     // (false), on the calling thread (the target's writes also come from
     // the passes' TBB workers, as with the public session's films).
     static bool runHosted(Session& session, HostedRun const& run, session::ProgressiveTarget& target);
+    // Whether the caller keeps the image's alpha (it does, unless this says not): without
+    // it, glass before a transparent background is ordinary glass. For the next render().
+    static void setOutputAlpha(Session& session, bool alpha);
     // The next run starts a new accumulation.
     static void restartAccumulation(Session& session);
     static int accumulatedSamples(Session const& session);

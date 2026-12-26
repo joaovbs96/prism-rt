@@ -286,6 +286,11 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             _impl->refineFromCameraChange = false;
         }
         _impl->bindings = bindings;
+        _impl->outputAlpha = std::any_of(bindings.begin(), bindings.end(), [](HdRenderPassAovBinding const &binding) {
+            return prism::output::ColorAov(prism::output::AovKindFromName(binding.aovName.GetString())) &&
+                binding.renderBuffer &&
+                HdGetComponentCount(binding.renderBuffer->GetFormat()) == 4;
+        });
         _impl->bindingAllocationRevisions = std::move(allocationRevisions);
         _impl->renderTags = renderTags;
         _impl->width = width;
@@ -819,8 +824,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             capturedSettings = prism::SettingsOutlook{_impl->settings.honorDoubleSided,
                                                       _impl->settings.textureStreaming,
                                                       _impl->settings.mnee != prism::MneeMode::Off,
-                                                      _impl->settings.transparentGlass &&
-                                                          !_impl->settings.domeLightCameraVisibility};
+                                                      !_impl->settings.domeLightCameraVisibility};
             HdSceneIndexBaseRefPtr retained = _impl->captureScene;
             TfTokenVector tags = _impl->captureRenderTags;
             RenderSettings jobSettings = _impl->settings;
@@ -954,12 +958,12 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                 jobDirtyKinds == static_cast<unsigned int>(SceneDirtyKind::Environment);
             _impl->buildMaterialOnly =
                 jobDirtyKinds == static_cast<unsigned int>(SceneDirtyKind::Material);
-            auto cancel = std::make_shared<std::atomic<bool>>(false);
+            auto cancel = std::make_shared<BuildCancel>();
             _impl->buildCancel = cancel;
             _impl->buildFuture = std::async(std::launch::async,
                 [generation, associationScope = reinterpret_cast<uint64_t>(_impl->sceneIndex.operator->()),
                  retained = std::move(retained),
-                 tags = std::move(tags), jobSettings, resolverContext,
+                 tags = std::move(tags), jobSettings, jobOutputAlpha = _impl->outputAlpha, resolverContext,
                  jobDirtyKinds, canonicalSeed = std::move(canonicalSeed),
                  jobStructuralChanges = std::move(jobStructuralChanges),
                  jobStructuralSafe, jobStructuralReason = std::move(jobStructuralReason),
@@ -972,7 +976,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                  prototypePool = std::move(prototypePool),
                  cancel = std::move(cancel),
                  promoteEdits, refold = std::move(refold), refoldDevice = std::move(refoldDevice),
-                 renderer = _impl->renderer, jobMaterials]() mutable {
+                 renderer = _impl->renderer, jobMaterials, work = prism::exit_guard::Work()]() mutable {
+                    // The exit of the process waits for the job (core/exit_guard.h).
+                    const prism::exit_guard::Work running = std::move(work);
                     // The delegate's diagnostics and progress on this thread.
                     prism::logging::Bind logBinding(&renderer->logger());
                     prism::progress::Bind progressBinding(&renderer->progress());
@@ -1401,7 +1407,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                             result.snapshot->scene->mneeMode = jobSettings.mnee;
                             result.snapshot->scene->causticPassMode = jobSettings.causticPass;
                             result.snapshot->scene->setBackgroundView(
-                                {jobSettings.transparentGlass, jobSettings.domeLightCameraVisibility,
+                                {jobOutputAlpha, jobSettings.domeLightCameraVisibility,
                                  jobSettings.backdrop != prism::BackdropStyle::None});
                             result.snapshot->scene->neutralBackdrop =
                                 jobSettings.backdropLightBounce == prism::BackdropLightBounce::Neutral;
@@ -1462,7 +1468,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             std::chrono::steady_clock::now() - prepareStart).count();
         return false;
     }
-    if ((stateChanged || published) && _impl->snapshot &&
+    if ((stateChanged || bindingsChanged || published) && _impl->snapshot &&
         _impl->snapshot->scene) {
         _impl->snapshot->scene->max_depth = _impl->settings.maxDepth;
         _impl->snapshot->scene->rr_min_depth = _impl->settings.rouletteDepth;
@@ -1475,7 +1481,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         _impl->snapshot->scene->mneeMode = _impl->settings.mnee;
         _impl->snapshot->scene->causticPassMode = _impl->settings.causticPass;
         _impl->snapshot->scene->setBackgroundView(
-            {_impl->settings.transparentGlass, _impl->settings.domeLightCameraVisibility,
+            {_impl->outputAlpha, _impl->settings.domeLightCameraVisibility,
              _impl->settings.backdrop != prism::BackdropStyle::None});
         _impl->snapshot->scene->neutralBackdrop =
             _impl->settings.backdropLightBounce == prism::BackdropLightBounce::Neutral;

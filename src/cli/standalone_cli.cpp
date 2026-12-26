@@ -462,6 +462,7 @@ int runStandaloneCli(int argc, char** argv) {
         earlySettings.honorDoubleSided = o.honorDoubleSided;
         earlySettings.textureStreaming = o.textureStreaming;
         earlySettings.nee = o.nee;
+        earlySettings.domeCameraVisibility = o.domeCameraVisibility;
         if (!(programReport && *programReport == '1') && !(earlySetting && std::string_view(earlySetting) == "0"))
             renderer.prepareDevice(o.device, earlySettings);
         progress.Stage("Loading scene");
@@ -619,11 +620,10 @@ int runStandaloneCli(int argc, char** argv) {
         progress.Stage("Building the scene");
         const prism::CommitResult committed = scene.commit();
         // --output holds alpha when the domes are hidden from the camera, and for
-        // a scene without one that has shadow catchers or a background behind glass.
+        // a scene without one that has shadow catchers.
         if (!productMode) {
             SceneManager const& manager = prism::detail::SceneAccess::committed(scene);
-            if (!o.domeCameraVisibility ||
-                (manager.noEnvironment && (manager.shadowCatchers || o.transparentGlass)))
+            if (!o.domeCameraVisibility || (manager.noEnvironment && manager.shadowCatchers))
                 for (auto& var : views.front().vars) var.components = 4;
         }
         // The scene has listed its cache entries: the start trim may run.
@@ -674,7 +674,6 @@ int runStandaloneCli(int argc, char** argv) {
                                                                     : prism::TextureFiltering::Filtered;
         settings.honorDoubleSided = o.honorDoubleSided;
         settings.domeCameraVisibility = o.domeCameraVisibility;
-        settings.transparentGlass = o.transparentGlass;
         settings.pixelSampling = o.pixelCenters ? prism::PixelSampling::Center : prism::PixelSampling::Random;
         settings.pixelFilter = o.pixelFilter;
         settings.nee = o.nee;
@@ -700,16 +699,25 @@ int runStandaloneCli(int argc, char** argv) {
         bool timeLimitReached = false;
         bool allWritten = true;
         prism::RenderResult result;
+        // Glass before a transparent background needs an output with alpha.
+        const bool seeThrough = prism::detail::SceneAccess::committed(scene).transparentBackground(
+            {true, o.domeCameraVisibility, o.backdrop != prism::BackdropStyle::None});
+        auto keepsAlpha = [&](auto const& view) {
+            return !seeThrough || (prism::output::HoldsAlpha(view.output) &&
+                std::ranges::any_of(view.vars, [](auto const& var) {
+                    return prism::output::ColorAov(var.kind) && var.components == 4; }));
+        };
+        auto shareRender = [&](auto const& a, auto const& b) { return a.SameView(b) && keepsAlpha(a) == keepsAlpha(b); };
         for (size_t index = 0; index < views.size(); ++index) {
             auto const& view = views[index];
             // Products that differ only in their vars share one render: the
             // first renders what all of them ask for.
-            const bool newView = index == 0 || !view.SameView(views[index - 1]);
+            const bool newView = index == 0 || !shareRender(view, views[index - 1]);
             std::vector<prism::Aov> aovs;
             bool denoise = o.denoise == "replace";
             bool traced = false;
             if (newView) {
-                for (size_t other = index; other < views.size() && views[other].SameView(view); ++other)
+                for (size_t other = index; other < views.size() && shareRender(views[other], view); ++other)
                     for (auto const& var : views[other].vars) {
                         auto const* info = prism::output::FindAov(var.kind);
                         const auto aov = prism::output::PublicAov(var.kind);
@@ -740,6 +748,7 @@ int runStandaloneCli(int argc, char** argv) {
                 prism::RenderSettings viewSettings = settings;
                 viewSettings.timeLimitSeconds = o.timeLimit > 0 ? std::max(1e-6, o.timeLimit - renderSeconds) : 0.0;
                 session.setSettings(viewSettings);
+                prism::detail::SessionAccess::setOutputAlpha(session, keepsAlpha(view));
                 if (traced)
                     progress.BeginRender(o.adaptiveThreshold > 0,
                         views.size() > 1 ? "view " + std::to_string(index + 1) + "/" + std::to_string(views.size()) : "",

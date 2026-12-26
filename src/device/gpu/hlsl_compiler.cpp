@@ -4,6 +4,7 @@
 #include "cache/cache.h"
 #include "cache/cache_formats.h"
 #include "core/df_table_filter.h"
+#include "core/exit_guard.h"
 #include "core/utf8_path.h"
 #include "renderer/runtime.h"
 
@@ -290,12 +291,14 @@ int RunLimited(std::string command, uint64_t memoryLimit, std::string* log, bool
             else if (bytes == 0 || errno != EINTR) break; // end of output: DXC exited
         }
         if (const uint64_t peak = PeakAddressSpace(pid)) *peakBytes = peak;
-        if (cancel && cancel->load(std::memory_order_relaxed)) {
+        if (cancel && (cancel->load(std::memory_order_relaxed) || exit_guard::HostExiting())) {
             *cancelled = true;
             kill(-pid, SIGKILL);
             // The pipe and the files go once it has exited; the caller does
-            // not wait for that.
-            std::thread([pid, fd = output[0], cleanup = std::move(cleanup)] {
+            // not wait for that, the exit of a host does (core/exit_guard.h).
+            std::thread([pid, fd = output[0], cleanup = std::move(cleanup),
+                         work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+                const exit_guard::Work running = std::move(work);
                 WaitExit(pid);
                 close(fd);
                 std::error_code ignored;
@@ -444,7 +447,7 @@ bool CompileHlsl(std::string const& sourceText, HlslTarget target, std::filesyst
 {
     const std::string source = DfTableDefines() + sourceText;
     const auto start = std::chrono::steady_clock::now();
-    if (cancel && cancel->load(std::memory_order_relaxed)) {
+    if (cancel && (cancel->load(std::memory_order_relaxed) || exit_guard::HostExiting())) {
         if (error) *error = kCancelled;
         return false;
     }

@@ -158,6 +158,7 @@ struct GpuSceneData {
     bool mnee = false;
     // SceneManager::transparentBackground (kFeatureTransparentBackground, kFrameTransparentBackground).
     bool transparentBackground = false;
+    float backgroundLight = 0.0f; // LightTable::backgroundLight
     // The caustic pass runs (CausticPassSceneEnabled, on a device that traces
     // light paths; kFeatureCausticPass): its alias table at entry
     // causticAliasOffset of lightAlias (causticAliasCount entries) and the

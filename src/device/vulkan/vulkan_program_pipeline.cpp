@@ -15,6 +15,7 @@
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/shader_sources.h"
 #include "device/gpu/shader_failure.h"
+#include "core/exit_guard.h"
 #include "core/progress.h"
 #include "core/load_profile.h"
 #include "core/utf8_path.h"
@@ -479,7 +480,7 @@ bool VulkanDevice::Impl::compilePipeline(std::shared_ptr<const gpu::MdlShaderCod
     std::vector<uint32_t> spirv;
     progress::Detail(Phase::Kernel, "SPIR-V kernel");
     const bool kernelCompiled = CompileVulkanKernel(code.code, &spirv, error, code.programCount, code.lightAovs,
-                                                    &cancelled, code.kernelFeatures, code.form);
+                                                    cancelled.flag(), code.kernelFeatures, code.form);
     if (!code.lightAovs) {
         std::lock_guard lock(kernelCompilingMutex);
         kernelCompiling.reset();
@@ -568,7 +569,10 @@ bool VulkanDevice::Impl::createKernelPipeline(std::vector<uint32_t> spirv, std::
         });
         driverCompiles.emplace_back(job, std::thread([job, device = device, layout = pipelineLayout, statistics,
                                                       properties = deviceProperties, pipelineCacheFile,
-                                                      spirv = std::move(spirv)] {
+                                                      spirv = std::move(spirv),
+                                                      work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+            // The exit of a host waits for an abandoned compile too (core/exit_guard.h).
+            const exit_guard::Work running = std::move(work);
             VkPipeline created = VK_NULL_HANDLE;
             VkResult result = VK_ERROR_INITIALIZATION_FAILED;
             VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};

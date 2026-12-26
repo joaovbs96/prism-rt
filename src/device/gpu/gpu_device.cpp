@@ -306,8 +306,11 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     const int failSample = failAt && *failAt ? std::atoi(failAt) : -1;
     const AdaptiveSettings& adaptive = request.adaptive;
     const uint32_t count = request.width * request.height;
-    // Colour sums (two float4 per pixel), then the light AOV sums.
-    const size_t accumulationBytes = size_t(count) * (32 + (lightAovs ? 16 * aovEntries : 0));
+    const bool through = Data().transparentBackground;
+    // Colour sums (two float4 per pixel), then the light AOV sums and what
+    // gets through to a transparent background.
+    const size_t throughFirst = size_t(count) * (32 + (lightAovs ? 16 * aovEntries : 0));
+    const size_t accumulationBytes = throughFirst + (through ? 16 * size_t(count) : 0);
     RequireImageBuffers(request.width, request.height,
                         {{"accumulation", accumulationBytes}, {"random state", uint64_t(count) * 4},
                          {"pixel list", uint64_t(count) * 4}});
@@ -415,7 +418,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
                 ++batch;
         }
         const uint32_t threads = uint32_t(list.size()) * uint32_t(replicas);
-        const size_t outputBytes = size_t(threads) * (32 + (lightAovs ? 16 * aovEntries : 0));
+        const size_t outputBytes = size_t(threads) * (32 + (lightAovs ? 16 * aovEntries : 0) + (through ? 16 : 0));
         // The list changes only at adaptive checks; the buffer keeps it
         // between dispatches (it only shrinks, so it is never reallocated).
         if (listChanged) {
@@ -443,6 +446,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
                     listed.push_back({32 * size_t(count) + 16 * size_t(count) * plane + 16 * lo, 16 * span});
             else if (lightAovs)
                 listed.push_back({32 * size_t(count) + 16 * kAovEntries * lo, 16 * kAovEntries * span});
+            if (through) listed.push_back({throughFirst + 16 * lo, 16 * span});
             sync(DownloadRenderBuffer(kSlotAccumulation, listed, &error), "read back");
         }
         // Adds the replicas of the `size` pixels of one part of the dispatch.
@@ -474,6 +478,11 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
                                                                : 4 * kAovEntries * t + k;
                                 sums[8 * size_t(count) + to] += out[8 * partThreads + from];
                             }
+                        if (through) {
+                            const size_t entries = 2 + (lightAovs ? aovEntries : 0);
+                            for (size_t c = 0; c < 3; ++c)
+                                sums[throughFirst / 4 + 4 * p + c] += out[4 * entries * partThreads + 4 * t + c];
+                        }
                     }
                 }
             });
@@ -534,12 +543,18 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     auto const* sums = static_cast<const float*>(RenderBuffer(kSlotAccumulation, accumulationBytes));
     std::vector<LightAovPixel> aovs(lightAovs ? count : 0);
     std::vector<float> coverage(request.coverage ? count : 0);
+    if (through && request.through) request.through->resize(count);
+    if (through && request.backgroundLight) *request.backgroundLight = Data().backgroundLight;
     double total = 0.0;
     size_t atMax = 0;
     for (size_t p = 0; p < count; ++p) {
         const float scale = samples[p] > 0 ? 1.0f / float(samples[p]) : 0.0f;
         for (int c = 0; c < 3; ++c) pixels[3 * p + c] = sums[8 * p + c] * scale;
         if (request.coverage) coverage[p] = std::clamp(sums[8 * p + 3] * scale, 0.0f, 1.0f);
+        if (through && request.through) {
+            float const* const t = sums + throughFirst / 4 + 4 * p;
+            (*request.through)[p] = Color3(t[0] * scale, t[1] * scale, t[2] * scale);
+        }
         if (lightAovs) {
             float const* aovSums = sums + 8 * size_t(count);
             aovs[p] = guidesOnly ? ReadGuides(aovSums + 4 * p, aovSums + 4 * size_t(count) + 4 * p, scale)
@@ -688,8 +703,13 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
     const size_t aovEntries = guidesOnly ? kGuideEntries : kAovEntries;
 
     const size_t pixels = size_t(width) * height;
-    // Colour and coverage per pixel, then the light AOVs.
-    const size_t outputBytes = pixels * (16 + (lightAovs ? 16 * aovEntries : 0));
+    const bool through = traceColor && Data().transparentBackground;
+    if (through && request.backgroundLight)
+        *request.backgroundLight = Data().backgroundLight * request.shading.exposureScale;
+    // Colour and coverage per pixel, then the light AOVs and what gets
+    // through to a transparent background.
+    const size_t throughFirst = pixels * (16 + (lightAovs ? 16 * aovEntries : 0));
+    const size_t outputBytes = throughFirst + (through ? 16 * pixels : 0);
     if (prepared)
         RequireImageBuffers(width, height,
                             {{"output", traceColor ? outputBytes : 0}, {"random state", traceColor ? pixels * 4 : 0}});
@@ -943,6 +963,10 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
                                 ? ReadGuides(aovs + 4 * pixel, aovs + 4 * pixels + 4 * pixel, 1.0f)
                                 : ReadLightAovs(aovs + 4 * kAovEntries * pixel, 1.0f);
                         }
+                        if (through && request.through) {
+                            float const* const t = output + throughFirst / 4 + 4 * size_t(pixel);
+                            request.through[pixel] = Color3(t[0], t[1], t[2]);
+                        }
                     }
                 });
             if (request.colorPixels) request.colorPixels->fetch_add(chunk.size, std::memory_order_relaxed);
@@ -1045,7 +1069,11 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     }
     auto const traceStart = std::chrono::steady_clock::now();
     const uint32_t count = request.previewWidth * request.previewHeight;
-    const size_t outputBytes = size_t(count) * (16 + (lightAovs ? 16 * kAovEntries : 0));
+    const bool through = Data().transparentBackground;
+    if (through && request.backgroundLight)
+        *request.backgroundLight = Data().backgroundLight * request.shading.exposureScale;
+    const size_t throughFirst = size_t(count) * (16 + (lightAovs ? 16 * kAovEntries : 0));
+    const size_t outputBytes = throughFirst + (through ? 16 * size_t(count) : 0);
     RequireImageBuffers(request.previewWidth, request.previewHeight,
                         {{"output", outputBytes}, {"primary hits", request.tracePrimary ? uint64_t(count) * 48 : 0}});
     RenderBuffer(kSlotOutput, outputBytes);
@@ -1056,7 +1084,10 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
         ~CardOutput() { if (device) device->EndCardPreview(); }
     } cardOutput;
     if (request.card) {
-        if (!BeginCardPreview(request, &request.card->reason)) {
+        // The colour of what glass lets through is added in host memory; the device's buffer has
+        // no room for it either.
+        if (through) request.card->reason = "glass stands before a transparent background";
+        if (through || !BeginCardPreview(request, &request.card->reason)) {
             request.card->refused = true;
             return false;
         }
@@ -1146,6 +1177,10 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
             }
             if (lightAovs)
                 request.writeLightAovs(px, py, ReadLightAovs(values + 4 * size_t(count) + 4 * kAovEntries * i, 1.0f));
+            if (through && request.writeThrough) {
+                float const* const t = values + throughFirst / 4 + 4 * i;
+                request.writeThrough(px, py, Color3(t[0], t[1], t[2]));
+            }
         }
     });
     if (request.traceMilliseconds)
@@ -1166,8 +1201,9 @@ bool GpuRenderDevice::SettleWithFrame(SceneManager const& scene, GpuFrame const&
     for (uint32_t p = 0; p < pixels; ++p) list[p] = p;
     std::memcpy(RenderBuffer(kSlotPixels, size_t(pixels) * 4), list.data(), size_t(pixels) * 4);
     RenderBuffer(kSlotRng, size_t(pixels) * 4);
-    RenderBuffer(kSlotAccumulation, size_t(pixels) * 32);
-    if (mode == kModePass) RenderBuffer(kSlotOutput, size_t(pixels) * 16);
+    const size_t throughBytes = Data().transparentBackground ? 16 : 0;
+    RenderBuffer(kSlotAccumulation, size_t(pixels) * (32 + throughBytes));
+    if (mode == kModePass) RenderBuffer(kSlotOutput, size_t(pixels) * (16 + throughBytes));
     FullFeedback(true);
     BeginWork(mode, 0);
     PartSizes parts = NewParts(scene, frame, mode);

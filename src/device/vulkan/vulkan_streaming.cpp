@@ -2,6 +2,7 @@
 // streaming thread and the images it creates.
 #include "vulkan_device_impl.h"
 
+#include "core/exit_guard.h"
 #include "core/load_profile.h"
 
 #include <tbb/parallel_for.h>
@@ -10,6 +11,7 @@
 #include <cstring>
 #include <format>
 #include <iostream>
+#include <optional>
 #include "core/numeric_locale.h"
 
 namespace prism::device {
@@ -238,6 +240,8 @@ void VulkanDevice::Impl::streamLoop()
     std::vector<uint32_t> histograms;
     std::vector<uint8_t> failed;
     for (;;) {
+        // The exit of a host waits for a round, and none begins after it (core/exit_guard.h).
+        std::optional<exit_guard::Work> work;
         std::vector<StreamJob> jobs;
         std::vector<size_t> indices;
         {
@@ -248,7 +252,8 @@ void VulkanDevice::Impl::streamLoop()
                 return false;
             };
             s.changed.wait(lock, [&] { return s.stop || (!s.paused && (filled() || s.replan)); });
-            if (s.stop) return;
+            work.emplace(exit_guard::Hosted());
+            if (s.stop || exit_guard::HostExiting()) return;
             const size_t n = s.sources.size();
             if (failed.size() != n) failed.assign(n, 0);
             // Feedback of the current accumulation; older rounds asked for another view.
@@ -537,6 +542,7 @@ bool VulkanDevice::Impl::settleResidency()
         bool feedback = false;
         for (int k = 0; k < Streaming::kReadbacks; ++k) feedback = feedback || s.readbackState[k] != 0;
         if (!s.busy && s.ready.empty() && !s.replan && !feedback && s.lastPending == 0) break;
+        if (exit_guard::HostExiting()) break; // the streaming worker has ended
         if (Clock::now() > deadline) {
             std::cerr << "PrismRT Vulkan: texture streaming did not settle in time "
                          "(PRISM_GPU_STREAMING_SETTLE_SECONDS); rendering with the levels resident now\n";
