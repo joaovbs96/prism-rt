@@ -640,13 +640,14 @@ bool VulkanCardPreview::Reserve(unsigned previewWidth, unsigned previewHeight, u
         // Only this list holds a slot whose picture is gone, and nothing on the card uses it.
         for (auto it = i.slots.begin(); it != i.slots.end();) {
             Slot& slot = **it;
-            const bool fits = slot.shared.width == width && slot.shared.height == height;
-            if (it->use_count() == 1 && !slot.retired.load() && !fits) {
+            const bool idle = it->use_count() == 1;
+            // An importer that still reads a retired one keeps the memory itself.
+            if (idle && (slot.retired.load() || slot.shared.width != width || slot.shared.height != height)) {
                 i.destroySlot(slot);
                 it = i.slots.erase(it);
                 continue;
             }
-            if (it->use_count() == 1 && !slot.retired.load() && !i.reserved) i.reserved = *it;
+            if (idle && !i.reserved) i.reserved = *it;
             ++it;
         }
         if (!i.reserved) {

@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <format>
@@ -30,6 +31,8 @@ struct Import {
 struct Pending {
     GLsync fence = nullptr;
     std::shared_ptr<prism::device::CardPicture> picture;
+    std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
+    unsigned looks = 0;
 };
 
 // The unpack state that a copy from a buffer needs, and the host's again after it.
@@ -80,14 +83,10 @@ public:
     ~GlCardImporter() override
     {
         // Without its context the names stay: deleting them could delete another context's.
-        if (wglGetCurrentContext() != _context) {
-            for (Pending &pending : _pending) pending.picture->Retire();
-            return;
-        }
-        for (Pending &pending : _pending) {
-            glClientWaitSync(pending.fence, GL_SYNC_FLUSH_COMMANDS_BIT, kCopyLimit);
-            glDeleteSync(pending.fence);
-        }
+        const bool current = wglGetCurrentContext() == _context;
+        if (current) Release();
+        RetirePending(current);
+        if (!current) return;
         for (Import &import : _imports) Delete(import);
         glDeleteBuffers(1, &_depth);
         DropErrors();
@@ -109,6 +108,10 @@ public:
             return Result::Failed;
         }
         Release();
+        if (_stuck) {
+            *reason = "OpenGL does not end a copy on the card";
+            return Result::Failed;
+        }
         DropErrors();
         Import const *import = Imported(*picture, reason);
         if (!import) return Result::Failed;
@@ -149,10 +152,16 @@ public:
     {
         while (!_pending.empty()) {
             const GLenum state = glClientWaitSync(_pending.front().fence, 0, 0);
-            if (state != GL_ALREADY_SIGNALED && state != GL_CONDITION_SATISFIED) return;
+            if (state != GL_ALREADY_SIGNALED && state != GL_CONDITION_SATISFIED) break;
             glDeleteSync(_pending.front().fence);
             _pending.pop_front();
         }
+        if (_pending.empty()) return;
+        // A fence that never passes would keep every picture's memory in use.
+        Pending &first = _pending.front();
+        if (++first.looks < kStuckLooks || std::chrono::steady_clock::now() - first.begin < kStuckTime) return;
+        _stuck = true;
+        RetirePending(true);
     }
 
     void ReadBack(HgiTextureHandle const &colour, HgiTextureHandle const &depth, std::vector<float> *colourPixels,
@@ -170,7 +179,18 @@ public:
 
 private:
     struct Uuid { GLubyte bytes[16] = {}; };
-    static constexpr GLuint64 kCopyLimit = 1000000000; // nanoseconds
+    static constexpr unsigned kStuckLooks = 64;
+    static constexpr std::chrono::seconds kStuckTime{2};
+
+    // Lets go of the pictures that the card may still copy: their memory is not written again.
+    void RetirePending(bool deleteFences)
+    {
+        for (Pending &pending : _pending) {
+            pending.picture->Retire();
+            if (deleteFences) glDeleteSync(pending.fence);
+        }
+        _pending.clear();
+    }
 
     static void Delete(Import &import)
     {
@@ -226,6 +246,7 @@ private:
     GLuint _depth = 0; // the last picture's depth
     GLsizeiptr _depthBytes = 0;
     std::deque<Pending> _pending;
+    bool _stuck = false; // a copy did not end
 };
 
 } // namespace

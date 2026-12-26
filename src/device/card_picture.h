@@ -40,7 +40,8 @@ public:
     // True for one caller, who then waits for the semaphore in its graphics API. The signal has
     // been given: PrismRT offers a picture only after its own fence passed.
     virtual bool TakeSignal() = 0;
-    // The importer failed after TakeSignal: the memory is not written again.
+    // The importer failed after TakeSignal, or lets go before its copy is done: the memory is not
+    // written again.
     virtual void Retire() = 0;
     // The preview in host memory, copied from the card at the first call. Null when the card
     // cannot give it, or not within a fraction of a second: a later call may then get it.
