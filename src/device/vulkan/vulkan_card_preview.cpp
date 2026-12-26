@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstring>
 #include <format>
 #include <mutex>
@@ -49,6 +50,8 @@ constexpr std::chrono::milliseconds kSlotWait{10};
 // How long a host thread waits for a copy of a preview (nanoseconds).
 constexpr uint64_t kReadLimit = 250'000'000;
 constexpr VkExternalMemoryHandleTypeFlagBits kMemoryHandle = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+constexpr VkBufferUsageFlags kCardUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+    VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 constexpr VkExternalSemaphoreHandleTypeFlagBits kSemaphoreHandle = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
 
 // The push constants of shaders/gpu/vulkan/preview_present.hlsl.
@@ -81,6 +84,7 @@ struct Slot {
     CardPicture::Memory shared;
     Buffer picture; // exported
     Buffer kept;
+    Buffer samples; // CardSamples
     VkSemaphore semaphore = VK_NULL_HANDLE;
     std::mutex handleMutex; // an importer duplicates them while pictures are made
     HANDLE memoryHandle = nullptr, semaphoreHandle = nullptr;
@@ -149,6 +153,7 @@ struct VulkanCardPreview::Impl {
     std::shared_ptr<Slot> createSlot(unsigned width, unsigned height);
     void destroySlot(Slot& slot);
     void dispatch(VkCommandBuffer commands, PresentParams params, uint32_t count);
+    static void recordSamples(Slot const& slot);
     void finish(Slot& slot, CardPreviewInput const& input, CardPreview const& how, VulkanPreviewFilter& filter);
     void submitRead(Slot const& slot, VkDeviceSize bytes);
     bool readDone(uint64_t limit);
@@ -171,9 +176,7 @@ void VulkanCardPreview::Impl::createBuffer(VkDeviceSize size, Kind kind, Buffer*
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     if (kind == Kind::Shared) info.pNext = &external;
     info.size = std::max<VkDeviceSize>(16, size);
-    info.usage = kind == Kind::Readback ? VK_BUFFER_USAGE_TRANSFER_DST_BIT
-        : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-            (kind == Kind::Local ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0);
+    info.usage = kind == Kind::Readback ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : kCardUsage;
     Check(vkCreateBuffer(d.device, &info, nullptr, &buffer->buffer), "vkCreateBuffer");
     VkMemoryDedicatedRequirements wants{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
     VkMemoryRequirements2 needs{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
@@ -246,6 +249,7 @@ std::shared_ptr<Slot> VulkanCardPreview::Impl::createSlot(unsigned width, unsign
     std::memcpy(shared.driverId, driverId, sizeof(driverId));
     try {
         createBuffer(shared.bytes, Kind::Shared, &slot->picture);
+        createBuffer(sizeof(CardSamples), Kind::Readback, &slot->samples);
         shared.allocationBytes = slot->picture.allocated;
         shared.dedicated = slot->picture.dedicated;
         VkMemoryGetWin32HandleInfoKHR memoryInfo{VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
@@ -292,6 +296,7 @@ void VulkanCardPreview::Impl::destroySlot(Slot& slot)
     slot.semaphore = VK_NULL_HANDLE;
     destroyBuffer(slot.picture);
     destroyBuffer(slot.kept);
+    destroyBuffer(slot.samples);
 }
 
 void VulkanCardPreview::Impl::createPipeline(std::vector<char> const& spirv)
@@ -327,7 +332,7 @@ bool VulkanCardPreview::Impl::initialize(CardPreviewDevice const& device, std::s
     getSemaphoreHandle = reinterpret_cast<PFN_vkGetSemaphoreWin32HandleKHR>(
         vkGetDeviceProcAddr(d.device, "vkGetSemaphoreWin32HandleKHR"));
     VkPhysicalDeviceExternalBufferInfo bufferInfo{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
-    bufferInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    bufferInfo.usage = kCardUsage;
     bufferInfo.handleType = kMemoryHandle;
     VkExternalBufferProperties buffers{VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
     vkGetPhysicalDeviceExternalBufferProperties(d.physical, &bufferInfo, &buffers);
@@ -388,6 +393,30 @@ void VulkanCardPreview::Impl::dispatch(VkCommandBuffer commands, PresentParams p
     vkCmdDispatch(commands, grid.x, grid.y, 1);
 }
 
+void VulkanCardPreview::Impl::recordSamples(Slot const& slot)
+{
+    CardPicture::Memory const& shared = slot.shared;
+    std::vector<VkBufferCopy> regions;
+    for (unsigned y = 0; y < CardSamples::kSide; ++y)
+        for (unsigned x = 0; x < CardSamples::kSide; ++x) {
+            const VkDeviceSize sample = VkDeviceSize(y) * CardSamples::kSide + x;
+            const VkDeviceSize pixel = VkDeviceSize(CardSamples::Place(y, shared.height)) * shared.width +
+                CardSamples::Place(x, shared.width);
+            regions.push_back({shared.colourOffset + pixel * 16, offsetof(CardSamples, colour) + sample * 16, 16});
+            regions.push_back({shared.depthOffset + pixel * 4, offsetof(CardSamples, depth) + sample * 4, 4});
+        }
+    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
+                         &barrier, 0, nullptr, 0, nullptr);
+    vkCmdCopyBuffer(slot.commands, slot.picture.buffer, slot.samples.buffer, uint32_t(regions.size()), regions.data());
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0,
+                         nullptr, 0, nullptr);
+}
+
 void VulkanCardPreview::Impl::finish(Slot& slot, CardPreviewInput const& input, CardPreview const& how,
                                      VulkanPreviewFilter& filter)
 {
@@ -432,6 +461,7 @@ void VulkanCardPreview::Impl::finish(Slot& slot, CardPreviewInput const& input, 
     params.mode = how.transform ? kFinishTransform : kFinish;
     std::copy_n(how.matrix, 9, params.values);
     dispatch(slot.commands, params, input.width * input.height);
+    recordSamples(slot);
     // The picture goes to the other graphics API. Its next writer discards the contents, so it
     // takes no ownership back.
     VkBufferMemoryBarrier release{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
@@ -440,8 +470,8 @@ void VulkanCardPreview::Impl::finish(Slot& slot, CardPreviewInput const& input, 
     release.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
     release.buffer = slot.picture.buffer;
     release.size = VK_WHOLE_SIZE;
-    vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
-                         nullptr, 1, &release, 0, nullptr);
+    vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 1, &release, 0, nullptr);
     vkCmdWriteTimestamp(slot.commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, 1);
     Check(vkEndCommandBuffer(slot.commands), "vkEndCommandBuffer");
 
@@ -573,9 +603,13 @@ class Picture final : public CardPicture {
 public:
     Picture(std::shared_ptr<VulkanCardPreview> owner, VulkanCardPreview::Impl* impl, std::shared_ptr<Slot> slot,
             unsigned width, unsigned height)
-        : m_owner(std::move(owner)), m_impl(impl), m_slot(std::move(slot)), m_width(width), m_height(height) {}
+        : m_owner(std::move(owner)), m_impl(impl), m_slot(std::move(slot)), m_width(width), m_height(height)
+    {
+        std::memcpy(&m_samples, m_slot->samples.mapped, sizeof(m_samples));
+    }
 
     Memory const& SharedMemory() const override { return m_slot->shared; }
+    CardSamples const& Samples() const override { return m_samples; }
     bool ExportHandles(void** memory, void** semaphore, std::string* error) const override
     {
         std::lock_guard lock(m_slot->handleMutex);
@@ -612,6 +646,7 @@ private:
     VulkanCardPreview::Impl* m_impl;
     std::shared_ptr<Slot> m_slot;
     unsigned m_width, m_height;
+    CardSamples m_samples;
     std::mutex m_mutex;
     std::shared_ptr<const CardPixels> m_pixels;
 };

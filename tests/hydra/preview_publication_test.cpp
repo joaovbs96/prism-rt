@@ -111,6 +111,7 @@ public:
     explicit HostPicture(std::shared_ptr<const prism::device::CardPixels> pixels, int late = 0)
         : _pixels(std::move(pixels)), _late(late) {}
     Memory const &SharedMemory() const override { return _memory; }
+    prism::device::CardSamples const &Samples() const override { return _samples; }
     bool ExportHandles(void **, void **, std::string *) const override { return false; }
     bool TakeSignal() override { return false; }
     void Retire() override {}
@@ -125,6 +126,7 @@ public:
 
 private:
     Memory _memory;
+    prism::device::CardSamples _samples;
     std::shared_ptr<const prism::device::CardPixels> _pixels;
     int _late;
 };
@@ -230,6 +232,7 @@ public:
         _pixels->colour.assign(64, value);
     }
     Memory const &SharedMemory() const override { return _memory; }
+    prism::device::CardSamples const &Samples() const override { return _samples; }
     bool ExportHandles(void **, void **, std::string *) const override { return false; }
     bool TakeSignal() override { return false; }
     void Retire() override {}
@@ -244,6 +247,7 @@ public:
 
 private:
     Memory _memory;
+    prism::device::CardSamples _samples;
     std::shared_ptr<prism::device::CardPixels> _pixels = std::make_shared<prism::device::CardPixels>();
     std::atomic<bool> _free;
 };
