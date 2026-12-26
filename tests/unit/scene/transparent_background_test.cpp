@@ -15,9 +15,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -196,6 +200,8 @@ struct View {
     bool denoise = false;
     bool cpu = false;
     bool progressive = false;
+    bool pause = false; // while the finished samples are denoised
+    float exposureScale = 1.0f;
 };
 
 struct Pixel {
@@ -206,6 +212,7 @@ struct Pixel {
 struct Picture {
     std::vector<float> rgba;
     std::vector<Color3> layers; // diffuse + specular + emission
+    bool paused = false;        // View::pause came in time
     // The means over the pixels in a rectangle of world x and z; rgb is the luminance.
     Pixel mean(double x0, double z0, double x1, double z1) const
     {
@@ -249,6 +256,7 @@ Picture render(prism::Renderer const& renderer, Stage& stage, View const& view =
     m[2][0] = 0; m[2][1] = 1; m[2][2] = 0;
     m[3][1] = 10;
     camera.cameraToWorld = prism::Constant(m);
+    camera.exposureScale = view.exposureScale;
     options.cameraDesc = camera;
     options.aovs = {prism::Aov::Color, prism::Aov::Diffuse, prism::Aov::Specular, prism::Aov::Emission};
     if (view.denoise) options.aovs.push_back(prism::Aov::Denoised);
@@ -260,14 +268,26 @@ Picture render(prism::Renderer const& renderer, Stage& stage, View const& view =
     prism::Session session = renderer.createSession(stage.scene, options);
     prism::detail::SessionAccess::setOutputAlpha(session, view.alpha);
     prism::RenderResult result;
+    bool paused = false;
     if (view.progressive) {
         session.start();
+        if (view.pause) {
+            const auto rendering = [&] {
+                const auto status = session.status();
+                return status.state == prism::SessionState::Running && status.samples < uint64_t(view.samples);
+            };
+            while (rendering()) std::this_thread::yield();
+            session.pause();
+            paused = session.wait().state == prism::SessionState::Paused;
+            session.resume();
+        }
         session.wait();
     } else {
         result = session.render();
     }
     const auto aovOf = [&](prism::Aov aov) { return view.progressive ? session.aov(aov) : result.aov(aov); };
     Picture picture;
+    picture.paused = paused;
     const prism::Image color = aovOf(view.denoise ? prism::Aov::Denoised : prism::Aov::Color);
     picture.rgba.assign(color.floats(), color.floats() + color.pixelCount() * 4);
     picture.layers.assign(color.pixelCount(), Color3(0.0f));
@@ -368,7 +388,22 @@ void tint(prism::Renderer const& renderer)
             checkNear(denoised.color[c], clear.color[c], 0.02,
                       "denoised coloured glass, channel " + std::to_string(c));
     }
+    // Stopped after the last sample, the denoise starts again without another pass.
+    few.pause = true;
+    Picture resumed;
+    for (int attempt = 0; attempt < 20 && !resumed.paused; ++attempt) resumed = render(renderer, stage, few);
+    check(resumed.paused, "a pause while the finished samples are denoised");
+    const Pixel again = resumed.mean(-1, -1, 1, 1);
+    for (int c = 0; c < 3; ++c)
+        checkNear(again.color[c], clear.color[c], 0.02,
+                  "coloured glass denoised after a pause, channel " + std::to_string(c));
 #endif
+    View black;
+    black.samples = 4;
+    black.exposureScale = 0.0f;
+    const Picture none = render(renderer, stage, black);
+    check(std::ranges::all_of(none.layers, [](Color3 const& c) { return c.x() == 0.0f && c.y() == 0.0f && c.z() == 0.0f; }),
+          "the light AOVs of coloured glass are black at exposure 0");
 
     // Without a dome the lamps give the colour, as they light a white card in
     // the glass's place; a near one as if half the glass's size away.
@@ -404,6 +439,48 @@ void tint(prism::Renderer const& renderer)
             checkNear(pixel.color[c], light * (through[c] - through[2]), 0.01 * light,
                       name + "'s light in coloured glass, channel " + std::to_string(c));
     }
+}
+
+// A lamp's cone, focus or IES profile takes nothing from what it gives a white
+// card on its axis, and nothing from the colour of glass in the card's place.
+void shapedLamps(prism::Renderer const& renderer)
+{
+    const auto profile = std::filesystem::temp_directory_path() /
+                         ("prism_transparent_background_" + std::to_string(std::random_device{}()) + ".ies");
+    std::ofstream(profile) << "IESNA:LM-63-2002\nTILT=NONE\n1 -1 1 3 1 1 2 0 0 0\n1 1 0\n0 45 90\n0\n2 2 0\n";
+    struct Case { std::string name; float cone, focus; bool ies; };
+    const Case cases[] = {{"no shaping", 180.0f, 0.0f, false}, {"a cone of 60 degrees", 60.0f, 0.0f, false},
+                          {"a cone of 20 degrees", 20.0f, 0.0f, false}, {"a cone of 10 degrees", 10.0f, 0.0f, false},
+                          {"a focus", 180.0f, 4.0f, false}, {"an IES profile", 180.0f, 0.0f, true}};
+    for (Case const& c : cases) {
+        prism::LightDesc lamp; // shines down from height 9.5
+        lamp.shape = prism::LightDesc::Shape::Disk;
+        lamp.radius = 0.5f;
+        lamp.intensity = 50.0f;
+        lamp.shaping.active = c.cone < 180.0f || c.focus > 0.0f || c.ies;
+        lamp.shaping.coneAngle = c.cone;
+        lamp.shaping.focus = c.focus;
+        if (c.ies) lamp.shaping.iesFile = profile.string();
+        prism::Matrix4d m; // its -z to -y
+        m[1][1] = 0; m[1][2] = -1;
+        m[2][1] = 1; m[2][2] = 0;
+        m[3][1] = 9.5;
+        lamp.transform = prism::Constant(m);
+        View view;
+        view.samples = 1024;
+        Stage white(renderer), stage(renderer);
+        white.rectangle(-1.5f, -1.5f, 1.5f, 1.5f, 1.5f, white.diffuse(Color3(1.0f)));
+        white.scene.addLight(lamp);
+        const double card = render(renderer, white, view).mean(-0.5, -0.5, 0.5, 0.5).rgb;
+        stage.box(-1.5f, -1.5f, 1.5f, 1.5f, 1.0f, 2.0f,
+                  stage.document(surface(dielectric("b", 0.0f, "RT", "1.5", "0.8, 0.4, 0.2"))));
+        stage.scene.addLight(lamp);
+        // Beside the lamp's mirror image. Reflections are grey.
+        const Pixel glass = render(renderer, stage, view).mean(0.8, -1.2, 1.3, 1.2);
+        const double light = (glass.color[0] - glass.color[2]) / (kThrough * (0.64 - 0.04));
+        checkNear(light / card, 1.0, 0.04, "the light in coloured glass under a lamp with " + c.name);
+    }
+    std::filesystem::remove(profile);
 }
 
 // Half opaque red is red with an alpha of about 0.5, and the rest is gloss.
@@ -712,6 +789,7 @@ int main(int argc, char** argv)
         }
         slab(renderer);
         tint(renderer);
+        shapedLamps(renderer);
         previewSurface(renderer);
         behind(renderer);
         catcher(renderer);

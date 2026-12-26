@@ -248,7 +248,7 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             for (size_t p = 0; p < through.size(); ++p) {
                 const session::BackgroundTint tint = session::TintOf(through[p], backgroundLight);
                 // The light AOVs add up to the noisy colour.
-                if (lightAovs) lightPixels[p].specular += tint.color / scale;
+                if (lightAovs && scale != 0.0f) lightPixels[p].specular += tint.color / scale;
                 if (denoise && options.denoisedColor) continue;
                 coverage[p] = std::clamp(tint.alpha, 0.0f, 1.0f);
                 for (int c = 0; c < 3; ++c) color[3 * p + c] += tint.color[c];

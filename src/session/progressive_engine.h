@@ -194,8 +194,10 @@ private:
         std::vector<unsigned int> rngStates;
     };
     PassScratch m_passScratch;
-    // Glass before a transparent background: the sums of what gets through to it.
+    // Glass before a transparent background: the sums of what gets through to it,
+    // and the light that gives them their colour (LightTable::backgroundLight).
     std::vector<Color3> m_throughSums;
+    float m_backgroundLight = 0.0f;
     // Adaptive sampling: per-pixel RGB sums of all and of even-numbered
     // samples (RGBA with shadow catchers) and the sample count, and the
     // pixels still sampled.
