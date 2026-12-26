@@ -139,7 +139,7 @@ The C++ SDK and Python never apply a `RenderSettings` prim on their own: `prism:
 - **Float TIFF** (the default for `.tif`, or `oiio:BitsPerSample=32`) holds only the colour, scene-linear like EXR, without the view.
 - **PNG, JPEG, other 8-bit and 16-bit integer** files (`oiio:BitsPerSample=16` for PNG and TIFF) hold only the colour, encoded with the display and view. Float outputs are never viewed; integer outputs always are.
 - A data window writes only its pixels. An EXR also records the full image size. The colour matches the full render within the noise.
-- The colour is RGB. A var of type `color4f` adds alpha: 0 where the camera sees no surface and no dome.
+- The colour is RGB. A var of type `color4f` adds alpha: 0 where the camera sees no surface and no dome, and less than 1 on glass in front of such a [transparent background](hydra_settings.md#transparent-background).
 - A var that PrismRT does not support is skipped with a warning.
 
 ### Product settings
@@ -223,6 +223,17 @@ These AOVs split the colour by the first surface that each path hits. `diffuse +
 | `specular` | The rest: reflections, glass and metals |
 
 `albedo` is the reflectance of the first diffuse or rough surface, and 0 where the path hits none.
+
+### Material AOVs
+
+A host that binds the AOV `shader:<name>` gets a value of the materials, such as `shader:base_color`, `shader:specular_roughness` or, by the path of a MaterialX element, `shader:NG/Mul/in2`. `shader:` is OpenUSD's prefix for shading values (`HdAovTokensMakeShader`). The names and the values are those of the command line's [`--material-aov`](hydra_settings.md#material-aovs), which writes them to files: a `RenderVar` cannot select them.
+
+- The inputs' names depend on the surface shader: the base colour is `base_color` in OpenPBR, Standard Surface and glTF PBR and `diffuseColor` in UsdPreviewSurface, the roughness `specular_roughness` in the first two and `roughness` in the others. An input that the material does not set has its default value.
+- The AOV has three 32-bit floats. A value of one float is in all three.
+- Pixels are 0 where nothing has the value: the background and materials without that name. A warning says when no material of the scene has it.
+- A value that cannot be computed is NaN on its material, and a warning names the material.
+- The render waits while values compile, and the other AOVs bound with them wait too: at the first render with a name, and after an edit of a material, whose values alone compile again. A material that changes faster than its values compile shows no new image. A later switch back to a name compiles nothing, and the materials themselves never compile again for an AOV.
+- On many `Sphere` prims, a value read from the object's own space, such as a position, can be wrong where the material does not read that space itself.
 
 ## Other Hydra hosts
 

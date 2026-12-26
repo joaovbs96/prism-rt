@@ -129,6 +129,11 @@ struct ImageRequest {
     // pixel's samples whose primary ray did not escape transparently), top
     // row first: the colour's alpha.
     std::vector<float>* coverage = nullptr;
+    // With SceneManager::transparentBackground (else left as they are), the means of what
+    // gets through to the background per channel, and LightTable::backgroundLight. The
+    // caller makes the alpha and the tint of them (session/background_tint.h).
+    std::vector<Color3>* through = nullptr;
+    float* backgroundLight = nullptr;
     // With adaptive sampling, `samples` is the per-pixel maximum.
     AdaptiveSettings adaptive;
     // Receives the mean number of samples per pixel (when non-null).
@@ -191,6 +196,10 @@ struct PassRequest {
     unsigned int* rngStates = nullptr;
     Color3* colors = nullptr;
     float* coverage = nullptr;
+    // As ImageRequest's, of each traced pixel's sample; the light with the exposure, and
+    // there before the first tileFinished.
+    Color3* through = nullptr;
+    float* backgroundLight = nullptr;
     // When non-null, also the light AOVs of each traced pixel's sample
     // (width*height, like colors).
     LightAovPixel* lightAovs = nullptr;
@@ -246,6 +255,10 @@ struct PreviewRequest {
     // When set, also renders the light AOVs and calls this per preview pixel
     // (after writePixel).
     std::function<void(unsigned px, unsigned py, LightAovPixel const& aovs)> writeLightAovs;
+    // With SceneManager::transparentBackground also calls this per traced preview pixel
+    // (after the others), once *backgroundLight is there, as PassRequest's.
+    std::function<void(unsigned px, unsigned py, Color3 const& through)> writeThrough;
+    float* backgroundLight = nullptr;
     std::atomic<uint64_t>* colorPixels = nullptr;
     // An approximate preview that stays on the device (RenderDevice::KeepsPreviews): it is
     // filtered and finished there, and writePixel is not called.
@@ -264,6 +277,9 @@ struct PreviewFilterRequest {
     void const* guides = nullptr;
     unsigned width = 0, height = 0;
     int passes = 0;              // a-trous passes
+    // False: a device that compiles its filter in the background (Metal) does
+    // not wait for it, and the host filters. A hint: Vulkan always waits.
+    bool wait = true;
 };
 
 // Texture streaming state of a device that streams textures (Vulkan; see

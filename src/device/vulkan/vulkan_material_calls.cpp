@@ -14,6 +14,7 @@
 #include "device/gpu/shader_failure.h"
 #include "material/program/program_producers.h"
 #include "material/program/texcoord_sets.h"
+#include "core/exit_guard.h"
 #include "core/load_profile.h"
 #include "core/progress.h"
 #include "core/numeric_locale.h"
@@ -667,7 +668,9 @@ void MaterialCallShaders::predictRaygen(std::vector<std::string> sources)
         if (prism::load_profile::Enabled())
             prism::load_profile::Mark("vulkan.raygen_prediction",
                                       std::format("start={} key={}", index, keys[i].substr(0, 12)));
-        auto job = std::async(std::launch::async, [this, source = std::move(sources[i]), cancel, index] {
+        auto job = std::async(std::launch::async, [this, source = std::move(sources[i]), cancel, index,
+                                                   work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+            const exit_guard::Work running = std::move(work);
             prism::progress::Bind progressBinding(m_progress);
             prism::logging::Bind logBinding(m_logger ? m_logger : &prism::logging::Default());
 #ifdef _WIN32
@@ -718,11 +721,13 @@ std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warm
     // its line stays on the render, unless passes wait for it (the light
     // AOVs). The destructor waits for it.
     auto result = std::async(std::launch::async, [this, source = std::move(source), lightAovs,
-                                                  log = &prism::logging::Current()] {
+                                                  log = &prism::logging::Current(),
+                                                  work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+        const exit_guard::Work running = std::move(work);
         prism::logging::Bind logBinding(log);
         prism::progress::Scope phase(lightAovs ? m_progress : nullptr, Phase::Kernel);
         if (lightAovs && m_progress) m_progress->SetDetail(Phase::Kernel, "light AOV shader");
-        return request(source, true, ProgramForm::HlslSource, &m_cancel);
+        return request(source, true, ProgramForm::HlslSource, m_cancel.flag());
     }).share();
     m_requests.push_back(result);
     return result;
@@ -744,6 +749,9 @@ void MaterialCallShaders::prefetchWorker()
             m_queue.pop_front();
             ++m_busy;
         }
+        // The exit of a host waits for a compile, and none begins after it (core/exit_guard.h).
+        const exit_guard::Work work(exit_guard::Hosted());
+        if (exit_guard::HostExiting()) return;
         {
             // A compile for a scene that is still loading: reported with the
             // kernel phase, which the material phase outranks meanwhile.
@@ -762,7 +770,7 @@ std::shared_ptr<const ShaderBuild> MaterialCallShaders::shader(std::string const
                                                                ProgramForm form)
 {
     // Without libraries nothing reaches the driver here, and DXC stops when cancelled.
-    if (!m_libraries) return request(source, raygen, form, &m_cancel);
+    if (!m_libraries) return request(source, raygen, form, m_cancel.flag());
     auto cancelled = [] {
         auto built = std::make_shared<ShaderBuild>();
         built->error = "preparation cancelled";
@@ -777,10 +785,13 @@ std::shared_ptr<const ShaderBuild> MaterialCallShaders::shader(std::string const
             return request.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
         });
         result = std::async(std::launch::async, [this, source, raygen, form, model = prism::Progress::Current(),
-                                                 log = &prism::logging::Current()] {
+                                                 log = &prism::logging::Current(),
+                                                 work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+            // The exit of a host waits for a request nobody waits for too (core/exit_guard.h).
+            const exit_guard::Work running = std::move(work);
             prism::progress::Bind progressBinding(model);
             prism::logging::Bind logBinding(log);
-            return request(source, raygen, form, &m_cancel);
+            return request(source, raygen, form, m_cancel.flag());
         }).share();
         m_requests.push_back(result);
     }
@@ -923,7 +934,7 @@ std::shared_ptr<ShaderBuild> MaterialCallShaders::compile(std::string const& sou
     }
     if (!m_libraries) return built;
     // Nobody waits for the library of a cancelled device (or an abandoned prediction).
-    if (cancel->load()) {
+    if (cancel->load() || exit_guard::HostExiting()) {
         built->error = "cancelled";
         built->abandoned = true;
         return built;

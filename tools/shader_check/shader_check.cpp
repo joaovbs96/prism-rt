@@ -6,9 +6,10 @@
 //
 // The sources come from the devices' own assembly functions (the Vulkan
 // compute kernel, raygen shader and material callables, the denoiser, the
-// Metal kernels and callables), around the material code of a scene without
-// MDL materials: the generated dispatch, which every kernel includes. The
-// MDL code of real materials is covered by the GPU shader compile tests.
+// Metal kernels, callables and preview filter), around the material code of
+// a scene without MDL materials: the generated dispatch, which every kernel
+// includes. The MDL code of real materials is covered by the GPU shader
+// compile tests.
 //
 //   prism_shader_check --work <dir> [--stamp <file>] [--jobs <n>] [--only <text>] [--list | --dump]
 //                      [--full] [--inject-error] [--no-cache]
@@ -304,6 +305,11 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
             v.add(std::format("{}-{}-{}", path, spirvCross ? "function" : "callable", name), ok, source, error, target,
                   spirvCross ? HlslStage{} : HlslStage{"lib_6_6", ""});
         }
+        // The preview filter, as metal::PreviewFilterSource assembles it.
+        std::string entry;
+        const bool ok = LoadShaderSource("gpu/approximate_filter.hlsl", &source) &&
+                        LoadShaderSource("gpu/metal/preview_filter.hlsl", &entry);
+        v.add(std::format("{}-preview-filter", path), ok, source + "\n" + entry, "a shader source is missing", target);
     }
 }
 

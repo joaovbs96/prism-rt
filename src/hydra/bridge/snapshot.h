@@ -241,6 +241,7 @@ struct Snapshot {
     // (MaterialSettings::Identity: working space, SSS fallback), and the
     // material binding purposes its prims resolve their materials for.
     std::string materialIdentity;
+    prism::MaterialSettings materialSettings;
     TfTokenVector bindingPurposes;
     // What untagged display colours are read as (MaterialSettings::untaggedColors).
     prism::color::UntaggedColorPolicy untaggedColors = prism::color::kDefaultUntaggedColorPolicy;
@@ -268,6 +269,8 @@ struct Snapshot {
     std::unordered_map<SdfPath, std::shared_ptr<Material>, SdfPath::Hash>
         resolvedMaterials;
     _DisplacementDigests displacementDigests;  // of the networks they were resolved from
+    // What they were resolved from, for the material AOVs (shader_aovs.h).
+    std::unordered_map<SdfPath, MaterialService::Request, SdfPath::Hash> materialRequests;
     // Spare banks are built from the published snapshot's resolved
     // materials instead of a MaterialService; a path missing from that seed
     // is recorded rather than compiled.
@@ -820,6 +823,8 @@ struct OutputState {
 // Outputs (render_outputs.cpp).
 prism::CameraRayParameters _CameraParameters(CameraState const &camera);
 AovKind _AovKind(TfToken const &name);
+// The material value a "shader:<name>" AOV shows; empty for any other AOV.
+std::string _ShaderAovSource(TfToken const &name);
 bool _TracedAov(AovKind kind);
 OutputState _ResolveOutput(RenderSettings const &settings, prism::color::ColorManagement const &color, bool warn);
 void _ResolvePrimaryAov(AovKind kind, RayHit const &hit, CameraState const &camera,

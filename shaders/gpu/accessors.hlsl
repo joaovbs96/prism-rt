@@ -178,6 +178,15 @@ void gpu_accumulate(uint pixel, float3 value, float coverage, bool even)
     if (even) b[2u * pixel + 1u] = b[2u * pixel + 1u] + float4(value, 0.0f);
 #endif
 }
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+// What gets through to a transparent background (kFrameTransparentBackground):
+// one entry per slot after all others, added up here in image mode.
+void gpu_accumulate_through(uint index, float3 through)
+{
+    RWStructuredBuffer<float4> b = accumulationBuffer();
+    b[index] = b[index] + float4(through, 0.0f);
+}
+#endif
 
 #if PRISM_LIGHT_AOVS
 // Light AOVs (kFrameLightAovs): four entries per slot (albedo, diffuse,

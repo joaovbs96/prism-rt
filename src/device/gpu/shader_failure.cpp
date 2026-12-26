@@ -1,5 +1,6 @@
 #include "shader_failure.h"
 
+#include "core/exit_guard.h"
 #include "core/progress.h"
 #include "renderer/logger.h"
 #include "material/program/gpu_program_code.h"
@@ -57,6 +58,8 @@ std::string FirstLine(std::string_view text, size_t limit)
 void ReportShaderFailure(std::string_view message, ShaderFailureEffect effect, Logger const* logger,
                          Progress* progress)
 {
+    // The exit of a host stops compiles: that is no failure (core/exit_guard.h).
+    if (exit_guard::HostExiting()) return;
     if (GpuStrict()) EndProcess(message);
     // A failure found again (every pass of a render that asks for the
     // variant) is reported and counted once.

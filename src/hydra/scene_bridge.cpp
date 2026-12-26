@@ -490,7 +490,6 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.textureStreaming == settings.textureStreaming &&
             current.textureStreamingPrepass == settings.textureStreamingPrepass &&
             current.domeLightCameraVisibility == settings.domeLightCameraVisibility &&
-            current.transparentGlass == settings.transparentGlass &&
             current.environmentSampling == settings.environmentSampling &&
             current.gpuPreparationPreview == settings.gpuPreparationPreview &&
             current.gpuPreparationPreviewMaxMiB == settings.gpuPreparationPreviewMaxMiB &&
@@ -562,7 +561,6 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.gpuTextureFilter != settings.gpuTextureFilter ||
             current.environmentSampling != settings.environmentSampling ||
             current.domeLightCameraVisibility != settings.domeLightCameraVisibility ||
-            current.transparentGlass != settings.transparentGlass ||
             current.device != settings.device || colorChanged || outputChanged || bindingsChanged ||
             geometryChanged || sssChanged || repairsChanged || mediaUnitsChanged ||
             compileModeChanged || backdropChanged ||
@@ -884,6 +882,7 @@ void SceneBridge::_PreparationWorker()
         using Mode = RenderSettings::BackgroundPreparation;
         const Mode mode = _impl->settings.backgroundPreparation;
         const bool pending = mode != Mode::Off && _impl->hostPrepared && !_impl->hostStopped &&
+            !prism::exit_guard::Exiting() &&
             (mode == Mode::Full
                 ? (_impl->sceneDirty || _impl->captureActive || _impl->buildFuture.valid())
                 : (_impl->buildFuture.valid() || (_impl->captureActive && _impl->captureQueue.empty())));
@@ -916,6 +915,10 @@ void SceneBridge::_PreparationWorker()
 bool SceneBridge::_BackgroundStep()
 {
     auto drive = _impl->drive->WorkerLock();
+    // The exit of the process waits for a step, and none begins after it (core/exit_guard.h).
+    // Taken after the drive, which a host call that exits may hold.
+    const prism::exit_guard::Work work;
+    if (prism::exit_guard::Exiting()) return false;
     ArResolverContext context;
     {
         std::lock_guard lock(_impl->mutex);

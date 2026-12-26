@@ -120,7 +120,7 @@ depth = np.asarray(result.aovs["cameraDepth"])[..., 0]    # distance along the v
 
 - Arrays are `(height, width, channels)`, top row first. Ids are `int32`; everything else is `float32`.
 - `np.asarray(image)`, `np.from_dlpack(image)` and `torch.from_dlpack(image)` share the memory. The NumPy view from `np.asarray` is read-only; the DLPack export carries no read-only flag, so copy a DLPack tensor (`.clone()`, `.copy()`) before writing to it. Use `.copy()` to modify the pixels. `prism.Image(array)` makes an image from an array.
-- The colour is linear, in the working space (linear Rec.709 by default). Its alpha is the coverage: 0 where a ray leaves a scene without an environment; the [glow of a volume](site/usd_support.md#volumes) stays in the colour there.
+- The colour is linear, in the working space (linear Rec.709 by default). Its alpha is the coverage: 0 where a ray leaves a scene without an environment, also [through glass](hydra_settings.md#transparent-background); the [glow of a volume](site/usd_support.md#volumes) stays in the colour there.
 - `"depth"` is normalised device depth, close to 1 everywhere. For distances use `"cameraDepth"`, which is `+inf` on a miss.
 - `primId` and `instanceId` hold the `prim_id=` and `instance_id=` of the instance, or -1.
 - `denoise=True` with `"denoised"` in `aovs` adds a denoised colour. See [Denoising](denoising.md).

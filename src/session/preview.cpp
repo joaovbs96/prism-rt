@@ -3,14 +3,17 @@
 
 #include "preview.h"
 
+#include "background_tint.h"
 #include "denoise_worker.h"
 #include "progressive_engine.h"
 
 #include "camera/camera_ray_diagnostics.h"
+#include "core/exit_guard.h"
 #include "core/frame_timeline.h"
 #include "core/load_profile.h"
 #include "core/progress.h"
 #include "core/render_profile.h"
+#include "device/pixel_center_hit.h"
 #include "renderer/renderer_context.h"
 #include "scene/scene_manager.h"
 
@@ -410,6 +413,7 @@ static bool FilterPreviewOnDevice(device::RenderDevice &renderDevice, float *col
     request.width = width;
     request.height = height;
     request.passes = kApproximatePasses;
+    request.wait = false;
     return renderDevice.FilterPreview(request);
 }
 
@@ -445,7 +449,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         std::vector<int> ints;
     };
     std::vector<Target> targets;
-    bool needPrimary = false, needLight = false;
+    bool needPrimary = false, needMaterial = false, needLight = false;
     device::CardPreview card;
     const bool onCard = options.approximate && options.card && renderDevice.KeepsPreviews() &&
                         target.PrepareCardPreview(card);
@@ -483,6 +487,9 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
             t.components = t.kind == AovKind::St ? 2 : 3;
             t.floats = floatsOf(index, pixels * t.components);
             needPrimary = true;
+        } else if (t.kind == AovKind::Material) {
+            t.components = 3; t.floats = floatsOf(index, pixels * 3);
+            needMaterial = true;
         } else if (t.kind == AovKind::Depth || t.kind == AovKind::CameraDepth) {
             t.components = 1; t.floats = floatsOf(index, pixels);
             needPrimary = true;
@@ -522,6 +529,10 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     std::vector<ApproximateGuidePixel> localGuides;
     std::vector<ApproximateGuidePixel> &guides = scratch ? scratch->guides : localGuides;
     if (filter && !onCard) guides.assign(pixels, ApproximateGuidePixel{});
+    // Glass before a transparent background (background_tint.h).
+    const bool glass = (hasColor || needLight) && scene.transparentBackground();
+    std::vector<Color3> through(glass && denoise ? pixels : 0);
+    float backgroundLight = 0.0f;
     result.tracedPixels = pixels;
     result.boundAovCount = targets.size();
     if (!onCard)
@@ -584,8 +595,8 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
                 dst[2] = color.z(); dst[3] = coverage;
                 continue;
             }
-            if (!primary || output::LightAov(t.kind)) continue;
-            target.ResolvePrimary(t.kind, *primary,
+            if (!primary || output::LightAov(t.kind) || t.kind == AovKind::Material) continue;
+            target.ResolvePrimary(t.output, t.kind, *primary,
                 t.floats.empty() ? nullptr : t.floats.data() + pixel * t.components,
                 t.ints.empty() ? nullptr : t.ints.data() + pixel);
         }
@@ -607,6 +618,20 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
                 dst[0] = value.x(); dst[1] = value.y(); dst[2] = value.z();
             }
         };
+    if (glass) {
+        request.backgroundLight = &backgroundLight;
+        request.writeThrough = [&](unsigned int px, unsigned int py, Color3 const &value) {
+            const size_t pixel = (static_cast<size_t>(result.height - 1 - py) * result.width + px);
+            if (denoise) through[pixel] = value;
+            const BackgroundTint tint = TintOf(value, backgroundLight);
+            for (Target &t : targets) {
+                if (!output::ColorAov(t.kind) && t.kind != AovKind::Specular) continue;
+                float *dst = t.floats.data() + pixel * t.components;
+                for (int c = 0; c < 3; ++c) dst[c] += tint.color[c];
+                if (t.components == 4) dst[3] = std::clamp(tint.alpha, 0.0f, 1.0f);
+            }
+        };
+    }
     if (onCard) {
         card.filterPasses = kApproximatePasses;
         request.card = &card;
@@ -621,6 +646,28 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     }
     if (!traced) return result;
     traceSpan.Finish();
+    // Materials read more of a hit than a GPU's preview hands back: their
+    // values take the hits of the host's scene, as in every device's passes,
+    // at the pixels the devices' previews take.
+    if (needMaterial) {
+        const auto start = std::chrono::steady_clock::now();
+        const bool culling = scene.cullsBackFaces();
+        tbb::parallel_for(0u, result.height, [&](unsigned int py) {
+            const unsigned int y = std::min(height - 1,
+                static_cast<unsigned int>((static_cast<uint64_t>(2 * py + 1) * height) / (2 * result.height)));
+            for (unsigned int px = 0; px < result.width; ++px) {
+                const unsigned int x = std::min(width - 1,
+                    static_cast<unsigned int>((static_cast<uint64_t>(2 * px + 1) * width) / (2 * result.width)));
+                const RayHit hit = device::PixelCenterHit(scene, view.rays, x, y, width, height, culling);
+                const size_t pixel = static_cast<size_t>(result.height - 1 - py) * result.width + px;
+                for (Target &t : targets)
+                    if (t.kind == AovKind::Material)
+                        target.ResolvePrimary(t.output, t.kind, hit, t.floats.data() + pixel * 3, nullptr);
+            }
+        });
+        result.traceMilliseconds += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+    }
     if (filter && !onCard) {
         const frame_timeline::Scope filterSpan(frame_timeline::Event::Filter);
         // Each colour output shows the filtered RGB and the raw coverage.
@@ -649,8 +696,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         // The device's denoiser (a GPU device's own, else OIDN on the CPU), at
         // fast quality without the guides' prefilter: a preview has a frame's
         // time. Each colour output shows the denoised RGB and the raw coverage
-        // (with a transparent background, glass fills it with noise: the
-        // denoised one).
+        // (glass before a transparent background: the denoised alpha).
         auto const denoiseStart = std::chrono::steady_clock::now();
         const frame_timeline::Scope denoiseSpan(frame_timeline::Event::Denoise);
         std::string error;
@@ -670,16 +716,11 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
             denoiseRequest.settings.prefilter = false;
             try {
                 denoiser->Denoise(denoiseRequest);
-                const bool glass = scene.transparentBackground();
-                if (glass) {
-                    for (size_t p = 0; p < pixels; ++p) denoised[p * 4 + 3] = denoiseInput[p * kDenoiseFloats + 3];
-                    device::DenoiseCoverage(*denoiser, denoiseRequest, denoised.data() + 3, 4, true);
-                    device::LimitDenoisedOverBackground(denoiseInput.data(), kDenoiseFloats, denoiseInput.data() + 3,
-                                                        kDenoiseFloats, denoised.data() + 3, 4, denoised.data(), 4,
-                                                        result.width, result.height);
-                } else {
+                if (glass)
+                    TintDenoised(denoiser.get(), denoiseRequest, denoiseInput.data(), kDenoiseFloats, &through[0][0],
+                                 backgroundLight, denoised.data(), 4, denoised.data() + 3, 4);
+                else
                     device::LimitDenoisedToCoverage(denoiseInput.data(), kDenoiseFloats, denoised.data(), 4, pixels);
-                }
                 for (Target &t : targets) {
                     if (!output::ColorAov(t.kind)) continue;
                     tbb::parallel_for(size_t(0), pixels, [&](size_t pixel) {
@@ -754,7 +795,9 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
     }
     // The job owns the scene (its holder's snapshot), so a published
     // replacement cannot free or edit the scene it is reading.
-    m_devicePreparation = std::async(std::launch::async, [this, device, prepared] {
+    m_devicePreparation = std::async(std::launch::async, [this, device, prepared,
+                                                          work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+        const exit_guard::Work running = std::move(work);
         logging::Bind logBinding(&m_renderer->logger());
         progress::Bind progressBinding(&m_renderer->progress());
         const auto start = std::chrono::steady_clock::now();

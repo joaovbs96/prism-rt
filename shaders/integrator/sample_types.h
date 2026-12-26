@@ -191,6 +191,9 @@ struct LightAovSample {
 struct SampleResult {
     float3 color;
     float coverage;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    float3 through; // what gets through to the background, per channel
+#endif
 #if PRISM_LIGHT_AOVS
     LightAovSample aovs;
 #endif

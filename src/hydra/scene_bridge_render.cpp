@@ -146,6 +146,14 @@ void _PublishNoImage(HdRenderPassAovBindingVector const &bindings)
 
 void SceneBridge::Render()
 {
+    // The exit of the process waits for a run, which it stops with the device's
+    // preparation, and none begins after it (core/exit_guard.h).
+    const prism::exit_guard::Work work;
+    struct CancelAtExit {
+        prism::Session &session;
+        ~CancelAtExit() { if (prism::exit_guard::Exiting()) SessionAccess::cancelJobs(session); }
+    } cancelAtExit{_impl->session};
+    if (prism::exit_guard::Exiting()) return;
     // A converged render lowers the host thread back (NoteHostExecute).
     struct HostThreadRestore {
         SceneBridge &bridge;
@@ -248,6 +256,8 @@ void SceneBridge::Render()
         // were published; 0 or less: never.
         int failAfterFrames = 0;
         int framesPublished = 0;
+        // The programs of the bound material AOVs, by output.
+        std::vector<ShaderAovOutputs> shaderAovs;
         // Working space to output space (empty: none), for the traced AOVs.
         PrismRenderBuffer::OutputTransform transform;
 
@@ -267,6 +277,21 @@ void SceneBridge::Render()
                         ? this->transform : PrismRenderBuffer::OutputTransform{});
             }
         }
+        // Compiles what the bound material AOVs show; false when a stop came first.
+        bool ResolveShaderAovs(RenderSettings const &settings)
+        {
+            ShaderAovCompiler::Inputs inputs{impl.renderer, {}, static_cast<uint64_t>(settings.resourceRevision)};
+            {
+                std::lock_guard lock(impl.mutex);
+                inputs.resolverContext = impl.jobResolverContext;
+            }
+            std::vector<std::string> sources(bindings.size());
+            for (size_t i = 0; i < bindings.size(); ++i)
+                if (buffers[i]) sources[i] = _ShaderAovSource(bindings[i].aovName);
+            auto resolved = impl.shaderAovs.Resolve(sources, *snapshot, inputs, [this] { return StopRequested(); });
+            if (resolved) shaderAovs = std::move(*resolved);
+            return resolved.has_value();
+        }
         // Converts `rgb` in place to the output space.
         void ToOutput(float *rgb) const
         {
@@ -282,7 +307,7 @@ void SceneBridge::Render()
             return std::static_pointer_cast<const PublishedFrame>(frame);
         }
 
-        bool StopRequested() const override { return impl.renderThread->IsStopRequested(); }
+        bool StopRequested() const override { return impl.RenderStopRequested(); }
         bool PauseRequested() const override { return impl.renderThread->IsPauseRequested(); }
         Frame CurrentFrame(bool resumed, std::shared_ptr<prism::device::RenderDevice> const &device) override
         {
@@ -513,9 +538,10 @@ void SceneBridge::Render()
                         Published(frame));
             }
         }
-        void ResolvePrimary(AovKind kind, RayHit const &hit, float *values, int *id) const override
+        void ResolvePrimary(size_t output, AovKind kind, RayHit const &hit, float *values, int *id) const override
         {
-            _ResolvePrimaryAov(kind, hit, camera, snapshot.get(), values, id);
+            if (kind == AovKind::Material) _ResolveShaderAov(shaderAovs[output], *snapshot, hit, values);
+            else _ResolvePrimaryAov(kind, hit, camera, snapshot.get(), values, id);
         }
         bool BeginPresentation(Frame const &frame, size_t tileCount) override
         {
@@ -549,8 +575,9 @@ void SceneBridge::Render()
                             const size_t pixel = static_cast<size_t>(tile.y + y) * width + tile.x + x;
                             const size_t offset = (static_cast<size_t>(height - 1 - tile.y - y) * width + tile.x + x) * 4;
                             float *dst = payload->rgba.data() + (static_cast<size_t>(tile.height - 1 - y) * tile.width + x) * 4;
-                            auto const &c = pass.colors[pixel];
-                            float values[4] = {c.x(), c.y(), c.z(), pass.coverage[pixel]};
+                            const auto tint = pass.tint ? pass.tint(pixel) : prism::session::BackgroundTint{};
+                            const Color3 c = pass.colors[pixel] + tint.color;
+                            float values[4] = {c.x(), c.y(), c.z(), pass.tint ? tint.alpha : pass.coverage[pixel]};
                             ToOutput(values);
                             const bool fresh = pass.traced(pixel);
                             for (size_t component = 0; component < 4; ++component)
@@ -664,6 +691,7 @@ void SceneBridge::Render()
             if (target.failAfterFrames <= 0)
                 throw std::runtime_error("PRISM_TEST_RENDER_FAILURE: forced render failure");
         }
+        if (!target.ResolveShaderAovs(settings)) return;
         const frame_timeline::LabelScope labels({0, static_cast<uint32_t>(cameraRevision)});
         finished = SessionAccess::runHosted(_impl->session, run, target);
         std::lock_guard lock(_impl->mutex);
@@ -1082,6 +1110,9 @@ VtDictionary SceneBridge::GetStats() const
     // Process-wide: conversion jobs teardowns left to finish on their own.
     result["detachedBuildJobs"] = VtValue(static_cast<int64_t>(gDetachedBuilds.load()));
     result["detachedBuildJobsRunning"] = VtValue(static_cast<int64_t>(gDetachedBuildsRunning.load()));
+    // The materials compiled for material AOVs, and (process-wide) the jobs that compile some now.
+    result["materialAovCompiles"] = VtValue(_impl->shaderAovs.Compiles());
+    result["materialAovJobsRunning"] = VtValue(ShaderAovCompiler::JobsRunning());
     result["preparationGeneration"] = VtValue(static_cast<int64_t>(
         _impl->requestedGeneration));
     result["displayedGeneration"] = VtValue(static_cast<int64_t>(

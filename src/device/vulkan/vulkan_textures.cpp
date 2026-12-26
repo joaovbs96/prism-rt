@@ -3,6 +3,7 @@
 #include "vulkan_device_impl.h"
 #include "vulkan_memory_heaps.h"
 
+#include "core/exit_guard.h"
 #include "core/load_profile.h"
 #include "core/utf8_path.h"
 
@@ -255,9 +256,11 @@ void VulkanDevice::Impl::earlyLoop()
         const auto start = Clock::now();
         bool uploaded = false;
         {
+            // The exit of a host waits for an upload, and none begins after it (core/exit_guard.h).
+            const exit_guard::Work work(exit_guard::Hosted());
             progress::Scope phase(Phase::Upload);
             try {
-                uploaded = earlyUpload(*resource);
+                uploaded = !exit_guard::HostExiting() && earlyUpload(*resource);
             } catch (std::exception const& e) {
                 if (gpu::GpuVerbose()) std::cerr << "PrismRT Vulkan: early image upload failed: " << e.what() << '\n';
             }

@@ -187,7 +187,6 @@ void BindRenderSettings(nb::module_& m)
     PRISM_RESOLVED_FIELD("caustic_pass", causticPass);
     PRISM_RESOLVED_FIELD("roulette_mode", rouletteMode);
     PRISM_RESOLVED_FIELD("dome_camera_visibility", domeCameraVisibility);
-    PRISM_RESOLVED_FIELD("transparent_glass", transparentGlass);
     PRISM_RESOLVED_FIELD("honor_double_sided", honorDoubleSided);
     PRISM_RESOLVED_FIELD("texture_filtering", textureFiltering);
     PRISM_RESOLVED_FIELD("texture_streaming", textureStreaming);

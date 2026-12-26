@@ -1,5 +1,6 @@
 #include "usd/material_service/material_service.h"
 #include "material/mdl/context.h"
+#include "material/material_output_values.h"
 #include "material/mdl/mdl_material.h"
 #include "../unit/scoped_cache_dir.h"
 
@@ -23,6 +24,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 
 PXR_NAMESPACE_USING_DIRECTIVE
@@ -46,6 +48,14 @@ prism::MaterialSettings ServiceMaterials()
 {
     return {prism::color::ColorManagement::Create({}), prism::RendererOptions::FromEnvironment().CacheRoot()};
 }
+
+// A prim that cannot be read.
+class UnreadablePrim final : public HdContainerDataSource {
+public:
+    HD_DECLARE_DATASOURCE(UnreadablePrim);
+    TfTokenVector GetNames() override { return {}; }
+    HdDataSourceBaseHandle Get(TfToken const&) override { throw std::runtime_error("unreadable"); }
+};
 
 HdContainerDataSourceHandle MakeMaterial(bool materialXContext,
                                          const std::string& texturePath,
@@ -252,6 +262,17 @@ int main(int argc, char** argv)
     if (!firstMdl || !firstMdl->is_valid()) {
         std::cerr << "UsdPreviewSurface graph returned an invalid MDL material\n";
         return 8;
+    }
+    {
+        // Material outputs fail alone, and a name that a material lacks has none.
+        const auto values = service.ResolveOutputs({{UnreadablePrim::New(), SdfPath("/Looks/Unreadable")},
+            {nullptr, SdfPath("/Looks/Empty")}, {universal, materialPath}}, {{"diffuseColor", ""}});
+        if (!values[0] || values[0]->infos().front().valid || values[0]->failure(0) != "unreadable" ||
+            !values[1] || values[1]->infos().front().valid || !values[2] || !values[2]->infos().front().valid ||
+            service.ResolveOutputs({{universal, materialPath}}, {{"no_such_input", ""}}).front()) {
+            std::cerr << "A failed material output is not reported on its material alone\n";
+            return 25;
+        }
     }
     if (service.Resolve(universal, materialPath) != first) {
         std::cerr << "Identical material graph did not reuse cached MDL material\n";

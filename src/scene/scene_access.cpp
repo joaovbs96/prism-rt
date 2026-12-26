@@ -82,10 +82,17 @@ void SceneAccess::setCommitBarrier(Scene& scene, std::function<void(Scene&)> bar
 
 void SceneAccess::setRenderSettings(Scene& scene, SceneRenderSettings const& settings)
 {
-    scene.m_impl->renderSettings = settings;
-    ++scene.m_impl->renderSettingsGeneration;
+    SceneRenderSettings& held = scene.m_impl->renderSettings;
+    held.outputAlpha = settings.outputAlpha;
+    held.domeVisible = settings.domeVisible;
+    const bool onlyBackground = held == settings;
+    held = settings;
     if (auto& revision = scene.m_impl->committed) {
         SceneManager& manager = *revision->manager;
+        // The background reaches the devices only through glass.
+        const bool transparent = manager.transparentBackground();
+        manager.setBackgroundView({settings.outputAlpha, settings.domeVisible, scene.m_impl->backdrop.has_value()});
+        if (onlyBackground && manager.transparentBackground() == transparent) return;
         // Other settings: devices convert the scene again.
         manager.state = Scene::Impl::NewState();
         manager.moves.reset();
@@ -100,7 +107,6 @@ void SceneAccess::setRenderSettings(Scene& scene, SceneRenderSettings const& set
         manager.domeFolding = settings.domeFolding;
         manager.mneeMode = settings.mnee;
         manager.causticPassMode = settings.causticPass;
-        manager.setBackgroundView({settings.transparentGlass, settings.domeVisible, scene.m_impl->backdrop.has_value()});
         manager.textureFiltering = settings.textureFiltering;
         manager.honorDoubleSided = settings.honorDoubleSided;
         manager.textureStreaming = settings.textureStreaming;
@@ -108,6 +114,7 @@ void SceneAccess::setRenderSettings(Scene& scene, SceneRenderSettings const& set
         manager.gpuTexturePrecision = settings.gpuTexturePrecision;
         manager.gpuTextureFilter = settings.gpuTextureFilter;
     }
+    ++scene.m_impl->renderSettingsGeneration;
 }
 
 void SceneAccess::setFileMetersPerUnit(Scene& scene, double metersPerUnit)
