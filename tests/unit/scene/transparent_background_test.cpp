@@ -18,6 +18,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -196,6 +197,7 @@ struct View {
     bool denoise = false;
     bool cpu = false;
     bool progressive = false;
+    bool pause = false; // while the finished samples are denoised
 };
 
 struct Pixel {
@@ -206,6 +208,7 @@ struct Pixel {
 struct Picture {
     std::vector<float> rgba;
     std::vector<Color3> layers; // diffuse + specular + emission
+    bool paused = false;        // View::pause came in time
     // The means over the pixels in a rectangle of world x and z; rgb is the luminance.
     Pixel mean(double x0, double z0, double x1, double z1) const
     {
@@ -260,14 +263,26 @@ Picture render(prism::Renderer const& renderer, Stage& stage, View const& view =
     prism::Session session = renderer.createSession(stage.scene, options);
     prism::detail::SessionAccess::setOutputAlpha(session, view.alpha);
     prism::RenderResult result;
+    bool paused = false;
     if (view.progressive) {
         session.start();
+        if (view.pause) {
+            const auto rendering = [&] {
+                const auto status = session.status();
+                return status.state == prism::SessionState::Running && status.samples < uint64_t(view.samples);
+            };
+            while (rendering()) std::this_thread::yield();
+            session.pause();
+            paused = session.wait().state == prism::SessionState::Paused;
+            session.resume();
+        }
         session.wait();
     } else {
         result = session.render();
     }
     const auto aovOf = [&](prism::Aov aov) { return view.progressive ? session.aov(aov) : result.aov(aov); };
     Picture picture;
+    picture.paused = paused;
     const prism::Image color = aovOf(view.denoise ? prism::Aov::Denoised : prism::Aov::Color);
     picture.rgba.assign(color.floats(), color.floats() + color.pixelCount() * 4);
     picture.layers.assign(color.pixelCount(), Color3(0.0f));
@@ -368,6 +383,15 @@ void tint(prism::Renderer const& renderer)
             checkNear(denoised.color[c], clear.color[c], 0.02,
                       "denoised coloured glass, channel " + std::to_string(c));
     }
+    // Stopped after the last sample, the denoise starts again without another pass.
+    few.pause = true;
+    Picture resumed;
+    for (int attempt = 0; attempt < 20 && !resumed.paused; ++attempt) resumed = render(renderer, stage, few);
+    check(resumed.paused, "a pause while the finished samples are denoised");
+    const Pixel again = resumed.mean(-1, -1, 1, 1);
+    for (int c = 0; c < 3; ++c)
+        checkNear(again.color[c], clear.color[c], 0.02,
+                  "coloured glass denoised after a pause, channel " + std::to_string(c));
 #endif
 
     // Without a dome the lamps give the colour, as they light a white card in
