@@ -225,20 +225,35 @@ add_test(NAME prism_hair_program_loops_test COMMAND prism_hair_program_loops_tes
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/curves_hair.usda")
 set_tests_properties(prism_hair_program_loops_test PROPERTIES TIMEOUT 300
     ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/shader_compile/hair_loops")
-# The approximate preview's filter on the Vulkan device against the host's,
-# bit for bit (exit code 77: no Vulkan device).
+# The approximate preview's filter on each GPU device against the host's,
+# bit for bit (exit code 77: no such device).
+if(PRISM_ENABLE_VULKAN OR PRISM_ENABLE_METAL)
+    add_executable(prism_preview_filter_test tests/unit/devices/preview_filter_test.cpp)
+    target_link_libraries(prism_preview_filter_test PRIVATE PrismRT::core)
+endif()
+foreach(_device IN ITEMS vulkan metal)
+    string(TOUPPER ${_device} _switch)
+    if(PRISM_ENABLE_${_switch})
+        add_test(NAME prism_preview_filter_${_device}_test COMMAND prism_preview_filter_test ${_device})
+        set_tests_properties(prism_preview_filter_${_device}_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/preview_filter_cache"
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+endforeach()
+# The Vulkan one without free device memory: its images stay in the host's.
 if(PRISM_ENABLE_VULKAN)
-    add_executable(prism_preview_filter_vulkan_test tests/unit/devices/preview_filter_test.cpp)
-    target_link_libraries(prism_preview_filter_vulkan_test PRIVATE PrismRT::core)
-    add_test(NAME prism_preview_filter_vulkan_test COMMAND prism_preview_filter_vulkan_test)
-    set_tests_properties(prism_preview_filter_vulkan_test PROPERTIES
-        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/preview_filter_cache"
-        SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
-    # The same without free device memory: its images stay in the host's.
-    add_test(NAME prism_preview_filter_vulkan_host_memory_test COMMAND prism_preview_filter_vulkan_test)
+    add_test(NAME prism_preview_filter_vulkan_host_memory_test COMMAND prism_preview_filter_test vulkan)
     set_tests_properties(prism_preview_filter_vulkan_host_memory_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/preview_filter_cache;PRISM_GPU_FREE_MEMORY_MIB=0;PRISM_GPU_VERBOSE=1"
         PASS_REGULAR_EXPRESSION "images in host memory.*matches the host filter bit for bit"
+        SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+endif()
+# A damaged file in the shader cache is compiled again.
+if(PRISM_ENABLE_METAL)
+    add_test(NAME prism_preview_filter_metal_damaged_cache_test
+        COMMAND prism_preview_filter_test metal damaged-cache "${CMAKE_BINARY_DIR}/preview_filter_damaged_cache")
+    set_tests_properties(prism_preview_filter_metal_damaged_cache_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}"
         SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
 endif()
 # Every core Vulkan function the device calls is in the table that builds
@@ -1079,8 +1094,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
             if(_mode MATCHES "^denoise" AND NOT _gpu_denoiser)
                 continue()
             endif()
-            if(_mode MATCHES "^(timeout|preview)$" AND NOT _device STREQUAL "vulkan")
-                continue()  # the hooks are the Vulkan device's
+            if(_mode STREQUAL "timeout" AND NOT _device STREQUAL "vulkan")
+                continue()  # the hook is the Vulkan device's
             endif()
             set(_name prism_cli_self_test_${_mode}_${_device})
             add_test(NAME ${_name}
