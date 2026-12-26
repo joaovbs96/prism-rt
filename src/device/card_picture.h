@@ -43,7 +43,7 @@ public:
     // The importer failed after TakeSignal: the memory is not written again.
     virtual void Retire() = 0;
     // The preview in host memory, copied from the card at the first call. Null when the card
-    // cannot give it.
+    // cannot give it, or not within a fraction of a second: a later call may then get it.
     virtual std::shared_ptr<const CardPixels> Read(std::string* error) = 0;
 };
 
