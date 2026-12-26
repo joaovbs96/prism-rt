@@ -9,6 +9,7 @@
 //   settings-before-index SCENE   SetRenderSetting before the render index
 //   converge-without-execute SCENE
 //   repeated-execute SCENE        Execute cost; accumulation never restarts
+//   preview-wait SCENE            Execute waits for the preview of a new camera
 //   two-delegates SCENE           two live delegates render as one alone
 //   create-destroy SCENE CYCLES [DEVICE]  create/render/stop/destroy; memory per cycle
 //   working-spaces SCENE          two delegates, different working spaces
@@ -793,6 +794,29 @@ void RepeatedExecute(std::string const &scene)
               << "); restarts " << restarts << "\n";
     Require(restarts == 0, "An unchanged Execute restarted the accumulation");
     Require(!unconverged.empty(), "No unconverged frames measured");
+}
+
+// 3b. The render pass waits for the preview of a new camera. A busy machine
+// can take longer than its limit, so some Executes must have waited, not all.
+void PreviewWait(std::string const &scene)
+{
+    Options options; options.width = options.height = 64; options.spp = 100000;
+    Host host(Open(scene), options);
+    host.Set("prism:preview:maxDimension", VtValue(16));
+    const auto deadline = Clock::now() + std::chrono::seconds(120);
+    int64_t waits = 0;
+    for (int frame = 0; waits < 10; ++frame) {
+        host.SetCameraZ(0.5 + 0.001 * (frame % 50));
+        host.Execute();
+        waits = StatInt(host.Stats(), "previewWaits");
+        Require(Clock::now() < deadline, "The render pass does not wait for the preview of a new camera");
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    // A camera that rests is not waited for.
+    host.Execute();
+    waits = StatInt(host.Stats(), "previewWaits");
+    for (int i = 0; i < 5; ++i) host.Execute();
+    Require(StatInt(host.Stats(), "previewWaits") == waits, "An Execute without a change waits for a preview");
 }
 
 // 4a. Two live delegates with the same settings.
@@ -3122,6 +3146,7 @@ int main(int argc, char **argv){
         else if (mode == "settings-before-index") SettingsBeforeIndex(argv[2]);
         else if (mode == "converge-without-execute") ConvergeWithoutExecute(argv[2]);
         else if (mode == "repeated-execute") RepeatedExecute(argv[2]);
+        else if (mode == "preview-wait") PreviewWait(argv[2]);
         else if (mode == "two-delegates") TwoDelegates(argv[2]);
         else if (mode == "create-destroy")
             CreateDestroy(argv[2], argc > 3 ? std::atoi(argv[3])

@@ -156,6 +156,20 @@ void SceneBridge::Render()
     // The delegate's diagnostics and progress on the render thread.
     prism::logging::Bind logBinding(&_impl->renderer->logger());
     prism::progress::Bind progressBinding(&_impl->progress);
+    // Every way out of the run ends the host's wait for its preview. The
+    // camera changes only while no run is active.
+    struct RunEnd {
+        Impl &impl;
+        uint64_t cameraRevision = 0;
+        ~RunEnd()
+        {
+            {
+                std::lock_guard lock(impl.mutex);
+                impl.endedCameraRevision = cameraRevision;
+            }
+            impl.previewWake.notify_all();
+        }
+    } runEnd{*_impl};
     std::shared_ptr<Snapshot> snapshot;
     CameraState camera;
     HdRenderPassAovBindingVector bindings;
@@ -170,6 +184,7 @@ void SceneBridge::Render()
     {
         std::lock_guard lock(_impl->mutex);
         settings = _impl->settings;
+        runEnd.cameraRevision = _impl->cameraRevision;
     }
     // Device creation runs outside the bridge mutex, which Hydra's Execute
     // and render statistics take on the host thread.
@@ -317,7 +332,13 @@ void SceneBridge::Render()
                 // A run that publishes succeeds: an earlier run's failure
                 // no longer describes what is shown.
                 impl.ClearRenderFailureLocked();
+                if (impl.previewTimedCamera != 0 && impl.previewTimedCamera == cameraRevision) {
+                    impl.previewLatency = std::chrono::steady_clock::now() - impl.previewTimedStart;
+                    impl.previewLatencyKnown = true;
+                    impl.previewTimedCamera = 0;
+                }
             }
+            impl.previewWake.notify_all();
             if (failAfterFrames > 0 && ++framesPublished >= failAfterFrames)
                 throw std::runtime_error("PRISM_TEST_RENDER_FAILURE: forced render failure");
         }
@@ -1070,6 +1091,11 @@ VtDictionary SceneBridge::GetStats() const
     result["prepareMilliseconds"] = VtValue(_impl->prepareMilliseconds);
     result["stopRenderMilliseconds"] = VtValue(
         _impl->stopRenderMilliseconds);
+    // Waits of Execute for the preview of a new camera, those that reached
+    // the limit, and the duration of the last one.
+    result["previewWaits"] = VtValue(static_cast<int64_t>(_impl->previewWaits));
+    result["previewWaitTimeouts"] = VtValue(static_cast<int64_t>(_impl->previewWaitTimeouts));
+    result["previewWaitMilliseconds"] = VtValue(_impl->previewWaitMilliseconds);
     result["previewWidth"] = VtValue(static_cast<int64_t>(engineStats.previewWidth));
     result["previewHeight"] = VtValue(static_cast<int64_t>(engineStats.previewHeight));
     // prism:preview:mode direct: the last preview was direct light only, and

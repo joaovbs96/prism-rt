@@ -606,6 +606,26 @@ public:
     uint64_t backgroundSteps = 0;
     uint64_t backgroundStarts = 0;
 
+    // SceneBridge::WaitForPreview. The longest it holds the host, and the
+    // slowest preview it waits for at all: 20 pictures per second.
+    static constexpr std::chrono::milliseconds kPreviewWaitLimit{50};
+    std::condition_variable previewWake;
+    // Under `mutex`. The last host Prepare changed the camera only.
+    bool previewWaitDue = false;
+    // From the start of a render of a new camera to its first image, measured
+    // on every camera change with previews on. Unknown again once a wait
+    // reached the limit, until the next such measurement.
+    bool previewLatencyKnown = false;
+    std::chrono::steady_clock::duration previewLatency{};
+    // The camera whose first image is being timed (0: none), and since when.
+    uint64_t previewTimedCamera = 0;
+    std::chrono::steady_clock::time_point previewTimedStart{};
+    // The camera of the last render run that ended, with or without an image.
+    uint64_t endedCameraRevision = 0;
+    uint64_t previewWaits = 0;
+    uint64_t previewWaitTimeouts = 0;
+    double previewWaitMilliseconds = 0.0;
+
     // Holds the drive for a host call.
     class HostDrive : public RenderDrive::HostLock {
     public:

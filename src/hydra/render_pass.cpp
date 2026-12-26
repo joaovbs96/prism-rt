@@ -58,6 +58,7 @@ void PrismRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
     if (_bridge->Prepare(camera, bindings, renderTags, width, height))
         _renderThread->StartRender();
     _bridge->NoteHostExecute();
+    _bridge->WaitForPreview();
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

@@ -14,12 +14,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <set>
 #include <thread>
 #include <type_traits>
 #include <unordered_set>
+#include <utility>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -123,6 +125,34 @@ void SceneBridge::NoteHostExecute()
 }
 
 void SceneBridge::RestoreHostThread() { _impl->hostBoost.Restore(); }
+
+void SceneBridge::WaitForPreview()
+{
+    // PRISM_HYDRA_WAIT_FOR_PREVIEW=0: the host draws what is published, the
+    // preview of an earlier camera while the camera moves.
+    const char *value = std::getenv("PRISM_HYDRA_WAIT_FOR_PREVIEW");
+    const bool enabled = !value || std::strcmp(value, "0") != 0;
+    std::unique_lock lock(_impl->mutex);
+    if (!std::exchange(_impl->previewWaitDue, false) || !enabled || !_impl->previewLatencyKnown ||
+        _impl->previewLatency > Impl::kPreviewWaitLimit || _impl->renderThread->IsPauseRequested())
+        return;
+    const uint64_t wanted = _impl->cameraRevision;
+    auto const start = std::chrono::steady_clock::now();
+    // The run publishes the preview, or ends without one (a failure, a stop).
+    // A start or a stop that never becomes a run, and a device that hangs,
+    // end at the limit.
+    const bool ended = _impl->previewWake.wait_until(lock, start + Impl::kPreviewWaitLimit, [&] {
+        return _impl->endedCameraRevision == wanted ||
+            (_impl->lastPublishedFrame && _impl->lastPublishedFrame->cameraRevision == wanted);
+    });
+    ++_impl->previewWaits;
+    if (!ended) {
+        ++_impl->previewWaitTimeouts;
+        _impl->previewLatencyKnown = false;
+    }
+    _impl->previewWaitMilliseconds = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+}
 
 void SceneBridge::MarkSceneDirty()
 {

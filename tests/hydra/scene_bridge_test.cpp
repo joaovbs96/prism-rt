@@ -90,6 +90,8 @@ int RunGpuBufferLimitTests();
 int RunStaleBufferTests();
 int RunHostStatsTests();
 int RunPreviewModeTests(prism::device::DevicePreference device);
+int RunPreviewWaitTests(prism::device::DevicePreference device);
+int RunPreviewWaitLostTests(prism::device::DevicePreference device);
 int RunPreviewPublicationTests();
 int RunMediaUnitsSettingTests();
 int RunDefaultsDriftTests();
@@ -1351,6 +1353,15 @@ int main(int argc, char **argv)
     if (argc == 3 && std::string(argv[1]) == "preview-mode" &&
         prism::device::ParseDevicePreference(argv[2], &previewDevice))
         return RunPreviewModeTests(previewDevice);
+    // `preview-wait cpu|vulkan|metal` runs only the checks of Execute's wait
+    // for its camera's preview, `preview-wait-lost` those with a device that
+    // breaks down (PRISM_GPU_SIMULATE_DEVICE_LOST).
+    if (argc == 3 && std::string(argv[1]) == "preview-wait" &&
+        prism::device::ParseDevicePreference(argv[2], &previewDevice))
+        return RunPreviewWaitTests(previewDevice);
+    if (argc == 3 && std::string(argv[1]) == "preview-wait-lost" &&
+        prism::device::ParseDevicePreference(argv[2], &previewDevice))
+        return RunPreviewWaitLostTests(previewDevice);
     // `type-change [rounds]` runs only the prim type change checks (CPU device).
     if ((argc == 2 || argc == 3) && std::string(argv[1]) == "type-change")
         return RunTypeChangeTests(argc == 3 ? std::max(1, std::atoi(argv[2])) : 3);
