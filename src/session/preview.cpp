@@ -639,6 +639,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     frame_timeline::Scope traceSpan(frame_timeline::Event::Trace);
     const bool traced = renderDevice.RenderPreview(scene, request);
     if (!traced && card.refused) {
+        target.CardPreviewRefused(card.reason);
         PreviewOptions host = options;
         host.card = false;
         return RenderPreview(scene, view, settings, previewMaxDimension, outputs, target, frame, colorTracedPixels,

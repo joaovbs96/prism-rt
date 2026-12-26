@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <string>
+#include <utility>
 
 namespace prism::hydra {
 
@@ -58,11 +59,16 @@ public:
         if (_failed.load()) return _reason;
         if (_viewports.load() == 0) return "no viewport task of PrismRT has drawn";
         if (_hostReads.load() > 0) return "the host reads the previews";
-        return _onCard.load() ? "" : "the render device or an output needs host memory";
+        if (_onCard.load()) return {};
+        return _refusal.empty() ? "the render device or an output needs host memory" : _refusal;
     }
-    // Where the preview published last lies.
-    void NotePreview(bool onCard)
+    // Where the preview published last lies, and why the render device refused to keep it.
+    void NotePreview(bool onCard, std::string refusal = {})
     {
+        {
+            std::lock_guard lock(_mutex);
+            _refusal = std::move(refusal);
+        }
         _onCard.store(onCard);
         if (onCard) published.fetch_add(1, std::memory_order_relaxed);
     }
@@ -79,7 +85,7 @@ private:
     std::atomic<int> _viewports{0};
     std::atomic<int> _hostReads{0};
     mutable std::mutex _mutex;
-    std::string _reason;
+    std::string _reason, _refusal;
 };
 
 } // namespace prism::hydra
