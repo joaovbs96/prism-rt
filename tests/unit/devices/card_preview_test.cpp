@@ -358,8 +358,8 @@ void CheckOpenGl(Previews& previews)
     using Result = CardImporter::Result;
     Context context;
     Viewport viewport(context, previews.width, previews.height);
-    auto next = [&] {
-        previews.Move();
+    auto next = [&](bool move = true) {
+        if (move) previews.Move();
         std::string error;
         Picture picture = previews.Card(false, &error);
         if (!picture) throw std::runtime_error("no preview on the card: " + error);
@@ -416,6 +416,15 @@ void CheckOpenGl(Previews& previews)
               std::to_string(copied) + ", " + viewport.reason);
         const char* const names = fault == "late" ? "too long" : fault == "colour" ? "colour" : "depth";
         check(viewport.reason.find(names) != std::string::npos, fault + ": the reason: " + viewport.reason);
+    }
+    {
+        // A driver that keeps the depth shows no fault before the camera moves.
+        _putenv_s("PRISM_TEST_GPU_PRESENTATION_FAULT", "stale");
+        viewport.Reset();
+        int copied = 0;
+        for (int i = 0; i < 12; ++i) copied += viewport.Copy(next(false)) == Result::Copied;
+        check(copied == 12 && viewport.Copy(next()) == Result::Wrong, "a fault is found after a still view: " +
+              std::to_string(copied) + ", " + viewport.reason);
     }
     _putenv_s("PRISM_TEST_GPU_PRESENTATION_FAULT", "");
 

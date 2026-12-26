@@ -315,17 +315,24 @@ void CopiesAreChecked()
         return result;
     };
     CardCopyCheck moving;
-    Require(moving.Due() && moving.Fresh(), "a new memory is not checked");
-    moving.Passed(samples(1.0f, 0.5f));
-    Require(moving.Due() && !moving.Fresh(), "a memory's second picture is not checked");
-    moving.Passed(samples(2.0f, 0.5f));
-    Require(moving.Due(), "a second picture of the same depth ends the check");
-    moving.Passed(samples(3.0f, 0.25f));
-    Require(!moving.Due(), "the check does not end");
+    Require(moving.Due(samples(1.0f, 0.5f), true) && moving.Fresh(), "a new memory is not checked");
+    moving.Passed(samples(1.0f, 0.5f), true);
+    Require(moving.Due(samples(1.0f, 0.5f), true) && !moving.Fresh(), "a memory's second picture is not checked");
+    moving.Passed(samples(2.0f, 0.25f), true);
+    Require(!moving.Due(samples(3.0f, 0.75f), true), "the check does not end");
+    // A light that moves changes the colour alone: the depth is proven when the camera moves.
     CardCopyCheck still;
-    int looks = 0;
-    for (; looks < 100 && still.Due(); ++looks) still.Passed(samples(1.0f, 1.0f));
-    Require(looks > 2 && looks < 100, "the check of a still view does not end");
+    for (float colour : {1.0f, 2.0f}) still.Passed(samples(colour, 1.5f), true);
+    for (int i = 0; i < 100; ++i)
+        Require(!still.Due(samples(float(3 + i), i % 2 ? 1.5f : 1.0f), true), "a picture of the same depth is checked");
+    Require(still.Due(samples(200.0f, 0.5f), true), "the first other depth is not checked");
+    Require(!still.Due(samples(200.0f, 0.5f), false), "a depth that is not copied is checked");
+    still.Passed(samples(200.0f, 0.5f), true);
+    Require(!still.Due(samples(201.0f, 0.25f), true), "the check of a view that was still does not end");
+    // The depth comes later.
+    CardCopyCheck later;
+    for (float colour : {1.0f, 2.0f}) later.Passed(samples(colour, 0.5f), false);
+    Require(!later.Due(samples(3.0f, 0.5f), false) && later.Due(samples(3.0f, 0.5f), true), "a new depth is not checked");
     // Whatever the depths are, one is left that none of them has.
     CardSamples depths;
     for (size_t i = 0; i < depths.depth.size(); ++i) depths.depth[i] = (float(i) + 0.5f) / float(depths.depth.size() + 1);
