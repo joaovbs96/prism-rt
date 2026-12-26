@@ -524,7 +524,7 @@ std::shared_ptr<const CardPixels> VulkanCardPreview::Impl::read(std::shared_ptr<
                                                                 unsigned height)
 {
     std::lock_guard lock(readMutex);
-    if (closed.load()) throw std::runtime_error("the graphics device is gone");
+    if (closed.load() || (d.unusable && d.unusable())) throw std::runtime_error("the graphics device is gone");
     const size_t count = size_t(width) * height;
     // A copy that came too late keeps its memory, so that a later call takes it without a wait.
     const bool late = reading == slot;

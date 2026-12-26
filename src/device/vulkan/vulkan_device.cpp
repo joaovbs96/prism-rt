@@ -2074,6 +2074,7 @@ bool VulkanDevice::Impl::beginCardPreview(PreviewRequest const& request, std::st
         host.cardClock = cardClock;
         host.wait = [this](VkFence fence) { return waitFence(fence, true); };
         host.fits = [this](uint64_t bytes) { return renderBufferFits(bytes); };
+        host.unusable = [this] { return unusable(nullptr); };
         cardPreview = vulkan::VulkanCardPreview::Create(host, &cardPreviewUnavailable);
     }
     if (!cardPreviewUnavailable.empty()) {
