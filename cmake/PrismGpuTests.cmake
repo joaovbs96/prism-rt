@@ -394,11 +394,12 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images AND (PRISM_ENABLE_VULKAN OR
 endif()
 
 # Previews that stay on the card (device/card_picture.h) against the way through host memory, their
-# memory, and a device that is lost while a picture is held.
+# memory, their copies into OpenGL textures, and a device that is lost while a viewport holds them.
 if(WIN32 AND PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN)
-    add_executable(prism_card_preview_test tests/unit/devices/card_preview_test.cpp)
-    target_link_libraries(prism_card_preview_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
-    foreach(_case kept lost)
+    add_executable(prism_card_preview_test tests/unit/devices/card_preview_test.cpp src/hydra/vulkan_to_gl.cpp)
+    target_link_libraries(prism_card_preview_test PRIVATE
+        PrismRT::core prism_usd hgi garch ${PXR_LIBRARIES} opengl32 user32 gdi32)
+    foreach(_case kept opengl lost)
         add_test(NAME prism_card_preview_${_case}_vulkan COMMAND prism_card_preview_test
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" ${_case})
         set_tests_properties(prism_card_preview_${_case}_vulkan PROPERTIES

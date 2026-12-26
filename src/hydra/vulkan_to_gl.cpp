@@ -78,7 +78,7 @@ GLuint TextureName(HgiTextureHandle const &texture) { return GLuint(texture->Get
 // out, stale the depth of a memory's second picture, and late lets the check run out of time.
 std::string_view Fault()
 {
-    static const char *const fault = std::getenv("PRISM_TEST_GPU_PRESENTATION_FAULT");
+    const char *const fault = std::getenv("PRISM_TEST_GPU_PRESENTATION_FAULT");
     return fault ? fault : "";
 }
 
@@ -216,6 +216,7 @@ public:
     void ReadBack(HgiTextureHandle const &colour, HgiTextureHandle const &depth, std::vector<float> *colourPixels,
                   std::vector<float> *depthPixels) override
     {
+        const PixelState pack(GL_PIXEL_PACK_BUFFER, 0);
         auto const size = colour->GetDescriptor().dimensions;
         const size_t pixels = size_t(size[0]) * size_t(size[1]);
         colourPixels->resize(pixels * 4);
