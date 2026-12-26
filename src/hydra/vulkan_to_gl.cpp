@@ -89,6 +89,7 @@ public:
             glDeleteSync(pending.fence);
         }
         for (Import &import : _imports) Delete(import);
+        glDeleteBuffers(1, &_depth);
         DropErrors();
     }
 
@@ -118,9 +119,20 @@ public:
             const GLsizei width = GLsizei(shared.width), height = GLsizei(shared.height);
             glTextureSubImage2D(TextureName(colour), 0, 0, 0, width, height, GL_RGBA, GL_FLOAT,
                                 reinterpret_cast<void const *>(uintptr_t(shared.colourOffset)));
-            if (depth)
-                glTextureSubImage2D(TextureName(depth), 0, 0, 0, width, height, GL_DEPTH_COMPONENT, GL_FLOAT,
-                                    reinterpret_cast<void const *>(uintptr_t(shared.depthOffset)));
+            if (depth) {
+                // Through a buffer that OpenGL writes itself: straight from Vulkan's, NVIDIA's driver keeps
+                // the depth of an earlier picture.
+                const GLsizeiptr bytes = GLsizeiptr(width) * height * GLsizeiptr(sizeof(float));
+                if (_depthBytes != bytes) {
+                    glDeleteBuffers(1, &_depth);
+                    glCreateBuffers(1, &_depth);
+                    glNamedBufferStorage(_depth, bytes, nullptr, 0);
+                    _depthBytes = bytes;
+                }
+                glCopyNamedBufferSubData(import->buffer, _depth, GLintptr(shared.depthOffset), 0, bytes);
+                glBindBuffer(GL_PIXEL_UNPACK_BUFFER, _depth);
+                glTextureSubImage2D(TextureName(depth), 0, 0, 0, width, height, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+            }
         }
         GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         // The wait and the copy reach the card now, whenever the host swaps.
@@ -211,6 +223,8 @@ private:
     std::vector<Uuid> _devices;
     Uuid _driver;
     std::vector<Import> _imports;
+    GLuint _depth = 0; // the last picture's depth
+    GLsizeiptr _depthBytes = 0;
     std::deque<Pending> _pending;
 };
 
