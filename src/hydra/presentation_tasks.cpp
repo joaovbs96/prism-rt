@@ -42,6 +42,7 @@
 #include <tuple>
 #include <map>
 #include <mutex>
+#include <thread>
 
 PXR_NAMESPACE_OPEN_SCOPE
 namespace {
@@ -256,11 +257,30 @@ private:
             presentation.AddViewport(1);
         }
         importer->Release();
-        auto const view=buffer->CaptureCard();
         auto *depth=dynamic_cast<PrismRenderBuffer *>(depthBuffer);
-        if (!view.picture || (depth && depth->CaptureCard().picture!=view.picture)) return false;
-        const prism::frame_timeline::LabelScope labels(view.labels);
         const unsigned width=buffer->GetWidth(),height=buffer->GetHeight();
+        auto view=buffer->CaptureCard(),depthView=depth ? depth->CaptureCard() : view;
+        auto holds=[&](HgiTextureHandle const &texture) {
+            return texture && texture->GetDescriptor().dimensions==GfVec3i(int(width),int(height),1);
+        };
+        const auto limit=std::chrono::steady_clock::now()+std::chrono::milliseconds(20);
+        while ((view.picture || depthView.picture) && view.frame!=depthView.frame) {
+            // The render thread publishes the outputs one after the other. Until it is done, one
+            // draw shows what the last one did.
+            const std::pair<const void *,const void *> frames{view.frame.get(),depthView.frame.get()};
+            if (frames==halfPublished) return false;
+            if (holds(sourceTexture) && (!depth || holds(depthTexture))) {
+                halfPublished=frames;
+                ShowTextures(ctx,depth,width,height,view.background);
+                return true;
+            }
+            if (std::chrono::steady_clock::now()>limit) return false;
+            std::this_thread::yield();
+            view=buffer->CaptureCard();
+            depthView=depth->CaptureCard();
+        }
+        if (!view.picture || depthView.picture!=view.picture) return false;
+        const prism::frame_timeline::LabelScope labels(view.labels);
         auto const &shared=view.picture->SharedMemory();
         if (shared.width!=width || shared.height!=height) return false;
         if (cardPicture.lock()!=view.picture) {
@@ -283,25 +303,25 @@ private:
             }
             cardPicture=view.picture;
             presentation.drawn.fetch_add(1,std::memory_order_relaxed);
-            CheckCardPreview(depth);
+            CheckCardPreview(depth,view.frame);
         } else context->presentationSkippedUploads.fetch_add(1,std::memory_order_relaxed);
-        ctx->erase(HdAovTokens->color); ctx->erase(HdAovTokens->depth);
-        ctx->erase(HdxAovTokens->colorIntermediate); ctx->erase(HdxAovTokens->depthIntermediate);
-        DrawColor(ctx,width,height,view.background);
-        if (depth) ShareDepth(ctx,width,height);
+        ShowTextures(ctx,depth,width,height,view.background);
         prism::frame_timeline::Mark(prism::frame_timeline::Event::Served,4,view.labels);
         return true;
     }
     // Test hook: PRISM_TEST_PRESENTATION=1 compares the textures of each preview copied on the
     // card with what Map returns for it.
-    void CheckCardPreview(PrismRenderBuffer *depth) {
+    void CheckCardPreview(PrismRenderBuffer *depth,PrismRenderBuffer::Frame const &frame) {
         static const bool enabled=std::getenv("PRISM_TEST_PRESENTATION")!=nullptr;
         if (!enabled) return;
         std::vector<float> color,depths;
         importer->ReadBack(sourceTexture,depth ? depthTexture : HgiTextureHandle(),&color,&depths);
-        auto difference=[](std::vector<float> const &texture,PrismRenderBuffer *buffer) {
-            auto const mapped=buffer->Capture().pixels;
-            if (!mapped || mapped->size()!=texture.size()*sizeof(float)) return std::pair{-1.0f,size_t(0)};
+        auto difference=[&](std::vector<float> const &texture,PrismRenderBuffer *buffer) {
+            auto const published=buffer->Capture();
+            auto const &mapped=published.pixels;
+            // -1: a newer publication, or no pixels of this size.
+            if (published.frame!=frame || !mapped || mapped->size()!=texture.size()*sizeof(float))
+                return std::pair{-1.0f,size_t(0)};
             auto const *expected=reinterpret_cast<float const *>(mapped->data());
             float largest=0; size_t above=0;
             for (size_t i=0;i<texture.size();++i) {
@@ -330,6 +350,12 @@ private:
         EnsureTarget(depthIntermediate,width,height,HgiFormatFloat32,HgiTextureUsageBitsDepthTarget);
         (*ctx)[HdAovTokens->depth]=VtValue(depthTexture);
         (*ctx)[HdxAovTokens->depthIntermediate]=VtValue(depthIntermediate);
+    }
+    void ShowTextures(HdTaskContext *ctx,bool depth,unsigned width,unsigned height,GfVec4f const &background) {
+        ctx->erase(HdAovTokens->color); ctx->erase(HdAovTokens->depth);
+        ctx->erase(HdxAovTokens->colorIntermediate); ctx->erase(HdxAovTokens->depthIntermediate);
+        DrawColor(ctx,width,height,background);
+        if (depth) ShareDepth(ctx,width,height);
     }
     void ExecuteCached(HdTaskContext *ctx) {
         cardPicture.reset();
@@ -490,6 +516,8 @@ private:
     std::unique_ptr<prism::hydra::CardImporter> importer;
     // The picture that sourceTexture and depthTexture hold; ExecuteCached clears it.
     std::weak_ptr<prism::device::CardPicture> cardPicture;
+    // The colour's and the depth's frames when a draw last found them apart.
+    std::pair<const void *,const void *> halfPublished;
     HgiTextureHandle sourceTexture,workingTexture,intermediateTexture,depthTexture,depthIntermediate;
     // Identity tracking must not pin the CPU publication after upload; doing
     // so would defeat the worker's raw-buffer storage recycling.

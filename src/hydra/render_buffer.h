@@ -157,7 +157,7 @@ public:
     // pixels an immediate publication would hold. `presentation` hears of mappers.
     void PublishCard(std::shared_ptr<prism::device::CardPicture> picture, CardValues values,
                      std::shared_ptr<prism::hydra::CardPresentation> presentation, Frame frame);
-    // The publication while it is a picture on the card that nothing has read or pinned.
+    // The publication; its picture while it lies on the card and nothing has read or pinned it.
     struct CardView {
         std::shared_ptr<prism::device::CardPicture> picture;
         Frame frame;

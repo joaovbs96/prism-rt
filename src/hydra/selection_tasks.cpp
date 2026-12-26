@@ -345,9 +345,11 @@ public:
                            params.enableSelectionHighlight,
                            params.enableLocateHighlight);
         if (VtIntArray offsets; cardFrame && tracker->GetSelectionOffsetBuffer(
-                index, params.enableSelectionHighlight, params.enableLocateHighlight, &offsets))
+                index, params.enableSelectionHighlight, params.enableLocateHighlight, &offsets)) {
+            taskContext->cardPresentation->HostRead();
             tracker->SetInputs(PinFrame(), sourceTracker, params.enableSelectionHighlight,
                                params.enableLocateHighlight);
+        }
         (*context)[HdxTokens->selectionState] = VtValue(HdxSelectionTrackerSharedPtr(tracker));
         HdxColorizeSelectionTask::Prepare(context,index);
         primId = dynamic_cast<HdRenderBuffer*>(index->GetBprim(
@@ -392,17 +394,12 @@ private:
         }
         return {};
     }
-    // The frame that every buffer shows as one picture on the card; null when one does not.
+    // The frame of a buffer that shows a picture on the card; null when none does.
     Frame CardFrame() const {
-        auto* bridge=taskContext->bridge.load();
-        if(!bridge) return {};
-        Frame frame;
-        for(auto* buffer:bridge->GetRenderBuffers()) {
-            const auto view=buffer->CaptureCard();
-            if(!view.picture || (frame && frame!=view.frame)) return {};
-            frame=view.frame;
-        }
-        return frame;
+        if(auto* bridge=taskContext->bridge.load())
+            for(auto* buffer:bridge->GetRenderBuffers())
+                if(auto view=buffer->CaptureCard(); view.picture) return view.frame;
+        return {};
     }
     void Unpin() {
         for(auto* buffer:pinned) buffer->Unmap();

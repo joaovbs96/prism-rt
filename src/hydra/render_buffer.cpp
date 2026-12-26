@@ -133,7 +133,6 @@ std::unique_lock<std::recursive_mutex> PrismRenderBuffer::_LockForMap()
 void PrismRenderBuffer::_PinPublished()
 {
     if (_mappers.fetch_add(1) == 0) {
-        if (_deferred && _deferred->presentation) _deferred->presentation->HostRead();
         _ResolveDeferred();
         _mappedPixels = _pixels;
         _mappedFrame = _frame;
@@ -152,6 +151,7 @@ void PrismRenderBuffer::Pin()
 void *PrismRenderBuffer::Map()
 {
     const auto lock = _LockForMap();
+    if (_mappers.load() == 0 && _deferred && _deferred->presentation) _deferred->presentation->HostRead();
     _PinPublished();
     // Built once per pinned publication, so nested mappers share the pixels.
     // PrismRT's own tasks only pin (Pin), so the viewport does not pay for
@@ -807,8 +807,9 @@ void PrismRenderBuffer::PublishCard(std::shared_ptr<prism::device::CardPicture> 
 PrismRenderBuffer::CardView PrismRenderBuffer::CaptureCard() const
 {
     std::lock_guard lock(_mutex);
-    if (_mappers.load() || !_deferred || !_deferred->card) return {};
-    return {_deferred->card, _frame, _labels, _hasPresentationClearColor ? _presentationClearColor : GfVec4f(0.0f)};
+    const GfVec4f background = _hasPresentationClearColor ? _presentationClearColor : GfVec4f(0.0f);
+    if (_mappers.load()) return {{}, _mappedFrame, _labels, background};
+    return {_deferred ? _deferred->card : nullptr, _frame, _labels, background};
 }
 
 void PrismRenderBuffer::_PublishDeferred(DeferredPreview preview, Frame frame)
