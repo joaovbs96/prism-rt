@@ -355,6 +355,8 @@ struct PublishedFrame {
     CameraState camera;
     unsigned int width = 0;
     unsigned int height = 0;
+    // The same without pickScene: what a render buffer keeps for pixels that it may show again.
+    std::shared_ptr<const PublishedFrame> withoutScene;
 };
 
 namespace test { struct PlacementCheck; }

@@ -324,11 +324,12 @@ void SceneBridge::Render()
                 initialFrame->generation = generation;
                 initialFrame->cameraRevision = cameraRevision;
                 initialFrame->picking = snapshot->picking;
-                initialFrame->pickScene = std::make_shared<PublishedSnapshotPickScene>(
-                    snapshot, camera, width, height, device);
                 initialFrame->camera = camera;
                 initialFrame->width = width;
                 initialFrame->height = height;
+                initialFrame->withoutScene = std::make_shared<PublishedFrame>(*initialFrame);
+                initialFrame->pickScene = std::make_shared<PublishedSnapshotPickScene>(
+                    snapshot, camera, width, height, device);
                 frame = std::move(initialFrame);
             }
             currentFrame = frame;
