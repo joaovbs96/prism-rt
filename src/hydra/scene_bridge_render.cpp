@@ -258,6 +258,7 @@ void SceneBridge::Render()
         int framesPublished = 0;
         // The programs of the bound material AOVs, by output.
         std::vector<ShaderAovOutputs> shaderAovs;
+        std::shared_ptr<prism::device::RenderDevice> cardDevice; // makes the previews that stay on the card
         // Working space to output space (empty: none), for the traced AOVs.
         PrismRenderBuffer::OutputTransform transform;
 
@@ -309,6 +310,14 @@ void SceneBridge::Render()
 
         bool StopRequested() const override { return impl.RenderStopRequested(); }
         bool PauseRequested() const override { return impl.renderThread->IsPauseRequested(); }
+        // Gives back the memory of previews on the card, at once when none are made any more; false
+        // to ask again. Short stops of a move keep it.
+        bool TrimPreviews() const
+        {
+            if (!impl.cardPresentation || impl.cardPresentation->published.load() == 0) return true;
+            return cardDevice->TrimPreviews(std::chrono::milliseconds(impl.cardPresentation->Usable() ? 1000 : 0));
+        }
+        void PassBoundary() override { (void)TrimPreviews(); }
         Frame CurrentFrame(bool resumed, std::shared_ptr<prism::device::RenderDevice> const &device) override
         {
             std::shared_ptr<const PublishedFrame> frame;
@@ -616,6 +625,7 @@ void SceneBridge::Render()
             displays.clear();
         }
     } target(*_impl, bindings, snapshot, camera, width, height, generation, cameraRevision, output.transform);
+    target.cardDevice = renderDevice;
 
     prism::detail::HostedRun run;
     run.preference = settings.device;
@@ -739,6 +749,11 @@ void SceneBridge::Render()
             std::chrono::steady_clock::now() - _impl->startTime).count();
     }
     _converged.store(!preparing);
+    // The view rests: no pass boundary comes any more.
+    if (_converged.load()) _impl->hostBoost.Restore();
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!target.StopRequested() && !target.TrimPreviews() && std::chrono::steady_clock::now() < limit)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
 }
 
 bool SceneBridge::IsConverged() const

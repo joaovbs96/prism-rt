@@ -26,6 +26,7 @@ struct Import {
     uint64_t id = 0;
     unsigned width = 0, height = 0;
     GLuint memory = 0, buffer = 0, semaphore = 0;
+    std::weak_ptr<const void> alive; // the device's side
 };
 // A copy that the card may still run.
 struct Pending {
@@ -84,12 +85,8 @@ public:
     {
         // Without its context the names stay: deleting them could delete another context's.
         const bool current = wglGetCurrentContext() == _context;
-        if (current) Release();
+        if (current) Trim();
         RetirePending(current);
-        if (!current) return;
-        for (Import &import : _imports) Delete(import);
-        glDeleteBuffers(1, &_depth);
-        DropErrors();
     }
 
     Result Copy(std::shared_ptr<prism::device::CardPicture> const &picture, HgiTextureHandle const &colour,
@@ -150,6 +147,8 @@ public:
 
     void Release() override
     {
+        if (wglGetCurrentContext() != _context) return;
+        Forget([](Import const &import) { return import.alive.expired(); });
         while (!_pending.empty()) {
             const GLenum state = glClientWaitSync(_pending.front().fence, 0, 0);
             if (state != GL_ALREADY_SIGNALED && state != GL_CONDITION_SATISFIED) break;
@@ -162,6 +161,14 @@ public:
         if (++first.looks < kStuckLooks || std::chrono::steady_clock::now() - first.begin < kStuckTime) return;
         _stuck = true;
         RetirePending(true);
+    }
+
+    void Trim() override
+    {
+        if (wglGetCurrentContext() != _context) return;
+        Forget([](Import const &) { return true; });
+        Release();
+        DropErrors();
     }
 
     void ReadBack(HgiTextureHandle const &colour, HgiTextureHandle const &depth, std::vector<float> *colourPixels,
@@ -192,6 +199,20 @@ private:
         _pending.clear();
     }
 
+    // OpenGL keeps a buffer that a copy still reads until it is done.
+    void Forget(bool (*of)(Import const &))
+    {
+        std::erase_if(_imports, [&](Import &import) {
+            if (!of(import)) return false;
+            Delete(import);
+            return true;
+        });
+        if (!_imports.empty() || !_depth) return;
+        glDeleteBuffers(1, &_depth);
+        _depth = 0;
+        _depthBytes = 0;
+    }
+
     static void Delete(Import &import)
     {
         if (import.buffer) glDeleteBuffers(1, &import.buffer);
@@ -218,6 +239,7 @@ private:
         import.id = shared.id;
         import.width = shared.width;
         import.height = shared.height;
+        import.alive = shared.alive;
         glCreateMemoryObjectsEXT(1, &import.memory);
         if (shared.dedicated) {
             const GLint yes = GL_TRUE;

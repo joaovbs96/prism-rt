@@ -169,8 +169,7 @@ public:
                           std::shared_ptr<prism::hydra::TaskContext> context)
         : HdxAovInputTask(delegate, id),context(std::move(context)) {}
     ~PresentationInputTask() override {
-        if (importer) context->cardPresentation->AddViewport(-1);
-        importer.reset();
+        DropImporter();
         for (auto *texture : {&sourceTexture,&workingTexture,&intermediateTexture,
                               &depthTexture,&depthIntermediate})
             if (*texture) _GetHgi()->DestroyTexture(texture);
@@ -180,6 +179,8 @@ public:
     // an older texture when the render worker finishes during Execute.
     bool IsConverged() const override { return uploadedConverged; }
     void Prepare(HdTaskContext *ctx, HdRenderIndex *index) override {
+        // Before the render pass of this draw may start the next preview.
+        if (importer) importer->Release();
         aovBuffer = aovPath.IsEmpty() ? nullptr : dynamic_cast<HdRenderBuffer *>(index->GetBprim(
             HdPrimTypeTokens->renderBuffer, aovPath));
         buffer = dynamic_cast<PrismRenderBuffer *>(aovBuffer);
@@ -222,8 +223,13 @@ public:
         // Native selection may pin an earlier frame before this task uploads.
         // Require another Execute after that mapping is released.
         uploadedConverged = readyBeforeUpload && latest(aovBuffer) && latest(depthBuffer);
+        if (uploadedConverged && importer) importer->Trim();
     }
 private:
+    void DropImporter() {
+        if (importer) context->cardPresentation->AddViewport(-1);
+        importer.reset();
+    }
     HgiTextureHandle CreateTexture(unsigned width,unsigned height,HgiFormat format,
                                    HgiTextureUsageBits usage,void const *pixels=nullptr,
                                    size_t bytes=0) {
@@ -249,7 +255,7 @@ private:
     // when the publication is no such preview or cannot be imported.
     bool DrawCardPreview(HdTaskContext *ctx) {
         auto &presentation=*context->cardPresentation;
-        if (!presentation.Usable()) return false;
+        if (!presentation.Usable()) { DropImporter(); return false; }
         std::string reason;
         if (!importer) {
             importer=prism::hydra::CardImporter::Create(_GetHgi(),&reason);
