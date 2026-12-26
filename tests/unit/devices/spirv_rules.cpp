@@ -112,6 +112,11 @@ int main()
         expect(compiled(source + "\n" + entry), "", "the preview filter's shader");
     else expect("missing", "", "the preview filter's shader source");
 
+    // The previews kept on the card.
+    if (LoadShaderSource("gpu/vulkan/preview_present.hlsl", &source))
+        expect(compiled(source), "", "the shader of previews kept on the card");
+    else expect("missing", "", "the shader source of previews kept on the card");
+
     if (failures) return 1;
     std::cout << "SPIR-V rules: ok\n";
     return 0;

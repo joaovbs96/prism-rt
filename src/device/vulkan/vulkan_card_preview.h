@@ -16,6 +16,9 @@ namespace prism::device::vulkan {
 // The device extensions the shared memory needs; the device enables them when it offers both.
 constexpr const char* kCardPreviewExtensions[] = {"VK_KHR_external_memory_win32", "VK_KHR_external_semaphore_win32"};
 
+// The shader's source, for its key in the shader pack too; empty where no picture is shared.
+bool CardPreviewSource(std::string* source, std::string* error);
+
 struct CardPreviewDevice : PreviewFilterDevice {
     // Waits for a fence for at most the device's limit, and notes a lost or hung device.
     std::function<VkResult(VkFence)> wait;

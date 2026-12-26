@@ -23,6 +23,13 @@
 
 namespace prism::device::vulkan {
 
+bool CardPreviewSource(std::string* source, std::string* error)
+{
+    if (gpu::LoadShaderSource("gpu/vulkan/preview_present.hlsl", source)) return true;
+    *error = "the shader source of the previews kept on the card is missing";
+    return false;
+}
+
 namespace {
 
 // Pictures in turn: one is written while the newest waits for its host and the one before is
@@ -73,10 +80,7 @@ struct Slot {
 bool PresentSpirv(std::vector<char>* bytes, std::string* error)
 {
     std::string source;
-    if (!gpu::LoadShaderSource("gpu/vulkan/preview_present.hlsl", &source)) {
-        *error = "the shader source of the previews kept on the card is missing";
-        return false;
-    }
+    if (!CardPreviewSource(&source, error)) return false;
     if (gpu::PackedShader(source, gpu::HlslTarget::Spirv, {}, bytes) && PlausibleSpirv(*bytes)) return true;
     const auto directory = gpu::ShaderCacheDirectory("vulkan");
     const auto cached = directory /
@@ -671,6 +675,12 @@ void VulkanCardPreview::Shutdown(bool hung)
 #else
 
 namespace prism::device::vulkan {
+
+bool CardPreviewSource(std::string* source, std::string*)
+{
+    source->clear();
+    return true;
+}
 
 struct VulkanCardPreview::Impl {};
 

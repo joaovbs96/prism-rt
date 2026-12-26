@@ -1,5 +1,6 @@
 #include "packed_shaders.h"
 #include "vulkan_denoiser.h"
+#include "vulkan_card_preview.h"
 #include "vulkan_preview_filter.h"
 
 #include "device/gpu/kernel_features.h"
@@ -147,6 +148,8 @@ bool PackedSources(std::vector<PackedSource>* sources, std::string* error)
 #endif
     if (!PreviewFilterSource(&source, error)) return false;
     add("preview filter", source, {});
+    if (!CardPreviewSource(&source, error)) return false;
+    if (!source.empty()) add("preview kept on the card", source, {});
     return true;
 }
 
