@@ -393,6 +393,21 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images AND (PRISM_ENABLE_VULKAN OR
     endforeach()
 endif()
 
+# Previews that stay on the card (device/card_picture.h) against the way through host memory, their
+# memory, and a device that is lost while a picture is held.
+if(WIN32 AND PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN)
+    add_executable(prism_card_preview_test tests/unit/devices/card_preview_test.cpp)
+    target_link_libraries(prism_card_preview_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
+    foreach(_case kept lost)
+        add_test(NAME prism_card_preview_${_case}_vulkan COMMAND prism_card_preview_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" ${_case})
+        set_tests_properties(prism_card_preview_${_case}_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache"
+            LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endforeach()
+    set_property(TEST prism_card_preview_lost_vulkan APPEND PROPERTY ENVIRONMENT PRISM_GPU_SIMULATE_DEVICE_LOST=5)
+endif()
+
 # MDL layout parity: one material set in the compute kernel and as callable
 # shaders (PRISM_VULKAN_CALLABLES=0 and 1), each against the CPU device.
 # InOneWeekend has diffuse, metal and glass OpenPBR programs on small
