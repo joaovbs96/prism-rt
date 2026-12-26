@@ -240,6 +240,9 @@ void renderThread(uint thread)
     if (!preview && frame.counts.y != 0u) {
         result.color = debugView(tracer, camera, x, y, width, height, frame.counts.y);
         result.coverage = 1.0f;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        result.through = (float3)0.0f;
+#endif
 #if PRISM_LIGHT_AOVS
         result.aovs.albedo = (float3)0.0f;
         result.aovs.diffuse = (float3)0.0f;
@@ -264,6 +267,14 @@ void renderThread(uint thread)
     // the frame here, after the path, so it adds no state live across it.
     const bool guides = (gpu_frame().settings.z & kFrameGuidesOnly) != 0u;
 #endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    const bool through = (gpu_frame().settings.z & kFrameTransparentBackground) != 0u;
+#if PRISM_LIGHT_AOVS
+    const uint aovEntries = guides ? 2u : 4u;
+#else
+    const uint aovEntries = 0u;
+#endif
+#endif
     if (replicated) {
         gpu_store_output(2u * thread, float4(result.color, result.coverage));
 #if PRISM_FEATURE_SHADOW_CATCHER || PRISM_FEATURE_TRANSPARENT_BACKGROUND
@@ -274,11 +285,18 @@ void renderThread(uint thread)
 #if PRISM_LIGHT_AOVS
         gpu_store_aovs(2u * frame.work.x, thread, frame.work.x, result.aovs, guides);
 #endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        if (through) gpu_store_output((2u + aovEntries) * frame.work.x + thread, float4(result.through, 0.0f));
+#endif
         return;
     }
     if (preview) gpu_store_output(thread, float4(result.color, result.coverage));
 #if PRISM_LIGHT_AOVS
     if (preview) gpu_store_aovs(frame.size.z * frame.size.w, thread, frame.size.z * frame.size.w, result.aovs, guides);
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    if (preview && through)
+        gpu_store_output((1u + aovEntries) * frame.size.z * frame.size.w + thread, float4(result.through, 0.0f));
 #endif
     if ((preview || mode == kModePass) && (flags & kFramePrimaryHits) != 0u)
         gpu_store_primary_hit(preview ? thread : pixel, preview ? frame.size.z * frame.size.w : width * height,
@@ -295,6 +313,12 @@ void renderThread(uint thread)
 #if PRISM_LIGHT_AOVS
     if (mode == kModeImage) gpu_accumulate_aovs(2u * width * height, pixel, width * height, result.aovs, guides);
     else gpu_store_aovs(width * height, pixel, width * height, result.aovs, guides);
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    if (through && mode == kModeImage)
+        gpu_accumulate_through((2u + aovEntries) * width * height + pixel, result.through);
+    else if (through)
+        gpu_store_output((1u + aovEntries) * width * height + pixel, float4(result.through, 0.0f));
 #endif
 #ifdef PRISM_SAMPLE_BATCHES
     }

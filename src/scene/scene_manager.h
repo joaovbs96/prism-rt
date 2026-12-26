@@ -812,18 +812,20 @@ public:
     bool neutralBackdrop = false;
     // Some placement is a shadow catcher (setShadowCatcher).
     bool shadowCatchers = false;
-    // The render settings that say what the camera sees behind the scene.
+    // What the camera sees behind the scene, and whether its image can hold it.
     struct BackgroundView {
-        bool throughGlass = false; // RenderSettings::transparentGlass
-        bool domeVisible = true;   // RenderSettings::domeCameraVisibility
-        bool backdrop = false;     // a studio backdrop, itself the background
-    } backgroundView;
-    PRISM_INTERNAL_API void setBackgroundView(BackgroundView const& view);
-    // The alpha holds what gets through glass to the background: decided here alone.
-    bool transparentBackground() const
-    {
-        return backgroundView.throughGlass && (!backgroundView.domeVisible || noEnvironment) && !backgroundView.backdrop;
-    }
+        bool alpha = true;       // the output has an alpha channel
+        bool domeVisible = true; // RenderSettings::domeCameraVisibility
+        bool backdrop = false;   // a studio backdrop, itself the background
+    };
+    // The alpha holds what gets through glass to the background: decided here alone,
+    // from the placements, their materials and the environment. False without glass.
+    PRISM_INTERNAL_API bool transparentBackground(BackgroundView const& view) const;
+    // Call it again when any of them changed.
+    void setBackgroundView(BackgroundView const& view) { m_transparentBackground = transparentBackground(view); }
+    bool transparentBackground() const { return m_transparentBackground; }
+    // Whether the background may show through a placement (Material::transmissive; never through curves).
+    PRISM_INTERNAL_API bool transmits(int id, Geometry *geometry) const;
     // The coverage of a sample may be any number, with noise like the colour's.
     bool noisyCoverage() const { return shadowCatchers || transparentBackground(); }
     // Heterogeneous volumes (scene/volume_grid.h); null or empty: none.
@@ -975,6 +977,7 @@ public:
     } motionCache;
 
 private:
+    bool m_transparentBackground = false;
     bool has(int id, uint32_t flag) const
     {
         PlacementRecord const *record = m_records.get(id);

@@ -110,11 +110,12 @@ public:
 // it: `coverage` in place, `stride` floats apart, with the image size,
 // settings and cancel flag of `request`. Pixels covered in every sample stay
 // covered, and what is next to nothing where no sample saw a shadow goes.
-// `glass`: a transparent background is seen through glass too, where all
-// samples of a pixel may be reflections by chance: only a pixel among others
-// covered in every sample stays covered.
-PRISM_INTERNAL_API void DenoiseCoverage(Denoiser& denoiser, DenoiseRequest request, float* coverage, size_t stride,
-                                        bool glass = false);
+PRISM_INTERNAL_API void DenoiseCoverage(Denoiser& denoiser, DenoiseRequest request, float* coverage, size_t stride);
+
+// The same for what gets through glass to a transparent background (`through`, three
+// floats per pixel, in place). All samples of a pixel on glass may be reflections by
+// chance: only a pixel among others covered in every sample stays covered.
+PRISM_INTERNAL_API void DenoiseThrough(Denoiser& denoiser, DenoiseRequest request, float* through);
 
 // LimitDenoisedToCoverage for a transparent background: the reflections on
 // glass lie over a low coverage, and a pixel's own noisy values would cut

@@ -73,6 +73,9 @@ std::vector<std::string> LayerChannels(std::string const &layer, AovKind kind,
 // True for formats written as linear floats with every layer (EXR).
 bool IsMultiChannelFormat(std::string const &path);
 
+// Whether files of the path's format hold an alpha channel.
+bool HoldsAlpha(std::string const &path);
+
 // Display-encodes `count` pixels of `channels` (3, or 4 with premultiplied
 // alpha) in place, as 8-bit outputs are: the colour unpremultiplied, then
 // through the display and view (ApplyView), clamped to [0, 1]; alpha stays.

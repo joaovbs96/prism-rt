@@ -3,6 +3,7 @@
 #include "backdrop_geometry.h"
 #include "scene_impl.h"
 
+#include <algorithm>
 #include <cctype>
 
 namespace prism {
@@ -259,10 +260,28 @@ void RemoveBackdrop(Scene& scene, Backdrop const& backdrop)
 
 } // namespace prism
 
-void SceneManager::setBackgroundView(BackgroundView const& view)
+bool SceneManager::transparentBackground(BackgroundView const& view) const
 {
-    backgroundView = view;
-    if (view.throughGlass && !view.domeVisible && view.backdrop)
-        prism::logging::Current().warnOnce("backdrop", "transparentGlass",
-            "transparentGlass has no effect with a studio backdrop, which is the background");
+    return view.alpha && (!view.domeVisible || noEnvironment) && !view.backdrop &&
+        std::ranges::any_of(placements(), [&](auto const& placed) {
+            return !disabled_placements.contains(placed.first) && transmits(placed.first, placed.second);
+        });
+}
+
+bool SceneManager::transmits(int id, Geometry* geometry) const
+{
+    bool found = false;
+    auto visit = [&](Material const* material) { found = found || (material && material->transmissive()); };
+    if (!geometry || !(triangles(id) || spheres(id))) return false;
+    if (auto const* bound = binding(id)) {
+        visit(bound->fallback);
+        bound->triangles.forEach(visit);
+    }
+    if (auto const* mesh = dynamic_cast<Mesh const*>(geometry)) {
+        visit(mesh->material_override);
+        for (auto const& [index, material] : mesh->materials) visit(material);
+    } else {
+        for (int i = 0; i < geometry->vertex_count && !found; ++i) visit(geometry->getMaterial(unsigned(i), 0u));
+    }
+    return found;
 }

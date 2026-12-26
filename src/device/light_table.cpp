@@ -326,6 +326,56 @@ inline double MeanAreaRatio(SceneManager& scene, prism::motion::Layer const& lay
     return sum / double(samples) / double(recordArea);
 }
 
+// LightTable::backgroundLight. Every light as if aimed at the middle of the box around the
+// glass, and no nearer than half the box's size; without shadows or linking. `power`: each record's.
+inline float BackgroundLight(SceneManager& scene, LightTable const& table, std::vector<double> const& power,
+                             float sceneRadius)
+{
+    constexpr float pi = 3.14159265358979323846f;
+    Float3 lower(std::numeric_limits<float>::infinity()), upper = -lower;
+    for (auto const& [id, geometry] : scene.placements()) {
+        if (scene.disabled_placements.contains(id) || !scene.transmits(id, geometry)) continue;
+        std::array<float, 12> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        if (scene.instanced(id) && scene.scene)
+            if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
+                rtcGetGeometryTransform(embree, 0.0f, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, m.data());
+        const Float3 a = geometry->getBoundingBoxMin(), b = geometry->getBoundingBoxMax();
+        for (int corner = 0; corner < 8; ++corner) {
+            const Float3 p(corner & 1 ? b.x() : a.x(), corner & 2 ? b.y() : a.y(), corner & 4 ? b.z() : a.z());
+            const Float3 world(m[0] * p.x() + m[1] * p.y() + m[2] * p.z() + m[3],
+                               m[4] * p.x() + m[5] * p.y() + m[6] * p.z() + m[7],
+                               m[8] * p.x() + m[9] * p.y() + m[10] * p.z() + m[11]);
+            lower = lower.min(world);
+            upper = upper.max(world);
+        }
+    }
+    const Float3 center = 0.5f * (lower + upper);
+    const double nearest = 0.5 * double((upper - lower).length());
+    double irradiance = 0.0;
+    for (size_t i = 0; i < table.records.size(); ++i) {
+        LightRecord const& record = table.records[i];
+        Float3 position(record.p0.x, record.p0.y, record.p0.z);
+        double facing = 1.0;
+        if (record.info.x == kLightTriangle) {
+            position = (position + Float3(record.u.x, record.u.y, record.u.z) +
+                        Float3(record.v.x, record.v.y, record.v.z)) / 3.0f;
+            const Float3 to = center - position;
+            const float cosine = to.length() > 0.0f
+                ? dot(Float3(record.n.x, record.n.y, record.n.z), to) / to.length() : 1.0f;
+            facing = record.info.y & kLightTwoSided ? 0.5 * std::abs(cosine) : std::max(0.0f, cosine);
+        }
+        const double distance = std::max(nearest, double((center - position).length()));
+        double share = facing / (pi * distance * distance); // rect, disk and triangle
+        if (record.info.x == kLightSphere || record.info.x == kLightPoint) share *= 0.25;
+        else if (record.info.x == kLightCylinder) share /= pi;
+        else if (record.info.x == kLightDistant) share = 1.0 / (pi * double(sceneRadius) * sceneRadius);
+        irradiance += power[i] * share;
+    }
+    const float dome = scene.environment ? scene.environment->integratedLuminance(scene.color()) : 0.0f;
+    const float light = (std::isfinite(dome) ? dome : 0.0f) / (4.0f * pi) + float(irradiance / pi);
+    return std::isfinite(light) ? light : 0.0f;
+}
+
 // Whether moving lights are left to BSDF sampling (PRISM_MOTION_LIGHTS=bsdf).
 inline bool MovingLightsExcluded()
 {
@@ -595,6 +645,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
     if (table.emitterSpheres > 0 && table.emitterSpheres <= table.emitterTriangles &&
         table.records[table.analyticCount].info.x == kLightSphere)
         table.emitterTriangles -= table.emitterSpheres; // the spheres' own block after the analytic lights
+    if (scene.transparentBackground()) table.backgroundLight = BackgroundLight(scene, table, weights, sceneRadius);
     if (table.records.empty()) return table;
 
     // The dome competes by its power through a disk of the scene's size.

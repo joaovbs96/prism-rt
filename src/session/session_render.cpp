@@ -2,6 +2,7 @@
 // and UV layouts, on the session's device.
 
 #include "session_impl.h"
+#include "background_tint.h"
 #include "device/denoiser.h"
 #include "device/pixel_center_hit.h"
 
@@ -159,6 +160,14 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
         request.transparentEscapes = manager.noEnvironment || !settings.domeCameraVisibility;
         std::vector<float> coverage;
         request.coverage = &coverage;
+        // Glass before a transparent background: its alpha and tint (background_tint.h).
+        const bool glass = manager.transparentBackground();
+        std::vector<Color3> through;
+        float backgroundLight = 0.0f;
+        if (glass) {
+            request.through = &through;
+            request.backgroundLight = &backgroundLight;
+        }
         request.adaptive.threshold = settings.adaptiveThreshold;
         request.adaptive.minSamples = settings.adaptiveMinSamples;
         request.contributions = settings.debugContributions;
@@ -188,6 +197,7 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
         // the same.
         if (scale != 1.0f)
             for (float& value : color) value *= scale;
+        backgroundLight *= scale;
         // RGBA: the colour (premultiplied by its coverage) and the coverage.
         auto adopt = [&](std::vector<float> const& rgb, std::vector<float> const& alpha) {
             Image image(width, height, 4);
@@ -207,33 +217,42 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             // The denoised RGB takes the colour's coverage as its alpha.
             const size_t pixels = size_t(width) * height;
             const bool bounded = coverage.size() == pixels && color.size() == 3 * pixels && denoised.size() == 3 * pixels;
-            const bool glass = manager.transparentBackground();
             if (bounded && !glass)
                 device::LimitDenoisedToCoverage(color.data(), 3, coverage.data(), 1, denoised.data(), 3, pixels);
             // The shadows and the glass in the alpha are as noisy as the colour's.
             std::vector<float> alpha = coverage;
-            if (manager.noisyCoverage() && request.transparentEscapes && alpha.size() == pixels)
-                if (auto denoiser = device->CreateDenoiser(nullptr)) {
-                    device::DenoiseRequest shadows;
-                    shadows.width = width;
-                    shadows.height = height;
-                    shadows.settings = request.denoise;
-                    shadows.cancel = &cancelRequested;
-                    try {
-                        device::DenoiseCoverage(*denoiser, shadows, alpha.data(), 1, glass);
-                    } catch (device::DenoiseCancelled const&) {
-                    }
-                    throwIfCancelled();
+            if (manager.noisyCoverage() && request.transparentEscapes && bounded) {
+                device::DenoiseRequest shadows;
+                shadows.width = width;
+                shadows.height = height;
+                shadows.settings = request.denoise;
+                shadows.cancel = &cancelRequested;
+                const auto denoiser = device->CreateDenoiser(nullptr);
+                try {
+                    if (glass)
+                        session::TintDenoised(denoiser.get(), shadows, color.data(), 3, &through.front()[0],
+                                              backgroundLight, denoised.data(), 3, alpha.data(), 1);
+                    else if (denoiser)
+                        device::DenoiseCoverage(*denoiser, shadows, alpha.data(), 1);
+                } catch (device::DenoiseCancelled const&) {
                 }
-            if (bounded && glass)
-                device::LimitDenoisedOverBackground(color.data(), 3, coverage.data(), 1, alpha.data(), 1,
-                                                    denoised.data(), 3, width, height);
+                throwIfCancelled();
+            }
             if (wants(Aov::Denoised)) result.aovs[Aov::Denoised] = adopt(denoised, alpha);
             if (options.denoisedColor) {
                 color = std::move(denoised);
                 coverage = std::move(alpha);
             }
         }
+        if (glass)
+            for (size_t p = 0; p < through.size(); ++p) {
+                const session::BackgroundTint tint = session::TintOf(through[p], backgroundLight);
+                // The light AOVs add up to the noisy colour.
+                if (lightAovs) lightPixels[p].specular += tint.color / scale;
+                if (denoise && options.denoisedColor) continue;
+                coverage[p] = std::clamp(tint.alpha, 0.0f, 1.0f);
+                for (int c = 0; c < 3; ++c) color[3 * p + c] += tint.color[c];
+            }
         if (wants(Aov::Color)) result.aovs[Aov::Color] = adopt(color, coverage);
         if (lightAovs) {
             // Radiance AOVs take the colour's exposure; the albedo does not.

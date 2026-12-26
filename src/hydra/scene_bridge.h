@@ -158,7 +158,6 @@ struct RenderSettings {
     bool enableInteractive = true;
     bool adaptivePreview = true;
     bool domeLightCameraVisibility = true;
-    bool transparentGlass = false; // prism:paths:transparentGlass
     int previewTargetMs = 33;
     // 0: automatic (96 on the CPU; on GPU devices the full resolution with
     // adaptive previews, else 512).

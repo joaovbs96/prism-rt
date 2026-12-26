@@ -244,7 +244,8 @@ uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& not
     // As MneeSceneEnabled decides it for the built scene.
     const bool mnee = notes.smoothGlass && !(notes.settings && !notes.settings->mnee) &&
         !(scene && (scene->lightLinking || scene->volumes)) && (notes.connectedEmission || (scene && scene->areaLights));
-    const bool transparent = notes.settings && notes.settings->transparentBackground;
+    // A guess at SceneManager::transparentBackground.
+    const bool transparent = notes.settings && notes.settings->hiddenDome && (notes.interiors || notes.thinWalls);
     return PredictedKernelFeatures(scene, media, notes.cutouts, images, streaming, scattering, notes.thinWalls,
                                    notes.emitters || notes.varyingEmitters > 0, notes.dispersive, mnee) |
         (transparent ? uint32_t(kFeatureTransparentBackground) : 0u);
