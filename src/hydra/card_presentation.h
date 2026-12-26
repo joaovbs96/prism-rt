@@ -27,7 +27,11 @@ public:
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return value != "0" && value != "false" && value != "off" && value != "no";
     }
-    void Enable(bool on) { _enabled.store(on); }
+    // Turned on again after a failure, it tries once more.
+    void Enable(bool on)
+    {
+        if (!_enabled.exchange(on) && on) _failed.store(false);
+    }
     bool Enabled() const { return _enabled.load(); }
     bool Usable() const { return _enabled.load() && !_failed.load(); }
 
