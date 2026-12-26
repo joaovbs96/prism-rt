@@ -7,6 +7,7 @@
 #include "device/card_picture.h"
 #include "vulkan_preview_filter.h"
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -39,13 +40,19 @@ public:
     static std::shared_ptr<VulkanCardPreview> Create(CardPreviewDevice const& device, std::string* error);
     ~VulkanCardPreview();
 
-    // Takes memory for the next picture and its filter. False with the reason: none is free, or none fits.
+    // Takes memory for the next picture and its filter. False with the reason: none is free (after
+    // a moment, which `stop` ends), or none fits.
     bool Reserve(unsigned previewWidth, unsigned previewHeight, unsigned width, unsigned height,
-                 VulkanPreviewFilter& filter, std::string* error);
+                 VulkanPreviewFilter& filter, std::function<bool()> const& stop, std::string* error);
     // Filters and finishes the preview in the reserved memory and waits for it; the picture, or
     // null with the reason. No other submission writes `input`.
     std::shared_ptr<CardPicture> Finish(CardPreviewInput const& input, CardPreview const& how,
                                         VulkanPreviewFilter& filter, std::string* error);
+    // Drops what Reserve took, when no picture came of it.
+    void Cancel();
+    // Gives back the memory that no picture uses, unless a picture was made within `unused`; true
+    // when none is left. `freed`: whether some was.
+    bool Trim(std::chrono::milliseconds unused, bool* freed = nullptr);
     // Ends all work: pictures still held give no pixels.
     void Close();
     // The device goes (idle, or `hung`: its objects are left). Closes too.

@@ -2081,18 +2081,22 @@ bool VulkanDevice::Impl::beginCardPreview(PreviewRequest const& request, std::st
         return false;
     }
     if (!cardPreview->Reserve(request.previewWidth, request.previewHeight, request.width, request.height, *filter,
-                              error))
+                              request.stopRequested, error))
         return false;
     const VkDeviceSize bytes = VkDeviceSize(request.previewWidth) * request.previewHeight * 16;
     if (cardOutput.size < bytes) {
         destroyBuffer(cardOutput);
         if (!createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &cardOutput, false)) {
+            cardPreview->Cancel();
             *error = "too little device memory is free";
             return false;
         }
     }
     (void)drainChunks(nullptr);
-    if (unusable(error)) return false;
+    if (unusable(error)) {
+        cardPreview->Cancel();
+        return false;
+    }
     bindSlot(kSlotOutput, cardOutput);
     return true;
 }
@@ -2113,6 +2117,20 @@ bool VulkanDevice::Impl::finishCardPreview(PreviewRequest const& request, std::s
     return false;
 }
 
+bool VulkanDevice::Impl::trimCardPreviews(std::chrono::milliseconds unused, bool* freed)
+{
+    if (!cardPreview || unusable(nullptr)) return true;
+    const bool done = cardPreview->Trim(unused, freed);
+    if (done) destroyBuffer(cardOutput);
+    return done;
+}
+
+bool VulkanDevice::TrimPreviews(std::chrono::milliseconds unused)
+{
+    const std::unique_lock lock(m_renderMutex, std::try_to_lock);
+    return lock && m_impl->trimCardPreviews(unused);
+}
+
 bool VulkanDevice::BeginCardPreview(PreviewRequest const& request, std::string* error)
 {
     return m_impl->beginCardPreview(request, error);
@@ -2123,6 +2141,7 @@ bool VulkanDevice::FinishCardPreview(PreviewRequest const& request, std::string*
 }
 void VulkanDevice::EndCardPreview()
 {
+    m_impl->cardPreview->Cancel();
     // A submission that timed out may still use the set.
     if (!m_impl->hung.load()) m_impl->bindSlot(kSlotOutput, m_impl->buffers[kSlotOutput]);
 }

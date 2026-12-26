@@ -32,6 +32,8 @@ public:
         bool dedicated = false;
         unsigned width = 0, height = 0;
         uint8_t deviceId[16] = {}, driverId[16] = {};
+        // Expires when the device gives the memory back: the importer lets go of its side then.
+        std::weak_ptr<const void> alive;
     };
     virtual Memory const& SharedMemory() const = 0;
     // New handles of the memory and of the semaphore signalled with each picture in it. The

@@ -18,6 +18,7 @@
 #include <cstring>
 #include <format>
 #include <mutex>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -38,8 +39,13 @@ bool CardPreviewSource(std::string* source, std::string* error)
 namespace {
 
 // Pictures in turn: one is written while the newest waits for its host and the one before is
-// still copied by it.
-constexpr size_t kSlots = 3;
+// still copied by it. A large view does without the third.
+constexpr size_t MaxSlots(unsigned width, unsigned height)
+{
+    return uint64_t(width) * height > 2560ull * 1440 ? 2 : 3;
+}
+// How long a preview waits for the host to give a picture back.
+constexpr std::chrono::milliseconds kSlotWait{10};
 // How long a host thread waits for a copy of a preview (nanoseconds).
 constexpr uint64_t kReadLimit = 250'000'000;
 constexpr VkExternalMemoryHandleTypeFlagBits kMemoryHandle = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
@@ -122,6 +128,7 @@ struct VulkanCardPreview::Impl {
     VkPipeline pipeline = VK_NULL_HANDLE;
     std::vector<std::shared_ptr<Slot>> slots;
     std::shared_ptr<Slot> reserved;
+    std::chrono::steady_clock::time_point lastPicture; // when one was begun
 
     std::mutex readMutex; // a host thread may read while a picture is made
     VkCommandPool readPool = VK_NULL_HANDLE;
@@ -230,6 +237,7 @@ std::shared_ptr<Slot> VulkanCardPreview::Impl::createSlot(unsigned width, unsign
     auto slot = std::make_shared<Slot>();
     CardPicture::Memory& shared = slot->shared;
     shared.id = ++ids;
+    shared.alive = slot;
     shared.width = width;
     shared.height = height;
     shared.depthOffset = uint64_t(width) * height * 16;
@@ -624,11 +632,12 @@ std::shared_ptr<VulkanCardPreview> VulkanCardPreview::Create(CardPreviewDevice c
 }
 
 bool VulkanCardPreview::Reserve(unsigned previewWidth, unsigned previewHeight, unsigned width, unsigned height,
-                                VulkanPreviewFilter& filter, std::string* error)
+                                VulkanPreviewFilter& filter, std::function<bool()> const& stop, std::string* error)
 {
     Impl& i = *m_impl;
     std::lock_guard lock(i.mutex);
     i.reserved.reset();
+    i.lastPicture = std::chrono::steady_clock::now();
     if (i.closed.load()) {
         *error = "the graphics device takes no more work";
         return false;
@@ -638,29 +647,35 @@ bool VulkanCardPreview::Reserve(unsigned previewWidth, unsigned previewHeight, u
         // A copy to the host that nobody asked for again.
         if (std::unique_lock reads(i.readMutex, std::try_to_lock); reads && i.reading) (void)i.readDone(0);
         // Only this list holds a slot whose picture is gone, and nothing on the card uses it.
-        for (auto it = i.slots.begin(); it != i.slots.end();) {
-            Slot& slot = **it;
-            const bool idle = it->use_count() == 1;
-            // An importer that still reads a retired one keeps the memory itself.
-            if (idle && (slot.retired.load() || slot.shared.width != width || slot.shared.height != height)) {
-                i.destroySlot(slot);
-                it = i.slots.erase(it);
-                continue;
+        auto take = [&] {
+            for (auto it = i.slots.begin(); it != i.slots.end();) {
+                Slot& slot = **it;
+                const bool idle = it->use_count() == 1;
+                // An importer that still reads a retired one keeps the memory itself.
+                if (idle && (slot.retired.load() || slot.shared.width != width || slot.shared.height != height)) {
+                    i.destroySlot(slot);
+                    it = i.slots.erase(it);
+                    continue;
+                }
+                if (idle && !i.reserved) i.reserved = *it;
+                ++it;
             }
-            if (idle && !i.reserved) i.reserved = *it;
-            ++it;
-        }
-        if (!i.reserved) {
-            if (i.slots.size() >= kSlots) {
-                *error = "every picture is still in use";
-                return false;
-            }
-            if (i.d.fits && !i.d.fits(VkDeviceSize(width) * height * 20 + kept)) {
-                *error = "too little device memory is free";
-                return false;
-            }
+        };
+        take();
+        if (!i.reserved && i.slots.size() < MaxSlots(width, height) &&
+            (!i.d.fits || i.d.fits(VkDeviceSize(width) * height * 20 + kept))) {
             i.reserved = i.createSlot(width, height);
             i.slots.push_back(i.reserved);
+        }
+        // Of two, one stays with the host: it gives the other back when it draws.
+        while (!i.reserved && i.slots.size() > 1 && !(stop && stop()) &&
+               std::chrono::steady_clock::now() - i.lastPicture < kSlotWait) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            take();
+        }
+        if (!i.reserved) {
+            *error = i.slots.size() > 1 ? "every picture is still in use" : "too little device memory is free";
+            return false;
         }
         if (i.reserved->kept.size < kept) {
             i.destroyBuffer(i.reserved->kept);
@@ -695,6 +710,35 @@ std::shared_ptr<CardPicture> VulkanCardPreview::Finish(CardPreviewInput const& i
         return nullptr;
     }
     return std::make_shared<Picture>(shared_from_this(), &i, slot, input.previewWidth, input.previewHeight);
+}
+
+void VulkanCardPreview::Cancel()
+{
+    std::lock_guard lock(m_impl->mutex);
+    m_impl->reserved.reset();
+}
+
+bool VulkanCardPreview::Trim(std::chrono::milliseconds unused, bool* freed)
+{
+    Impl& i = *m_impl;
+    std::lock_guard lock(i.mutex);
+    if (i.closed.load()) return true;
+    if (std::chrono::steady_clock::now() - i.lastPicture < unused) return false;
+    if (std::unique_lock reads(i.readMutex, std::try_to_lock); reads) {
+        try {
+            if (!i.reading || i.readDone(0)) i.destroyBuffer(i.readback);
+        } catch (std::exception const&) {
+            return true; // closed now
+        }
+    }
+    const size_t before = i.slots.size();
+    std::erase_if(i.slots, [&](std::shared_ptr<Slot> const& slot) {
+        if (slot.use_count() > 1) return false;
+        i.destroySlot(*slot);
+        return true;
+    });
+    if (freed) *freed = i.slots.size() < before;
+    return i.slots.empty();
 }
 
 void VulkanCardPreview::Close()
@@ -733,7 +777,8 @@ std::shared_ptr<VulkanCardPreview> VulkanCardPreview::Create(CardPreviewDevice c
     *error = "previews stay on the card on Windows only";
     return nullptr;
 }
-bool VulkanCardPreview::Reserve(unsigned, unsigned, unsigned, unsigned, VulkanPreviewFilter&, std::string*)
+bool VulkanCardPreview::Reserve(unsigned, unsigned, unsigned, unsigned, VulkanPreviewFilter&,
+                                std::function<bool()> const&, std::string*)
 {
     return false;
 }
@@ -742,6 +787,8 @@ std::shared_ptr<CardPicture> VulkanCardPreview::Finish(CardPreviewInput const&, 
 {
     return nullptr;
 }
+void VulkanCardPreview::Cancel() {}
+bool VulkanCardPreview::Trim(std::chrono::milliseconds, bool*) { return true; }
 void VulkanCardPreview::Close() {}
 void VulkanCardPreview::Shutdown(bool) {}
 

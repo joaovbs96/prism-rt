@@ -160,20 +160,24 @@ VulkanDevice::Impl::Placement VulkanDevice::Impl::choosePlacement(uint64_t buffe
     // only when the whole texture budget still fits after them (the placement
     // never changes an image; a smaller texture budget would).
     if (!memoryBudget) return Placement::Host;
-    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
-    VkPhysicalDeviceMemoryProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
-    properties.pNext = &budget;
-    vkGetPhysicalDeviceMemoryProperties2(physical, &properties);
     // The usage includes this device's current scene buffers (the upload
     // replaces them) and its resident images (part of the texture budget).
     uint64_t own = 0;
     const uint64_t resident = residentTextures();
     for (Buffer const& buffer : buffers)
         if (buffer.deviceLocal) own += buffer.size;
-    const uint64_t limit = budget.heapBudget[localHeap] + own;
-    const uint64_t available = limit - std::min(limit, budget.heapUsage[localHeap]);
     const uint64_t textures = gpu::TextureBudget(memoryProperties.memoryHeaps[localHeap].size, sceneTextureBudgetMiB);
-    const bool fits = gpu::SceneBuffersFit(available, textures, resident, bufferBytes, structureBytes);
+    uint64_t available = 0;
+    const bool fits = makeRoom([&] {
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+        properties.pNext = &budget;
+        vkGetPhysicalDeviceMemoryProperties2(physical, &properties);
+        const uint64_t limit = budget.heapBudget[localHeap] + own;
+        available = limit - std::min(limit, budget.heapUsage[localHeap]);
+        return gpu::SceneBuffersFit(available, textures, resident, bufferBytes, structureBytes);
+    });
     if (gpu::GpuVerbose())
         std::cerr << std::format("PrismRT Vulkan: scene buffers {:.1f} MiB (+{:.1f} MiB for structures), "
                                  "{:.1f} MiB available, texture budget {:.1f} MiB ({:.1f} resident): {}\n",
@@ -214,10 +218,23 @@ bool VulkanDevice::Impl::renderBufferFits(uint64_t bytes)
     VkPhysicalDeviceMemoryProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
     properties.pNext = &budget;
     vkGetPhysicalDeviceMemoryProperties2(physical, &properties);
-    const uint64_t limit = budget.heapBudget[localHeap];
-    const uint64_t available = limit - std::min(limit, budget.heapUsage[localHeap]);
+    const uint64_t available = gpu::FreeDeviceMemory(budget.heapBudget[localHeap], budget.heapUsage[localHeap]);
     const uint64_t textures = gpu::TextureBudget(memoryProperties.memoryHeaps[localHeap].size, sceneTextureBudgetMiB);
     return gpu::SceneBuffersFit(available, textures, residentTextures(), bytes, 0);
+}
+
+bool VulkanDevice::Impl::makeRoom(std::function<bool()> const& enough)
+{
+    if (enough()) return true;
+    bool freed = false;
+    (void)trimCardPreviews(std::chrono::milliseconds(0), &freed);
+    // A viewport that imported the memory lets go of it at its next draw.
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+    while (freed && !enough()) {
+        if (std::chrono::steady_clock::now() > limit) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return freed;
 }
 
 bool VulkanDevice::Impl::upload(int slot, const void* bytes, size_t size, const void* tail, size_t tailSize)
@@ -250,7 +267,7 @@ bool VulkanDevice::Impl::upload(int slot, const void* bytes, size_t size, const 
         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
         (slot == kSlotFrame || slot == kSlotPixels || slot == kSlotOutput ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0);
     const uint64_t failedBefore = allocations.failed();
-    if (DeviceRenderSlot(slot) && !bytes && renderBufferFits(size)) {
+    if (DeviceRenderSlot(slot) && !bytes && makeRoom([&] { return renderBufferFits(size); })) {
         // Device-local, with a host-cached view of the same size in host
         // memory (otherwise both fall back to the host placement below).
         const VkBufferUsageFlags transfer = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;

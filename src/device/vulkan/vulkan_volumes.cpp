@@ -59,9 +59,13 @@ bool VulkanDevice::Impl::uploadVolumes(uint64_t others, std::string* error)
         releaseVolumes();
         // Never in host memory: walks over the bus could run into the
         // driver's time-out.
-        uint64_t free = UINT64_MAX;
-        (void)freeDeviceMemory(&free);
-        std::string reason = gpu::VolumeMemoryError(layout.bytes(), maxBufferBytes, free, others);
+        std::string reason;
+        (void)makeRoom([&] {
+            uint64_t free = UINT64_MAX;
+            (void)freeDeviceMemory(&free);
+            reason = gpu::VolumeMemoryError(layout.bytes(), maxBufferBytes, free, others);
+            return reason.empty();
+        });
         if (reason.empty() &&
             (!createBuffer(layout.bytes(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                                VK_BUFFER_USAGE_TRANSFER_DST_BIT, &volumeBuffer, false) ||
