@@ -6,6 +6,8 @@
 // - a deferred preview reads back as the bytes the immediate publication
 //   writes (Int32 and float formats, block magnification and full size), and
 //   is magnified once, at the first read;
+// - a preview that stays on the card reads back as the immediate one, once,
+//   and a picture the card cannot give leaves the publication before it;
 // - a later publication replaces a deferred preview that nobody read;
 // - a preview with the last one's values keeps its pixels with a new frame;
 // - an approximate preview magnifies no id output unless it is read, and
@@ -15,8 +17,11 @@
 // - after convergence every bound output is bit-identical to a render
 //   without a preview.
 #include "integration_fixture.h"
+#include "hydra/card_presentation.h"
+#include "device/card_picture.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <iostream>
 #include <memory>
@@ -92,6 +97,98 @@ void DeferredMatchesImmediate()
             Require(values[i] == int32_t(i), "the publication after a deferred preview shows the preview");
         Require(buffer.GetDeferredExpansions() == 0, "a replaced deferred preview was magnified");
     }
+}
+
+// A picture on a card that is not there: its pixels are given, or refused.
+class HostPicture final : public prism::device::CardPicture {
+public:
+    explicit HostPicture(std::shared_ptr<const prism::device::CardPixels> pixels) : _pixels(std::move(pixels)) {}
+    Memory const &SharedMemory() const override { return _memory; }
+    bool ExportHandles(void **, void **, std::string *) const override { return false; }
+    bool TakeSignal() override { return false; }
+    void Retire() override {}
+    std::shared_ptr<const prism::device::CardPixels> Read(std::string *error) override
+    {
+        ++reads;
+        if (!_pixels) *error = "refused by the test";
+        return _pixels;
+    }
+    int reads = 0;
+
+private:
+    Memory _memory;
+    std::shared_ptr<const prism::device::CardPixels> _pixels;
+};
+
+// A preview on the card reads back as the immediate publication of its values.
+void CardPreviewsMatchImmediate()
+{
+    using prism::device::CardPixels;
+    struct Case {
+        unsigned width, height, previewWidth, previewHeight;
+    };
+    const PrismRenderBuffer::OutputTransform transform =
+        std::array<float, 9>{0.5f, 0.25f, 0.25f, 0.0f, 1.0f, 0.0f, 0.125f, 0.0f, 0.875f};
+    for (Case const c : {Case{37, 23, 9, 6}, Case{20, 12, 20, 12}}) {
+        auto pixels = std::make_shared<CardPixels>();
+        pixels->width = c.previewWidth;
+        pixels->height = c.previewHeight;
+        const size_t count = size_t(c.previewWidth) * c.previewHeight;
+        std::vector<int> ids(count);
+        for (size_t i = 0; i < count; ++i) {
+            for (int k = 0; k < 4; ++k) pixels->colour.push_back(float((i * 5 + k) % 17) * 0.0625f);
+            pixels->depth.push_back(float(i % 9) * 0.125f);
+            ids[i] = int(i % 7) - 1;
+        }
+        for (int output = 0; output < 3; ++output) {
+            const HdFormat format = output == 0 ? HdFormatFloat32Vec4 : output == 1 ? HdFormatFloat32 : HdFormatInt32;
+            PrismRenderBuffer immediate(SdfPath("/immediate"), nullptr), card(SdfPath("/card"), nullptr);
+            for (auto *buffer : {&immediate, &card}) {
+                buffer->Allocate(GfVec3i(int(c.width), int(c.height), 1), format, false);
+                if (output == 0) buffer->SetOutputTransform(transform);
+            }
+            if (output == 2) immediate.PublishPreviewInt(c.previewWidth, c.previewHeight, ids, 1);
+            else immediate.PublishPreviewFloat(c.previewWidth, c.previewHeight, output ? pixels->depth : pixels->colour,
+                                               output ? 1 : 4, {}, output == 0);
+            auto const values = [&, output](CardPixels const &read, std::vector<float> *floats, std::vector<int> *ints) {
+                if (output == 0) *floats = read.colour;
+                else if (output == 1) *floats = read.depth;
+                else *ints = ids;
+            };
+            auto const presentation = std::make_shared<CardPresentation>();
+            auto const picture = std::make_shared<HostPicture>(pixels);
+            auto const frame = std::make_shared<const PublishedFrame>();
+            card.PublishCard(picture, values, presentation, frame);
+            auto const view = card.CaptureCard();
+            Require(view.picture == picture && view.frame == frame && picture->reads == 0,
+                    "a preview on the card was read at its publication");
+            const auto expected = Bytes(immediate);
+            const void *mapped = card.Map();
+            Require(mapped && !expected.empty() && std::memcmp(mapped, expected.data(), expected.size()) == 0,
+                    "a preview on the card reads back other bytes than the immediate one");
+            card.Unmap();
+            Require(picture->reads == 1 && Bytes(card) == expected && !card.CaptureCard().picture,
+                    "a preview on the card was read twice, or is still offered after a read");
+            // The card gives nothing: the publication before stays.
+            card.PublishCard(std::make_shared<HostPicture>(nullptr), values, presentation, frame);
+            Require(Bytes(card) == expected, "a picture that the card refused changed the pixels");
+        }
+    }
+    // A host that maps: the next previews go through host memory, then the card is tried again.
+    CardPresentation presentation;
+    presentation.SetMode("auto");
+    Require(!presentation.NextPreview(), "a preview stays on the card with no viewport to show it");
+    presentation.AddViewport(1);
+    Require(presentation.NextPreview() && presentation.Fallback() != "the host reads the previews", "auto is not used");
+    presentation.HostRead();
+    int mapped = 0;
+    while (mapped < 1000 && !presentation.NextPreview()) ++mapped;
+    Require(mapped > 0 && mapped < 1000, "a host's Map does not hold the previews back for a while");
+    presentation.Fail("a test");
+    Require(!presentation.NextPreview() && presentation.Fallback() == "a test",
+            "a failure does not end the previews on the card");
+    presentation.SetMode("map");
+    Require(presentation.Fallback().empty() && !presentation.Automatic(), "map is not used");
 }
 
 // A preview with the values of the last one keeps its pixels; any other
@@ -286,6 +383,7 @@ int RunPreviewPublicationTests()
 {
     try {
         DeferredMatchesImmediate();
+        CardPreviewsMatchImmediate();
         UnchangedPreviewsKeepTheirPixels();
         PreviewsPublishWhatIsRead();
     } catch (std::exception const &error) {
