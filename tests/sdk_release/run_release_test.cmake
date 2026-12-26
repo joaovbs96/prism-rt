@@ -62,15 +62,6 @@ if(_static AND NOT PACKAGE_DIR)
     message(FATAL_ERROR "the prism_sdk component installs the static modules' targets")
 endif()
 
-# A component the package does not carry, required: the configure fails and says which and why.
-execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE}/missing_component" -B "${WORK}/missing_component"
-                        "-DCMAKE_PREFIX_PATH=${_package}"
-                RESULT_VARIABLE _result OUTPUT_VARIABLE _output ERROR_VARIABLE _output)
-string(REGEX REPLACE "[ \t\r\n]+" " " _output "${_output}")
-if(NOT _result OR NOT _output MATCHES "has no 'io' component \\(it carries the core and usd\\)")
-    message(FATAL_ERROR "requiring the missing io component did not fail with its message: ${_result}\n${_output}")
-endif()
-
 set(_generator -G "${GENERATOR}")
 if(PLATFORM)
     list(APPEND _generator -A "${PLATFORM}")
@@ -78,6 +69,16 @@ endif()
 if(TOOLSET)
     list(APPEND _generator -T "${TOOLSET}")
 endif()
+
+# A component the package does not carry, required: the configure fails and says which and why.
+execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE}/missing_component" -B "${WORK}/missing_component" ${_generator}
+                        "-DCMAKE_PREFIX_PATH=${_package}"
+                RESULT_VARIABLE _result OUTPUT_VARIABLE _output ERROR_VARIABLE _output)
+string(REGEX REPLACE "[ \t\r\n]+" " " _output "${_output}")
+if(NOT _result OR NOT _output MATCHES "has no 'io' component \\(it carries the core and usd\\)")
+    message(FATAL_ERROR "requiring the missing io component did not fail with its message: ${_result}\n${_output}")
+endif()
+
 # CMAKE_PREFIX_PATH is the package alone: nothing else is found.
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE}" -B "${WORK}/build" ${_generator}
                         "-DCMAKE_PREFIX_PATH=${_package}" "-DCMAKE_BUILD_TYPE=${CONFIG}"
