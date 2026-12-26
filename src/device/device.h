@@ -217,6 +217,8 @@ struct PassRequest {
     std::atomic<uint64_t>* primaryNanoseconds = nullptr;
 };
 
+struct CardPreview; // card_picture.h
+
 // A reduced-resolution single-sample preview of a width x height raster.
 struct PreviewRequest {
     prism::CameraRayParameters camera;
@@ -245,6 +247,9 @@ struct PreviewRequest {
     // (after writePixel).
     std::function<void(unsigned px, unsigned py, LightAovPixel const& aovs)> writeLightAovs;
     std::atomic<uint64_t>* colorPixels = nullptr;
+    // An approximate preview that stays on the device (RenderDevice::KeepsPreviews): it is
+    // filtered and finished there, and writePixel is not called.
+    CardPreview* card = nullptr;
     // Receives the time spent tracing, without scene preparation.
     double* traceMilliseconds = nullptr;
 };
@@ -387,6 +392,8 @@ public:
 
     virtual std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) = 0;
     virtual void RenderPass(SceneManager& scene, PassRequest const& request) = 0;
+    // Whether RenderPreview takes PreviewRequest::card.
+    virtual bool KeepsPreviews() const { return false; }
     // Returns false if stopped before every pixel was written.
     virtual bool RenderPreview(SceneManager& scene, PreviewRequest const& request) = 0;
     // Closest hit of a single ray (picking).

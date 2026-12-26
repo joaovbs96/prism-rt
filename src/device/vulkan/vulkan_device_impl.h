@@ -8,6 +8,7 @@
 
 #include "device/keyed_workers.h"
 #include "vulkan_card_clock.h"
+#include "vulkan_card_preview.h"
 #include "vulkan_device.h"
 #include "vulkan_dispatch_grid.h"
 #include "vulkan_material_calls.h"
@@ -210,7 +211,7 @@ struct VulkanDevice::Impl {
     std::vector<std::pair<std::shared_ptr<DriverCompile>, std::thread>> driverCompiles;
     // Waits for `fence`, at most vulkan::FenceTimeoutNanoseconds() (once hung,
     // it only polls). `kernel`: a render kernel's submission, the one
-    // PRISM_GPU_SIMULATE_TIMEOUT=1 (test hook) reports as timed out once.
+    // PRISM_GPU_SIMULATE_TIMEOUT=<n> (test hook) reports as timed out once.
     VkResult waitFence(VkFence fence, bool kernel = false);
     // The error of a failed submission or wait.
     static std::string submissionError(VkResult result);
@@ -824,6 +825,17 @@ struct VulkanDevice::Impl {
     bool previewFilterTried = false;
     std::unique_ptr<vulkan::VulkanPreviewFilter> previewFilter;
     vulkan::VulkanPreviewFilter* gpuPreviewFilter();
+
+    // Previews that stay on the card (vulkan_card_preview.h): the device was created with
+    // their extensions; made at the first one. m_renderMutex held.
+    bool sharesMemory = false;
+    std::string cardPreviewUnavailable;
+    std::shared_ptr<vulkan::VulkanCardPreview> cardPreview;
+    Buffer cardOutput; // the traced colour, bound in place of kSlotOutput's buffer
+    bool beginCardPreview(PreviewRequest const& request, std::string* error);
+    bool finishCardPreview(PreviewRequest const& request, std::string* error);
+    // Binds `buffer` to a slot of the kernels. Nothing in flight uses the set.
+    void bindSlot(int slot, Buffer const& buffer);
 
 #if PRISM_HAS_VK_OIDN
     // The denoiser (vk_oidn): its features are enabled with the device when

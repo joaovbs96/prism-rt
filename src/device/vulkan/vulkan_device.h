@@ -38,6 +38,7 @@ public:
     }
     void RenderPass(SceneManager& scene, PassRequest const& request) override;
     bool RenderPreview(SceneManager& scene, PreviewRequest const& request) override;
+    bool KeepsPreviews() const override;
     void Prepare(SceneManager& scene) override;
     bool AllowInterimLayout(bool allow) override;
     void CancelPreparation() override;
@@ -75,6 +76,9 @@ protected:
     bool UploadRenderBuffer(int slot, std::vector<gpu::ByteRange> const& ranges, std::string* error) override;
     bool ClearRenderBuffer(int slot, size_t bytes, std::string* error) override;
     uint64_t MaxBufferBytes() const override;
+    bool BeginCardPreview(PreviewRequest const& request, std::string* error) override;
+    bool FinishCardPreview(PreviewRequest const& request, std::string* error) override;
+    void EndCardPreview() override;
     bool PrepareLightAovs(std::string* error) override;
     bool ExpectLightAovs() override;
     bool LightAovsPending() const override;

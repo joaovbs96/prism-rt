@@ -117,6 +117,7 @@ struct VulkanPreviewFilter::Impl {
     void destroyBuffer(Buffer& buffer);
     void reserve(Buffer& buffer, VkDeviceSize size, Memory kind);
     void dispatch(VkCommandBuffer commands, FilterParams params, uint32_t count);
+    void record(VkCommandBuffer commands, FilterParams base, int passes);
     void filter(PreviewFilterRequest const& request);
 };
 
@@ -283,13 +284,48 @@ void VulkanPreviewFilter::Impl::dispatch(VkCommandBuffer commands, FilterParams 
     ComputeBarrier(commands);
 }
 
+// The filter's passes over base.colour and base.guides into base.output. No earlier submission
+// that uses the work images is still running.
+void VulkanPreviewFilter::Impl::record(VkCommandBuffer commands, FilterParams base, int passes)
+{
+    const uint32_t count = base.width * base.height;
+    const VkDeviceSize image = VkDeviceSize(count) * 16;
+    reserve(work, image * 2 + VkDeviceSize(count) * 32 + VkDeviceSize(count) * 4, Memory::Device);
+    const VkDeviceAddress direct = work.address, directOther = work.address + image;
+    base.prepared = work.address + 2 * image;
+    base.scale = base.prepared + VkDeviceSize(count) * 32;
+    base.direct = direct;
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+
+    auto run = [&](FilterMode mode, auto&& set) {
+        FilterParams params = base;
+        params.mode = mode;
+        set(params);
+        dispatch(commands, params, count);
+    };
+    run(kPrepare, [](FilterParams&) {});
+    run(kFireflyScale, [](FilterParams&) {});
+    run(kFireflyApply, [](FilterParams&) {});
+    // The variance into the other image, then the passes back and forth.
+    run(kVariance, [&](FilterParams& p) { p.source = direct; p.target = directOther; });
+    VkDeviceAddress from = directOther, to = direct;
+    for (int pass = 0; pass < passes; ++pass) {
+        run(kPass, [&](FilterParams& p) {
+            p.source = from;
+            p.target = to;
+            p.step = 1 << pass;
+        });
+        std::swap(from, to);
+    }
+    run(kCombine, [&](FilterParams& p) { p.direct = from; });
+}
+
 void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
 {
     if (hung) throw std::runtime_error("preview filter: " + FenceTimeoutError());
     const uint32_t count = request.width * request.height;
     const VkDeviceSize image = VkDeviceSize(count) * 16;
     reserve(input, image + VkDeviceSize(count) * 16, Memory::Upload);
-    reserve(work, image * 2 + VkDeviceSize(count) * 32 + VkDeviceSize(count) * 4, Memory::Device);
     reserve(output, image, Memory::Readback);
     std::memcpy(input.mapped, request.colour, size_t(image));
     std::memcpy(static_cast<char*>(input.mapped) + image, request.guides, size_t(count) * 16);
@@ -297,10 +333,6 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
     FilterParams base;
     base.colour = input.address;
     base.guides = input.address + image;
-    const VkDeviceAddress direct = work.address, directOther = work.address + image;
-    base.prepared = work.address + 2 * image;
-    base.scale = base.prepared + VkDeviceSize(count) * 32;
-    base.direct = direct;
     base.output = output.address;
     base.width = request.width;
     base.height = request.height;
@@ -316,29 +348,7 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
     vkBeginCommandBuffer(commands, &beginInfo);
     vkCmdResetQueryPool(commands, timestamps, 0, 2);
     vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps, 0);
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-
-    auto run = [&](FilterMode mode, auto&& set) {
-        FilterParams params = base;
-        params.mode = mode;
-        set(params);
-        dispatch(commands, params, count);
-    };
-    run(kPrepare, [](FilterParams&) {});
-    run(kFireflyScale, [](FilterParams&) {});
-    run(kFireflyApply, [](FilterParams&) {});
-    // The variance into the other image, then the passes back and forth.
-    run(kVariance, [&](FilterParams& p) { p.source = direct; p.target = directOther; });
-    VkDeviceAddress from = directOther, to = direct;
-    for (int pass = 0; pass < request.passes; ++pass) {
-        run(kPass, [&](FilterParams& p) {
-            p.source = from;
-            p.target = to;
-            p.step = 1 << pass;
-        });
-        std::swap(from, to);
-    }
-    run(kCombine, [&](FilterParams& p) { p.direct = from; });
+    record(commands, base, request.passes);
     vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, 1);
     // The host reads the output.
     VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -392,6 +402,28 @@ bool VulkanPreviewFilter::Filter(PreviewFilterRequest const& request, std::strin
     std::lock_guard lock(m_impl->mutex);
     try {
         m_impl->filter(request);
+        return true;
+    } catch (std::exception const& e) {
+        if (error) *error = e.what();
+        return false;
+    }
+}
+
+std::unique_lock<std::mutex> VulkanPreviewFilter::Lock() { return std::unique_lock(m_impl->mutex); }
+
+bool VulkanPreviewFilter::Record(VkCommandBuffer commands, VkDeviceAddress colour, VkDeviceAddress guides,
+                                 VkDeviceAddress output, unsigned width, unsigned height, int passes,
+                                 std::string* error)
+{
+    FilterParams base;
+    base.colour = colour;
+    base.guides = guides;
+    base.output = output;
+    base.width = width;
+    base.height = height;
+    try {
+        if (m_impl->hung) throw std::runtime_error("preview filter: " + FenceTimeoutError());
+        m_impl->record(commands, base, passes);
         return true;
     } catch (std::exception const& e) {
         if (error) *error = e.what();

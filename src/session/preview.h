@@ -32,6 +32,7 @@ struct PreviewOptions {
     bool direct = false;   // device::PreviewRequest::directOnly
     bool approximate = false; // device::PreviewRequest::approximate
     bool denoise = false;  // denoise the colour with the albedo and normal guides
+    bool card = true;      // an approximate one may stay on the device (device/card_picture.h)
 };
 
 // Buffers kept across previews: a full-resolution preview would otherwise

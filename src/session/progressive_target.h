@@ -12,6 +12,7 @@
 #include "camera/camera_rays.h"
 #include "core/internal_export.h"
 #include "device/adaptive_sampling.h"
+#include "device/card_picture.h"
 #include "device/denoiser.h"
 #include "device/device.h"
 #include "output/aov.h"
@@ -195,6 +196,11 @@ public:
                                      bool smooth) = 0;
     virtual void PublishPreviewInt(size_t output, unsigned previewWidth, unsigned previewHeight,
                                    std::vector<int> const &values, size_t components, Frame const &frame) = 0;
+    // Whether every bound output of the next approximate preview may come from a picture that
+    // stays on the device; fills how the device finishes it.
+    virtual bool PrepareCardPreview(device::CardPreview &) { return false; }
+    // Such a preview, in place of PublishPreviewFloat and PublishPreviewInt of every output.
+    virtual void PublishCardPreview(std::shared_ptr<device::CardPicture> const &, Frame const &) {}
     // A finished denoise: RGBA, top row first.
     virtual void PublishDenoised(size_t output, std::vector<float> const &rgba, unsigned width, unsigned height,
                                  Frame const &frame) = 0;
