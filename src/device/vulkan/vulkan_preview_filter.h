@@ -38,11 +38,15 @@ public:
     // False (with the reason) when the submission fails; *request.colour is
     // then unchanged.
     bool Filter(PreviewFilterRequest const& request, std::string* error);
-    // Records the filter of images on the device (their addresses, the output's rows as the
-    // input's) into `commands`. The caller holds Lock until that submission has ended.
+    // For an input made on the device: the caller holds Lock from Reserve until the submission of
+    // Record's commands has ended. False with the reason.
     std::unique_lock<std::mutex> Lock();
-    bool Record(VkCommandBuffer commands, VkDeviceAddress colour, VkDeviceAddress guides, VkDeviceAddress output,
-                unsigned width, unsigned height, int passes, std::string* error);
+    bool Reserve(unsigned width, unsigned height, std::string* error);
+    // Where that input goes: the colour, then the guides.
+    VkDeviceAddress Input() const;
+    // Records its filter; the colour goes to `output`, its rows as the input's.
+    bool Record(VkCommandBuffer commands, VkDeviceAddress output, unsigned width, unsigned height, int passes,
+                std::string* error);
     // The GPU time of the last filter, milliseconds.
     double LastGpuMilliseconds() const;
     // Whether the last filter copied its images to the card's own memory.

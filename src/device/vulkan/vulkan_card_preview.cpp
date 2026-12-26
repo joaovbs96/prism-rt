@@ -112,7 +112,6 @@ struct VulkanCardPreview::Impl {
     VkQueryPool timestamps = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
-    Buffer inputs; // the filter's colour and guides
     std::vector<std::shared_ptr<Slot>> slots;
     std::shared_ptr<Slot> reserved;
 
@@ -368,8 +367,8 @@ void VulkanCardPreview::Impl::finish(Slot& slot, CardPreviewInput const& input, 
     PresentParams params;
     params.traced = input.colour;
     params.hits = input.hits;
-    params.colour = inputs.address;
-    params.guides = inputs.address + VkDeviceSize(count) * 16;
+    params.colour = filter.Input();
+    params.guides = params.colour + VkDeviceSize(count) * 16;
     params.kept = slot.kept.address;
     params.target = slot.picture.address;
     params.width = input.width;
@@ -400,8 +399,7 @@ void VulkanCardPreview::Impl::finish(Slot& slot, CardPreviewInput const& input, 
     dispatch(slot.commands, params, count);
     barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
     std::string error;
-    if (!filter.Record(slot.commands, params.colour, params.guides, params.kept, input.previewWidth,
-                       input.previewHeight, how.filterPasses, &error))
+    if (!filter.Record(slot.commands, params.kept, input.previewWidth, input.previewHeight, how.filterPasses, &error))
         throw std::runtime_error(error);
     params.mode = how.transform ? kFinishTransform : kFinish;
     std::copy_n(how.matrix, 9, params.values);
@@ -514,7 +512,6 @@ void VulkanCardPreview::Impl::destroy()
 {
     for (auto& slot : slots) destroySlot(*slot);
     slots.clear();
-    destroyBuffer(inputs);
     destroyBuffer(readback);
     if (pipeline) vkDestroyPipeline(d.device, pipeline, nullptr);
     if (layout) vkDestroyPipelineLayout(d.device, layout, nullptr);
@@ -590,7 +587,7 @@ std::shared_ptr<VulkanCardPreview> VulkanCardPreview::Create(CardPreviewDevice c
 }
 
 bool VulkanCardPreview::Reserve(unsigned previewWidth, unsigned previewHeight, unsigned width, unsigned height,
-                                std::string* error)
+                                VulkanPreviewFilter& filter, std::string* error)
 {
     Impl& i = *m_impl;
     std::lock_guard lock(i.mutex);
@@ -629,17 +626,13 @@ bool VulkanCardPreview::Reserve(unsigned previewWidth, unsigned previewHeight, u
             i.destroyBuffer(i.reserved->kept);
             i.createBuffer(kept, Impl::Kind::Local, &i.reserved->kept);
         }
-        const VkDeviceSize inputs = VkDeviceSize(previewWidth) * previewHeight * 32;
-        if (i.inputs.size < inputs) {
-            i.destroyBuffer(i.inputs);
-            i.createBuffer(inputs, Impl::Kind::Local, &i.inputs);
-        }
-        return true;
+        const auto filterLock = filter.Lock();
+        if (filter.Reserve(previewWidth, previewHeight, error)) return true;
     } catch (std::exception const& e) {
-        i.reserved.reset();
         *error = e.what();
-        return false;
     }
+    i.reserved.reset();
+    return false;
 }
 
 std::shared_ptr<CardPicture> VulkanCardPreview::Finish(CardPreviewInput const& input, CardPreview const& how,
@@ -653,6 +646,8 @@ std::shared_ptr<CardPicture> VulkanCardPreview::Finish(CardPreviewInput const& i
         return nullptr;
     }
     const auto filterLock = filter.Lock();
+    // The filter of another view may have run since Reserve.
+    if (!filter.Reserve(input.previewWidth, input.previewHeight, error)) return nullptr;
     try {
         i.finish(*slot, input, how, filter);
     } catch (std::exception const& e) {
@@ -691,7 +686,10 @@ std::shared_ptr<VulkanCardPreview> VulkanCardPreview::Create(CardPreviewDevice c
     *error = "previews stay on the card on Windows only";
     return nullptr;
 }
-bool VulkanCardPreview::Reserve(unsigned, unsigned, unsigned, unsigned, std::string*) { return false; }
+bool VulkanCardPreview::Reserve(unsigned, unsigned, unsigned, unsigned, VulkanPreviewFilter&, std::string*)
+{
+    return false;
+}
 std::shared_ptr<CardPicture> VulkanCardPreview::Finish(CardPreviewInput const&, CardPreview const&,
                                                        VulkanPreviewFilter&, std::string*)
 {

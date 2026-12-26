@@ -2075,7 +2075,8 @@ bool VulkanDevice::Impl::beginCardPreview(PreviewRequest const& request, std::st
         *error = cardPreviewUnavailable;
         return false;
     }
-    if (!cardPreview->Reserve(request.previewWidth, request.previewHeight, request.width, request.height, error))
+    if (!cardPreview->Reserve(request.previewWidth, request.previewHeight, request.width, request.height, *filter,
+                              error))
         return false;
     const VkDeviceSize bytes = VkDeviceSize(request.previewWidth) * request.previewHeight * 16;
     if (cardOutput.size < bytes) {
