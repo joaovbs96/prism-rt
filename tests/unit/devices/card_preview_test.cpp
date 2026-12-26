@@ -1,15 +1,22 @@
-// Previews that stay on the graphics card (device/card_picture.h) against those through host memory.
-// prism_card_preview_test <scene.usd> [lost], with PRISM_GPU_SIMULATE_DEVICE_LOST.
+// Previews that stay on the graphics card (device/card_picture.h) against those through host memory,
+// and their copies into OpenGL textures (hydra/vulkan_to_gl.h) in a window that is never shown.
+// prism_card_preview_test <scene.usd> [kept|opengl|lost], lost with PRISM_GPU_SIMULATE_DEVICE_LOST.
 #include "camera/camera_projection.h"
 #include "device/card_picture.h"
 #include "device/device.h"
+#include "hydra/vulkan_to_gl.h"
 #include "session/progressive_target.h"
 #include "../scene_api_test_util.h"
+
+#include <pxr/imaging/garch/glApi.h>
+#include <pxr/imaging/hgi/hgi.h>
+#include <pxr/imaging/hgi/tokens.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <exception>
 #include <iostream>
 #include <memory>
@@ -24,6 +31,9 @@ namespace {
 
 using namespace prism::device;
 using Picture = std::shared_ptr<CardPicture>;
+
+using prism::hydra::CardImporter;
+using namespace std::chrono_literals;
 
 constexpr int kSkipped = 77;
 int failures = 0;
@@ -55,6 +65,8 @@ struct Previews {
     prism::CameraRayParameters camera;
     unsigned width = 320, height = 200, previewWidth = 320, previewHeight = 200;
 
+    // Each picture then differs from the ones before in colour and depth.
+    void Move() { camera.cameraToWorld[3][2] += 5.0; }
     PreviewRequest Request() const
     {
         PreviewRequest request;
@@ -167,7 +179,6 @@ void ComparePixels(Previews& previews)
 
 void CheckMemory(Previews& previews)
 {
-    using namespace std::chrono_literals;
     RenderDevice& device = previews.device;
     check(device.TrimPreviews(0ms), "unused memory is given back");
     std::string reason;
@@ -208,7 +219,6 @@ void CheckMemory(Previews& previews)
 
 void CheckLimits(Previews& previews)
 {
-    using namespace std::chrono_literals;
     // A large view takes two pictures.
     const Previews before = previews;
     previews.width = 2600;
@@ -230,12 +240,229 @@ void CheckLimits(Previews& previews)
     check(previews.device.KeepsPreviews(), "the device keeps previews to the end");
 }
 
+// An OpenGL context of its own.
+class Context {
+public:
+    Context()
+    {
+        m_window = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 16, 16, nullptr, nullptr, nullptr, nullptr);
+        m_dc = GetDC(m_window);
+        PIXELFORMATDESCRIPTOR format = {sizeof(PIXELFORMATDESCRIPTOR), 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL,
+                                        PFD_TYPE_RGBA, 32};
+        SetPixelFormat(m_dc, ChoosePixelFormat(m_dc, &format), &format);
+        m_context = wglCreateContext(m_dc);
+        Current(true);
+        if (!m_context || !GarchGLApiLoad()) throw std::runtime_error("no OpenGL context");
+        m_hgi = pxr::Hgi::CreateNamedHgi(pxr::HgiTokens->OpenGL);
+    }
+    ~Context()
+    {
+        Current(true);
+        m_hgi.reset();
+        Current(false);
+        wglDeleteContext(m_context);
+        ReleaseDC(m_window, m_dc);
+        DestroyWindow(m_window);
+    }
+    void Current(bool on) { wglMakeCurrent(on ? m_dc : nullptr, on ? m_context : nullptr); }
+    pxr::Hgi* operator->() { return m_hgi.get(); }
+    pxr::Hgi* Get() { return m_hgi.get(); }
+
+private:
+    HWND m_window = nullptr;
+    HDC m_dc = nullptr;
+    HGLRC m_context = nullptr;
+    pxr::HgiUniquePtr m_hgi;
+};
+
+// A viewport's textures and importer. Copies run with pixel transfer state that none expects.
+class Viewport {
+public:
+    Viewport(Context& context, unsigned width, unsigned height) : m_context(context)
+    {
+        pxr::HgiTextureDesc desc;
+        desc.dimensions = pxr::GfVec3i(int(width), int(height), 1);
+        desc.format = pxr::HgiFormatFloat32Vec4;
+        desc.usage = pxr::HgiTextureUsageBitsColorTarget | pxr::HgiTextureUsageBitsShaderRead;
+        m_colour = context->CreateTexture(desc);
+        desc.format = pxr::HgiFormatFloat32;
+        desc.usage = pxr::HgiTextureUsageBitsDepthTarget | pxr::HgiTextureUsageBitsShaderRead;
+        m_depth = context->CreateTexture(desc);
+        glGenBuffers(2, m_buffers);
+        Reset();
+    }
+    ~Viewport()
+    {
+        importer.reset();
+        glDeleteBuffers(2, m_buffers);
+        m_context->DestroyTexture(&m_colour);
+        m_context->DestroyTexture(&m_depth);
+    }
+    void Reset()
+    {
+        reason.clear();
+        importer = CardImporter::Create(m_context.Get(), &reason);
+        if (!importer) throw std::runtime_error("no importer: " + reason);
+    }
+    CardImporter::Result Copy(Picture const& picture, bool depth = true)
+    {
+        for (int i = 0; i < kStates; ++i) glPixelStorei(kNames[i], kValues[i]);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, m_buffers[0]);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, m_buffers[1]);
+        const auto result = importer->Copy(picture, m_colour, depth ? m_depth : pxr::HgiTextureHandle(), &reason);
+        bool same = glGetError() == GL_NO_ERROR && Get(GL_PIXEL_PACK_BUFFER_BINDING) == GLint(m_buffers[0]) &&
+            Get(GL_PIXEL_UNPACK_BUFFER_BINDING) == GLint(m_buffers[1]);
+        for (int i = 0; i < kStates; ++i) {
+            same = same && Get(kNames[i]) == kValues[i];
+            glPixelStorei(kNames[i], kNames[i] == GL_PACK_ALIGNMENT || kNames[i] == GL_UNPACK_ALIGNMENT ? 4 : 0);
+        }
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        check(same, "the host's OpenGL state is as before a copy");
+        return result;
+    }
+    // Whether the textures hold the picture, which has the preview's size.
+    bool Holds(Picture const& picture)
+    {
+        const auto pixels = picture->Read(&reason);
+        std::vector<float> colour, depth;
+        importer->ReadBack(m_colour, m_depth, &colour, &depth);
+        if (!pixels) return false;
+        std::vector<float> clamped = pixels->depth;
+        for (float& z : clamped) z = std::clamp(z, 0.0f, 1.0f);
+        return Largest(colour, pixels->colour) <= 1e-5f && Largest(depth, clamped) <= 1e-5f;
+    }
+
+    std::unique_ptr<CardImporter> importer;
+    std::string reason;
+
+private:
+    static constexpr int kStates = 8;
+    static constexpr GLenum kNames[kStates] = {
+        GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS,
+        GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS};
+    static constexpr GLint kValues[kStates] = {8, 5000, 2, 3, 1, 777, 5, 7};
+    static GLint Get(GLenum name)
+    {
+        GLint value = 0;
+        glGetIntegerv(name, &value);
+        return value;
+    }
+    Context& m_context;
+    pxr::HgiTextureHandle m_colour, m_depth;
+    GLuint m_buffers[2] = {};
+};
+
+void CheckOpenGl(Previews& previews)
+{
+    using Result = CardImporter::Result;
+    Context context;
+    Viewport viewport(context, previews.width, previews.height);
+    auto next = [&] {
+        previews.Move();
+        std::string error;
+        Picture picture = previews.Card(false, &error);
+        if (!picture) throw std::runtime_error("no preview on the card: " + error);
+        return picture;
+    };
+    // More pictures than there is memory: each is used again, after the checks too.
+    int right = 0;
+    std::deque<Picture> held; // two, as a host and the render thread: the memory takes turns
+    for (int i = 0; i < 24; ++i) {
+        const Picture picture = next();
+        held.push_back(picture);
+        if (held.size() > 2) held.pop_front();
+        right += viewport.Copy(picture) == Result::Copied && viewport.Holds(picture);
+        check(viewport.Copy(picture) == Result::Taken, "a second copy of a picture is refused");
+        viewport.importer->Release();
+    }
+    held.clear();
+    check(right == 24, std::to_string(right) + " of 24 pictures are copied as they are; " + viewport.reason);
+    {
+        const Picture picture = next();
+        check(viewport.Copy(picture, false) == Result::Copied, "a view without depth takes a picture");
+    }
+    // The memory goes back on both sides, and comes again.
+    glFinish();
+    viewport.importer->Trim();
+    check(previews.device.TrimPreviews(0ms), "a view at rest holds no memory: the device frees it");
+    const Picture after = next();
+    check(viewport.Copy(after) == Result::Copied && viewport.Holds(after), "a move after a rest is copied again");
+    {
+        // Memory that only the device gave back.
+        const Picture held = next();
+        check(viewport.Copy(held) == Result::Copied, "the picture before the device frees its memory");
+    }
+    glFinish();
+    viewport.importer->Release();
+    (void)previews.device.TrimPreviews(0ms);
+    viewport.importer->Release();
+    const Picture later = next();
+    check(viewport.Copy(later) == Result::Copied && viewport.Holds(later), "a copy after the device freed its memory");
+
+    // Each fault of a driver is found, before anything is shown.
+    for (std::string const fault : {"colour", "depth", "stale", "late"}) {
+        _putenv_s("PRISM_TEST_GPU_PRESENTATION_FAULT", fault.c_str());
+        viewport.Reset();
+        int copied = 0;
+        auto result = Result::Copied;
+        for (; copied < 16 && result == Result::Copied; ++copied) {
+            const Picture picture = next();
+            result = viewport.Copy(picture);
+            if (result == Result::Copied) check(viewport.Holds(picture), fault + ": a picture shown is right");
+            viewport.importer->Release();
+        }
+        check(result == Result::Wrong && (fault == "stale") == (copied > 1), fault + ": is found at the first use: " +
+              std::to_string(copied) + ", " + viewport.reason);
+        const char* const names = fault == "late" ? "too long" : fault == "colour" ? "colour" : "depth";
+        check(viewport.reason.find(names) != std::string::npos, fault + ": the reason: " + viewport.reason);
+    }
+    _putenv_s("PRISM_TEST_GPU_PRESENTATION_FAULT", "");
+
+    // Without its context a viewport touches nothing, and what it held is not written again.
+    viewport.Reset();
+    const Picture last = next();
+    check(viewport.Copy(last) == Result::Copied, "a copy before the context goes");
+    context.Current(false);
+    viewport.importer.reset();
+    check(bool(next()), "previews go on after a viewport without its context ended");
+    context.Current(true);
+    viewport.Reset();
+    const Picture again = next();
+    check(viewport.Copy(again) == Result::Copied && viewport.Holds(again), "the next viewport copies");
+    check(glGetError() == GL_NO_ERROR, "no OpenGL error is left");
+}
+
+// The device ends while the viewport holds its pictures.
+void CheckLost(Previews& previews)
+{
+    Context context;
+    Viewport viewport(context, previews.width, previews.height);
+    std::string error;
+    Picture held;
+    int copied = 0;
+    for (int i = 0; i < 16; ++i) {
+        Picture picture = previews.Card(false, &error);
+        if (!picture) break;
+        copied += viewport.Copy(picture) == CardImporter::Result::Copied;
+        held = std::move(picture);
+        previews.Move();
+    }
+    check(!previews.device.KeepsPreviews() && copied > 0, "the device is lost after " + std::to_string(copied) + " copies");
+    check(held && !held->Read(&error) && !error.empty(), "a lost device gives no pixels");
+    check(previews.device.TrimPreviews(0ms), "a lost device has nothing to give back");
+    check(!previews.Host().colour.empty(), "the previews go on through host memory");
+    held.reset();
+    viewport.importer->Trim();
+    check(glGetError() == GL_NO_ERROR, "no OpenGL error is left");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 2) return 2;
-    const bool lost = argc > 2 && std::string(argv[2]) == "lost";
+    const std::string part = argc > 2 ? argv[2] : "kept";
     try {
         prism::Renderer renderer(prism::test::TestRendererOptions());
         prism::Scene scene = renderer.createScene();
@@ -257,19 +484,11 @@ int main(int argc, char** argv)
         }
         Previews previews{*device, manager, prism::camera::RayParameters(camera, framing)};
         std::string error;
-        if (lost) {
-            std::vector<Picture> held;
-            for (int i = 0; i < 16; ++i) {
-                Picture picture = previews.Card(false, &error);
-                if (!picture) break;
-                held.push_back(std::move(picture));
-                if (held.size() > 1) held.erase(held.begin());
-            }
-            check(!device->KeepsPreviews() && held.size() == 1, "the device is lost while a picture is held");
-            for (Picture const& picture : held)
-                check(!picture->Read(&error) && !error.empty(), "a lost device gives no pixels");
-            check(device->TrimPreviews(std::chrono::milliseconds(0)), "a lost device has nothing to give back");
-            check(!previews.Host().colour.empty(), "the previews go on through host memory");
+        if (part == "lost") {
+            CheckLost(previews);
+        } else if (part == "opengl") {
+            device->RequireDevice();
+            CheckOpenGl(previews);
         } else {
             device->RequireDevice();
             ComparePixels(previews);
