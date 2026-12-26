@@ -1044,6 +1044,17 @@
     }
 
     parm {
+	name	"xn__prismhydrapresentation_vcbf"
+	label	"How previews reach the viewport"
+	type	string
+	default	{ "map" }
+	menu	{ "map" "map" "auto" "auto" }
+	help	"How previews reach the viewport (map: through host memory, auto: on the card if possible)"
+	parmtag	{ "spare_category" "Hydra" }
+	parmtag	{ "usdvaluetype" "string" }
+    }
+
+    parm {
 	name	"xn__prismhydrahostThreadPriority_nmbf"
 	label	"Host render thread priority while rendering"
 	type	string
