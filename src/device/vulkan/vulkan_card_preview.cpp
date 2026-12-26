@@ -697,10 +697,17 @@ std::shared_ptr<CardPicture> VulkanCardPreview::Finish(CardPreviewInput const& i
     return std::make_shared<Picture>(shared_from_this(), &i, slot, input.previewWidth, input.previewHeight);
 }
 
-void VulkanCardPreview::Shutdown(bool hung)
+void VulkanCardPreview::Close()
 {
+    // Under both locks: what a thread began under one of them is submitted.
     std::scoped_lock lock(m_impl->mutex, m_impl->readMutex);
     m_impl->closed.store(true);
+}
+
+void VulkanCardPreview::Shutdown(bool hung)
+{
+    Close();
+    std::scoped_lock lock(m_impl->mutex, m_impl->readMutex);
     m_impl->reserved.reset();
     if (!hung && m_impl->d.device) m_impl->destroy();
 }
@@ -735,6 +742,7 @@ std::shared_ptr<CardPicture> VulkanCardPreview::Finish(CardPreviewInput const&, 
 {
     return nullptr;
 }
+void VulkanCardPreview::Close() {}
 void VulkanCardPreview::Shutdown(bool) {}
 
 } // namespace prism::device::vulkan
