@@ -67,14 +67,20 @@ bool FilterSpirv(std::vector<char>* bytes, std::string* error)
     return true;
 }
 
+void Barrier(VkCommandBuffer commands, VkPipelineStageFlags from, VkAccessFlags written, VkPipelineStageFlags to,
+             VkAccessFlags used)
+{
+    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    barrier.srcAccessMask = written;
+    barrier.dstAccessMask = used;
+    vkCmdPipelineBarrier(commands, from, to, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+}
+
 // A global barrier between dispatches: every write before is visible after.
 void ComputeBarrier(VkCommandBuffer commands)
 {
-    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
-                         &barrier, 0, nullptr, 0, nullptr);
+    Barrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
 }
 
 } // namespace
@@ -108,6 +114,10 @@ struct VulkanPreviewFilter::Impl {
     Buffer input;   // host: the colour, then the guides
     Buffer work;    // device: the filtered light, the pass's other image, the prepared guides, the factors
     Buffer output;  // host: the filtered colour
+    // With memory of its own the card copies the input once and the filtered colour back: the
+    // passes read each of them several times.
+    bool copies = false;
+    Buffer images;  // device: the input, then the filtered colour
 
     ~Impl() { destroy(); }
     bool initialize(PreviewFilterDevice const& device, std::string* error);
@@ -132,7 +142,8 @@ void VulkanPreviewFilter::Impl::createBuffer(VkDeviceSize size, Memory kind, Buf
     *buffer = {};
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = std::max<VkDeviceSize>(16, size);
-    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     CheckVk(vkCreateBuffer(d.device, &info, nullptr, &buffer->buffer), "vkCreateBuffer");
     VkMemoryRequirements requirements;
     vkGetBufferMemoryRequirements(d.device, buffer->buffer, &requirements);
@@ -212,6 +223,7 @@ bool VulkanPreviewFilter::Impl::initialize(PreviewFilterDevice const& device, st
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(d.physical, &properties);
     timestampPeriod = properties.limits.timestampPeriod;
+    copies = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
     dispatchLimits = DispatchLimitsOf(properties.limits);
     // Test hook: PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE=1 fails the filter's creation.
     const char* simulate = std::getenv("PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE");
@@ -259,7 +271,7 @@ void VulkanPreviewFilter::Impl::destroy()
         d.device = VK_NULL_HANDLE;
         return;
     }
-    for (Buffer* buffer : {&input, &work, &output}) destroyBuffer(*buffer);
+    for (Buffer* buffer : {&input, &work, &output, &images}) destroyBuffer(*buffer);
     if (pipeline) vkDestroyPipeline(d.device, pipeline, nullptr);
     if (layout) vkDestroyPipelineLayout(d.device, layout, nullptr);
     if (fence) vkDestroyFence(d.device, fence, nullptr);
@@ -291,17 +303,18 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
     reserve(input, image + VkDeviceSize(count) * 16, Memory::Upload);
     reserve(work, image * 2 + VkDeviceSize(count) * 32 + VkDeviceSize(count) * 4, Memory::Device);
     reserve(output, image, Memory::Readback);
+    if (copies) reserve(images, image * 3, Memory::Device);
     std::memcpy(input.mapped, request.colour, size_t(image));
     std::memcpy(static_cast<char*>(input.mapped) + image, request.guides, size_t(count) * 16);
 
     FilterParams base;
-    base.colour = input.address;
-    base.guides = input.address + image;
+    base.colour = copies ? images.address : input.address;
+    base.guides = base.colour + image;
     const VkDeviceAddress direct = work.address, directOther = work.address + image;
     base.prepared = work.address + 2 * image;
     base.scale = base.prepared + VkDeviceSize(count) * 32;
     base.direct = direct;
-    base.output = output.address;
+    base.output = copies ? images.address + image * 2 : output.address;
     base.width = request.width;
     base.height = request.height;
 
@@ -316,6 +329,12 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
     vkBeginCommandBuffer(commands, &beginInfo);
     vkCmdResetQueryPool(commands, timestamps, 0, 2);
     vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps, 0);
+    if (copies) {
+        const VkBufferCopy whole{0, 0, image * 2};
+        vkCmdCopyBuffer(commands, input.buffer, images.buffer, 1, &whole);
+        Barrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    }
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
 
     auto run = [&](FilterMode mode, auto&& set) {
@@ -339,13 +358,17 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
         std::swap(from, to);
     }
     run(kCombine, [&](FilterParams& p) { p.direct = from; });
+    if (copies) {
+        Barrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        const VkBufferCopy filtered{image * 2, 0, image};
+        vkCmdCopyBuffer(commands, images.buffer, output.buffer, 1, &filtered);
+    }
     vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, 1);
     // The host reads the output.
-    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0,
-                         nullptr, 0, nullptr);
+    Barrier(commands, copies ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            copies ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+            VK_ACCESS_HOST_READ_BIT);
     vkEndCommandBuffer(commands);
 
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
