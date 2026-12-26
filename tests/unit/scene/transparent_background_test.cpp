@@ -198,6 +198,7 @@ struct View {
     bool cpu = false;
     bool progressive = false;
     bool pause = false; // while the finished samples are denoised
+    float exposureScale = 1.0f;
 };
 
 struct Pixel {
@@ -252,6 +253,7 @@ Picture render(prism::Renderer const& renderer, Stage& stage, View const& view =
     m[2][0] = 0; m[2][1] = 1; m[2][2] = 0;
     m[3][1] = 10;
     camera.cameraToWorld = prism::Constant(m);
+    camera.exposureScale = view.exposureScale;
     options.cameraDesc = camera;
     options.aovs = {prism::Aov::Color, prism::Aov::Diffuse, prism::Aov::Specular, prism::Aov::Emission};
     if (view.denoise) options.aovs.push_back(prism::Aov::Denoised);
@@ -393,6 +395,12 @@ void tint(prism::Renderer const& renderer)
         checkNear(again.color[c], clear.color[c], 0.02,
                   "coloured glass denoised after a pause, channel " + std::to_string(c));
 #endif
+    View black;
+    black.samples = 4;
+    black.exposureScale = 0.0f;
+    const Picture none = render(renderer, stage, black);
+    check(std::ranges::all_of(none.layers, [](Color3 const& c) { return c.x() == 0.0f && c.y() == 0.0f && c.z() == 0.0f; }),
+          "the light AOVs of coloured glass are black at exposure 0");
 
     // Without a dome the lamps give the colour, as they light a white card in
     // the glass's place; a near one as if half the glass's size away.
