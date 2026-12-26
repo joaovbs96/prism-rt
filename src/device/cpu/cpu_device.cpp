@@ -252,6 +252,8 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     // The shadows of catchers and the glass in the coverage are noisy too.
     const bool adaptiveCoverage = adaptive.Enabled() && scene.noisyCoverage() && request.coverage;
     std::vector<float> evenCoverageSums(adaptiveCoverage ? count : 0, 0.0f);
+    const bool through = request.through && scene.transparentBackground();
+    std::vector<Color3> throughSums(through ? count : 0, Color3(0));
     std::vector<int> samples(count, 0);
     // Denoising needs the albedo and normal guides of the light AOVs.
     const bool lightAovs = request.lightAovs != nullptr || request.denoised != nullptr;
@@ -306,6 +308,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
                         pixelSeed, lightAovs, motion);
                     sums[pixel] += ToFloat3(result.color);
                     if (request.coverage) coverageSums[pixel] += result.coverage;
+                    if (through) throughSums[pixel] += ToFloat3(result.through);
                     if (lightAovs) Add(aovSums[pixel], result.aovs);
                     if (adaptive.Enabled() && sample % 2 == 0) evenSums[pixel] += ToFloat3(result.color);
                     if (adaptiveCoverage && sample % 2 == 0) evenCoverageSums[pixel] += result.coverage;
@@ -363,6 +366,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
         Color3 value = sums[pixel];
         value /= float(samples[pixel]);
         for (int c = 0; c < 3; ++c) pixels[3 * pixel + c] = value[c];
+        if (through) throughSums[pixel] /= float(samples[pixel]);
         if (lightAovs) {
             LightAovPixel& a = aovSums[pixel];
             const float scale = 1.0f / float(samples[pixel]);
@@ -387,6 +391,10 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
         request.coverage->resize(count);
         for (size_t pixel = 0; pixel < count; ++pixel)
             (*request.coverage)[pixel] = std::clamp(coverageSums[pixel] / float(samples[pixel]), 0.0f, 1.0f);
+    }
+    if (through) {
+        *request.through = std::move(throughSums);
+        *request.backgroundLight = state->lights->backgroundLight;
     }
     return pixels;
 }
@@ -455,6 +463,8 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
         settings.causticDebug = CausticDebugMode();
     }
     CausticFilm causticFilm;
+    const bool through = request.through && scene.transparentBackground();
+    if (through) *request.backgroundLight = state->lights->backgroundLight * settings.exposureScale;
 
     std::shared_ptr<tbb::task_arena> arena;
     std::shared_ptr<const std::vector<unsigned>> pixelSeedsOwner;
@@ -546,6 +556,7 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
                                 request.colors[pixel] += ToFloat3(causticClampSample(
                                     causticFilm.value(pixel), settings.sampleClamp, settings.exposureScale));
                             request.coverage[pixel] = result.coverage;
+                            if (through) request.through[pixel] = ToFloat3(result.through);
                             if (request.lightAovs) request.lightAovs[pixel] = ToLightAovs(result.aovs);
                         }
                     }
@@ -598,6 +609,8 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
         request.shading.pixelCenters, ShaderPixelFilter(request.shading.pixelFilter),
         request.shading.nee.separateDome, uint(request.shading.nee.rouletteMode),
         uint(std::max(4, request.shading.nee.sobolGroups)), request.shading.nee.domeFolding};
+    const bool through = request.writeThrough && scene.transparentBackground();
+    if (through) *request.backgroundLight = state->lights->backgroundLight * settings.exposureScale;
     TraceOverrides overrides;
     if (request.directOnly) {
         overrides.depthLimit = 2;
@@ -657,6 +670,7 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
                 request.writePixel(px, py, color, coverage, nullptr);
             }
             if (request.writeLightAovs) request.writeLightAovs(px, py, ToLightAovs(result.aovs));
+            if (through) request.writeThrough(px, py, ToFloat3(result.through));
         }
     }
         });

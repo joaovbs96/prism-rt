@@ -132,7 +132,6 @@
     "threads": null,
     "time": null,
     "timeLimitSeconds": 0,
-    "transparentGlass": false,
     "untaggedColors": "lin_rec709",
     "verticalFov": 40,
     "view": "",
@@ -259,7 +258,6 @@
     "threads": null,
     "time": null,
     "timeLimitSeconds": 0,
-    "transparentGlass": false,
     "untaggedColors": "lin_rec709",
     "verticalFov": 40,
     "view": "",
@@ -388,7 +386,6 @@
     "threads": null,
     "time": null,
     "timeLimitSeconds": 0,
-    "transparentGlass": false,
     "untaggedColors": "lin_rec709",
     "verticalFov": 40,
     "view": "",
@@ -2752,34 +2749,6 @@
    ],
    "effects": {
     "timeLimitSeconds": 3
-   }
-  },
-  "--transparent-glass false": {
-   "flag": "--transparent-glass",
-   "base": "scene",
-   "args": [
-    "--scene",
-    "scene.usda",
-    "--camera",
-    "/Camera",
-    "--transparent-glass",
-    "false"
-   ],
-   "effects": {}
-  },
-  "--transparent-glass true": {
-   "flag": "--transparent-glass",
-   "base": "scene",
-   "args": [
-    "--scene",
-    "scene.usda",
-    "--camera",
-    "/Camera",
-    "--transparent-glass",
-    "true"
-   ],
-   "effects": {
-    "transparentGlass": true
    }
   },
   "--untagged-colors lin_rec709": {

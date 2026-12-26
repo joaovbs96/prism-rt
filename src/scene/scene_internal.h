@@ -67,8 +67,8 @@ struct SceneRenderSettings {
     bool domeFolding = false;
     prism::MneeMode mnee = prism::MneeMode::Auto;
     prism::CausticPassMode causticPass = prism::CausticPassMode::Off;
-    bool transparentGlass = false;
-    bool domeVisible = true; // to the camera; false only with transparentGlass, which it decides
+    bool outputAlpha = true; // the image has an alpha channel
+    bool domeVisible = true; // to the camera
     prism::TextureFiltering textureFiltering = prism::TextureFiltering::Filtered;
     bool honorDoubleSided = false;
     bool textureStreaming = true;

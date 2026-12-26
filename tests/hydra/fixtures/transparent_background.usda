@@ -6,7 +6,7 @@
     renderSettingsPrimPath = "/Render/Settings"
 )
 
-# The transparent background (prism:paths:transparentGlass): a glass ball,
+# The transparent background (prism:domeLightCameraVisibility): a glass ball,
 # a tinted rough one and a thin pane before a box, on a shadow catcher under a
 # dome, in a render product with an alpha.
 def Xform "World"
@@ -137,7 +137,6 @@ def Scope "Render"
         rel products = [</Render/Product>]
         uniform int2 resolution = (64, 64)
         bool prism:domeLightCameraVisibility = 0
-        bool prism:paths:transparentGlass = 1
         int prism:sampling:samples = 64
     }
 

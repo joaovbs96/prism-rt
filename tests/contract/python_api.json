@@ -4276,12 +4276,6 @@
    "readonly": false,
    "type": "float"
   },
-  "prismrt.RenderSettings.transparent_glass": {
-   "default": false,
-   "kind": "property",
-   "readonly": false,
-   "type": "bool"
-  },
   "prismrt.Renderer": {
    "bases": [],
    "kind": "class"
@@ -6829,8 +6823,7 @@
     },
     "texture_filtering": "TextureFiltering.Filtered",
     "texture_streaming": true,
-    "time_limit_seconds": 0.0,
-    "transparent_glass": false
+    "time_limit_seconds": 0.0
    },
    "kind": "property",
    "readonly": false,
@@ -10003,11 +9996,6 @@
    "kind": "property",
    "readonly": true,
    "type": "float | None"
-  },
-  "prismrt.usd.ResolvedRenderSettings.transparent_glass": {
-   "kind": "property",
-   "readonly": true,
-   "type": "bool | None"
   },
   "prismrt.usd.ResolvedRenderSettings.untagged_colors": {
    "kind": "property",

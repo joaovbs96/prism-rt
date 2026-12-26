@@ -417,7 +417,7 @@ struct PathState {
     // camera covers what lies behind it. What gets through to the background.
     bool clear;
     bool covered;
-    float background;
+    float3 background;
 #endif
     uint outcome;              // kPrimary*
     bool tracking;             // primary outcome still unresolved
@@ -2091,7 +2091,7 @@ struct PathTracer {
         crossedVisible = false;
         path.clear = settings.transparentBackground;
         path.covered = false;
-        path.background = 0.0f;
+        path.background = (float3)0.0f;
 #endif
         maxDepth = backend.maxDepth();
         rouletteDepth = backend.rouletteDepth();
@@ -3465,9 +3465,7 @@ struct PathTracer {
             if (path.clear) {
                 // The background: no light, but what gets through to it. Only
                 // this ray counts it (LightConnection::background).
-                const float3 w = path.weight;
-                if (!path.covered)
-                    path.background = w.x == w.y && w.y == w.z ? w.x : dot(w, settings.luminance);
+                if (!path.covered) path.background = path.weight;
                 path.active = false;
                 PRISM_COST_EXTEND_END(costExtend, inMedium);
                 return hit;
@@ -4680,7 +4678,11 @@ struct PathTracer {
         if (result.coverage == 0.0f) result.coverage = 1.0f - path.shadow;
 #endif
 #if PRISM_FEATURE_TRANSPARENT_BACKGROUND
-        if (sampleSettings.transparentBackground) result.coverage = 1.0f - path.background;
+        const float3 through = path.background;
+        if (sampleSettings.transparentBackground)
+            result.coverage = 1.0f - (through.x == through.y && through.y == through.z
+                                          ? through.x : dot(through, sampleSettings.luminance));
+        result.through = through;
 #endif
         return result;
     }

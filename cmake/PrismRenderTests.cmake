@@ -1478,6 +1478,20 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # The transparent background from the render settings: glass on a catcher.
     prism_add_parity_fixture(NAME transparent_background SCENE tests/hydra/fixtures/transparent_background.usda
         PRODUCTS transparent_background.exr LAYERS transparent_background.exr:A)
+    # A JPEG has no alpha: its glass is the one of a render with a visible dome.
+    set(_output "${CMAKE_BINARY_DIR}/parity/transparent_background")
+    foreach(_visible true false)
+        add_test(NAME prism_transparent_background_jpeg_${_visible}
+            COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/transparent_background.usda"
+                --camera-position -0.6,0.41,1.2 --camera-target -0.6,0.41,0.3 --vfov 20 --width 32 --height 32 --spp 16
+                --device cpu --dome-camera-visibility ${_visible} --output "${_output}/visible_${_visible}.jpg")
+        set_tests_properties(prism_transparent_background_jpeg_${_visible} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" FIXTURES_SETUP transparent_background_jpeg)
+    endforeach()
+    add_test(NAME prism_transparent_background_jpeg_match
+        COMMAND prism_compare_images "${_output}/visible_true.jpg" "${_output}/visible_false.jpg" --exact)
+    set_tests_properties(prism_transparent_background_jpeg_match PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED transparent_background_jpeg)
     add_test(NAME prism_shadow_catcher_jpeg_warning
         COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/shadow_catcher_product.usda"
             --camera /World/Camera --width 16 --height 16 --spp 1 --device cpu

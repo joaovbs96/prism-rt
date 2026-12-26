@@ -14,6 +14,7 @@
 #include "device/adaptive_sampling.h"
 #include "device/denoiser.h"
 #include "device/device.h"
+#include "background_tint.h"
 #include "output/aov.h"
 #include "refinement_tiles.h"
 
@@ -147,6 +148,9 @@ struct PassTiles {
     float const *coverage = nullptr;
     // Pixels this pass traced (adaptive sampling skips converged ones).
     std::function<bool(size_t pixel)> traced;
+    // Glass before a transparent background: what to add to a pixel's colour, and its
+    // alpha in place of the coverage. Empty without.
+    std::function<BackgroundTint(size_t pixel)> tint;
 };
 
 // Where a front end's outputs go. `output` indexes the outputs given to Run.
