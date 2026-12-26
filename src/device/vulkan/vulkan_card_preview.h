@@ -46,7 +46,9 @@ public:
     // null with the reason. No other submission writes `input`.
     std::shared_ptr<CardPicture> Finish(CardPreviewInput const& input, CardPreview const& how,
                                         VulkanPreviewFilter& filter, std::string* error);
-    // The device goes (idle, or `hung`: its objects are left): pictures still held give no pixels.
+    // Ends all work: pictures still held give no pixels.
+    void Close();
+    // The device goes (idle, or `hung`: its objects are left). Closes too.
     void Shutdown(bool hung);
 
     struct Impl;

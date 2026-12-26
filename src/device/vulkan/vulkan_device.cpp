@@ -261,7 +261,12 @@ VulkanDevice::Impl::~Impl()
         return;
     }
     phase("vulkan.destroy.idle");
-    vkDeviceWaitIdle(device);
+    // A host thread may read a preview: no submission may come after the wait.
+    if (cardPreview) cardPreview->Close();
+    {
+        std::lock_guard lock(queueMutex);
+        vkDeviceWaitIdle(device);
+    }
     previewFilter.reset();
     // A viewport may still hold a picture: it keeps its own reference to the memory.
     if (cardPreview) cardPreview->Shutdown(false);
