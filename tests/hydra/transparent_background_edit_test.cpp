@@ -11,6 +11,7 @@
 #include <pxr/imaging/hd/utils.h>
 
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <vector>
 
@@ -146,6 +147,31 @@ int RunTransparentBackgroundEditTests()
             HideDome(pane, true);
             const float raw = PreviewSpread(pane, false), clean = PreviewSpread(pane, true);
             Require(clean < 0.6f * raw, "The denoised preview's alpha is as noisy as the raw one's");
+
+            // Other denoise settings denoise a finished image again, without another sample.
+            const auto denoised = [](Fixture& target, bool prefilter) {
+                auto settings = target.bridge->GetSettings();
+                settings.denoise = true;
+                settings.denoiseSettings.prefilter = prefilter;
+                target.bridge->SetSettings(settings);
+                target.Render();
+                // As a host reads it: Read() returns the raw colour.
+                std::vector<float> image(size_t(Fixture::Size) * Fixture::Size * 4);
+                std::memcpy(image.data(), target.color.Map(), image.size() * sizeof(float));
+                target.color.Unmap();
+                return image;
+            };
+            Fixture live, once;
+            Populate(live);
+            HideDome(live, true);
+            Populate(once);
+            HideDome(once, true);
+            const auto first = denoised(live, true);
+            const int64_t traced = Stat(live.bridge->GetStats(), "colorTracedPixels");
+            const auto again = denoised(live, false), want = denoised(once, false);
+            Require(Stat(live.bridge->GetStats(), "colorTracedPixels") == traced, "The image was traced again");
+            Require(first != again, "The denoise settings change nothing");
+            Require(again == want, "A finished image denoised again differs from a fresh one");
         }
         std::cout << "Transparent background edit tests passed\n";
         return 0;
