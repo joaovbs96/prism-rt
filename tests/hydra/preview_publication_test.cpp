@@ -176,10 +176,11 @@ void CardPreviewsMatchImmediate()
     }
     // A host that maps: the next previews go through host memory, then the card is tried again.
     CardPresentation presentation;
-    presentation.SetMode("auto");
+    presentation.Enable(true);
     Require(!presentation.NextPreview(), "a preview stays on the card with no viewport to show it");
     presentation.AddViewport(1);
-    Require(presentation.NextPreview() && presentation.Fallback() != "the host reads the previews", "auto is not used");
+    Require(presentation.NextPreview() && presentation.Fallback() != "the host reads the previews",
+            "previews do not stay on the card");
     presentation.HostRead();
     int mapped = 0;
     while (mapped < 1000 && !presentation.NextPreview()) ++mapped;
@@ -187,8 +188,9 @@ void CardPreviewsMatchImmediate()
     presentation.Fail("a test");
     Require(!presentation.NextPreview() && presentation.Fallback() == "a test",
             "a failure does not end the previews on the card");
-    presentation.SetMode("map");
-    Require(presentation.Fallback().empty() && !presentation.Automatic(), "map is not used");
+    presentation.Enable(false);
+    Require(presentation.Fallback().empty() && !presentation.NextPreview(),
+            "a preview stays on the card though the setting is off");
 }
 
 // A preview with the values of the last one keeps its pixels; any other

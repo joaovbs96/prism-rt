@@ -102,7 +102,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Selection outline radius | none | `prism:selection:outlineRadius` | none | none | CLI flag: selection display of the Hydra viewport; C++ field: selection display of the Hydra viewport; Python: selection display of the Hydra viewport |
 | Use the host's selection settings | none | `prism:selection:useHostSettings` | none | none | CLI flag: selection display of the Hydra viewport; C++ field: selection display of the Hydra viewport; Python: selection display of the Hydra viewport |
 | Prism's own Hydra tasks | none | `prism:hydra:nativeTasks` | none | none | CLI flag: task handling of a Hydra host; C++ field: task handling of a Hydra host; Python: task handling of a Hydra host |
-| Preview presentation | none | `prism:hydra:presentation` | none | none | CLI flag: viewport of a Hydra host; C++ field: viewport of a Hydra host; Python: viewport of a Hydra host |
+| Keep the picture on the GPU | none | `prism:hydra:gpuPresentation` | none | none | CLI flag: viewport of a Hydra host; C++ field: viewport of a Hydra host; Python: viewport of a Hydra host |
 | Host render thread priority | none | `prism:hydra:hostThreadPriority` | none | none | CLI flag: the priority of a Hydra host's own render thread; C++ field: the priority of a Hydra host's own render thread; Python: the priority of a Hydra host's own render thread |
 | Keep the render storage between camera moves | none | `prism:hydra:keepPassScratch` | `ProgressiveOptions::keepPassScratch` | `ProgressiveOptions.keep_pass_scratch` | CLI flag: interactive viewport behaviour; a final render renders once |
 | OpenColorIO config | `--ocio-config` | `prism:color:ocioConfig` | `ColorOptions::config` | `ColorOptions.config` |  |

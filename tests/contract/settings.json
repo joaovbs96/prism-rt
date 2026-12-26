@@ -313,6 +313,12 @@
     "subdivisionMaxFaces": 3
    }
   },
+  "prism:hydra:gpuPresentation": {
+   "type": "bool",
+   "default": true,
+   "probe": null,
+   "cli_effects": {}
+  },
   "prism:hydra:hostThreadPriority": {
    "type": "string",
    "default": "auto",
@@ -328,12 +334,6 @@
   "prism:hydra:nativeTasks": {
    "type": "bool",
    "default": false,
-   "probe": null,
-   "cli_effects": {}
-  },
-  "prism:hydra:presentation": {
-   "type": "string",
-   "default": "map",
    "probe": null,
    "cli_effects": {}
   },

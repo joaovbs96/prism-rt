@@ -119,7 +119,7 @@ void PrismTaskDelegate::SetTerminalSceneIndex(
         // The transport filter's context replaces the delegate's own; a value
         // the host set before the render index existed carries over.
         _transport->GetTaskContext()->nativeTasks.store(_taskContext->nativeTasks.load());
-        _transport->GetTaskContext()->cardPresentation->SetMode(_taskContext->cardPresentation->Mode());
+        _transport->GetTaskContext()->cardPresentation->Enable(_taskContext->cardPresentation->Enabled());
         _taskContext = _transport->GetTaskContext();
         _sourceSceneIndex = _transport->GetSourceSceneIndex();
         _selectionSettings = _taskContext->selectionSettings;
@@ -327,8 +327,8 @@ VtDictionary PrismTaskDelegate::GetRenderStats() const
         _taskContext->presentationAtlasBytes.load(std::memory_order_relaxed)));
     result["presentationAtlasDraws"] = VtValue(static_cast<int64_t>(
         _taskContext->presentationAtlasDraws.load(std::memory_order_relaxed)));
-    // prism:hydra:presentation: where the last preview lay ("card" or "map"), why not on the
-    // card, and the previews that stayed there and were copied into a viewport there.
+    // prism:hydra:gpuPresentation: where the last preview lay ("gpu" or "host"), why not on the
+    // GPU, and the previews that stayed there and were copied into a viewport there.
     auto const &presentation = *_taskContext->cardPresentation;
     result["presentationPath"] = VtValue(std::string(presentation.Path()));
     result["presentationFallbackReason"] = VtValue(presentation.Fallback());

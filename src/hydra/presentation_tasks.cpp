@@ -245,11 +245,11 @@ private:
         context->presentationUploadBytes.fetch_add(bytes,std::memory_order_relaxed);
         context->presentationUploadCalls.fetch_add(1,std::memory_order_relaxed);
     }
-    // Draws a preview that lies on the card without reading it (prism:hydra:presentation); false
+    // Draws a preview that lies on the card without reading it (prism:hydra:gpuPresentation); false
     // when the publication is no such preview or cannot be imported.
     bool DrawCardPreview(HdTaskContext *ctx) {
         auto &presentation=*context->cardPresentation;
-        if (!presentation.Automatic()) return false;
+        if (!presentation.Usable()) return false;
         std::string reason;
         if (!importer) {
             importer=prism::hydra::CardImporter::Create(_GetHgi(),&reason);

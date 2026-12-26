@@ -1,36 +1,38 @@
 #pragma once
 
-// prism:hydra:presentation: how a moving viewport's previews reach its textures. "map" copies
-// them through host memory; "auto" copies them on the graphics card (device/card_picture.h) when
-// the viewport's task and the render thread both can, and falls back to "map".
+// prism:hydra:gpuPresentation: a moving viewport's previews are copied into its textures on the
+// graphics card (device/card_picture.h) where the viewport's task and the render thread both can.
+// Off, or where they cannot, the previews go through host memory.
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
 #include <string>
-#include <string_view>
 
 namespace prism::hydra {
 
 // Shared by PresentationInputTask, the render thread and the statistics.
 class CardPresentation final {
 public:
-    static const char *DefaultMode()
+    // On, unless PRISM_HYDRA_GPU_PRESENTATION says 0, false, off or no.
+    static bool Default()
     {
-        const char *value = std::getenv("PRISM_HYDRA_PRESENTATION");
-        return value && std::string_view(value) == "auto" ? "auto" : "map";
+        const char *text = std::getenv("PRISM_HYDRA_GPU_PRESENTATION");
+        std::string value(text ? text : "");
+        std::transform(value.begin(), value.end(), value.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return value != "0" && value != "false" && value != "off" && value != "no";
     }
-    void SetMode(std::string_view mode)
-    {
-        if (mode == "auto" || mode == "map") _automatic.store(mode == "auto");
-    }
-    const char *Mode() const { return _automatic.load() ? "auto" : "map"; }
-    bool Automatic() const { return _automatic.load() && !_failed.load(); }
+    void Enable(bool on) { _enabled.store(on); }
+    bool Enabled() const { return _enabled.load(); }
+    bool Usable() const { return _enabled.load() && !_failed.load(); }
 
     // Viewport tasks that can import pictures.
     void AddViewport(int count) { _viewports.fetch_add(count); }
-    // A viewport cannot import pictures, or an import failed: "map" from now on.
+    // A viewport cannot import pictures, or an import failed: host memory from now on.
     void Fail(std::string reason)
     {
         std::lock_guard lock(_mutex);
@@ -43,7 +45,7 @@ public:
     // Whether the next preview may stay on the card. Render thread.
     bool NextPreview()
     {
-        if (!Automatic() || _viewports.load() == 0) return false;
+        if (!Usable() || _viewports.load() == 0) return false;
         int left = _hostReads.load();
         if (left > 0) _hostReads.compare_exchange_strong(left, left - 1);
         return left <= 0;
@@ -51,7 +53,7 @@ public:
     // Why the last preview went through host memory; empty when it did not.
     std::string Fallback() const
     {
-        if (!_automatic.load()) return {};
+        if (!_enabled.load()) return {};
         std::lock_guard lock(_mutex);
         if (_failed.load()) return _reason;
         if (_viewports.load() == 0) return "no viewport task of PrismRT has drawn";
@@ -64,14 +66,14 @@ public:
         _onCard.store(onCard);
         if (onCard) published.fetch_add(1, std::memory_order_relaxed);
     }
-    const char *Path() const { return _onCard.load() ? "card" : "map"; }
+    const char *Path() const { return _onCard.load() ? "gpu" : "host"; }
 
     std::atomic<uint64_t> published{0}; // previews that stayed on the card
     std::atomic<uint64_t> drawn{0};     // copied into a viewport's textures there
 
 private:
     static constexpr int kMappedPreviews = 120;
-    std::atomic<bool> _automatic{std::string_view(DefaultMode()) == "auto"};
+    std::atomic<bool> _enabled{Default()};
     std::atomic<bool> _failed{false};
     std::atomic<bool> _onCard{false};
     std::atomic<int> _viewports{0};
