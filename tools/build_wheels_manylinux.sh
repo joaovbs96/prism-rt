@@ -281,7 +281,7 @@ build_viewer() {
         return
     fi
     echo "== viewer (log $logs/viewer.log)"
-    "$engine" run --rm -v "$viewer:/src/viewer:ro" -v "$viewer_host:/src/viewer-host:ro" -v "$out/viewer:/viewer" \
+    "$engine" run --rm -v "$viewer:/src/viewer:ro" -v "$viewer_host:/src/host:ro" -v "$out/viewer:/viewer" \
         prismrt-manylinux:prism-usdview \
         bash /src/prismrt/tools/ci/manylinux/build_viewer.sh "$jobs" > "$logs/viewer.log" 2>&1 || status=$?
     if [ $status != 0 ]; then
@@ -361,7 +361,7 @@ if [ $package = 1 ]; then
     check=$(mktemp -d "$out/package-check.XXXXXX")
     tar -xzf "$archive" -C "$check"
     bad=0
-    IFS=: read -ra paths <<< "$build_paths:/src/prismrt:/src/plugins:/src/viewer:/src/viewer-host"
+    IFS=: read -ra paths <<< "$build_paths:/src/prismrt:/src/plugins:/src/viewer:/src/host"
     for path in "${paths[@]}"; do
         [ "${#path}" -gt 1 ] || continue   # never "/" or ""
         if found=$(LC_ALL=C.UTF-8 grep -rlaP "(?<![\w.-])\Q$path\E(?![\w.-])" "$check/prismrt-$package_version"); then
