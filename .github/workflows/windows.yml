@@ -742,6 +742,8 @@ jobs:
               Set-Item "env:$name" $value
             }
           }
+          python -I tools/ci/retry.py -- python -I tools/build_wheel.py --build-dir build-wheel --fetch-default-dome
+          if ($LASTEXITCODE) { throw "download of the default dome texture failed" }
           Invoke-PrismRetry "scene plugins of the wheels" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows scene plugins of the wheels" {
             python tools/build_scene_plugins.py --fetch --root "$env:DEPS\wheel-plugins" --usd-root $usd `
               --work-dir "$env:OUT\wheel-plugins-work" --jobs 4
