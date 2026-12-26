@@ -48,9 +48,10 @@ Requirements
     https://joaovbs96.github.io/prism-rt/get-started/install/#tested-systems
   - Optional GPU rendering: a Vulkan 1.3 GPU with hardware ray tracing
     (VK_KHR_ray_query), such as NVIDIA RTX, AMD Radeon RX 6000 or newer or
-    Intel Arc, with an up-to-date driver. Tested with NVIDIA RTX cards; AMD
-    and Intel GPUs are not tested yet. Without a suitable GPU, PrismRT
-    renders on the CPU.
+    Intel Arc, with an up-to-date driver. Tested with NVIDIA RTX cards, and
+    on a Radeon RX 9070 XT on Windows. Other AMD GPUs, AMD on Linux and Intel
+    GPUs are not tested yet. Without a suitable GPU, PrismRT renders on the
+    CPU.
   - PrismRT Viewer needs a graphics driver with OpenGL 4.5, also when PrismRT
     renders on the CPU.
   - The Microsoft Visual C++ runtime DLLs are bundled.
