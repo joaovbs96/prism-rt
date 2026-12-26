@@ -1,0 +1,66 @@
+#pragma once
+
+// A preview that stays on the graphics card (PreviewRequest::card): its finished picture lies in
+// memory that the host's graphics API imports, so showing it copies nothing through host memory.
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace prism::device {
+
+// The preview's own size, rows bottom-up, as the session's previews.
+struct CardPixels {
+    unsigned width = 0, height = 0;
+    std::vector<float> colour;    // the filtered RGBA, in the working space
+    std::vector<float> depth;     // NDC z in [0, 1], 1 on a miss
+    std::vector<uint32_t> hits;   // placement and primitive of the pixel-centre hit; ~0u twice on a miss
+};
+
+class CardPicture {
+public:
+    virtual ~CardPicture() = default;
+
+    // The shared memory: RGBA32F at `colourOffset`, then R32F at `depthOffset`, both of the
+    // view's size, rows bottom-up without padding, in the output space.
+    struct Memory {
+        uint64_t id = 0;      // of the memory, unique in the process: pictures take turns in it
+        uint64_t allocationBytes = 0;
+        uint64_t bytes = 0;
+        uint64_t colourOffset = 0, depthOffset = 0;
+        bool dedicated = false;
+        unsigned width = 0, height = 0;
+        uint8_t deviceId[16] = {}, driverId[16] = {};
+    };
+    virtual Memory const& SharedMemory() const = 0;
+    // New handles of the memory and of the semaphore signalled with each picture in it. The
+    // caller closes them.
+    virtual bool ExportHandles(void** memory, void** semaphore, std::string* error) const = 0;
+    // True for one caller, who then waits for the semaphore in its graphics API. The signal has
+    // been given: PrismRT offers a picture only after its own fence passed.
+    virtual bool TakeSignal() = 0;
+    // The importer failed after TakeSignal: the memory is not written again.
+    virtual void Retire() = 0;
+    // The preview in host memory, copied from the card at the first call. Null when the card
+    // cannot give it.
+    virtual std::shared_ptr<const CardPixels> Read(std::string* error) = 0;
+};
+
+// How a preview kept on the card is finished. PreviewRequest::card points to one.
+struct CardPreview {
+    // depth = bias + dot(p, z) / dot(p, w) of a world position p (homogeneous), as the depth AOV.
+    float depthZ[4] = {}, depthW[4] = {};
+    float depthBias = 0.0f;
+    // Working space to output space, row-major.
+    bool transform = false;
+    float matrix[9] = {};
+    int filterPasses = 0;
+    // The finished picture; null with `refused` when the device made none and the caller asks
+    // again without a card preview.
+    std::shared_ptr<CardPicture> picture;
+    bool refused = false;
+    std::string reason;
+};
+
+} // namespace prism::device

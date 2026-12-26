@@ -446,18 +446,23 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     };
     std::vector<Target> targets;
     bool needPrimary = false, needLight = false;
+    device::CardPreview card;
+    const bool onCard = options.approximate && options.card && renderDevice.KeepsPreviews() &&
+                        target.PrepareCardPreview(card);
     const size_t pixels = static_cast<size_t>(result.width) * result.height;
     // Storage from the previous preview (its capacity; the values are reset).
     if (scratch && scratch->floats.size() < outputs.size()) scratch->floats.resize(outputs.size());
     if (scratch && scratch->ints.size() < outputs.size()) scratch->ints.resize(outputs.size());
     auto floatsOf = [&](size_t index, size_t count) {
         std::vector<float> v;
+        if (onCard) return v;
         if (scratch) v.swap(scratch->floats[index]);
         v.assign(count, 0.0f);
         return v;
     };
     auto intsOf = [&](size_t index, size_t count) {
         std::vector<int> v;
+        if (onCard) return v;
         if (scratch) v.swap(scratch->ints[index]);
         v.assign(count, -1);
         return v;
@@ -516,10 +521,11 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     const bool filter = options.approximate && hasColor;
     std::vector<ApproximateGuidePixel> localGuides;
     std::vector<ApproximateGuidePixel> &guides = scratch ? scratch->guides : localGuides;
-    if (filter) guides.assign(pixels, ApproximateGuidePixel{});
+    if (filter && !onCard) guides.assign(pixels, ApproximateGuidePixel{});
     result.tracedPixels = pixels;
     result.boundAovCount = targets.size();
-    for (Target const &t : targets) result.publishedBytes += target.PublishedBytes(t.output);
+    if (!onCard)
+        for (Target const &t : targets) result.publishedBytes += target.PublishedBytes(t.output);
 
     const double setupMilliseconds = 1000.0 * std::chrono::duration<double>(
         std::chrono::steady_clock::now() - setupStart).count();
@@ -601,10 +607,21 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
                 dst[0] = value.x(); dst[1] = value.y(); dst[2] = value.z();
             }
         };
+    if (onCard) {
+        card.filterPasses = kApproximatePasses;
+        request.card = &card;
+    }
     frame_timeline::Scope traceSpan(frame_timeline::Event::Trace);
-    if (!renderDevice.RenderPreview(scene, request)) return result;
+    const bool traced = renderDevice.RenderPreview(scene, request);
+    if (!traced && card.refused) {
+        PreviewOptions host = options;
+        host.card = false;
+        return RenderPreview(scene, view, settings, previewMaxDimension, outputs, target, frame, colorTracedPixels,
+                             renderDevice, host, scratch);
+    }
+    if (!traced) return result;
     traceSpan.Finish();
-    if (filter) {
+    if (filter && !onCard) {
         const frame_timeline::Scope filterSpan(frame_timeline::Event::Filter);
         // Each colour output shows the filtered RGB and the raw coverage.
         ApproximateFilterScratch localWork;
@@ -681,7 +698,8 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     auto const publicationStart = std::chrono::steady_clock::now();
     const frame_timeline::Scope publishSpan(frame_timeline::Event::Publish, result.publishedBytes);
     SleepMilliseconds(delay.publication);
-    for (size_t index : PublicationOrder(targets.size(), [&](size_t i) { return targets[i].kind; })) {
+    if (onCard) target.PublishCardPreview(card.picture, frame);
+    for (size_t index : PublicationOrder(onCard ? 0 : targets.size(), [&](size_t i) { return targets[i].kind; })) {
         Target const &t = targets[index];
         if (!t.ints.empty())
             target.PublishPreviewInt(t.output, result.width, result.height, t.ints, t.components, frame);

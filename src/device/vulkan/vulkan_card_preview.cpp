@@ -1,0 +1,694 @@
+#include "vulkan_card_preview.h"
+
+#include <stdexcept>
+
+#if defined(_WIN32)
+
+#include "vulkan_dispatch_grid.h"
+#include "vulkan_material_calls.h"
+#include "device/gpu/hlsl_compiler.h"
+#include "device/gpu/shader_pack.h"
+#include "device/gpu/shader_sources.h"
+
+#include <windows.h>
+#include <vulkan/vulkan_win32.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <format>
+#include <mutex>
+#include <utility>
+#include <vector>
+
+namespace prism::device::vulkan {
+
+namespace {
+
+// Pictures in turn: one is written while the newest waits for its host and the one before is
+// still copied by it.
+constexpr size_t kSlots = 3;
+constexpr VkExternalMemoryHandleTypeFlagBits kMemoryHandle = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+constexpr VkExternalSemaphoreHandleTypeFlagBits kSemaphoreHandle = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+
+// The push constants of shaders/gpu/vulkan/preview_present.hlsl.
+struct PresentParams {
+    uint64_t traced = 0, hits = 0, colour = 0, guides = 0, kept = 0, target = 0;
+    uint32_t width = 0, height = 0, previewWidth = 0, previewHeight = 0, mode = 0, rowThreads = 0;
+    float values[10] = {};
+};
+static_assert(sizeof(PresentParams) == 112);
+enum PresentMode : uint32_t { kGather = 0, kFinish = 1, kFinishTransform = 3 };
+
+void Check(VkResult result, const char* what)
+{
+    if (result != VK_SUCCESS) throw std::runtime_error(std::format("{} failed ({})", what, int(result)));
+}
+
+struct Buffer {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    void* mapped = nullptr;
+    VkDeviceSize size = 0, allocated = 0;
+    VkDeviceAddress address = 0;
+    bool dedicated = false;
+};
+
+// Bytes of the kept preview per pixel: the filtered colour, the depth, the hit.
+constexpr VkDeviceSize kKeptBytes = 16 + 4 + 8;
+
+struct Slot {
+    CardPicture::Memory shared;
+    Buffer picture; // exported
+    Buffer kept;
+    VkSemaphore semaphore = VK_NULL_HANDLE;
+    HANDLE memoryHandle = nullptr, semaphoreHandle = nullptr;
+    VkFence fence = VK_NULL_HANDLE;
+    VkCommandBuffer commands = VK_NULL_HANDLE;
+    // The semaphore's last signal has no wait yet.
+    std::atomic<bool> signalled{false};
+    std::atomic<bool> retired{false};
+};
+
+bool PresentSpirv(std::vector<char>* bytes, std::string* error)
+{
+    std::string source;
+    if (!gpu::LoadShaderSource("gpu/vulkan/preview_present.hlsl", &source)) {
+        *error = "the shader source of the previews kept on the card is missing";
+        return false;
+    }
+    if (gpu::PackedShader(source, gpu::HlslTarget::Spirv, {}, bytes) && PlausibleSpirv(*bytes)) return true;
+    const auto directory = gpu::ShaderCacheDirectory("vulkan");
+    const auto cached = directory /
+        (gpu::SourceDigest(source + gpu::HlslCompilerSignature(gpu::HlslTarget::Spirv)) + ".spv");
+    *bytes = ReadCacheFile(cached);
+    if (PlausibleSpirv(*bytes)) return true;
+    if (!gpu::CompileHlsl(source, gpu::HlslTarget::Spirv, directory, bytes, error)) return false;
+    if (!PlausibleSpirv(*bytes)) {
+        *error = "DXC produced no valid SPIR-V for the previews kept on the card";
+        return false;
+    }
+    WriteCacheFile(cached, bytes->data(), bytes->size());
+    return true;
+}
+
+} // namespace
+
+struct VulkanCardPreview::Impl {
+    CardPreviewDevice d;
+    VkPhysicalDeviceMemoryProperties memory{};
+    PFN_vkGetMemoryWin32HandleKHR getMemoryHandle = nullptr;
+    PFN_vkGetSemaphoreWin32HandleKHR getSemaphoreHandle = nullptr;
+    uint8_t deviceId[16] = {}, driverId[16] = {};
+    bool dedicatedOnly = false;
+    DispatchLimits dispatchLimits;
+
+    std::mutex mutex; // what a new picture uses: all but the readback below
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkQueryPool timestamps = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    Buffer inputs; // the filter's colour and guides
+    std::vector<std::shared_ptr<Slot>> slots;
+    std::shared_ptr<Slot> reserved;
+
+    std::mutex readMutex; // a host thread may read while a picture is made
+    VkCommandPool readPool = VK_NULL_HANDLE;
+    VkFence readFence = VK_NULL_HANDLE;
+    Buffer readback;
+
+    // No Vulkan call any more: the device is gone, or takes no more work.
+    std::atomic<bool> closed{false};
+
+    bool initialize(CardPreviewDevice const& device, std::string* error);
+    void createPipeline(std::vector<char> const& spirv);
+    uint32_t memoryType(uint32_t bits, VkMemoryPropertyFlags flags) const;
+    enum class Kind { Local, Shared, Readback };
+    void createBuffer(VkDeviceSize size, Kind kind, Buffer* buffer);
+    void destroyBuffer(Buffer& buffer);
+    std::shared_ptr<Slot> createSlot(unsigned width, unsigned height);
+    void destroySlot(Slot& slot);
+    void dispatch(VkCommandBuffer commands, PresentParams params, uint32_t count);
+    void finish(Slot& slot, CardPreviewInput const& input, CardPreview const& how, VulkanPreviewFilter& filter);
+    std::shared_ptr<const CardPixels> read(Slot const& slot, unsigned width, unsigned height);
+    void destroy();
+};
+
+uint32_t VulkanCardPreview::Impl::memoryType(uint32_t bits, VkMemoryPropertyFlags flags) const
+{
+    for (uint32_t i = 0; i < memory.memoryTypeCount; ++i)
+        if ((bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & flags) == flags) return i;
+    return ~0u;
+}
+
+void VulkanCardPreview::Impl::createBuffer(VkDeviceSize size, Kind kind, Buffer* buffer)
+{
+    *buffer = {};
+    VkExternalMemoryBufferCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+    external.handleTypes = kMemoryHandle;
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    if (kind == Kind::Shared) info.pNext = &external;
+    info.size = std::max<VkDeviceSize>(16, size);
+    info.usage = kind == Kind::Readback ? VK_BUFFER_USAGE_TRANSFER_DST_BIT
+        : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+            (kind == Kind::Local ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0);
+    Check(vkCreateBuffer(d.device, &info, nullptr, &buffer->buffer), "vkCreateBuffer");
+    VkMemoryDedicatedRequirements wants{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    VkMemoryRequirements2 needs{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+    needs.pNext = &wants;
+    VkBufferMemoryRequirementsInfo2 of{VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2};
+    of.buffer = buffer->buffer;
+    vkGetBufferMemoryRequirements2(d.device, &of, &needs);
+    VkMemoryRequirements const& requirements = needs.memoryRequirements;
+
+    uint32_t type = ~0u;
+    if (kind == Kind::Readback) {
+        const VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        type = memoryType(requirements.memoryTypeBits, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+        if (type == ~0u) type = memoryType(requirements.memoryTypeBits, host);
+    } else {
+        type = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    }
+    buffer->dedicated = kind == Kind::Shared &&
+        (dedicatedOnly || wants.requiresDedicatedAllocation || wants.prefersDedicatedAllocation);
+    VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+    dedicated.buffer = buffer->buffer;
+    VkExportMemoryAllocateInfo exported{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+    exported.handleTypes = kMemoryHandle;
+    if (buffer->dedicated) exported.pNext = &dedicated;
+    VkMemoryAllocateFlagsInfo flags{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
+    if (kind == Kind::Shared) flags.pNext = &exported;
+    flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    if (kind != Kind::Readback) allocation.pNext = &flags;
+    allocation.allocationSize = requirements.size;
+    allocation.memoryTypeIndex = type;
+    const VkResult result = type == ~0u ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+                                        : vkAllocateMemory(d.device, &allocation, nullptr, &buffer->memory);
+    if (result != VK_SUCCESS) {
+        vkDestroyBuffer(d.device, buffer->buffer, nullptr);
+        *buffer = {};
+        Check(result, "vkAllocateMemory");
+    }
+    buffer->size = info.size;
+    buffer->allocated = requirements.size;
+    Check(vkBindBufferMemory(d.device, buffer->buffer, buffer->memory, 0), "vkBindBufferMemory");
+    if (kind == Kind::Readback) {
+        Check(vkMapMemory(d.device, buffer->memory, 0, VK_WHOLE_SIZE, 0, &buffer->mapped), "vkMapMemory");
+        return;
+    }
+    VkBufferDeviceAddressInfo address{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+    address.buffer = buffer->buffer;
+    buffer->address = vkGetBufferDeviceAddress(d.device, &address);
+}
+
+void VulkanCardPreview::Impl::destroyBuffer(Buffer& buffer)
+{
+    if (buffer.buffer) vkDestroyBuffer(d.device, buffer.buffer, nullptr);
+    if (buffer.memory) vkFreeMemory(d.device, buffer.memory, nullptr);
+    buffer = {};
+}
+
+std::shared_ptr<Slot> VulkanCardPreview::Impl::createSlot(unsigned width, unsigned height)
+{
+    static std::atomic<uint64_t> ids{0};
+    auto slot = std::make_shared<Slot>();
+    CardPicture::Memory& shared = slot->shared;
+    shared.id = ++ids;
+    shared.width = width;
+    shared.height = height;
+    shared.depthOffset = uint64_t(width) * height * 16;
+    shared.bytes = shared.depthOffset + uint64_t(width) * height * 4;
+    std::memcpy(shared.deviceId, deviceId, sizeof(deviceId));
+    std::memcpy(shared.driverId, driverId, sizeof(driverId));
+    try {
+        createBuffer(shared.bytes, Kind::Shared, &slot->picture);
+        shared.allocationBytes = slot->picture.allocated;
+        shared.dedicated = slot->picture.dedicated;
+        VkMemoryGetWin32HandleInfoKHR memoryInfo{VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
+        memoryInfo.memory = slot->picture.memory;
+        memoryInfo.handleType = kMemoryHandle;
+        Check(getMemoryHandle(d.device, &memoryInfo, &slot->memoryHandle), "vkGetMemoryWin32HandleKHR");
+        VkExportSemaphoreCreateInfo exported{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO};
+        exported.handleTypes = kSemaphoreHandle;
+        VkSemaphoreCreateInfo semaphoreInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        semaphoreInfo.pNext = &exported;
+        Check(vkCreateSemaphore(d.device, &semaphoreInfo, nullptr, &slot->semaphore), "vkCreateSemaphore");
+        // An NT handle of a semaphore may be asked for once: importers get duplicates of it.
+        VkSemaphoreGetWin32HandleInfoKHR handleInfo{VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR};
+        handleInfo.semaphore = slot->semaphore;
+        handleInfo.handleType = kSemaphoreHandle;
+        Check(getSemaphoreHandle(d.device, &handleInfo, &slot->semaphoreHandle), "vkGetSemaphoreWin32HandleKHR");
+        VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        Check(vkCreateFence(d.device, &fenceInfo, nullptr, &slot->fence), "vkCreateFence");
+        VkCommandBufferAllocateInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        info.commandPool = pool;
+        info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        info.commandBufferCount = 1;
+        Check(vkAllocateCommandBuffers(d.device, &info, &slot->commands), "vkAllocateCommandBuffers");
+    } catch (...) {
+        destroySlot(*slot);
+        throw;
+    }
+    return slot;
+}
+
+void VulkanCardPreview::Impl::destroySlot(Slot& slot)
+{
+    if (slot.memoryHandle) CloseHandle(slot.memoryHandle);
+    if (slot.semaphoreHandle) CloseHandle(slot.semaphoreHandle);
+    slot.memoryHandle = slot.semaphoreHandle = nullptr;
+    if (slot.commands) vkFreeCommandBuffers(d.device, pool, 1, &slot.commands);
+    if (slot.fence) vkDestroyFence(d.device, slot.fence, nullptr);
+    if (slot.semaphore) vkDestroySemaphore(d.device, slot.semaphore, nullptr);
+    slot.commands = VK_NULL_HANDLE;
+    slot.fence = VK_NULL_HANDLE;
+    slot.semaphore = VK_NULL_HANDLE;
+    destroyBuffer(slot.picture);
+    destroyBuffer(slot.kept);
+}
+
+void VulkanCardPreview::Impl::createPipeline(std::vector<char> const& spirv)
+{
+    VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    moduleInfo.codeSize = spirv.size();
+    moduleInfo.pCode = reinterpret_cast<const uint32_t*>(spirv.data());
+    VkShaderModule module = VK_NULL_HANDLE;
+    Check(vkCreateShaderModule(d.device, &moduleInfo, nullptr, &module), "vkCreateShaderModule");
+    VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PresentParams)};
+    VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    layoutInfo.pushConstantRangeCount = 1;
+    layoutInfo.pPushConstantRanges = &range;
+    VkResult result = vkCreatePipelineLayout(d.device, &layoutInfo, nullptr, &layout);
+    if (result == VK_SUCCESS) {
+        VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        info.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+        info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        info.stage.module = module;
+        info.stage.pName = "main";
+        info.layout = layout;
+        result = vkCreateComputePipelines(d.device, d.pipelineCache, 1, &info, nullptr, &pipeline);
+    }
+    vkDestroyShaderModule(d.device, module, nullptr);
+    Check(result, "vkCreateComputePipelines");
+}
+
+bool VulkanCardPreview::Impl::initialize(CardPreviewDevice const& device, std::string* error)
+{
+    d = device;
+    getMemoryHandle = reinterpret_cast<PFN_vkGetMemoryWin32HandleKHR>(
+        vkGetDeviceProcAddr(d.device, "vkGetMemoryWin32HandleKHR"));
+    getSemaphoreHandle = reinterpret_cast<PFN_vkGetSemaphoreWin32HandleKHR>(
+        vkGetDeviceProcAddr(d.device, "vkGetSemaphoreWin32HandleKHR"));
+    VkPhysicalDeviceExternalBufferInfo bufferInfo{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
+    bufferInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    bufferInfo.handleType = kMemoryHandle;
+    VkExternalBufferProperties buffers{VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
+    vkGetPhysicalDeviceExternalBufferProperties(d.physical, &bufferInfo, &buffers);
+    VkPhysicalDeviceExternalSemaphoreInfo semaphoreInfo{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO};
+    semaphoreInfo.handleType = kSemaphoreHandle;
+    VkExternalSemaphoreProperties semaphores{VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
+    vkGetPhysicalDeviceExternalSemaphoreProperties(d.physical, &semaphoreInfo, &semaphores);
+    const VkExternalMemoryFeatureFlags features = buffers.externalMemoryProperties.externalMemoryFeatures;
+    if (!getMemoryHandle || !getSemaphoreHandle || !(features & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) ||
+        !(semaphores.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT)) {
+        *error = "the device cannot export buffers and semaphores";
+        return false;
+    }
+    dedicatedOnly = (features & VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT) != 0;
+    VkPhysicalDeviceIDProperties ids{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+    VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    properties.pNext = &ids;
+    vkGetPhysicalDeviceProperties2(d.physical, &properties);
+    std::memcpy(deviceId, ids.deviceUUID, sizeof(deviceId));
+    std::memcpy(driverId, ids.driverUUID, sizeof(driverId));
+    dispatchLimits = DispatchLimitsOf(properties.properties.limits);
+    vkGetPhysicalDeviceMemoryProperties(d.physical, &memory);
+
+    std::vector<char> spirv;
+    if (!PresentSpirv(&spirv, error)) return false;
+    try {
+        VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT | VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        poolInfo.queueFamilyIndex = d.queueFamily;
+        Check(vkCreateCommandPool(d.device, &poolInfo, nullptr, &pool), "vkCreateCommandPool");
+        Check(vkCreateCommandPool(d.device, &poolInfo, nullptr, &readPool), "vkCreateCommandPool");
+        VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        Check(vkCreateFence(d.device, &fenceInfo, nullptr, &readFence), "vkCreateFence");
+        VkQueryPoolCreateInfo queryInfo{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        queryInfo.queryCount = 2;
+        Check(vkCreateQueryPool(d.device, &queryInfo, nullptr, &timestamps), "vkCreateQueryPool");
+        createPipeline(spirv);
+    } catch (std::exception const& e) {
+        *error = e.what();
+        return false;
+    }
+    return true;
+}
+
+void VulkanCardPreview::Impl::dispatch(VkCommandBuffer commands, PresentParams params, uint32_t count)
+{
+    const DispatchGrid grid = ComputeGrid((count + 63) / 64, dispatchLimits);
+    if (grid.y == 0) throw std::runtime_error("the picture exceeds the device's dispatch limits");
+    params.rowThreads = grid.x * 64;
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    vkCmdPushConstants(commands, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params), &params);
+    vkCmdDispatch(commands, grid.x, grid.y, 1);
+}
+
+void VulkanCardPreview::Impl::finish(Slot& slot, CardPreviewInput const& input, CardPreview const& how,
+                                     VulkanPreviewFilter& filter)
+{
+    const uint32_t count = input.previewWidth * input.previewHeight;
+    PresentParams params;
+    params.traced = input.colour;
+    params.hits = input.hits;
+    params.colour = inputs.address;
+    params.guides = inputs.address + VkDeviceSize(count) * 16;
+    params.kept = slot.kept.address;
+    params.target = slot.picture.address;
+    params.width = input.width;
+    params.height = input.height;
+    params.previewWidth = input.previewWidth;
+    params.previewHeight = input.previewHeight;
+
+    // A recording that failed half way is dropped.
+    Check(vkResetCommandBuffer(slot.commands, 0), "vkResetCommandBuffer");
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    Check(vkBeginCommandBuffer(slot.commands, &begin), "vkBeginCommandBuffer");
+    vkCmdResetQueryPool(slot.commands, timestamps, 0, 2);
+    vkCmdWriteTimestamp(slot.commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps, 0);
+    auto barrier = [&](VkPipelineStageFlags from, VkAccessFlags written) {
+        VkMemoryBarrier all{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        all.srcAccessMask = written;
+        all.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(slot.commands, from, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &all, 0, nullptr, 0,
+                             nullptr);
+    };
+    // After the trace's submissions, and an earlier picture's.
+    barrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT);
+    params.mode = kGather;
+    std::copy_n(how.depthZ, 4, params.values);
+    std::copy_n(how.depthW, 4, params.values + 4);
+    params.values[8] = how.depthBias;
+    dispatch(slot.commands, params, count);
+    barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+    std::string error;
+    if (!filter.Record(slot.commands, params.colour, params.guides, params.kept, input.previewWidth,
+                       input.previewHeight, how.filterPasses, &error))
+        throw std::runtime_error(error);
+    params.mode = how.transform ? kFinishTransform : kFinish;
+    std::copy_n(how.matrix, 9, params.values);
+    dispatch(slot.commands, params, input.width * input.height);
+    // The picture goes to the other graphics API. Its next writer discards the contents, so it
+    // takes no ownership back.
+    VkBufferMemoryBarrier release{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+    release.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    release.srcQueueFamilyIndex = d.queueFamily;
+    release.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+    release.buffer = slot.picture.buffer;
+    release.size = VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
+                         nullptr, 1, &release, 0, nullptr);
+    vkCmdWriteTimestamp(slot.commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, 1);
+    Check(vkEndCommandBuffer(slot.commands), "vkEndCommandBuffer");
+
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &slot.commands;
+    submit.signalSemaphoreCount = 1;
+    submit.pSignalSemaphores = &slot.semaphore;
+    // A picture that nobody took left its semaphore signalled: this submission takes the signal.
+    const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    if (slot.signalled.exchange(false)) {
+        submit.waitSemaphoreCount = 1;
+        submit.pWaitSemaphores = &slot.semaphore;
+        submit.pWaitDstStageMask = &waitStage;
+    }
+    Check(vkResetFences(d.device, 1, &slot.fence), "vkResetFences");
+    const int64_t submitTime = d.cardClock ? frame_timeline::Now() : 0;
+    VkResult result;
+    {
+        std::lock_guard lock(*d.queueMutex);
+        result = vkQueueSubmit(d.queue, 1, &submit, slot.fence);
+    }
+    if (result == VK_SUCCESS) result = d.wait(slot.fence);
+    if (result != VK_SUCCESS) {
+        // Its semaphore's state is not known, and the card may still run the submission.
+        slot.retired.store(true);
+        closed.store(true);
+        Check(result, "the submission of a preview kept on the card");
+    }
+    slot.signalled.store(true);
+    uint64_t ticks[2] = {0, 0};
+    if (d.cardClock && vkGetQueryPoolResults(d.device, timestamps, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
+                                             VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+        d.cardClock->Record(frame_timeline::Event::Filter, ticks, submitTime, frame_timeline::Now());
+}
+
+std::shared_ptr<const CardPixels> VulkanCardPreview::Impl::read(Slot const& slot, unsigned width, unsigned height)
+{
+    std::lock_guard lock(readMutex);
+    if (closed.load()) throw std::runtime_error("the graphics device is gone");
+    const size_t count = size_t(width) * height;
+    const VkDeviceSize bytes = VkDeviceSize(count) * kKeptBytes;
+    if (readback.size < bytes) {
+        destroyBuffer(readback);
+        createBuffer(bytes, Kind::Readback, &readback);
+    }
+    VkCommandBufferAllocateInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    info.commandPool = readPool;
+    info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    info.commandBufferCount = 1;
+    VkCommandBuffer commands = VK_NULL_HANDLE;
+    Check(vkAllocateCommandBuffers(d.device, &info, &commands), "vkAllocateCommandBuffers");
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(commands, &begin);
+    VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    before.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    before.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &before,
+                         0, nullptr, 0, nullptr);
+    const VkBufferCopy region{0, 0, bytes};
+    vkCmdCopyBuffer(commands, slot.kept.buffer, readback.buffer, 1, &region);
+    VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    after.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &after, 0, nullptr,
+                         0, nullptr);
+    vkEndCommandBuffer(commands);
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &commands;
+    vkResetFences(d.device, 1, &readFence);
+    VkResult result;
+    {
+        std::lock_guard queue(*d.queueMutex);
+        result = vkQueueSubmit(d.queue, 1, &submit, readFence);
+    }
+    if (result == VK_SUCCESS) result = d.wait(readFence);
+    if (result != VK_SUCCESS) {
+        closed.store(true);
+        Check(result, "copying a preview back from the card");
+    }
+    vkFreeCommandBuffers(d.device, readPool, 1, &commands);
+    auto pixels = std::make_shared<CardPixels>();
+    pixels->width = width;
+    pixels->height = height;
+    auto const* data = static_cast<const float*>(readback.mapped);
+    pixels->colour.assign(data, data + 4 * count);
+    pixels->depth.assign(data + 4 * count, data + 5 * count);
+    pixels->hits.resize(2 * count);
+    std::memcpy(pixels->hits.data(), data + 5 * count, count * 8);
+    return pixels;
+}
+
+void VulkanCardPreview::Impl::destroy()
+{
+    for (auto& slot : slots) destroySlot(*slot);
+    slots.clear();
+    destroyBuffer(inputs);
+    destroyBuffer(readback);
+    if (pipeline) vkDestroyPipeline(d.device, pipeline, nullptr);
+    if (layout) vkDestroyPipelineLayout(d.device, layout, nullptr);
+    if (timestamps) vkDestroyQueryPool(d.device, timestamps, nullptr);
+    if (readFence) vkDestroyFence(d.device, readFence, nullptr);
+    if (pool) vkDestroyCommandPool(d.device, pool, nullptr);
+    if (readPool) vkDestroyCommandPool(d.device, readPool, nullptr);
+    d.device = VK_NULL_HANDLE;
+}
+
+namespace {
+
+class Picture final : public CardPicture {
+public:
+    Picture(std::shared_ptr<VulkanCardPreview> owner, VulkanCardPreview::Impl* impl, std::shared_ptr<Slot> slot,
+            unsigned width, unsigned height)
+        : m_owner(std::move(owner)), m_impl(impl), m_slot(std::move(slot)), m_width(width), m_height(height) {}
+
+    Memory const& SharedMemory() const override { return m_slot->shared; }
+    bool ExportHandles(void** memory, void** semaphore, std::string* error) const override
+    {
+        std::lock_guard lock(m_impl->mutex);
+        const HANDLE self = GetCurrentProcess();
+        HANDLE a = nullptr, b = nullptr;
+        if (m_impl->closed.load() || !m_slot->memoryHandle || !m_slot->semaphoreHandle ||
+            !DuplicateHandle(self, m_slot->memoryHandle, self, &a, 0, FALSE, DUPLICATE_SAME_ACCESS) ||
+            !DuplicateHandle(self, m_slot->semaphoreHandle, self, &b, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+            if (a) CloseHandle(a);
+            if (error) *error = "the memory of the picture has no handle";
+            return false;
+        }
+        *memory = a;
+        *semaphore = b;
+        return true;
+    }
+    bool TakeSignal() override { return !m_impl->closed.load() && !m_slot->retired.load() && m_slot->signalled.exchange(false); }
+    void Retire() override { m_slot->retired.store(true); }
+    std::shared_ptr<const CardPixels> Read(std::string* error) override
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_pixels) {
+            try {
+                m_pixels = m_impl->read(*m_slot, m_width, m_height);
+            } catch (std::exception const& e) {
+                if (error) *error = e.what();
+            }
+        }
+        return m_pixels;
+    }
+
+private:
+    std::shared_ptr<VulkanCardPreview> m_owner; // keeps *m_impl
+    VulkanCardPreview::Impl* m_impl;
+    std::shared_ptr<Slot> m_slot;
+    unsigned m_width, m_height;
+    std::mutex m_mutex;
+    std::shared_ptr<const CardPixels> m_pixels;
+};
+
+} // namespace
+
+VulkanCardPreview::VulkanCardPreview(std::unique_ptr<Impl> impl) : m_impl(std::move(impl)) {}
+VulkanCardPreview::~VulkanCardPreview() = default; // Shutdown has run
+
+std::shared_ptr<VulkanCardPreview> VulkanCardPreview::Create(CardPreviewDevice const& device, std::string* error)
+{
+    auto impl = std::make_unique<Impl>();
+    if (!impl->initialize(device, error)) {
+        impl->destroy();
+        return nullptr;
+    }
+    return std::shared_ptr<VulkanCardPreview>(new VulkanCardPreview(std::move(impl)));
+}
+
+bool VulkanCardPreview::Reserve(unsigned previewWidth, unsigned previewHeight, unsigned width, unsigned height,
+                                std::string* error)
+{
+    Impl& i = *m_impl;
+    std::lock_guard lock(i.mutex);
+    i.reserved.reset();
+    if (i.closed.load()) {
+        *error = "the graphics device takes no more work";
+        return false;
+    }
+    const VkDeviceSize kept = VkDeviceSize(previewWidth) * previewHeight * kKeptBytes;
+    try {
+        // Only this list holds a slot whose picture is gone, and nothing on the card uses it.
+        for (auto it = i.slots.begin(); it != i.slots.end();) {
+            Slot& slot = **it;
+            const bool fits = slot.shared.width == width && slot.shared.height == height;
+            if (it->use_count() == 1 && !slot.retired.load() && !fits) {
+                i.destroySlot(slot);
+                it = i.slots.erase(it);
+                continue;
+            }
+            if (it->use_count() == 1 && !slot.retired.load() && !i.reserved) i.reserved = *it;
+            ++it;
+        }
+        if (!i.reserved) {
+            if (i.slots.size() >= kSlots) {
+                *error = "every picture is still in use";
+                return false;
+            }
+            if (i.d.fits && !i.d.fits(VkDeviceSize(width) * height * 20 + kept)) {
+                *error = "too little device memory is free";
+                return false;
+            }
+            i.reserved = i.createSlot(width, height);
+            i.slots.push_back(i.reserved);
+        }
+        if (i.reserved->kept.size < kept) {
+            i.destroyBuffer(i.reserved->kept);
+            i.createBuffer(kept, Impl::Kind::Local, &i.reserved->kept);
+        }
+        const VkDeviceSize inputs = VkDeviceSize(previewWidth) * previewHeight * 32;
+        if (i.inputs.size < inputs) {
+            i.destroyBuffer(i.inputs);
+            i.createBuffer(inputs, Impl::Kind::Local, &i.inputs);
+        }
+        return true;
+    } catch (std::exception const& e) {
+        i.reserved.reset();
+        *error = e.what();
+        return false;
+    }
+}
+
+std::shared_ptr<CardPicture> VulkanCardPreview::Finish(CardPreviewInput const& input, CardPreview const& how,
+                                                       VulkanPreviewFilter& filter, std::string* error)
+{
+    Impl& i = *m_impl;
+    std::lock_guard lock(i.mutex);
+    const std::shared_ptr<Slot> slot = std::exchange(i.reserved, nullptr);
+    if (!slot || i.closed.load()) {
+        *error = "the graphics device takes no more work";
+        return nullptr;
+    }
+    const auto filterLock = filter.Lock();
+    try {
+        i.finish(*slot, input, how, filter);
+    } catch (std::exception const& e) {
+        *error = e.what();
+        return nullptr;
+    }
+    return std::make_shared<Picture>(shared_from_this(), &i, slot, input.previewWidth, input.previewHeight);
+}
+
+void VulkanCardPreview::Shutdown(bool hung)
+{
+    std::scoped_lock lock(m_impl->mutex, m_impl->readMutex);
+    m_impl->closed.store(true);
+    m_impl->reserved.reset();
+    if (!hung && m_impl->d.device) m_impl->destroy();
+}
+
+} // namespace prism::device::vulkan
+
+#else
+
+namespace prism::device::vulkan {
+
+struct VulkanCardPreview::Impl {};
+
+VulkanCardPreview::VulkanCardPreview(std::unique_ptr<Impl> impl) : m_impl(std::move(impl)) {}
+VulkanCardPreview::~VulkanCardPreview() = default;
+std::shared_ptr<VulkanCardPreview> VulkanCardPreview::Create(CardPreviewDevice const&, std::string* error)
+{
+    *error = "previews stay on the card on Windows only";
+    return nullptr;
+}
+bool VulkanCardPreview::Reserve(unsigned, unsigned, unsigned, unsigned, std::string*) { return false; }
+std::shared_ptr<CardPicture> VulkanCardPreview::Finish(CardPreviewInput const&, CardPreview const&,
+                                                       VulkanPreviewFilter&, std::string*)
+{
+    return nullptr;
+}
+void VulkanCardPreview::Shutdown(bool) {}
+
+} // namespace prism::device::vulkan
+
+#endif

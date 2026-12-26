@@ -310,6 +310,19 @@ bool VulkanDevice::Impl::flushUploads(std::string* error)
     return ok;
 }
 
+void VulkanDevice::Impl::bindSlot(int slot, Buffer const& buffer)
+{
+    if (!descriptorSet) return;
+    VkDescriptorBufferInfo info{buffer.buffer, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = descriptorSet;
+    write.dstBinding = uint32_t(slot);
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.pBufferInfo = &info;
+    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+}
+
 void* VulkanDevice::Impl::renderBuffer(int slot, size_t bytes)
 {
     if (buffers[slot].size < bytes) {
@@ -332,16 +345,7 @@ void* VulkanDevice::Impl::renderBuffer(int slot, size_t bytes)
         if (!upload(slot, nullptr, bytes))
             throw prism::Error(prism::ErrorCode::OutOfMemory,
                                gpu::AllocationError("cannot allocate a render buffer", bytes));
-        if (descriptorSet) {
-            VkDescriptorBufferInfo info{buffers[slot].buffer, 0, VK_WHOLE_SIZE};
-            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            write.dstSet = descriptorSet;
-            write.dstBinding = uint32_t(slot);
-            write.descriptorCount = 1;
-            write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            write.pBufferInfo = &info;
-            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
-        }
+        bindSlot(slot, buffers[slot]);
     }
     return hostViews[slot].buffer ? hostViews[slot].mapped : buffers[slot].mapped;
 }
