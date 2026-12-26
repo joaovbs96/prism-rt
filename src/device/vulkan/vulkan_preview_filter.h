@@ -8,6 +8,8 @@
 #include "device/device.h"
 #include "vulkan_api.h"
 
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -23,6 +25,7 @@ struct PreviewFilterDevice {
     uint32_t queueFamily = 0;
     std::mutex* queueMutex = nullptr;
     VkPipelineCache pipelineCache = VK_NULL_HANDLE;
+    std::function<uint64_t()> freeMemory; // free device-local memory, bytes
 };
 
 class VulkanPreviewFilter {
@@ -35,6 +38,8 @@ public:
     bool Filter(PreviewFilterRequest const& request, std::string* error);
     // The GPU time of the last filter, milliseconds.
     double LastGpuMilliseconds() const;
+    // Whether the last filter copied its images to the card's own memory.
+    bool LastCopied() const;
 
     struct Impl;
 

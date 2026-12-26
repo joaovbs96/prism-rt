@@ -234,6 +234,12 @@ if(PRISM_ENABLE_VULKAN)
     set_tests_properties(prism_preview_filter_vulkan_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/preview_filter_cache"
         SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+    # The same without free device memory: its images stay in the host's.
+    add_test(NAME prism_preview_filter_vulkan_host_memory_test COMMAND prism_preview_filter_vulkan_test)
+    set_tests_properties(prism_preview_filter_vulkan_host_memory_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/preview_filter_cache;PRISM_GPU_FREE_MEMORY_MIB=0;PRISM_GPU_VERBOSE=1"
+        PASS_REGULAR_EXPRESSION "images in host memory.*matches the host filter bit for bit"
+        SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
 endif()
 # Every core Vulkan function the device calls is in the table that builds
 # opening the loader at run time resolve (src/device/vulkan/vulkan_functions.inc),
