@@ -113,8 +113,9 @@ int main()
     else expect("missing", "", "the preview filter's shader source");
 
     // The previews kept on the card.
-    if (LoadShaderSource("gpu/vulkan/preview_present.hlsl", &source))
-        expect(compiled(source), "", "the shader of previews kept on the card");
+    if (LoadShaderSource("gpu/vulkan/preview_present.hlsl", &source) &&
+        LoadShaderSource("gpu/preview_present.hlsl", &entry))
+        expect(compiled(source + "\n" + entry), "", "the shader of previews kept on the card");
     else expect("missing", "", "the shader source of previews kept on the card");
 
     if (failures) return 1;
