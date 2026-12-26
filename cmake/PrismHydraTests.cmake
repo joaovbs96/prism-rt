@@ -348,6 +348,20 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.cpp")
             ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/view_timeline/cache"
             TIMEOUT 600)
     endforeach()
+    # Previews that stay on the graphics card in an OpenGL window (prism:hydra:gpuPresentation): each
+    # copy against the preview read back from the card, and the finished picture against the one with
+    # the setting off. Then the setting and the device change during a movement.
+    if(WIN32 AND PRISM_ENABLE_VULKAN)
+        foreach(_case copies fault_colour fault_depth fault_stale fault_late memory switch preparing lost)
+            add_test(NAME prism_hydra_card_presentation_${_case}_vulkan
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/card_presentation.py"
+                    $<TARGET_FILE:prism_hydra_view_timeline> "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda"
+                    /World/Camera $<TARGET_FILE:prism_compare_images> "${CMAKE_BINARY_DIR}/card_presentation" ${_case})
+            set_tests_properties(prism_hydra_card_presentation_${_case}_vulkan PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/card_presentation/cache"
+                LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900)
+        endforeach()
+    endif()
 endif()
 # Materials follow incremental edits of an open session (value edit, texture connected and disconnected,
 # topology): the image equals a fresh engine's after each edit. On Vulkan a structural edit plans a new

@@ -56,8 +56,13 @@ struct Options {
     std::string scene, camera, output;
     int width = 1280, height = 720, spp = 4096, repeats = 3;
     double move = 8.0, rest = 8.0, rate = 60.0, warmup = 5.0, degrees = 15.0;
-    bool present = false, converge = false;
+    bool present = false, converge = false, early = false;
     std::vector<std::pair<std::string, std::string>> settings;
+    struct Change {
+        int64_t input;
+        std::string name, value;
+    };
+    std::vector<Change> changes; // in the order of their inputs
 
     // The last input of a movement returns to the scene's view.
     int64_t InputsPerMovement() const { return int64_t(std::lround(move * rate)) + 1; }
@@ -130,6 +135,16 @@ public:
         }
         if (due != m_applied) {
             m_applied = due;
+            for (; m_changed < m_options.changes.size() && m_options.changes[m_changed].input <= due; ++m_changed) {
+                Options::Change const& change = m_options.changes[m_changed];
+                std::cerr << "input " << due << ": " << change.name << ' ' << change.value << '\n';
+                m_engine->SetRendererSetting(TfToken(change.name), ParseSetting(change.value));
+            }
+            if (m_options.early) {
+                const std::string device = Statistic(m_engine->GetRenderStats(), "prismDevice");
+                if (device != m_device) std::cerr << "input " << due << ": device " << device << '\n';
+                m_device = device;
+            }
             const int64_t inputs = m_options.InputsPerMovement(), step = (due - 1) % inputs + 1;
             const double turn = 2.0 * std::numbers::pi * double(step) / double(inputs);
             SetView(step == inputs ? 0.0 : m_options.degrees * std::sin(turn));
@@ -161,6 +176,10 @@ public:
         const VtDictionary stats = m_engine->GetRenderStats();
         if (const std::string error = Statistic(stats, "renderError"); !error.empty()) throw std::runtime_error(error);
         std::printf("device %s\n", Statistic(stats, "prismDevice").c_str());
+        std::printf("presentation %s %s %s %s\n", Statistic(stats, "presentationPath").c_str(),
+                    Statistic(stats, "presentationCardPreviews").c_str(),
+                    Statistic(stats, "presentationCardCopies").c_str(),
+                    Statistic(stats, "presentationFallbackReason").c_str());
         std::printf("schedule %lld %g %g %lld %d %d %d\n", static_cast<long long>(m_start), m_options.move,
                     m_options.rest, static_cast<long long>(m_options.InputsPerMovement()), m_options.repeats,
                     m_options.width, m_options.height);
@@ -198,7 +217,8 @@ private:
     {
         const VtDictionary stats = m_engine->GetRenderStats();
         for (const char* busy : {"preparationPending", "devicePreparing", "prismGpuPreview"})
-            if (const auto state = stats.find(busy); state != stats.end() && state->second == VtValue(true)) return false;
+            if (const auto state = stats.find(busy);
+                !m_options.early && state != stats.end() && state->second == VtValue(true)) return false;
         const std::string samples = Statistic(stats, "completedSamples");
         return !samples.empty() && samples != "0";
     }
@@ -228,6 +248,8 @@ private:
     std::vector<float> m_picture;
     int64_t m_ready = 0, m_start = 0;
     int64_t m_recorded = 0, m_applied = 0; // inputs
+    size_t m_changed = 0;
+    std::string m_device;
 };
 
 #if defined(PRISM_TIMELINE_WINDOW)
@@ -357,8 +379,10 @@ int main(int argc, char** argv)
 {
     if (argc < 3) {
         std::cerr << "usage: prism_hydra_view_timeline <scene> <camera> [--size W H] [--spp N] [--move S] [--rest S] "
-                     "[--repeats N] [--rate HZ] [--warmup S] [--degrees A] [--present] [--converge] "
-                     "[--output FILE] [--setting NAME VALUE]...\n";
+                     "[--repeats N] [--rate HZ] [--warmup S] [--degrees A] [--present] [--converge] [--early] "
+                     "[--output FILE] [--setting NAME VALUE]... [--during INPUT NAME VALUE]...\n"
+                     "--early: moves although the graphics card still prepares; --during: a setting that changes "
+                     "with that input of the movement\n";
         return 2;
     }
     try {
@@ -383,10 +407,15 @@ int main(int argc, char** argv)
             else if (option == "--degrees") options.degrees = std::stod(next());
             else if (option == "--present") options.present = true;
             else if (option == "--converge") options.converge = true;
+            else if (option == "--early") options.early = true;
             else if (option == "--output") options.output = next();
             else if (option == "--setting") {
                 std::string name = next();
                 options.settings.emplace_back(name, next());
+            } else if (option == "--during") {
+                const int64_t input = std::stoll(next());
+                std::string name = next();
+                options.changes.push_back({input, name, next()});
             } else throw std::runtime_error("unknown option " + option);
         }
 #if defined(PRISM_TIMELINE_WINDOW)
