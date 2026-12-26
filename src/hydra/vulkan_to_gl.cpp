@@ -75,7 +75,7 @@ private:
 GLuint TextureName(HgiTextureHandle const &texture) { return GLuint(texture->GetRawResource()); }
 
 // Test hook: PRISM_TEST_GPU_PRESENTATION_FAULT=colour or depth leaves that part of a checked copy
-// out, stale the depth of a memory's second picture, and late lets the check run out of time.
+// out, stale keeps the depth of the picture before, and late lets the check run out of time.
 std::string_view Fault()
 {
     const char *const fault = std::getenv("PRISM_TEST_GPU_PRESENTATION_FAULT");
@@ -133,7 +133,7 @@ public:
         if (!import) return Result::Failed;
         if (!picture->TakeSignal()) return Result::Taken;
         glWaitSemaphoreEXT(import->semaphore, 1, &import->buffer, 0, nullptr, nullptr);
-        const bool check = import->check.Due();
+        const bool check = import->check.Due(picture->Samples(), bool(depth));
         const std::string_view fault = check ? Fault() : std::string_view();
         const GLsizei width = GLsizei(shared.width), height = GLsizei(shared.height);
         {
@@ -158,8 +158,9 @@ public:
                     glNamedBufferStorage(_depth, bytes, nullptr, 0);
                     _depthBytes = bytes;
                 }
-                if (check) glClearNamedBufferData(_depth, GL_R32F, GL_RED, GL_FLOAT, &noDepth);
-                if (fault != "depth" && (fault != "stale" || import->check.Fresh()))
+                const bool stale = fault == "stale" && !import->check.Fresh();
+                if (check && !stale) glClearNamedBufferData(_depth, GL_R32F, GL_RED, GL_FLOAT, &noDepth);
+                if (fault != "depth" && !stale)
                     glCopyNamedBufferSubData(import->buffer, _depth, GLintptr(shared.depthOffset), 0, bytes);
                 glBindBuffer(GL_PIXEL_UNPACK_BUFFER, _depth);
                 glTextureSubImage2D(TextureName(depth), 0, 0, 0, width, height, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
@@ -183,7 +184,7 @@ public:
         glDeleteBuffers(1, &copied);
         DropErrors();
         if (!holds) return Result::Wrong;
-        import->check.Passed(picture->Samples());
+        import->check.Passed(picture->Samples(), bool(depth));
         return Result::Copied;
     }
 

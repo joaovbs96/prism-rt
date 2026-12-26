@@ -7,25 +7,26 @@
 
 #include <algorithm>
 #include <cmath>
-#include <optional>
 #include <span>
 #include <tuple>
 
 namespace prism::hydra {
 
-// The checks of one imported memory: its first two pictures, as a driver may keep the first.
+// The checks of one imported memory: its first two pictures, as a driver may keep the first, and
+// while those have the same colour or depth, the next one in it that differs.
 class CardCopyCheck final {
 public:
-    bool Due() const { return _left > 0 && _looks < kMostLooks; }
-    bool Fresh() const { return _looks == 0; }
-    // A copy held its samples. One with the colour or the depth of the picture before does not
-    // count, a few times over: it would look the same if the driver had kept that picture.
-    void Passed(prism::device::CardSamples const &samples)
+    // Before a copy: whether to check it. `depth`: whether it copies the depth too.
+    bool Due(prism::device::CardSamples const &samples, bool depth) const
     {
-        ++_looks;
-        if (_last && (_last->colour == samples.colour || _last->depth == samples.depth)) return;
-        --_left;
-        _last = samples;
+        return _colour.Due(samples.colour, false) || (depth && _depth.Due(samples.depth, true));
+    }
+    bool Fresh() const { return _colour.looks == 0; }
+    // The checked copy held its samples.
+    void Passed(prism::device::CardSamples const &samples, bool depth)
+    {
+        _colour.Passed(samples.colour, false);
+        if (depth) _depth.Passed(samples.depth, true);
     }
 
     // What the textures hold before a checked copy: no picture has it at a sample.
@@ -40,19 +41,30 @@ public:
                     [&](float d) { return std::abs(d - depth) < 0.4f / float(candidates); })) return depth;
         }
     }
-    // Whether the copied values are those of the picture; `depth`: OpenGL and Metal clamp it.
+    // Whether two pictures have the same values; `depth`: OpenGL and Metal may clamp it.
     static bool Holds(std::span<float const> picture, std::span<float const> copied, bool depth)
     {
         return std::equal(picture.begin(), picture.end(), copied.begin(), copied.end(), [&](float a, float b) {
-            if (depth) a = std::clamp(a, 0.0f, 1.0f);
+            if (depth) a = std::clamp(a, 0.0f, 1.0f), b = std::clamp(b, 0.0f, 1.0f);
             return a == b || (std::isnan(a) && std::isnan(b)) || std::abs(a - b) <= 1e-6f * std::max(1.0f, std::abs(a));
         });
     }
 
 private:
-    static constexpr int kMostLooks = 8;
-    int _left = 2, _looks = 0;
-    std::optional<prism::device::CardSamples> _last;
+    template <typename Values>
+    struct Part {
+        Values last{};
+        int looks = 0;
+        bool changed = false; // a checked picture differed from the one before it in this memory
+        bool Due(Values const &now, bool depth) const { return looks < 2 || (!changed && !Holds(last, now, depth)); }
+        void Passed(Values const &now, bool depth)
+        {
+            changed = changed || (looks++ > 0 && !Holds(last, now, depth));
+            last = now;
+        }
+    };
+    Part<decltype(prism::device::CardSamples::colour)> _colour;
+    Part<decltype(prism::device::CardSamples::depth)> _depth;
 };
 
 } // namespace prism::hydra
