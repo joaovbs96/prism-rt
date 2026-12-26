@@ -25,6 +25,8 @@ struct CardPreviewDevice : PreviewFilterDevice {
     std::function<VkResult(VkFence)> wait;
     // Whether so many more bytes of device memory may be taken.
     std::function<bool(uint64_t)> fits;
+    // Whether the device is lost or hung.
+    std::function<bool()> unusable;
 };
 
 // What the device traced for one preview, top row first.
