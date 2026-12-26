@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <iosfwd>
@@ -410,6 +411,10 @@ public:
     virtual void RenderPass(SceneManager& scene, PassRequest const& request) = 0;
     // Whether RenderPreview takes PreviewRequest::card.
     virtual bool KeepsPreviews() const { return false; }
+    // Gives back the memory of such previews that no picture uses, unless one was made within
+    // `unused`: at rest, or after a failure. False: not all of it, ask again. A device does it by
+    // itself for a scene that needs the room.
+    virtual bool TrimPreviews(std::chrono::milliseconds unused) { (void)unused; return true; }
     // Returns false if stopped before every pixel was written.
     virtual bool RenderPreview(SceneManager& scene, PreviewRequest const& request) = 0;
     // Closest hit of a single ray (picking).

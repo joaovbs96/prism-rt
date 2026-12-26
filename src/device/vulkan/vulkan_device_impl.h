@@ -792,6 +792,9 @@ struct VulkanDevice::Impl {
     // for the scene buffers (choosePlacement), the rest of the texture
     // budget must still fit after them.
     bool renderBufferFits(uint64_t bytes);
+    // Whether `enough` holds, if need be once the previews kept on the card that nothing uses
+    // gave their memory back.
+    bool makeRoom(std::function<bool()> const& enough);
     // Copies `regions` (the same offsets on both sides) of a device-local
     // render slot to its host view or back, or zeroes them on the device
     // (srcOffset, size), after the work submitted before; waits for the copy.
@@ -834,6 +837,7 @@ struct VulkanDevice::Impl {
     Buffer cardOutput; // the traced colour, bound in place of kSlotOutput's buffer
     bool beginCardPreview(PreviewRequest const& request, std::string* error);
     bool finishCardPreview(PreviewRequest const& request, std::string* error);
+    bool trimCardPreviews(std::chrono::milliseconds unused, bool* freed = nullptr);
     // Binds `buffer` to a slot of the kernels. Nothing in flight uses the set.
     void bindSlot(int slot, Buffer const& buffer);
 

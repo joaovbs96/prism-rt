@@ -39,6 +39,7 @@ public:
     void RenderPass(SceneManager& scene, PassRequest const& request) override;
     bool RenderPreview(SceneManager& scene, PreviewRequest const& request) override;
     bool KeepsPreviews() const override;
+    bool TrimPreviews(std::chrono::milliseconds unused) override;
     void Prepare(SceneManager& scene) override;
     bool AllowInterimLayout(bool allow) override;
     void CancelPreparation() override;
