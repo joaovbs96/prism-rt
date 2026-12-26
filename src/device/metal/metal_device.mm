@@ -47,6 +47,7 @@
 #include "metal_device.h"
 #include "metal_archive_target.h"
 #include "metal_errors.h"
+#include "metal_preview_filter.h"
 #if PRISM_HAS_METAL_SPIRV_CROSS
 #include "metal_spirv_cross.h"
 #else
@@ -56,6 +57,11 @@ inline uint32_t SpirvImageBase() { return 0; }
 inline uint32_t SpirvImageArrayBound() { return 0; }
 inline std::string SpirvToMslSignature() { return {}; }
 inline uint32_t MaterialFunctionTableSlot() { return 0; }
+inline bool SpirvBuffersToMsl(std::vector<uint32_t> const&, uint32_t, std::string*, std::string* error)
+{
+    if (error) *error = "built without SPIRV-Cross";
+    return false;
+}
 PRISM_INTERNAL_API bool UsesSpirvCrossPath();
 inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* error)
 {
@@ -271,7 +277,7 @@ MTLMathMode SpirvCrossMathMode()
 // switch: safe and relaxed compile without fast math, fast with it.
 // PRISM_METAL_LEGACY_MATH_OPTIONS=1 takes the earlier systems' branch on any
 // system, so tests reach it where mathMode exists.
-void SetSpirvCrossMathMode(MTLCompileOptions* options)
+void SetSpirvCrossMathMode(MTLCompileOptions* options, MTLMathMode mode)
 {
     static const bool legacy = [] {
         const char* value = std::getenv("PRISM_METAL_LEGACY_MATH_OPTIONS");
@@ -281,7 +287,6 @@ void SetSpirvCrossMathMode(MTLCompileOptions* options)
                          "fastMathEnabled, as before macOS 15\n";
         return forced;
     }();
-    const MTLMathMode mode = SpirvCrossMathMode();
     if (@available(macOS 15.0, *)) {
         if (!legacy) {
             options.mathMode = mode;
@@ -757,6 +762,10 @@ struct MetalDevice::Impl {
                                  bool lightAovs, id<MTLLibrary>* library, bool* fromCache, std::string* error);
     bool compileKernel(gpu::MdlShaderCode const& code, uint32_t features, bool lightAovs,
                        id<MTLComputePipelineState>* result, std::string* error);
+    // The library of the SPIRV-Cross path's `msl`. `exact`: in the safe math
+    // mode whatever the setting, with the precise functions (a correctly
+    // rounded square root) in place of the default fast ones.
+    id<MTLLibrary> compileMsl(std::vector<char> const& msl, bool exact, std::string* error);
     bool prepareLightAovs(std::string* error);
     // `mirrored`: the buffers uploaded last are still bound (the slots of
     // the same bytes keep them).
@@ -855,6 +864,14 @@ struct MetalDevice::Impl {
     std::shared_ptr<MetalDenoiser> denoiser;
     std::shared_ptr<MetalDenoiser> gpuDenoiser();
 #endif
+    // The approximate preview's filter (metal_preview_filter.h), created at
+    // its first use: null when it cannot run, which is logged once.
+    std::mutex previewFilterMutex;
+    bool previewFilterTried = false;
+    std::unique_ptr<metal::MetalPreviewFilter> previewFilter;
+    bool previewFilterFailed = false; // the last filter failed, which is logged
+    metal::MetalPreviewFilter* gpuPreviewFilter();
+    id<MTLComputePipelineState> compilePreviewFilter(std::string* error);
     ~Impl();
 };
 
@@ -2202,17 +2219,119 @@ bool MetalDevice::Impl::compileSpirvCrossKernel(std::string const& source, std::
         std::cerr << std::format("PrismRT Metal: DXC (SPIR-V) {:.2f} s, SPIRV-Cross {:.2f} s, {} KB of MSL\n",
                                  dxcSeconds, SecondsSince(crossStart), msl.size() >> 10);
     }
+    *library = compileMsl(msl, /*exact=*/false, error);
+    return *library != nil;
+}
+
+id<MTLLibrary> MetalDevice::Impl::compileMsl(std::vector<char> const& msl, bool exact, std::string* error)
+{
     MTLCompileOptions* options = [MTLCompileOptions new];
     options.languageVersion = MTLLanguageVersion3_1;
-    SetSpirvCrossMathMode(options);
+    SetSpirvCrossMathMode(options, exact ? MTLMathModeSafe : SpirvCrossMathMode());
+    // Before macOS 15 fastMathEnabled off chooses the precise functions too.
+    if (@available(macOS 15.0, *))
+        if (exact) options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
     NSString* text = [[NSString alloc] initWithBytes:msl.data() length:msl.size() encoding:NSUTF8StringEncoding];
     NSError* nsError = nil;
-    *library = [device newLibraryWithSource:text options:options error:&nsError];
-    if (!*library) {
-        if (error) *error = std::string("Metal library (MSL): ") + nsError.localizedDescription.UTF8String;
-        return false;
+    id<MTLLibrary> library = [device newLibraryWithSource:text options:options error:&nsError];
+    if (!library && error) *error = std::string("Metal library (MSL): ") + nsError.localizedDescription.UTF8String;
+    return library;
+}
+
+id<MTLComputePipelineState> MetalDevice::Impl::compilePreviewFilter(std::string* error)
+{
+    std::string source;
+    if (!metal::PreviewFilterSource(&source, error)) return nil;
+    source.insert(0, ShaderSaltDefine());
+    const bool spirvCross = SpirvCrossPath();
+    const std::string key = spirvCross ? gpu::SourceDigest(source + metal::SpirvToMslSignature() + " buffers 1")
+                                       : gpu::SourceDigest(source);
+    const auto cacheDirectory = gpu::ShaderCacheDirectory("metal");
+    const auto cached = cacheDirectory / (key + (spirvCross ? ".metal" : ".metallib"));
+    // The pipeline of `code`: MSL, or the converter's metallib.
+    auto pipelineOf = [&](std::vector<char> const& code) -> id<MTLComputePipelineState> {
+        NSError* nsError = nil;
+        id<MTLLibrary> library = nil;
+        if (spirvCross) {
+            library = compileMsl(code, /*exact=*/true, error);
+            if (!library) return nil;
+        } else {
+            dispatch_data_t bytes = dispatch_data_create(code.data(), code.size(), nullptr,
+                                                         DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+            library = [device newLibraryWithData:bytes error:&nsError];
+        }
+        NSString* name = library.functionNames.firstObject;
+        id<MTLFunction> function = name ? [library newFunctionWithName:name] : nil;
+        id<MTLComputePipelineState> state = nil;
+        if (function) {
+            // The threadgroups are 64 threads, as the render kernel's (compileKernel).
+            MTLComputePipelineDescriptor* descriptor = [MTLComputePipelineDescriptor new];
+            descriptor.computeFunction = function;
+            descriptor.maxTotalThreadsPerThreadgroup = 64;
+            bool fromArchive = false;
+            state = ArchivedComputePipeline(device, descriptor,
+                                            BinaryArchivePath(device, cacheDirectory, key, MTLMathModeSafe),
+                                            &fromArchive, &nsError);
+        }
+        if (!state)
+            *error = std::string("Metal pipeline: ") +
+                     (nsError ? nsError.localizedDescription.UTF8String : "no kernel function");
+        return state;
+    };
+    // A damaged file is compiled and written again.
+    std::vector<char> code;
+    if (ReadFile(cached, &code))
+        if (id<MTLComputePipelineState> state = pipelineOf(code)) return state;
+    std::vector<char> compiled;
+    if (!gpu::CompileHlsl(source, spirvCross ? gpu::HlslTarget::SpirvOptimized : gpu::HlslTarget::Dxil,
+                          cacheDirectory, &compiled, error))
+        return nil;
+    if (spirvCross) {
+        std::vector<uint32_t> spirv(compiled.size() / sizeof(uint32_t));
+        std::memcpy(spirv.data(), compiled.data(), spirv.size() * sizeof(uint32_t));
+        std::string text;
+        if (!metal::SpirvBuffersToMsl(spirv, metal::kPreviewFilterBuffers, &text, error)) return nil;
+        code.assign(text.begin(), text.end());
     }
-    return true;
+#if PRISM_HAS_METAL_IRCONVERTER
+    else if (!ConvertToMetallib(compiled, &code, error)) {
+        return nil;
+    }
+#endif
+    WriteFileAtomically(cached, code.data(), code.size());
+    return pipelineOf(code);
+}
+
+metal::MetalPreviewFilter* MetalDevice::Impl::gpuPreviewFilter()
+{
+    std::lock_guard lock(previewFilterMutex);
+    if (!previewFilterTried) {
+        previewFilterTried = true;
+        auto const start = Clock::now();
+        std::string error;
+        id<MTLComputePipelineState> filterPipeline = nil;
+        // Test hook: PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE=1 fails the filter's creation.
+        const char* simulate = std::getenv("PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE");
+        if (simulate && std::string_view(simulate) == "1")
+            error = "simulated failure (PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE)";
+        else
+            filterPipeline = compilePreviewFilter(&error);
+        if (filterPipeline) {
+            metal::PreviewFilterDevice host;
+            host.device = device;
+            host.queue = queue;
+            host.pipeline = filterPipeline;
+            host.spirvCross = SpirvCrossPath();
+            host.freeMemory = [this] { return freeDeviceMemory(); };
+            host.commandError = [this](id<MTLCommandBuffer> commands) { return commandError(commands); };
+            previewFilter = std::make_unique<metal::MetalPreviewFilter>(std::move(host));
+            if (Verbose())
+                std::cerr << std::format("PrismRT Metal: preview filter set up in {:.1f} ms\n", SecondsSince(start) * 1e3);
+        } else {
+            std::cerr << "PrismRT Metal: the approximate preview is filtered on the host (" << error << ")\n";
+        }
+    }
+    return previewFilter.get();
 }
 
 std::shared_ptr<const gpu::MdlShaderCode> MetalDevice::Impl::layoutCode(std::vector<Material const*> const& materials,
@@ -2600,7 +2719,7 @@ bool MetalDevice::Impl::compileSpirvCrossCallables(gpu::MdlShaderCode const& cod
     const double translateSeconds = SecondsSince(start);
     MTLCompileOptions* options = [MTLCompileOptions new];
     options.languageVersion = MTLLanguageVersion3_1;
-    SetSpirvCrossMathMode(options);
+    SetSpirvCrossMathMode(options, SpirvCrossMathMode());
     // Metal's front end (MSL -> AIR) per piece, and the functions' back end
     // (binary functions), one task per piece.
     id<MTLLibrary> kernelLibrary = nil;
@@ -3400,6 +3519,24 @@ uint64_t MetalDevice::MaxBufferBytes() const { return uint64_t(m_impl->device.ma
 bool MetalDevice::Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error)
 {
     return m_impl->dispatch(frame, threads, gpuSeconds, error, [this] { return StopsDispatch(); });
+}
+
+bool MetalDevice::FilterPreview(PreviewFilterRequest const& request)
+{
+    if (m_impl->lost.load()) return false;
+    metal::MetalPreviewFilter* filter = m_impl->gpuPreviewFilter();
+    if (!filter) return false;
+    std::string error;
+    const bool filtered = filter->Filter(request, &error);
+    if (filtered && Verbose())
+        std::cerr << std::format("PrismRT Metal: preview filter {}x{}, GPU {:.2f} ms\n", request.width, request.height,
+                                 filter->LastGpuMilliseconds());
+    // A failure that every preview repeats is logged once.
+    std::lock_guard lock(m_impl->previewFilterMutex);
+    if (!filtered && !m_impl->previewFilterFailed)
+        std::cerr << "PrismRT Metal: the preview filter failed (" << error << "); filtering on the host\n";
+    m_impl->previewFilterFailed = !filtered;
+    return filtered;
 }
 
 std::shared_ptr<Denoiser> MetalDevice::CreateDenoiser(std::string* error)
