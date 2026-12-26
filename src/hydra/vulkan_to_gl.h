@@ -31,8 +31,10 @@ public:
     virtual Result Copy(std::shared_ptr<prism::device::CardPicture> const &picture,
                         pxr::HgiTextureHandle const &colour, pxr::HgiTextureHandle const &depth,
                         std::string *reason) = 0;
-    // Lets go of the pictures that the card has copied.
+    // Lets go of the pictures that the card has copied, and of memory that the device gave back.
     virtual void Release() = 0;
+    // Lets go of all memory: the viewport shows no such pictures for now.
+    virtual void Trim() = 0;
     // The textures' pixels (tests).
     virtual void ReadBack(pxr::HgiTextureHandle const &colour, pxr::HgiTextureHandle const &depth,
                           std::vector<float> *colourPixels, std::vector<float> *depthPixels) = 0;
