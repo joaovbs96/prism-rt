@@ -116,6 +116,7 @@ BAD_LINES = re.compile("|".join((
 # Windows' own OpenGL 1.1, which draws when no graphics driver is installed: the programs must start and end there,
 # and the viewer must say what is missing.
 NO_DRIVER = "GDI Generic"
+NO_CARD = "Apple Software Renderer"  # a virtual Mac: OpenUSD's own renderer draws nothing there, PrismRT on the CPU does
 NO_OPENGL = re.compile(r"cannot draw its window|\bOpenGL: no |needs an OpenGL \S+ driver")
 
 # ---- Pictures ----
@@ -584,6 +585,8 @@ class Check:
         elif wrong and expected is not PICTURE:
             reason = said(expected)
             wrong += [] if reason else ["its output does not say what this session lacks"]
+        elif wrong and renderer == STORM and NO_CARD in inside.get("opengl", "") and not code and not said(BAD_LINES):
+            reason = f"this Mac has no graphics card for OpenUSD's own renderer ({inside['opengl']})"
         if wrong and reason:
             if (folder / "picture.png").is_file():
                 picture = read_png(folder / "picture.png")
