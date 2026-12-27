@@ -223,7 +223,7 @@ Hydra's own `enableInteractive` setting (`HdRenderSettingsTokens`, true by defau
 | Setting | Default | Range | CLI flag | Change | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | `prism:selection:outline` | true | | Hydra | None | Shows the selection as an outline; false fills it. PrismRT's own selection task only (`prism:hydra:nativeTasks`) |
-| `prism:selection:outlineRadius` | 2 | 0 to 16 | Hydra | None | Outline width in pixels. PrismRT's own selection task only |
+| `prism:selection:outlineRadius` | 2 | 0 to 16 | Hydra | None | The distance in pixels at which the outline has faded out; 0 and 1 show none. PrismRT's own selection task only |
 | `prism:selection:useHostSettings` | false | | Hydra | None | Uses the host's outline settings instead. The host's stock selection task always uses them |
 | `prism:selection:usdviewSelection` | unset | | Hydra | None | Set by PrismRT's usdview plugin (`prismUsdview`): the selected instances |
 
