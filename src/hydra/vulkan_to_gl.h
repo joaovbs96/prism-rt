@@ -27,6 +27,7 @@ public:
         OtherDevice, // with the reason: this viewport draws on another card, which is no fault
         Failed,      // with the reason: nothing further can be imported
         Wrong,       // with the reason: the driver does not copy pictures as they are
+        Late,        // the card is busy: this picture goes through host memory, the next may not
     };
     // Copies the picture into textures of its size (Float32Vec4, and Float32 depth or none).
     // The picture is held until the card has copied it. The first copies from each memory are

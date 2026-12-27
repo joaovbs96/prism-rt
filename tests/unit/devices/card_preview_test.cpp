@@ -553,7 +553,7 @@ void CheckOpenGl(Previews& previews)
           std::to_string(filesResized) + " after");
 
     // Each fault of a driver is found, before anything is shown.
-    for (std::string const fault : {"colour", "depth", "stale", "late"}) {
+    for (std::string const fault : {"colour", "depth", "stale"}) {
         SetVariable("PRISM_TEST_GPU_PRESENTATION_FAULT", fault.c_str());
         viewport.Reset();
         int copied = 0;
@@ -566,8 +566,24 @@ void CheckOpenGl(Previews& previews)
         }
         check(result == Result::Wrong && (fault == "stale") == (copied > 1), fault + ": is found at the first use: " +
               std::to_string(copied) + ", " + viewport.reason);
-        const char* const names = fault == "late" ? "too long" : fault == "colour" ? "colour" : "depth";
+        const char* const names = fault == "colour" ? "colour" : "depth";
         check(viewport.reason.find(names) != std::string::npos, fault + ": the reason: " + viewport.reason);
+    }
+    {
+        // A card that is busy for a moment is no fault: only the third late copy in a row ends them.
+        viewport.Reset();
+        auto copy = [&](bool late) {
+            SetVariable("PRISM_TEST_GPU_PRESENTATION_FAULT", late ? "late" : "");
+            const Picture picture = next();
+            const auto result = viewport.Copy(picture);
+            check(picture->Read(&viewport.reason) != nullptr, "a late picture is still there for the host");
+            viewport.importer->Release();
+            return result;
+        };
+        check(copy(true) == Result::Late && copy(true) == Result::Late && copy(false) == Result::Copied,
+              "copies go on after two late ones: " + viewport.reason);
+        check(copy(true) == Result::Late && copy(true) == Result::Late && copy(true) == Result::Failed &&
+              viewport.reason.find("late") != std::string::npos, "the third late copy ends them: " + viewport.reason);
     }
     {
         // A driver that keeps the depth shows no fault before the camera moves.

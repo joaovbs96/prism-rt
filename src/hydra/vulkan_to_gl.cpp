@@ -243,10 +243,16 @@ public:
             return Result::Failed;
         }
         if (!check) return Result::Copied;
-        const bool holds = Holds(copied, fault == "late" ? nullptr : fence, picture->Samples(), bool(depth), width, height,
-                                 reason);
+        const bool inTime = fault != "late" && Ends(fence);
+        const bool holds = inTime && Holds(copied, picture->Samples(), bool(depth), width, height, reason);
         glDeleteBuffers(1, &copied);
         DropErrors();
+        if (!inTime) {
+            if (!_late.Late()) return Result::Late;
+            *reason = std::format("{} copies on the card in a row were late", LateCopies::kInARow);
+            return Result::Failed;
+        }
+        _late.InTime();
         if (!holds) return Result::Wrong;
         import->check.Passed(picture->Samples(), bool(depth));
         return Result::Copied;
@@ -296,7 +302,6 @@ private:
     struct Uuid { GLubyte bytes[16] = {}; };
     static constexpr unsigned kStuckLooks = 64;
     static constexpr std::chrono::seconds kStuckTime{2};
-    static constexpr GLuint64 kCheckLimit = 100'000'000; // nanoseconds
 
     // Asks for the texture rows with samples, colour then depth: a buffer that the caller reads
     // and deletes after its fence.
@@ -318,15 +323,16 @@ private:
         }
         return buffer;
     }
-    // Whether the textures held the picture's samples, once `fence` passes (null: it does not).
-    static bool Holds(GLuint buffer, GLsync fence, prism::device::CardSamples const &expected, bool depth,
-                      GLsizei width, GLsizei height, std::string *reason)
+    // Whether the card ends a checked copy in time.
+    static bool Ends(GLsync fence)
     {
-        const GLenum state = fence ? glClientWaitSync(fence, 0, kCheckLimit) : GL_TIMEOUT_EXPIRED;
-        if (state != GL_ALREADY_SIGNALED && state != GL_CONDITION_SATISFIED) {
-            *reason = "a copy on the card takes too long";
-            return false;
-        }
+        const GLenum state = glClientWaitSync(fence, 0, std::chrono::nanoseconds(LateCopies::kLimit).count());
+        return state == GL_ALREADY_SIGNALED || state == GL_CONDITION_SATISFIED;
+    }
+    // Whether the textures held the picture's samples. The copy has ended.
+    static bool Holds(GLuint buffer, prism::device::CardSamples const &expected, bool depth, GLsizei width,
+                      GLsizei height, std::string *reason)
+    {
         using Samples = prism::device::CardSamples;
         std::vector<float> rows(size_t(Samples::kSide) * size_t(width) * 5);
         glGetNamedBufferSubData(buffer, 0, GLsizeiptr(rows.size() * sizeof(float)), rows.data());
@@ -438,6 +444,7 @@ private:
     GLsizeiptr _depthBytes = 0;
     std::deque<Pending> _pending;
     bool _stuck = false; // a copy did not end
+    LateCopies _late;
 };
 
 } // namespace

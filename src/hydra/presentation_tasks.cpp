@@ -289,6 +289,7 @@ private:
         const prism::frame_timeline::LabelScope labels(view.labels);
         auto const &shared=view.picture->SharedMemory();
         if (shared.width!=width || shared.height!=height) return false;
+        if (latePicture.lock()==view.picture) return false; // drawn from host memory already
         if (cardPicture.lock()!=view.picture) {
             const prism::frame_timeline::Scope span(prism::frame_timeline::Event::Upload);
             EnsureTarget(sourceTexture,width,height,HgiFormatFloat32Vec4,HgiTextureUsageBitsColorTarget);
@@ -300,6 +301,7 @@ private:
             using Result=prism::hydra::CardImporter::Result;
             const Result result=importer->Copy(view.picture,sourceTexture,
                 depth ? depthTexture : HgiTextureHandle(),&reason);
+            if (result==Result::Late) { latePicture=view.picture; return false; }
             if (result!=Result::Copied) {
                 if (result==Result::Taken) presentation.HostRead();
                 else {
@@ -527,6 +529,7 @@ private:
     std::unique_ptr<prism::hydra::CardImporter> importer;
     // The picture that sourceTexture and depthTexture hold; ExecuteCached clears it.
     std::weak_ptr<prism::device::CardPicture> cardPicture;
+    std::weak_ptr<prism::device::CardPicture> latePicture; // whose copy the card had not ended in time
     // The colour's and the depth's frames when a draw last found them apart.
     std::pair<const void *,const void *> halfPublished;
     HgiTextureHandle sourceTexture,workingTexture,intermediateTexture,depthTexture,depthIntermediate;
