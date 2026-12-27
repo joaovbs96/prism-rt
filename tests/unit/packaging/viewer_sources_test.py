@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests where tools/build_viewer.py takes the viewer's and its host's sources from: a clone of
 the repository at the pinned commit, or a checkout that was given, which must be at that commit.
+Also tools/ci/check_viewer_commits.py, which looks for both commits before a build.
 
 usage: viewer_sources_test.py
 """
@@ -12,8 +13,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
 import build_viewer  # noqa: E402
+import check_viewer_commits  # noqa: E402
 
 REPOSITORY = "owner/viewer"
 
@@ -48,9 +50,17 @@ def main() -> int:
         os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{(base / 'sources').as_uri()}/.insteadOf",
                           GIT_CONFIG_VALUE_0="https://github.com/")
         args = argparse.Namespace(work_dir=base / "work", allow_other_commit=False)
-        for pin in commits:
-            clone = build_viewer.checkout(None, REPOSITORY, pin, args)
-            check(clone.is_relative_to(args.work_dir) and git(clone, "rev-parse", "HEAD") == pin, f"a clone at {pin}")
+        pins = {"repository": REPOSITORY, "commit": commits[0],
+                "host_repository": REPOSITORY, "host_commit": commits[1]}
+        check(check_viewer_commits.missing_commits(pins, 1) == [], "both commits are there")
+        pins |= {"commit": "0" * 40, "host_repository": "owner/other"}
+        missing = check_viewer_commits.missing_commits(pins, 1)
+        check(missing == [f"{REPOSITORY} {'0' * 40}", f"owner/other {commits[1]}"], f"what is missing: {missing}")
+
+        clone = build_viewer.checkout(None, REPOSITORY, commits[0], args)
+        check(clone.is_relative_to(args.work_dir) and git(clone, "rev-parse", "HEAD") == commits[0], "a clone")
+        check(git(build_viewer.checkout(None, REPOSITORY, commits[1], args), "rev-parse", "HEAD") == commits[1],
+              "the clone at another commit")
         try:
             build_viewer.checkout(None, REPOSITORY, "0" * 40, args)
             check(False, "a commit that the repository does not have stops the build")

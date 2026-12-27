@@ -514,6 +514,8 @@ jobs:
 
       - name: Check the docs against tools/deps.json
         run: python3 tools/check_deps.py
+      - name: Check that GitHub has the viewer's commits
+        run: python3 tools/ci/check_viewer_commits.py
 
       # DXC (HLSL to SPIR-V, for the Metal device through SPIRV-Cross) from
       # the Vulkan SDK of tools/deps.json.

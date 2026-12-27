@@ -458,6 +458,10 @@ jobs:
         run: |
           python tools/check_deps.py
           if ($LASTEXITCODE) { throw "the repository disagrees with tools/deps.json" }
+      - name: Check that GitHub has the viewer's commits
+        run: |
+          python tools/ci/check_viewer_commits.py
+          if ($LASTEXITCODE) { throw "tools/deps.json names a commit of the viewer that cannot be fetched" }
 
       # The full profile last: it is the one of PRISM_DEPS_PREFIX.
       - name: Fetch the wheels' dependency bundle

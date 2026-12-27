@@ -256,6 +256,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Check that GitHub has the viewer's commits
+        run: python3 tools/ci/check_viewer_commits.py
       # Through the package-usdview-test stage: the package's command line and
       # a program built against its libprism, without OpenGL, X11 or a Vulkan
       # loader (tools/ci/package_no_gpu_test.sh), then the archive written and
