@@ -195,6 +195,18 @@ public:
             (buildFuture.valid() && !buildIsSpare));
     }
 
+    // Whether the requested generation could not be prepared and waits for a
+    // change or the host's Restart. Call with mutex held.
+    bool PreparationFailedLocked() const
+    {
+        return failedGeneration == requestedGeneration && !generationFailure.empty();
+    }
+
+    // Whether a scene, a build or a failed preparation holds the settings and
+    // render tags it started with: a change of those needs another build.
+    // Call with mutex held.
+    bool SceneBuiltLocked() const { return snapshot || buildFuture.valid() || PreparationFailedLocked(); }
+
     // The fallback notes warned about (render worker only).
     std::set<std::string> deviceNotesWarned;
     // The material AOVs' programs (render worker only).
@@ -499,7 +511,6 @@ public:
     bool staticPrimsComplete = false;
     bool captureFull = true;
     bool dirtyAllPaths = false;
-    TfTokenVector captureRenderTags;
     unsigned int captureDirtyKinds = 0;
     std::unordered_set<SdfPath, SdfPath::Hash> captureDirtyPaths;
     ArResolverContext captureResolverContext;
