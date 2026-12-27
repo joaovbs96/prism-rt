@@ -407,6 +407,10 @@ public:
     // thread while an interactive render is unconverged
     // (prism:hydra:hostThreadPriority, host_thread_priority.h).
     void NoteHostExecute();
+    // On the host's thread, after the start of the render thread: if the last
+    // Prepare changed only the camera and previews are quick, waits for the
+    // preview of that camera, at most PreviewWaitPolicy::kLimit.
+    void WaitForPreview();
     // Lowers the raised host thread back (the host's Pause).
     void RestoreHostThread();
     // Ends the preparation worker and cancels running preparation (scene
