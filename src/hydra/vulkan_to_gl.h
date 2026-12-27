@@ -1,7 +1,7 @@
 #pragma once
 
 // Copies pictures of a Vulkan device (device/card_picture.h) into a viewport's OpenGL textures
-// on the graphics card. Windows only; elsewhere Create gives null.
+// on the graphics card. Windows and Linux; elsewhere Create gives null.
 
 #include <pxr/imaging/hgi/hgi.h>
 #include <pxr/imaging/hgi/texture.h>

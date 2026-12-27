@@ -2,7 +2,7 @@
 
 #include <stdexcept>
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__linux__)
 
 #include "vulkan_dispatch_grid.h"
 #include "vulkan_material_calls.h"
@@ -10,8 +10,10 @@
 #include "device/gpu/shader_pack.h"
 #include "device/gpu/shader_sources.h"
 
+#if defined(_WIN32)
 #include <windows.h>
 #include <vulkan/vulkan_win32.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -49,10 +51,8 @@ constexpr size_t MaxSlots(unsigned width, unsigned height)
 constexpr std::chrono::milliseconds kSlotWait{10};
 // How long a host thread waits for a copy of a preview (nanoseconds).
 constexpr uint64_t kReadLimit = 250'000'000;
-constexpr VkExternalMemoryHandleTypeFlagBits kMemoryHandle = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
 constexpr VkBufferUsageFlags kCardUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-constexpr VkExternalSemaphoreHandleTypeFlagBits kSemaphoreHandle = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
 
 // The push constants of shaders/gpu/vulkan/preview_present.hlsl.
 struct PresentParams {
@@ -67,6 +67,75 @@ void Check(VkResult result, const char* what)
 {
     if (result != VK_SUCCESS) throw std::runtime_error(std::format("{} failed ({})", what, int(result)));
 }
+
+// The handles of the device's objects, as the system has them.
+#if defined(_WIN32)
+constexpr VkExternalMemoryHandleTypeFlagBits kMemoryHandle = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+constexpr VkExternalSemaphoreHandleTypeFlagBits kSemaphoreHandle = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+
+struct HandleFunctions {
+    PFN_vkGetMemoryWin32HandleKHR memory = nullptr;
+    PFN_vkGetSemaphoreWin32HandleKHR semaphore = nullptr;
+
+    void load(VkDevice device)
+    {
+        memory = reinterpret_cast<PFN_vkGetMemoryWin32HandleKHR>(
+            vkGetDeviceProcAddr(device, "vkGetMemoryWin32HandleKHR"));
+        semaphore = reinterpret_cast<PFN_vkGetSemaphoreWin32HandleKHR>(
+            vkGetDeviceProcAddr(device, "vkGetSemaphoreWin32HandleKHR"));
+    }
+    SharedHandle of(VkDevice device, VkDeviceMemory object) const
+    {
+        VkMemoryGetWin32HandleInfoKHR info{VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
+        info.memory = object;
+        info.handleType = kMemoryHandle;
+        HANDLE handle = nullptr;
+        Check(memory(device, &info, &handle), "vkGetMemoryWin32HandleKHR");
+        return SharedHandle(handle);
+    }
+    SharedHandle of(VkDevice device, VkSemaphore object) const
+    {
+        VkSemaphoreGetWin32HandleInfoKHR info{VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR};
+        info.semaphore = object;
+        info.handleType = kSemaphoreHandle;
+        HANDLE handle = nullptr;
+        Check(semaphore(device, &info, &handle), "vkGetSemaphoreWin32HandleKHR");
+        return SharedHandle(handle);
+    }
+};
+#else
+constexpr VkExternalMemoryHandleTypeFlagBits kMemoryHandle = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+constexpr VkExternalSemaphoreHandleTypeFlagBits kSemaphoreHandle = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+
+struct HandleFunctions {
+    PFN_vkGetMemoryFdKHR memory = nullptr;
+    PFN_vkGetSemaphoreFdKHR semaphore = nullptr;
+
+    void load(VkDevice device)
+    {
+        memory = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(device, "vkGetMemoryFdKHR"));
+        semaphore = reinterpret_cast<PFN_vkGetSemaphoreFdKHR>(vkGetDeviceProcAddr(device, "vkGetSemaphoreFdKHR"));
+    }
+    SharedHandle of(VkDevice device, VkDeviceMemory object) const
+    {
+        VkMemoryGetFdInfoKHR info{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR};
+        info.memory = object;
+        info.handleType = kMemoryHandle;
+        int handle = SharedHandle::kNone;
+        Check(memory(device, &info, &handle), "vkGetMemoryFdKHR");
+        return SharedHandle(handle);
+    }
+    SharedHandle of(VkDevice device, VkSemaphore object) const
+    {
+        VkSemaphoreGetFdInfoKHR info{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR};
+        info.semaphore = object;
+        info.handleType = kSemaphoreHandle;
+        int handle = SharedHandle::kNone;
+        Check(semaphore(device, &info, &handle), "vkGetSemaphoreFdKHR");
+        return SharedHandle(handle);
+    }
+};
+#endif
 
 struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
@@ -87,7 +156,8 @@ struct Slot {
     Buffer samples; // CardSamples
     VkSemaphore semaphore = VK_NULL_HANDLE;
     std::mutex handleMutex; // an importer duplicates them while pictures are made
-    HANDLE memoryHandle = nullptr, semaphoreHandle = nullptr;
+    // Importers get duplicates of these: Windows gives each handle only once.
+    SharedHandle memoryHandle, semaphoreHandle;
     VkFence fence = VK_NULL_HANDLE;
     VkCommandBuffer commands = VK_NULL_HANDLE;
     // The semaphore's last signal has no wait yet.
@@ -119,8 +189,7 @@ bool PresentSpirv(std::vector<char>* bytes, std::string* error)
 struct VulkanCardPreview::Impl {
     CardPreviewDevice d;
     VkPhysicalDeviceMemoryProperties memory{};
-    PFN_vkGetMemoryWin32HandleKHR getMemoryHandle = nullptr;
-    PFN_vkGetSemaphoreWin32HandleKHR getSemaphoreHandle = nullptr;
+    HandleFunctions handles;
     uint8_t deviceId[16] = {}, driverId[16] = {};
     bool dedicatedOnly = false;
     DispatchLimits dispatchLimits;
@@ -252,20 +321,13 @@ std::shared_ptr<Slot> VulkanCardPreview::Impl::createSlot(unsigned width, unsign
         createBuffer(sizeof(CardSamples), Kind::Readback, &slot->samples);
         shared.allocationBytes = slot->picture.allocated;
         shared.dedicated = slot->picture.dedicated;
-        VkMemoryGetWin32HandleInfoKHR memoryInfo{VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
-        memoryInfo.memory = slot->picture.memory;
-        memoryInfo.handleType = kMemoryHandle;
-        Check(getMemoryHandle(d.device, &memoryInfo, &slot->memoryHandle), "vkGetMemoryWin32HandleKHR");
+        slot->memoryHandle = handles.of(d.device, slot->picture.memory);
         VkExportSemaphoreCreateInfo exported{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO};
         exported.handleTypes = kSemaphoreHandle;
         VkSemaphoreCreateInfo semaphoreInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         semaphoreInfo.pNext = &exported;
         Check(vkCreateSemaphore(d.device, &semaphoreInfo, nullptr, &slot->semaphore), "vkCreateSemaphore");
-        // An NT handle of a semaphore may be asked for once: importers get duplicates of it.
-        VkSemaphoreGetWin32HandleInfoKHR handleInfo{VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR};
-        handleInfo.semaphore = slot->semaphore;
-        handleInfo.handleType = kSemaphoreHandle;
-        Check(getSemaphoreHandle(d.device, &handleInfo, &slot->semaphoreHandle), "vkGetSemaphoreWin32HandleKHR");
+        slot->semaphoreHandle = handles.of(d.device, slot->semaphore);
         VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         Check(vkCreateFence(d.device, &fenceInfo, nullptr, &slot->fence), "vkCreateFence");
         VkCommandBufferAllocateInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
@@ -284,9 +346,8 @@ void VulkanCardPreview::Impl::destroySlot(Slot& slot)
 {
     {
         std::lock_guard lock(slot.handleMutex);
-        if (slot.memoryHandle) CloseHandle(slot.memoryHandle);
-        if (slot.semaphoreHandle) CloseHandle(slot.semaphoreHandle);
-        slot.memoryHandle = slot.semaphoreHandle = nullptr;
+        slot.memoryHandle.Close();
+        slot.semaphoreHandle.Close();
     }
     if (slot.commands) vkFreeCommandBuffers(d.device, pool, 1, &slot.commands);
     if (slot.fence) vkDestroyFence(d.device, slot.fence, nullptr);
@@ -327,10 +388,7 @@ void VulkanCardPreview::Impl::createPipeline(std::vector<char> const& spirv)
 bool VulkanCardPreview::Impl::initialize(CardPreviewDevice const& device, std::string* error)
 {
     d = device;
-    getMemoryHandle = reinterpret_cast<PFN_vkGetMemoryWin32HandleKHR>(
-        vkGetDeviceProcAddr(d.device, "vkGetMemoryWin32HandleKHR"));
-    getSemaphoreHandle = reinterpret_cast<PFN_vkGetSemaphoreWin32HandleKHR>(
-        vkGetDeviceProcAddr(d.device, "vkGetSemaphoreWin32HandleKHR"));
+    handles.load(d.device);
     VkPhysicalDeviceExternalBufferInfo bufferInfo{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
     bufferInfo.usage = kCardUsage;
     bufferInfo.handleType = kMemoryHandle;
@@ -341,7 +399,7 @@ bool VulkanCardPreview::Impl::initialize(CardPreviewDevice const& device, std::s
     VkExternalSemaphoreProperties semaphores{VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
     vkGetPhysicalDeviceExternalSemaphoreProperties(d.physical, &semaphoreInfo, &semaphores);
     const VkExternalMemoryFeatureFlags features = buffers.externalMemoryProperties.externalMemoryFeatures;
-    if (!getMemoryHandle || !getSemaphoreHandle || !(features & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) ||
+    if (!handles.memory || !handles.semaphore || !(features & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) ||
         !(semaphores.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT)) {
         *error = "the device cannot export buffers and semaphores";
         return false;
@@ -610,21 +668,16 @@ public:
 
     Memory const& SharedMemory() const override { return m_slot->shared; }
     CardSamples const& Samples() const override { return m_samples; }
-    bool ExportHandles(void** memory, void** semaphore, std::string* error) const override
+    bool ExportHandles(SharedHandle* memory, SharedHandle* semaphore, std::string* error) const override
     {
         std::lock_guard lock(m_slot->handleMutex);
-        const HANDLE self = GetCurrentProcess();
-        HANDLE a = nullptr, b = nullptr;
-        if (m_impl->closed.load() || !m_slot->memoryHandle || !m_slot->semaphoreHandle ||
-            !DuplicateHandle(self, m_slot->memoryHandle, self, &a, 0, FALSE, DUPLICATE_SAME_ACCESS) ||
-            !DuplicateHandle(self, m_slot->semaphoreHandle, self, &b, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
-            if (a) CloseHandle(a);
-            if (error) *error = "the memory of the picture has no handle";
-            return false;
+        if (!m_impl->closed.load()) {
+            *memory = m_slot->memoryHandle.Duplicate();
+            *semaphore = m_slot->semaphoreHandle.Duplicate();
+            if (*memory && *semaphore) return true;
         }
-        *memory = a;
-        *semaphore = b;
-        return true;
+        if (error) *error = "the memory of the picture has no handle";
+        return false;
     }
     bool TakeSignal() override { return !m_impl->closed.load() && !m_slot->retired.load() && m_slot->signalled.exchange(false); }
     void Retire() override { m_slot->retired.store(true); }
@@ -809,7 +862,7 @@ VulkanCardPreview::VulkanCardPreview(std::unique_ptr<Impl> impl) : m_impl(std::m
 VulkanCardPreview::~VulkanCardPreview() = default;
 std::shared_ptr<VulkanCardPreview> VulkanCardPreview::Create(CardPreviewDevice const&, std::string* error)
 {
-    *error = "previews stay on the card on Windows only";
+    *error = "previews stay on the card on Windows and Linux only";
     return nullptr;
 }
 bool VulkanCardPreview::Reserve(unsigned, unsigned, unsigned, unsigned, VulkanPreviewFilter&,

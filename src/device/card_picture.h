@@ -3,6 +3,8 @@
 // A preview that stays on the graphics card (PreviewRequest::card): its finished picture lies in
 // memory that the host's graphics API imports, so showing it copies nothing through host memory.
 
+#include "shared_handle.h"
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -48,9 +50,8 @@ public:
     virtual Memory const& SharedMemory() const = 0;
     // As the device itself reads them back.
     virtual CardSamples const& Samples() const = 0;
-    // New handles of the memory and of the semaphore signalled with each picture in it. The
-    // caller closes them.
-    virtual bool ExportHandles(void** memory, void** semaphore, std::string* error) const = 0;
+    // New handles of the memory and of the semaphore signalled with each picture in it.
+    virtual bool ExportHandles(SharedHandle* memory, SharedHandle* semaphore, std::string* error) const = 0;
     // True for one caller, who then waits for the semaphore in its graphics API. The signal has
     // been given: PrismRT offers a picture only after its own fence passed.
     virtual bool TakeSignal() = 0;

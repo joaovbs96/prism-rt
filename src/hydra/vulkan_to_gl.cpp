@@ -3,12 +3,16 @@
 #include "card_copy_check.h"
 #include "device/card_picture.h"
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__linux__)
 
 #include <pxr/imaging/garch/glApi.h>
 #include <pxr/imaging/hgi/tokens.h>
 
+#if defined(_WIN32)
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -16,6 +20,7 @@
 #include <cstring>
 #include <deque>
 #include <format>
+#include <initializer_list>
 #include <string_view>
 
 PXR_NAMESPACE_USING_DIRECTIVE
@@ -23,6 +28,65 @@ PXR_NAMESPACE_USING_DIRECTIVE
 namespace prism::hydra {
 
 namespace {
+
+using prism::device::SharedHandle;
+
+// What differs between the systems: the thread's current OpenGL context, and the import of a
+// handle. An import error is left to glGetError.
+#if defined(_WIN32)
+using Context = HGLRC;
+Context CurrentContext() { return wglGetCurrentContext(); }
+bool HasContext(Context context) { return context != nullptr; }
+
+bool ImportsHandles() { return GARCH_GL_EXT_memory_object_win32 && GARCH_GL_EXT_semaphore_win32; }
+// An imported handle is still the caller's to close.
+constexpr bool kImportTakesHandle = false;
+void ImportMemory(GLuint memory, GLuint64 bytes, SharedHandle const &handle)
+{
+    glImportMemoryWin32HandleEXT(memory, bytes, GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, handle.Get());
+}
+void ImportSemaphore(GLuint semaphore, SharedHandle const &handle)
+{
+    glImportSemaphoreWin32HandleEXT(semaphore, GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, handle.Get());
+}
+#else
+// A host draws through GLX or, on Wayland, through EGL. Asked of the libraries that the process
+// has loaded: the delegate needs neither of its own.
+struct Context {
+    void *glx = nullptr, *egl = nullptr;
+    bool operator==(Context const &) const = default;
+};
+void *CallLoaded(std::initializer_list<const char *> libraries, const char *function)
+{
+    for (const char *name : libraries) {
+        void *library = dlopen(name, RTLD_LAZY | RTLD_NOLOAD);
+        if (!library) continue;
+        auto *call = reinterpret_cast<void *(*)()>(dlsym(library, function));
+        void *result = call ? call() : nullptr;
+        dlclose(library);
+        if (call) return result;
+    }
+    return nullptr;
+}
+Context CurrentContext()
+{
+    return {CallLoaded({"libGLX.so.0", "libGL.so.1"}, "glXGetCurrentContext"),
+            CallLoaded({"libEGL.so.1"}, "eglGetCurrentContext")};
+}
+bool HasContext(Context const &context) { return context.glx || context.egl; }
+
+bool ImportsHandles() { return GARCH_GL_EXT_memory_object_fd && GARCH_GL_EXT_semaphore_fd; }
+// An imported descriptor is OpenGL's, which closes it; after an error it is still the caller's.
+constexpr bool kImportTakesHandle = true;
+void ImportMemory(GLuint memory, GLuint64 bytes, SharedHandle const &handle)
+{
+    glImportMemoryFdEXT(memory, bytes, GL_HANDLE_TYPE_OPAQUE_FD_EXT, handle.Get());
+}
+void ImportSemaphore(GLuint semaphore, SharedHandle const &handle)
+{
+    glImportSemaphoreFdEXT(semaphore, GL_HANDLE_TYPE_OPAQUE_FD_EXT, handle.Get());
+}
+#endif
 
 // One memory of the device as OpenGL objects.
 struct Import {
@@ -90,7 +154,7 @@ void DropErrors()
 
 class GlCardImporter final : public CardImporter {
 public:
-    GlCardImporter() : _context(wglGetCurrentContext())
+    GlCardImporter() : _context(CurrentContext())
     {
         GLint count = 0;
         glGetIntegerv(GL_NUM_DEVICE_UUIDS_EXT, &count);
@@ -103,7 +167,7 @@ public:
     ~GlCardImporter() override
     {
         // Without its context the names stay: deleting them could delete another context's.
-        const bool current = wglGetCurrentContext() == _context;
+        const bool current = CurrentContext() == _context;
         if (current) Trim();
         RetirePending(current);
     }
@@ -112,7 +176,7 @@ public:
                 HgiTextureHandle const &depth, std::string *reason) override
     {
         auto const &shared = picture->SharedMemory();
-        if (wglGetCurrentContext() != _context) {
+        if (CurrentContext() != _context) {
             *reason = "the viewport draws in another OpenGL context";
             return Result::Failed;
         }
@@ -190,7 +254,7 @@ public:
 
     void Release() override
     {
-        if (wglGetCurrentContext() != _context) return;
+        if (CurrentContext() != _context) return;
         Forget([](Import const &import) { return import.alive.expired(); });
         while (!_pending.empty()) {
             const GLenum state = glClientWaitSync(_pending.front().fence, 0, 0);
@@ -208,7 +272,7 @@ public:
 
     void Trim() override
     {
-        if (wglGetCurrentContext() != _context) return;
+        if (CurrentContext() != _context) return;
         Forget([](Import const &) { return true; });
         Release();
         DropErrors();
@@ -325,7 +389,7 @@ private:
             Delete(import);
             return true;
         });
-        void *memory = nullptr, *semaphore = nullptr;
+        SharedHandle memory, semaphore;
         if (!picture.ExportHandles(&memory, &semaphore, reason)) return nullptr;
         Import import;
         import.id = shared.id;
@@ -337,15 +401,28 @@ private:
             const GLint yes = GL_TRUE;
             glMemoryObjectParameterivEXT(import.memory, GL_DEDICATED_MEMORY_OBJECT_EXT, &yes);
         }
-        glImportMemoryWin32HandleEXT(import.memory, shared.allocationBytes, GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, memory);
-        glCreateBuffers(1, &import.buffer);
-        glNamedBufferStorageMemEXT(import.buffer, GLsizeiptr(shared.bytes), import.memory, 0);
         glGenSemaphoresEXT(1, &import.semaphore);
-        glImportSemaphoreWin32HandleEXT(import.semaphore, GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, semaphore);
-        CloseHandle(memory);
-        CloseHandle(semaphore);
-        if (const GLenum error = glGetError(); error != GL_NO_ERROR) {
+        // Each import has its own check: it decides who closes the handle.
+        GLenum error = glGetError();
+        auto imported = [&error](SharedHandle &handle) {
+            error = glGetError();
+            if (kImportTakesHandle && error == GL_NO_ERROR) handle.Release();
+            return error == GL_NO_ERROR;
+        };
+        if (error == GL_NO_ERROR) {
+            ImportMemory(import.memory, shared.allocationBytes, memory);
+            if (imported(memory)) {
+                ImportSemaphore(import.semaphore, semaphore);
+                if (imported(semaphore)) {
+                    glCreateBuffers(1, &import.buffer);
+                    glNamedBufferStorageMemEXT(import.buffer, GLsizeiptr(shared.bytes), import.memory, 0);
+                    error = glGetError();
+                }
+            }
+        }
+        if (error != GL_NO_ERROR) {
             Delete(import);
+            DropErrors();
             *reason = std::format("OpenGL error {:#x} in importing a picture", unsigned(error));
             return nullptr;
         }
@@ -353,7 +430,7 @@ private:
         return &_imports.back();
     }
 
-    HGLRC _context = nullptr;
+    Context _context;
     std::vector<Uuid> _devices;
     Uuid _driver;
     std::vector<Import> _imports;
@@ -371,9 +448,8 @@ std::unique_ptr<CardImporter> CardImporter::Create(Hgi *hgi, std::string *reason
         *reason = "the viewport does not draw with OpenGL";
         return nullptr;
     }
-    if (!wglGetCurrentContext() || !GarchGLApiLoad() || !GARCH_GL_EXT_memory_object ||
-        !GARCH_GL_EXT_memory_object_win32 || !GARCH_GL_EXT_semaphore || !GARCH_GL_EXT_semaphore_win32 ||
-        !GARCH_GL_VERSION_4_5) {
+    if (!HasContext(CurrentContext()) || !GarchGLApiLoad() || !GARCH_GL_EXT_memory_object ||
+        !GARCH_GL_EXT_semaphore || !ImportsHandles() || !GARCH_GL_VERSION_4_5) {
         *reason = "the viewport's OpenGL cannot import memory";
         return nullptr;
     }

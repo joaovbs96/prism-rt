@@ -2,7 +2,7 @@
 
 // Approximate previews that stay on a Vulkan device (device/card_picture.h): the traced colour
 // and hits are filtered and finished there (shaders/gpu/preview_present.hlsl, after the Vulkan
-// file of that name), into memory that OpenGL or another Vulkan device imports. Windows only.
+// file of that name), into memory that OpenGL or another Vulkan device imports. Windows and Linux.
 
 #include "device/card_picture.h"
 #include "vulkan_preview_filter.h"
@@ -15,7 +15,11 @@
 namespace prism::device::vulkan {
 
 // The device extensions the shared memory needs; the device enables them when it offers both.
+#if defined(_WIN32)
 constexpr const char* kCardPreviewExtensions[] = {"VK_KHR_external_memory_win32", "VK_KHR_external_semaphore_win32"};
+#else
+constexpr const char* kCardPreviewExtensions[] = {"VK_KHR_external_memory_fd", "VK_KHR_external_semaphore_fd"};
+#endif
 
 // The shader's source, for its key in the shader pack too; empty where no picture is shared.
 bool CardPreviewSource(std::string* source, std::string* error);
