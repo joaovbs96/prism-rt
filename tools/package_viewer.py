@@ -97,7 +97,6 @@ RULES = (
     # The viewer converts .mtl files with the command line and shows the scenes as samples.
     ("+", "bin/PrismRT{exe}"),
     ("+", "bin/assets/**"),
-    ("-", PATH_MARKER),
     ("+", PRISM_LIBRARY),
     ("?", "{lib}/{dll}"),
     # The light of a scene that has none, and the stage that shows a material.
