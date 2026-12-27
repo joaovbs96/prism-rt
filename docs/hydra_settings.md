@@ -393,7 +393,7 @@ The defaults are part of the 1.x contract:
 
 ## Materials cannot be compiled
 
-Without the MaterialX libraries or the MDL SDK, no material compiles and every material is magenta. PrismRT prints one error that names what is missing. Load `prism_env.ps1` or `prism_env.sh`, or set the variable:
+Without the MaterialX libraries or the MDL SDK, no material compiles and every material is magenta. PrismRT prints one error that names what is missing. In a package, start PrismRT with its launchers; in a build, load `prism_env.ps1` or `prism_env.sh`. Or set the variable:
 
 | Variable | Names |
 | --- | --- |
