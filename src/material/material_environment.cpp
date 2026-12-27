@@ -24,7 +24,8 @@ bool IsDirectory(std::string const& path)
 
 std::string MaterialEnvironmentProblem(std::string const& libraries, std::string const& mdlPath)
 {
-    constexpr char kFix[] = " Load the environment script (prism_env.ps1 or prism_env.sh), or set "
+    constexpr char kFix[] = " In a package, start PrismRT with prism_render.bat or prism_render.sh; in a build, load "
+                            "the environment script (prism_env.ps1 or prism_env.sh). Or set "
                             "PRISM_MATERIALX_LIBRARY_PATH to the MaterialX 'libraries' directory.";
     if (libraries.empty()) {
         const char* variable = std::getenv("PRISM_MATERIALX_LIBRARY_PATH");
