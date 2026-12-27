@@ -764,10 +764,8 @@ void filterPreview(DevicePreference preference, DeviceOptions const& options, Pi
     request.height = kHeight;
     request.passes = session::kApproximatePasses;
     if (!gpu->FilterPreview(request)) {
-        const bool expected = gpu->Info().kind == DeviceKind::Metal;
-        result.status = expected ? Status::Skipped : Status::Warning;
-        result.message = expected ? "previews are filtered on the CPU"
-                                  : "the preview's filter ran on the CPU, not on the GPU";
+        result.status = Status::Warning;
+        result.message = "the preview's filter ran on the CPU, not on the GPU";
         return;
     }
     double largest = 0;

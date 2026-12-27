@@ -1113,6 +1113,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
             COMMAND prism_hydra_scene_bridge_test preview-mode metal)
         set_tests_properties(prism_hydra_preview_mode_metal PROPERTIES TIMEOUT 900
             ENVIRONMENT "${_prism_test_environment}" LABELS gpu RESOURCE_LOCK gpu)
+        add_test(NAME prism_hydra_preview_filter_fallback_metal
+            COMMAND prism_hydra_scene_bridge_test preview-mode metal)
+        set_tests_properties(prism_hydra_preview_filter_fallback_metal PROPERTIES TIMEOUT 900
+            ENVIRONMENT "${_prism_test_environment};PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE=1"
+            PASS_REGULAR_EXPRESSION "filtered on the host \\(simulated failure.*preview mode tests passed"
+            LABELS gpu RESOURCE_LOCK gpu)
     endif()
     # What previews publish: the id outputs are magnified when read, any
     # output a host reads holds each preview, a repeated preview keeps its

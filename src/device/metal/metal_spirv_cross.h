@@ -35,6 +35,11 @@ PRISM_INTERNAL_API bool UsesSpirvCrossPath();
 // Translates `spirv` (a compute kernel with entry point main) to MSL 3.1.
 PRISM_INTERNAL_API bool SpirvToMsl(std::vector<uint32_t> const& spirv, std::string* msl, std::string* error);
 
+// The same for a kernel with a few buffers only (set 0): no argument buffer,
+// each at the buffer index of its binding.
+PRISM_INTERNAL_API bool SpirvBuffersToMsl(std::vector<uint32_t> const& spirv, uint32_t buffers, std::string* msl,
+                                          std::string* error);
+
 // The SPIRV-Cross version and options, for cache keys.
 std::string SpirvToMslSignature();
 
