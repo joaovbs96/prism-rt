@@ -7,6 +7,7 @@
 #include <pxr/base/gf/camera.h>
 #include <pxr/base/gf/frustum.h>
 #include <pxr/base/gf/matrix4d.h>
+#include <pxr/base/gf/range1d.h>
 #include <pxr/base/gf/rotation.h>
 #include <pxr/base/vt/dictionary.h>
 #include <pxr/imaging/hd/renderBuffer.h>
@@ -85,7 +86,6 @@ public:
         if (!camera) throw std::runtime_error("no camera " + options.camera);
         const GfCamera view = camera.GetCamera(UsdTimeCode::EarliestTime());
         m_transform = view.GetTransform();
-        m_projection = view.GetFrustum().ComputeProjectionMatrix();
         m_up = UsdGeomGetStageUpAxis(m_stage) == UsdGeomTokens->z ? GfVec3d::ZAxis() : GfVec3d::YAxis();
         // The orbit's centre: the point of the view's axis nearest to the scene's centre.
         UsdGeomBBoxCache boxes(UsdTimeCode::EarliestTime(), {UsdGeomTokens->default_, UsdGeomTokens->render});
@@ -94,6 +94,14 @@ public:
         const GfVec3d axis = m_transform.TransformDir(GfVec3d(0, 0, -1)).GetNormalized();
         const double reach = scene.IsEmpty() ? 1.0 : GfDot(scene.GetMidpoint() - eye, axis);
         m_target = eye + axis * std::max(reach, 1e-3);
+        // Near and far planes about the scene, as a viewer sets them: a camera's own may be so far
+        // apart that every depth is 1.
+        GfFrustum frustum = view.GetFrustum();
+        if (!scene.IsEmpty()) {
+            const double distance = (scene.GetMidpoint() - eye).GetLength(), size = scene.GetSize().GetLength();
+            frustum.SetNearFar(GfRange1d(std::max(distance - size, 1e-3 * (distance + size)), distance + size));
+        }
+        m_projection = frustum.ComputeProjectionMatrix();
 
         UsdImagingGLEngine::Parameters parameters;
         parameters.gpuEnabled = options.present;
