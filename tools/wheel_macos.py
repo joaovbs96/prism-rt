@@ -72,6 +72,16 @@ def is_macho(path: Path) -> bool:
     return magic in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca")
 
 
+def is_program(path: Path) -> bool:
+    """Whether the file is a main executable (MH_EXECUTE), for which @executable_path is its own folder."""
+    try:
+        with open(path, "rb") as f:
+            header = f.read(16)
+    except OSError:
+        return False
+    return len(header) == 16 and header[:4] == b"\xcf\xfa\xed\xfe" and int.from_bytes(header[12:16], "little") == 2
+
+
 class LoadCommands:
     """The install name, dependencies, rpaths and minimum macOS version of a
     Mach-O file (otool -l)."""
@@ -269,7 +279,7 @@ def check(root: Path, target: tuple[int, ...] | None = None) -> list[str]:
                             f"newer than the deployment target {'.'.join(map(str, target))}")
         rpaths = []
         for rpath in commands.rpaths:
-            if not rpath.startswith("@loader_path"):
+            if not rpath.startswith(("@loader_path", "@executable_path") if is_program(path) else "@loader_path"):
                 problems.append(f"{name}: rpath {rpath}")
                 continue
             directory = Path(expand(rpath, path, None)).resolve()

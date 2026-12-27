@@ -54,7 +54,7 @@ from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, License
                          scene_plugin_library_folders, scene_plugin_licenses, scene_plugins, ships_file_formats, usd_library_entries,
                          usdview_licenses)
 from wheel_macos import (CONVERTER, DXC_LIBRARY, MDL_LIBRARIES, LoadCommands, Walker, check, install_name, is_macho,  # noqa: E402
-                         relink, strip_and_sign)
+                         is_program, relink, strip_and_sign)
 from package_version import package_label, version_at  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -375,7 +375,7 @@ def main() -> int:
     roots = [source for source, target in copied.items()
              if not target.is_relative_to(python_package) and is_macho(target)]
     for source in roots:
-        walker.walk(source, executable=source in (dxc,) or target_is_executable(copied[source]))
+        walker.walk(source, executable=source in (dxc,) or is_program(copied[source]))
     if oidn:
         for module in sorted(oidn.glob("libOpenImageDenoise_device_*.dylib")):
             if not module.is_symlink():
@@ -577,16 +577,6 @@ def check_render(package: Path) -> None:
         warnings = [line for line in log.splitlines() if "MaterialX libraries" in line]
         if warnings:
             raise SystemExit("the packaged command line warns:\n  " + "\n  ".join(warnings))
-
-
-def target_is_executable(path: Path) -> bool:
-    """Main executables (MH_EXECUTE) resolve @executable_path against themselves."""
-    try:
-        with open(path, "rb") as f:
-            header = f.read(16)
-    except OSError:
-        return False
-    return len(header) == 16 and header[:4] == b"\xcf\xfa\xed\xfe" and int.from_bytes(header[12:16], "little") == 2
 
 
 def distribution_version(python: Path, name: str) -> str:
