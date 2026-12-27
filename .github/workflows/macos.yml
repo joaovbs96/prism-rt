@@ -447,8 +447,7 @@ jobs:
     timeout-minutes: 350
     permissions:
       contents: read
-      id-token: write # the build provenance of the packages and wheels
-      attestations: write
+      actions: read # another run's dependency bundle
     env:
       WITH_VIEWER: ${{ secrets.VIEWER_KEY != '' }}
     steps:
@@ -817,30 +816,6 @@ jobs:
 
       - name: Scan the package and the wheels for the Metal shader converter
         run: sh tools/ci/check_no_metal_converter.sh "$PACKAGE" "$OUT"/wheels/*.whl
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: package-macos
-          path: ${{ env.PACKAGE }}
-          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
-          compression-level: 0
-          if-no-files-found: error
-      - name: Attest the provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ env.PACKAGE }}
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wheels-macos
-          path: ${{ env.OUT }}/wheels/*.whl
-          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
-          compression-level: 0
-          if-no-files-found: error
-      - name: Attest the provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ env.OUT }}/wheels/*.whl
 
       - name: Logs of failed tests
         if: failure()

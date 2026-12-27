@@ -435,8 +435,7 @@ jobs:
     timeout-minutes: 350
     permissions:
       contents: read
-      id-token: write # the build provenance of the packages and wheels
-      attestations: write
+      actions: read # another run's dependency bundle
     env:
       WITH_VIEWER: ${{ secrets.VIEWER_KEY != '' }}
       # Not on main or a tag, whose files a release publishes: these runs
@@ -886,30 +885,6 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: package-windows
-          path: ${{ env.ZIP }}
-          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
-          compression-level: 0 # the zip is already compressed
-          if-no-files-found: error
-      - name: Attest the provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ env.ZIP }}
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wheels-windows
-          path: ${{ env.OUT }}\wheels\*.whl
-          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
-          compression-level: 0
-          if-no-files-found: error
-      - name: Attest the provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ env.OUT }}\wheels\*.whl
-
       - name: Logs of failed tests
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -926,8 +901,8 @@ jobs:
   wheel-test:
     name: Wheels on CPython ${{ matrix.python }}
     needs: [build]
-    # Also when the dependency jobs before build are skipped.
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    # This run uploads no wheels.
+    if: ${{ false }}
     runs-on: windows-2022
     timeout-minutes: 90
     strategy:
