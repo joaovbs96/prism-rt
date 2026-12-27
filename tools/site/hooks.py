@@ -31,6 +31,7 @@ import posixpath
 import re
 import struct
 import subprocess
+from typing import NamedTuple
 
 from mkdocs.structure.files import File
 
@@ -68,12 +69,22 @@ def release_version(root):
     return base.group(1) + (suffix.group(1) if suffix else "")
 
 
-_HOLDS = "usdview + viewer + CLI"  # every package
-_PACKAGES = (  # (OS key for the script and the icon, name, file suffix)
+class _Product(NamedTuple):
+    name: str
+    start: str       # of its packages' file names
+    holds: str       # what a button says is in them
+    packages: tuple  # (OS key for the script and the icon, name, file suffix)
+
+
+_PRISMRT = _Product("PrismRT", "prismrt", "usdview + CLI", (
     ("windows", "Windows", "windows-x86_64.zip"),
     ("linux", "Linux", "linux-x86_64.tar.gz"),
     ("macos", "macOS", "macos-arm64.tar.gz"),
-)
+))
+_VIEWER = _Product("PrismRT Viewer", "prismrt-viewer", "viewer (preview)", (
+    *_PRISMRT.packages[:2],
+    ("macos", "macOS", "macos-arm64.zip"),
+))
 _ICONS = {"windows": "brand-windows", "linux": "brand-linux", "macos": "brand-apple"}
 
 
@@ -92,25 +103,41 @@ def _file_type(suffix):
     return "." + suffix.split(".", 1)[1]
 
 
-def _label(version, key, name, suffix):
+def _label(version, product, key, name, suffix):
     """What a download link says to a screen reader and in its tooltip."""
-    return "PrismRT %s for %s %s, %s, %s" % (version, name, _ARCH[key], _HOLDS, _file_type(suffix))
+    return "%s %s for %s %s, %s, %s" % (product.name, version, name, _ARCH[key], product.holds, _file_type(suffix))
 
 
-def downloads_html(version, root, wheels=True):
-    """The download area: one button per system, the wheels and pip line, and the other release files."""
-    base = "%s/releases/download/v%s/prismrt-%s-" % (GITHUB, version, version)
-    out = ['<div class="pr-downloads" id="download-files">',
-           '<ul class="pr-downloads__main">']
-    for key, name, suffix in _PACKAGES:
-        label = _label(version, key, name, suffix)
+def _files(version, product):
+    """What the addresses of a product's release files start with."""
+    return "%s/releases/download/v%s/%s-%s-" % (GITHUB, version, product.start, version)
+
+
+def buttons_html(version, root, product):
+    """One button per system."""
+    out = ['<ul class="pr-downloads__main">']
+    for key, name, suffix in product.packages:
+        label = _label(version, product, key, name, suffix)
         out.append('<li><a class="pr-dl" href="%s%s" data-os="%s" title="%s" aria-label="%s">%s'
                    '<span class="pr-dl__text"><strong>%s <span class="pr-dl__arch">&middot; %s</span></strong>'
                    '<span class="pr-dl__what">%s &middot; %s</span></span></a></li>'
-                   % (base, suffix, key, label, label, _icon(root, _ICONS[key]), name, _SHORT_ARCH[key], _HOLDS,
-                      _file_type(suffix)))
+                   % (_files(version, product), suffix, key, label, label, _icon(root, _ICONS[key]), name,
+                      _SHORT_ARCH[key], product.holds, _file_type(suffix)))
     out.append("</ul>")
-    if wheels:
+    return "\n".join(out)
+
+
+def downloads_html(version, root, viewer_only=False):
+    """The download area: the packages, the wheels and pip line, and the other release files."""
+    base = _files(version, _PRISMRT)
+    out = ['<div class="pr-downloads" id="download-files">']
+    if viewer_only:
+        out.append(buttons_html(version, root, _VIEWER))
+    else:
+        for product, text in ((_PRISMRT, "usdview, the command line, Python and the C++ SDK"),
+                              (_VIEWER, "a small window to look at a scene or a material (preview)")):
+            out.append('<p class="pr-downloads__name"><strong>%s</strong>: %s</p>' % (product.name, text))
+            out.append(buttons_html(version, root, product))
         out.append('<p class="pr-downloads__row"><span>Python wheels</span> '
                    + " ".join('<a class="pr-sb" href="%spython-%s.zip">%s%s</a>'
                               % (base, bundle, _icon(root, _ICONS[key], 14, "pr-sb__icon"), name)
@@ -130,23 +157,26 @@ def downloads_html(version, root, wheels=True):
 _ARCH = {"windows": "x86_64", "linux": "x86_64", "macos": "Apple silicon"}
 
 
-def download_button_html(version, root, page):
+def download_button_html(version, root, page, viewer_page):
     """The hero's compound button. Without a script it links to the download page; prism.js points
-    the main part at the visitor's package and makes the caret open the menu of all three."""
-    base = "%s/releases/download/v%s/prismrt-%s-" % (GITHUB, version, version)
+    the main part at the visitor's package and makes the caret open the menu of all three and of the
+    viewer's page."""
     out = ['<div class="pr-dlbtn" data-page="%s">' % page,
            '<div class="pr-dlbtn__top">',
            '<a class="pr-dlbtn__main" href="%s"><span class="pr-dlbtn__label">Download v%s</span></a>' % (page, version),
            '<button type="button" class="pr-dlbtn__caret" aria-haspopup="menu" aria-expanded="false" '
-           'aria-controls="pr-dlmenu" aria-label="Download for another system" hidden>%s</button>' % _icon(root, "chevron-down", 16, "pr-dlbtn__chevron"),
+           'aria-controls="pr-dlmenu" aria-label="Other downloads" hidden>%s</button>' % _icon(root, "chevron-down", 16, "pr-dlbtn__chevron"),
            "</div>",
-           '<ul class="pr-dlbtn__menu" id="pr-dlmenu" role="menu" aria-label="Download for" hidden>']
-    for key, name, suffix in _PACKAGES:
-        label = _label(version, key, name, suffix)
+           '<ul class="pr-dlbtn__menu" id="pr-dlmenu" role="menu" aria-label="Downloads" hidden>']
+    for key, name, suffix in _PRISMRT.packages:
+        label = _label(version, _PRISMRT, key, name, suffix)
         out.append('<li role="none"><a role="menuitem" tabindex="-1" href="%s%s" data-os="%s" title="%s" aria-label="%s">%s'
                    '<span>%s</span><em>%s</em></a></li>'
-                   % (base, suffix, key, label, label, _icon(root, _ICONS[key], 18, "pr-dlbtn__icon"), name, _HOLDS))
+                   % (_files(version, _PRISMRT), suffix, key, label, label, _icon(root, _ICONS[key], 18, "pr-dlbtn__icon"), name,
+                      _PRISMRT.holds))
     out.append('<li role="separator" class="pr-dlbtn__sep"></li>')
+    out.append('<li role="none"><a role="menuitem" tabindex="-1" href="%s" aria-label="%s (preview)">'
+               '<span>%s</span><em>preview</em></a></li>' % (viewer_page, _VIEWER.name, _VIEWER.name))
     out.append('<li role="none"><a role="menuitem" tabindex="-1" class="pr-dlbtn__other" href="%s">Other downloads</a></li>' % page)
     out.append("</ul>")
     out.append("</div>")
@@ -155,7 +185,7 @@ def download_button_html(version, root, page):
 
 # Comments: GitHub shows nothing in their place.
 _DOWNLOADS_MARK = "<!-- downloads -->"
-_PACKAGES_MARK = "<!-- package downloads -->"  # without the wheels
+_VIEWER_DOWNLOADS_MARK = "<!-- viewer downloads -->"  # its packages alone
 
 
 def _repo_root_of(config):
@@ -193,9 +223,9 @@ def on_env(env, config, files):
         return highlight(text.strip(), get_lexer_by_name(language), HtmlFormatter(nowrap=True)).rstrip()
 
     env.filters["pr_code"] = code
-    env.globals["pr_downloads"] = lambda: downloads_html(config.extra["version"], _repo_root_of(config))
-    env.globals["pr_download_button"] = lambda page: download_button_html(
-        config.extra["version"], _repo_root_of(config), page)
+    env.globals["pr_viewer_buttons"] = lambda: buttons_html(config.extra["version"], _repo_root_of(config), _VIEWER)
+    env.globals["pr_download_button"] = lambda page, viewer_page: download_button_html(
+        config.extra["version"], _repo_root_of(config), page, viewer_page)
     return env
 
 
@@ -358,9 +388,9 @@ def _from_root(target):
 
 def on_page_markdown(markdown, page, config, files):
     base = page.file.src_uri
-    for mark, wheels in ((_DOWNLOADS_MARK, True), (_PACKAGES_MARK, False)):
+    for mark, viewer_only in ((_DOWNLOADS_MARK, False), (_VIEWER_DOWNLOADS_MARK, True)):
         if mark in markdown:
-            markdown = markdown.replace(mark, downloads_html(config.extra["version"], _repo_root_of(config), wheels))
+            markdown = markdown.replace(mark, downloads_html(config.extra["version"], _repo_root_of(config), viewer_only))
     if base in _ROOT_PAGES:
         # Read the file here, so that its links are rewritten with the page's.
         with open(os.path.join(_repo_root, _ROOT_PAGES[base]), encoding="utf-8") as fh:
