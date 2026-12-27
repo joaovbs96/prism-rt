@@ -121,7 +121,7 @@ elif case == "selection":
     run = Run("on", "--select", "/World/Geometry/Object_6")
     pixels = re.search(r"^highlight (\d+) pixels, (\d+) wrong$", run.log, re.MULTILINE)
     check(pixels and int(pixels[1]) > 100 and pixels[2] == "0",
-          f"the highlight is where clicks select the prim ({pixels and pixels[0]})")
+          f"the highlight is where clicks select the prim, the outline around it ({pixels and pixels[0]})")
     run.warned(0)
 elif case == "lost":
     run = Run("on", device="auto", PRISM_GPU_SIMULATE_DEVICE_LOST="60")
