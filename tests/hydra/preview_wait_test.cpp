@@ -10,7 +10,9 @@
 // - no wait for previews under the lower bound, and no switching on and off
 //   by a preview time that moves around a bound;
 // - no wait while paused, after a new size, during an edit, with previews
-//   off or with PRISM_HYDRA_WAIT_FOR_PREVIEW=0.
+//   off or with PRISM_HYDRA_WAIT_FOR_PREVIEW=0;
+// - a light that changes with every camera, such as usdview's camera light,
+//   prevents no wait and reaches the picture once the camera rests.
 // `preview-wait cpu|vulkan|metal`. `preview-wait-lost vulkan|metal` runs with
 // PRISM_GPU_SIMULATE_DEVICE_LOST: the device breaks down during a preview.
 #include "integration_fixture.h"
@@ -346,6 +348,32 @@ void NoWaits(prism::device::DevicePreference device)
     Require(view.Converged() == moved, "a picture after an edit in motion is not the current one");
 }
 
+// Edits of lights alone are held back while the camera moves.
+void LightThatFollowsTheCamera(prism::device::DevicePreference device)
+{
+    Viewport view(device);
+    view.Quick(1);
+    view.Look(kCameras - 1);
+    const Picture before = view.Converged();
+    view.Quick(1);
+    const int64_t waits = view.Count("previewWaits"), held = view.Count("deferredEnvironmentCaptures");
+    for (int i = 0; i < kCameras; ++i) {
+        view.scene->AddPrims({{SdfPath("/Dome"), HdPrimTypeTokens->domeLight, Dome({}, 1.0f + 0.1f * float(i + 1))}});
+        view.bridge->MarkSceneDirty(SceneDirtyKind::Environment, SdfPath("/Dome"));
+        view.Look(i);
+        view.Execute();
+    }
+    Require(view.Count("deferredEnvironmentCaptures") > held, "no edit of the light was held back");
+    // A busy machine can take longer than the limit, which ends the waits
+    // until the next quick preview.
+    Require((view.Count("previewWaits") - waits) * 2 > kCameras,
+            "most Executes did not wait while a light followed the camera");
+    const Picture after = view.Converged();
+    Require(after.color != before.color, "the light that followed the camera did not reach the picture");
+    view.bridge->RestartAccumulation();
+    Require(view.Converged() == after, "a picture after a light that followed the camera is not the current one");
+}
+
 // The rule itself, without a clock.
 void Policy()
 {
@@ -475,6 +503,7 @@ int RunPreviewWaitTests(prism::device::DevicePreference device)
         PicturesOfTheirCamera(device);
         ConvergedPictures(device);
         NoWaits(device);
+        LightThatFollowsTheCamera(device);
         EndsWithoutAPreview(device);
     } catch (std::exception const &error) {
         std::cerr << "FAILED: " << error.what() << '\n';
