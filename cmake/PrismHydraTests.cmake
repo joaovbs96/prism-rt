@@ -1201,10 +1201,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
             LABELS gpu RESOURCE_LOCK gpu)
     endif()
     # Execute's wait for the preview of its camera: what a host reads after it,
-    # its limit, and every way a preview can fail to come.
+    # its limit, and every way a preview can fail to come. Alone, as other
+    # tests delay the previews that it measures.
     add_test(NAME prism_hydra_preview_wait_cpu
         COMMAND prism_hydra_scene_bridge_test preview-wait cpu)
-    set_tests_properties(prism_hydra_preview_wait_cpu PROPERTIES TIMEOUT 300
+    set_tests_properties(prism_hydra_preview_wait_cpu PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
     foreach(_wait_device IN ITEMS vulkan metal)
         string(TOUPPER "${_wait_device}" _wait_option)
@@ -1216,7 +1217,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
             add_test(NAME prism_hydra_preview_wait_lost_${_wait_device}
                 COMMAND prism_hydra_scene_bridge_test preview-wait-lost ${_wait_device})
             set_tests_properties(prism_hydra_preview_wait_lost_${_wait_device} PROPERTIES TIMEOUT 600
-                ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0;PRISM_GPU_SIMULATE_DEVICE_LOST=5"
+                ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0;PRISM_GPU_SIMULATE_DEVICE_LOST=40"
                 LABELS gpu RESOURCE_LOCK gpu)
         endif()
     endforeach()
