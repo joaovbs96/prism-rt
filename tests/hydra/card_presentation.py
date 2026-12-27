@@ -56,7 +56,7 @@ class Run:
             if line.startswith("input "):
                 self.stages.append((line.split(": ", 1)[1], []))
             elif match := COPY.search(line):
-                # -1: the preview was replaced before it could be compared.
+                # -1: the card did not give the picture to compare with.
                 if float(match[1]) >= 0 and float(match[3]) >= 0:
                     self.stages[-1][1].append((float(match[1]), int(match[2]), float(match[3]), int(match[4])))
         compared = [copy for _, copies in self.stages for copy in copies]
@@ -105,8 +105,9 @@ elif case == "switch":
     check(without[0] <= 1, f"no copies while the setting is off {without}")
     run.warned(0)
 elif case == "preparing":
-    # The kernel is built already: the delay stands for it.
+    # The kernel is built already: the delay stands for it. The CPU shows the scene meanwhile.
     run = Run("on", "--early", "--move", "8", PRISM_TEST_GPU_PREPARATION_DELAY_MS="4000",
+              PRISM_GPU_PREPARATION_PREVIEW="1",
               PRISM_GPU_PREPARATION_PREVIEW_DELAY_MS="100")
     devices = [name for name, _ in run.stages if name.startswith("device ")]
     check(len(devices) > 1 and devices[0].startswith("device cpu") and "vulkan" in devices[-1],

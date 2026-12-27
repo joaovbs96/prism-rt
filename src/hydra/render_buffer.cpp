@@ -821,7 +821,16 @@ PrismRenderBuffer::CardView PrismRenderBuffer::CaptureCard() const
     std::lock_guard lock(_mutex);
     const GfVec4f background = _hasPresentationClearColor ? _presentationClearColor : GfVec4f(0.0f);
     if (_mappers.load()) return {{}, _mappedFrame, _labels, background};
-    return {_deferred ? _deferred->card : nullptr, _frame, _labels, background};
+    return {_deferred ? _deferred->card : nullptr, _frame, _labels, background, _deferred};
+}
+
+std::vector<uint8_t> PrismRenderBuffer::ReadCard(CardView const &view) const
+{
+    auto const read = view.picture && view.preview ? view.picture->Read(nullptr) : nullptr;
+    if (!read) return {};
+    std::vector<uint8_t> pixels(size_t(_width) * _height * HdDataSizeOfFormat(_format));
+    _EncodeCard(*view.preview, *read, pixels.data());
+    return pixels;
 }
 
 PrismRenderBuffer::Frame PrismRenderBuffer::_WithoutScene(Frame const &frame)

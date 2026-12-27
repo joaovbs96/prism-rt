@@ -157,14 +157,21 @@ public:
     // pixels an immediate publication would hold. `presentation` hears of mappers.
     void PublishCard(std::shared_ptr<prism::device::CardPicture> picture, CardValues values,
                      std::shared_ptr<prism::hydra::CardPresentation> presentation, Frame frame);
+private:
+    struct DeferredPreview;
+public:
     // The publication; its picture while it lies on the card and nothing has read or pinned it.
     struct CardView {
         std::shared_ptr<prism::device::CardPicture> picture;
         Frame frame;
         prism::frame_timeline::Labels labels;
         GfVec4f background{0.0f};
+        std::shared_ptr<const DeferredPreview> preview{};
     };
     CardView CaptureCard() const;
+    // What Map would have given for `view`, whatever was published since; empty when the card
+    // cannot give it.
+    std::vector<uint8_t> ReadCard(CardView const &view) const;
     // True while the publication is a deferred preview nothing has read.
     bool HasDeferredPreview() const;
     // Deferred previews magnified at a read since allocation.
@@ -253,7 +260,6 @@ private:
     // is scratch.
     void _MagnifyInto(uint8_t *pixels, unsigned int previewWidth, unsigned int previewHeight,
                       std::vector<float> const &values, size_t components, std::vector<float> &rows) const;
-    struct DeferredPreview;
     // Publishes a preview deferred (PublishPreviewFloat, PublishCard).
     void _PublishDeferred(DeferredPreview preview, Frame frame);
     // Fills `pixels` (the buffer's size) with what `preview` left on the card.
