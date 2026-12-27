@@ -48,9 +48,13 @@ prism.io.write("marble.png", result)
 
 This renders a MaterialX material on a shader ball. The wheel does not include [this file](assets/materials/standard_surface_marble_solid.mtlx): download it, or use any `.mtlx` file. The wheels need Python 3.12 or later. See the [Python package](https://joaovbs96.github.io/prism-rt/python/) and the [examples](https://joaovbs96.github.io/prism-rt/python-examples/).
 
+## Try it in PrismRT Viewer
+
+[PrismRT Viewer](https://joaovbs96.github.io/prism-rt/viewer/#get-it) is a small window for USD scenes and MaterialX materials, as a preview. It is a download of its own for Windows, Linux and macOS: extract it and start it.
+
 ## Try it in usdview
 
-Download a package from [Releases](https://github.com/joaovbs96/prism-rt/releases) and extract it to a folder with a short path, such as the root of a drive on Windows. It needs no installation. Each package is named `prismrt-<version>-<os>-<arch>` and extracts to the folder `prismrt-<version>`. On macOS, first run `xattr -dr com.apple.quarantine prismrt-<version>`.
+Download the PrismRT package from [Releases](https://github.com/joaovbs96/prism-rt/releases) and extract it to a folder with a short path, such as the root of a drive on Windows. It needs no installation. The package is named `prismrt-<version>-<os>-<arch>` and extracts to the folder `prismrt-<version>`. On macOS, first run `xattr -dr com.apple.quarantine prismrt-<version>`.
 
 In the `prismrt-<version>` folder:
 
@@ -60,8 +64,6 @@ In the `prismrt-<version>` folder:
 ```
 
 The first command opens a scene in usdview, and the second renders it from the command line. On Windows, use `usdview.bat` and `prism_render.bat`. Without arguments, both use a sample scene. The first render is slower, because PrismRT compiles the materials and [caches](https://joaovbs96.github.io/prism-rt/caches/) the result.
-
-The packages also have [PrismRT Viewer](https://joaovbs96.github.io/prism-rt/viewer/), a small window for USD scenes and MaterialX materials, as a preview: `prism_viewer.sh`, or `prism_viewer.bat` on Windows.
 
 See [Install](https://joaovbs96.github.io/prism-rt/get-started/install/), the [Hydra render delegate](https://joaovbs96.github.io/prism-rt/hydra/) and the [command line](https://joaovbs96.github.io/prism-rt/cli/).
 
