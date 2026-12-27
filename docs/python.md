@@ -532,7 +532,8 @@ A bake that renders many small materials on Vulkan can run faster with `PRISM_VU
 | `CancelledError` | |
 | `InternalError` | |
 
-- Messages go to the Python logger `prismrt`, with a child logger per category (`prismrt.lights`, `prismrt.materials`). `Renderer(log=callable)` sends `(level, category, message)` to a function. `log=False` bypasses the Python logger and writes the messages to standard error.
+- The messages of the renderer and its devices go to the Python logger `prismrt`, with a child logger per category (`prismrt.device`, `prismrt.volume`). `Renderer(log=callable)` sends `(level, category, message)` to a function. `log=False` bypasses the Python logger and writes the messages to standard error.
+- Loading a scene and compiling its materials write to standard output and standard error instead.
 - `scene.diagnostics()` lists the problems of the last commit. A failed material renders magenta and gives an `Error` diagnostic; `commit()` does not raise unless the scene was created with `strict=True` (off by default).
 - `create_scene(strict=True)` makes `commit()` raise `InvalidArgumentError` for a failed material or a missing texture. See [Strict mode](hydra_settings.md#strict-mode).
 
