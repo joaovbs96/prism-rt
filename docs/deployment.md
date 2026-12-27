@@ -129,7 +129,7 @@ The viewer is a preview and has the version of PrismRT. Its package has only wha
     python3 tools/build_viewer.py --prism-build <build folder> --root <dependency folder>
     ```
 
-3. Make its package. `<prefix>` is the last line that step 2 prints:
+3. Make its package. The last line of step 2 is `PRISM_VIEWER_ROOT=<prefix>`:
 
     ```sh
     python3 tools/package_viewer.py --package <folder of the PrismRT package> --viewer-root <prefix>
@@ -142,7 +142,7 @@ The commands are the same on every system (`python` on Windows).
 - `build_viewer.py` stops if a crate has a licence that is not on the viewer's list, or no licence text.
 - `PRISM_VIEWER_ROOT` can name the prefix in place of `--viewer-root`. `--out` selects another folder for the package.
 - `RULES` in `package_viewer.py` lists the files that the viewer's package takes from PrismRT's. The script stops at a file that no rule names, and it adds the licences that go with the files.
-- Before it writes the archive, the script checks the folder: every library is found inside it, every library has its licence, every sample scene opens without a warning, and one scene renders on the CPU without a window. On macOS, it also checks the signature of the app.
+- Before it writes the archive, the script checks the folder: every library is found inside it, every library has its licence, every sample scene opens without a warning, and one of them renders with its materials, on the CPU and without a window. On macOS, it also checks the signature of the app.
 
 To check an archive, extract it to a folder with a space in its name and run the same checks there. `<folder>` is `prismrt-viewer-<version>`, or on macOS the folder with the app:
 
