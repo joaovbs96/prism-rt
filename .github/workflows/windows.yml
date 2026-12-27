@@ -903,14 +903,59 @@ jobs:
           python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER" `
             --out "$env:OUT\pictures" --allow-not-run "desktop/*" @noViewer
           if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
+
+      # The same programs with a software graphics driver (Mesa): its OpenGL lies beside the programs of a
+      # second copy of the package, its Vulkan device is named by the loader's variable.
+      - name: Get a software graphics driver
+        run: |
+          $mesa = "$env:RUNNER_TEMP\mesa"
+          New-Item -ItemType Directory $mesa | Out-Null
+          $files = @{
+            "mesa-llvmpipe-x64-26.3.3.7z" = "4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47"
+            "mesa-lavapipe-x64-26.3.3.7z" = "84cc781ee8dffac2caa06d8df2df259db88c4bd23e71d93b8b5af55ecff3954a"
+          }
+          foreach ($name in $files.Keys) {
+            Invoke-WebRequest "https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/$name" -OutFile "$mesa\$name"
+            if ((Get-FileHash "$mesa\$name" -Algorithm SHA256).Hash -ne $files[$name]) { throw "$name has another checksum" }
+            7z x "$mesa\$name" "-o$mesa" -y | Out-Null
+            if ($LASTEXITCODE) { throw "cannot unpack $name" }
+          }
+          $copy = "$env:RUNNER_TEMP\package with driver"
+          Copy-Item "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER" $copy -Recurse
+          Get-ChildItem $copy -Recurse -Filter *.exe | ForEach-Object DirectoryName | Select-Object -Unique |
+            ForEach-Object { Copy-Item "$mesa\opengl32.dll" $_; "OpenGL beside the programs in $_" }
+      - name: Check the pictures with the software driver
+        timeout-minutes: 40
+        run: |
+          $noViewer = @(if (-not $env:PRISM_VIEWER_ROOT) { "--no-viewer" })
+          python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package with driver" `
+            --out "$env:OUT\pictures-driver" --limit 600 @noViewer
+          if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
+      - name: Check the pictures on the software Vulkan device
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 40
+        run: |
+          # The Vulkan loader ignores the variable in elevated programs, which read the registry instead.
+          $drivers = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+          $icd = "$env:RUNNER_TEMP\mesa\lvp_icd.x86_64.json"
+          if (-not (Test-Path $drivers)) { New-Item $drivers -Force | Out-Null }
+          New-ItemProperty $drivers -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
+          try {
+            python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package with driver" --gpu --only "*/usdview-gpu" `
+              --out "$env:OUT\pictures-vulkan" --limit 1500 --env "VK_DRIVER_FILES=$icd" --no-viewer
+            if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
+          } finally {
+            Remove-ItemProperty $drivers -Name $icd
+          }
       - name: Keep the pictures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pictures-windows
           path: |
-            ${{ env.OUT }}\pictures
-            !${{ env.OUT }}\pictures\cache
+            ${{ env.OUT }}\pictures*
+            !${{ env.OUT }}\pictures*\cache
           retention-days: 14
           if-no-files-found: ignore
 
