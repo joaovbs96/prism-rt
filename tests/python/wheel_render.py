@@ -194,6 +194,8 @@ def main() -> int:
                           included_purposes=["default"])
         assert loaded.renderable_placements > 0 and "/World/Camera" in loaded.cameras
         scene.commit()
+        errors = [d.message for d in scene.diagnostics() if str(d.level).endswith("Error")]
+        assert not errors, errors
         session = renderer.create_session(scene, device="cpu", allow_fallback=False, width=48, height=48,
                                           camera="/World/Camera", samples=8, adaptive_threshold=0.0, seed=3)
         write("cornell_usd", renderer, session.render())
