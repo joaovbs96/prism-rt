@@ -125,6 +125,37 @@ def run_python(program, code, *arguments, **environment):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+LIBRARY = """<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodedef name="ND_in_a_folder" node="in_a_folder">
+    <output name="out" type="float" value="0" />
+  </nodedef>
+</materialx>"""
+
+REGISTRY = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import prismrt as prism
+import prismrt.usd
+prism.usd.load(prism.Renderer(disable_vulkan=True, log=False).create_scene(), sys.argv[2])
+from pxr import Sdr
+assert Sdr.Registry().GetShaderNodeByIdentifier("ND_in_a_folder")
+"""
+
+
+def test_materialx_libraries_of_usd(tmp_path):
+    """OpenUSD's shader registry reads the libraries, here for a stage that references no MaterialX document."""
+    pytest.importorskip("pxr.Sdr", reason="the build's USD Python bindings (pxr) are not importable")
+    folder = tmp_path / "Bibliothek \u00e9"
+    folder.mkdir()
+    (folder / "library.mtlx").write_text(LIBRARY, encoding="utf-8")
+    path = str(folder)
+    if sys.platform == "win32":  # OpenUSD takes the variable's bytes in the system's code page for UTF-8
+        path = path.encode("utf-8").decode("mbcs")
+    run_python(sys.executable, REGISTRY, os.environ["PRISM_TEST_PACKAGE"], SOURCE / "assets/scenes/CornellBox.usda",
+               PXR_MTLX_PLUGIN_SEARCH_PATHS=path, PRISM_CACHE_DIR=str(tmp_path / "cache"))
+
+
 HOST = """
 import sys
 from pxr import Sdf, Usd, UsdAppUtils, UsdGeom
