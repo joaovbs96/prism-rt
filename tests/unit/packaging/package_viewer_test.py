@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import types
 import zipfile
 from pathlib import Path
 
@@ -269,6 +270,8 @@ def test_package(base: Path, system) -> Path:
     found = viewer.files_of(folder)
     check(found == expected, f"{system.name}: the package: {sorted({*found} ^ {*expected})}")
     check(all((folder / top / file).is_symlink() for file in links), f"{system.name}: links stay links")
+    modes = [stat.S_IMODE((folder / top / file).stat().st_mode) for file in (f"bin/PrismRT{system.exe}", "VERSION.txt")]
+    check(not POSIX or modes == [0o755, 0o644], f"{system.name}: files keep their permissions: {modes}")
     readme = (folder / "README.txt").read_bytes()
     check(readme.count(b"\r\n") == (readme.count(b"\n") if system is viewer.WINDOWS else 0),
           f"{system.name}: the line ends of the README")
@@ -319,6 +322,21 @@ def test_package(base: Path, system) -> Path:
     message = stops(viewer.assemble, package, prefix, base / "other", system)
     check("hydra_viewport_host" in message and not (base / "other").exists(), f"a prefix without the host: '{message}'")
     return folder
+
+
+def test_check(folder: Path, system) -> None:
+    """A package whose files are all there is checked for its libraries, and then its programs are started."""
+    originals = {name: getattr(viewer, name) for name in ("library_problems", "check_programs")}
+    problems, started = [], []
+    viewer.library_problems, viewer.check_programs = lambda *args: problems, lambda *args: started.append(args)
+    try:
+        viewer.check(folder, system)
+        check(started == [(folder, system)], f"{system.name}: the programs are started: {started}")
+        problems.append("prism: other library not found")
+        check("other library" in stops(viewer.check, folder, system), f"{system.name}: a missing library stops")
+    finally:
+        for name, original in originals.items():
+            setattr(viewer, name, original)
 
 
 def test_app(folder: Path, base: Path) -> None:
@@ -374,6 +392,16 @@ def test_archive(folder: Path, base: Path, system) -> None:
             check(content == path.read_bytes(), f"{system.name}: {name} in the archive")
             check(not POSIX or mode == stat.S_IMODE(path.stat().st_mode), f"{system.name}: permissions of {name}: {mode:o}")
     check(not entries, f"{system.name}: more in the archive: {list(entries)}")
+
+    archive.unlink()
+    original, viewer.files_of = viewer.files_of, lambda folder: [*original(folder), "a file that is gone"]
+    try:
+        viewer.write_archive(folder, archive, system)
+        check(False, f"{system.name}: an archive without one of the files")
+    except OSError:
+        check(not archive.exists(), f"{system.name}: half an archive has the archive's name")
+    finally:
+        viewer.files_of = original
 
 
 def test_dlls(base: Path) -> None:
@@ -499,7 +527,7 @@ def test_scripts(base: Path) -> None:
 
 
 def test_main(base: Path, system) -> None:
-    """The names of the results, and what an earlier run left."""
+    """The steps and the names of the results, what an earlier run left, and what stops a run."""
     package, prefix, out = base / "main package", base / "prefix", base / "out"
     make_package(package, system)
     make_prefix(prefix, system)
@@ -507,8 +535,14 @@ def test_main(base: Path, system) -> None:
     folder, archive = out / f"prismrt-viewer-{label}", out / f"prismrt-viewer-{label}-{system.archive}"
     write(folder / "old file")
     write(archive, "old")
-    checked, originals = [], {name: getattr(viewer, name) for name in ("SYSTEM", "check", "relocate_linux")}
-    viewer.SYSTEM, viewer.check, viewer.relocate_linux = system, lambda *args: checked.append(args), lambda folder: None
+    steps, originals = [], {name: getattr(viewer, name) for name in (
+        "SYSTEM", "check", "relocate_linux", "relocate_macos", "subprocess")}
+    viewer.SYSTEM, viewer.check = system, lambda *args: steps.append(("check", *args))
+    viewer.relocate_linux = viewer.relocate_macos = lambda folder: steps.append(("run paths", folder))
+    viewer.subprocess = types.SimpleNamespace(run=lambda command, check: steps.append(tuple(command)))
+    expected = {"windows": [], "linux": [("run paths", folder)],
+                "macos": [("run paths", folder), ("codesign", "--force", "--sign", "-", str(folder / viewer.APP))]
+                }[system.name] + [("check", folder, system)]
 
     def run(*words: str) -> str:
         sys.argv = ["package_viewer.py", *words]
@@ -519,13 +553,16 @@ def test_main(base: Path, system) -> None:
     try:
         check("1.2.4" in run(*options, "1.2.4") and archive.read_bytes() == b"old", "the version of another package stops")
         check("in the PrismRT package" in run(*options, label, "--out", str(package / "out")), "--out in the package stops")
-        check(run(*options, label) == "" and checked == [(folder, system)], f"{system.name}: a run: {checked}")
+        check(run(*options, label) == "" and steps == expected, f"{system.name}: a run: {steps}")
         check(archive.stat().st_size > 100 and not (folder / "old file").exists(), f"{system.name}: the old files are gone")
         check(run(*options, label, "--skip-archive") == "" and not archive.exists(), "--skip-archive")
-        checked.clear()
-        check(run("--check", str(folder)) == "" and checked == [(folder, system)], "--check")
+        steps.clear()
+        check(run("--check", str(folder)) == "" and steps == [("check", folder, system)], "--check")
         os.environ.pop("PRISM_VIEWER_ROOT", None)
         check(run(*options[:2]) == "2", "a run without the viewer's prefix stops")
+        write(prefix / f"bin/prismrt-viewer{system.exe}", f"built in {prefix}")
+        said = run(*options, label)
+        check("folders of the build machine" in said and not archive.exists(), f"{system.name}: a local path: '{said}'")
     finally:
         for name, original in originals.items():
             setattr(viewer, name, original)
@@ -549,7 +586,8 @@ def test_texts() -> None:
         text = (ROOT / "tools/package/viewer" / system.name / "README.txt").read_text(encoding="ascii")
         start = "PrismRT Viewer" if system is viewer.MACOS else system.start
         check(start in text and max(map(len, text.splitlines())) <= 80, f"{system.name}: the README")
-    for text, found in ((f"abcdef1\nversion {VERSION}\n", True), ("abcdef1\n", False), ("", False)):
+    for text, found in ((f"abcdef1\nversion {VERSION}\n", True), (f"unknown\nversion {VERSION}\n", False),
+                        ("abcdef1\n", False), ("", False)):
         with tempfile.TemporaryDirectory() as directory:
             write(Path(directory) / "VERSION.txt", text)
             said = stops(viewer.commit_and_version, Path(directory))
@@ -563,12 +601,14 @@ def main() -> int:
         for system in (viewer.WINDOWS, viewer.LINUX, viewer.MACOS):
             test_selection(system)
             folder = test_package(base / system.name, system)
+            test_check(folder, system)
             if system is viewer.MACOS:
                 test_app(folder, base)
             test_archive(folder, base / system.name, system)
         test_dlls(base)
         test_main(base / "windows run", viewer.WINDOWS)
         test_main(base / "linux run", viewer.LINUX)
+        test_main(base / "macos run", viewer.MACOS)
         if POSIX:
             test_programs(base / "programs")
             test_scripts(base / "scripts")
