@@ -1,8 +1,9 @@
 // Presentation of the delegate's AOVs as Hgi textures: the AOV input task
-// and the compositor that draws the updated tiles.
+// and the pass that draws the updated tiles.
 #include "native_tasks_impl.h"
 #include "vulkan_to_gl.h"
 #include "metal_depth.h"
+#include "screen_pass.h"
 #include "scene_bridge.h"
 #include "render_buffer.h"
 #include "core/frame_timeline.h"
@@ -22,15 +23,12 @@
 #include <pxr/imaging/hdx/pickFromRenderBufferTask.h>
 #include <pxr/imaging/hdx/selectionTracker.h>
 #include <pxr/imaging/hdx/tokens.h>
-#include <pxr/imaging/hdx/effectsShader.h>
 #include <pxr/imaging/hdx/hgiConversions.h>
 #include <pxr/imaging/cameraUtil/conformWindow.h>
 #include <pxr/imaging/hgi/hgi.h>
 #include <pxr/imaging/hgi/blitCmds.h>
 #include <pxr/imaging/hgi/blitCmdsOps.h>
-#include <pxr/imaging/hgi/shaderFunction.h>
-#include <pxr/imaging/hgi/shaderProgram.h>
-#include <pxr/imaging/hgi/sampler.h>
+#include <pxr/imaging/hgi/shaderFunctionDesc.h>
 #include <pxr/imaging/hgi/tokens.h>
 #include <cstdio>
 #include <cstdlib>
@@ -49,118 +47,26 @@
 PXR_NAMESPACE_OPEN_SCOPE
 namespace {
 
-// One draw copies all updated atlas quads. Attachment Load is essential:
-// pixels outside these quads belong to earlier immutable tile publications.
-class PresentationCompositor final : public HdxEffectsShader {
-public:
-    struct Vertex { float x,y,z,w,u,v; };
-    explicit PresentationCompositor(Hgi *hgi)
-        : HdxEffectsShader(hgi,"Prism presentation tiles") {
-        HgiShaderFunctionDesc vertex, fragment;
-        vertex.debugName="Prism presentation vertex";
-        vertex.shaderStage=HgiShaderStageVertex;
-        HgiShaderFunctionAddStageInput(&vertex,"position","vec4","position");
-        HgiShaderFunctionAddStageInput(&vertex,"uvIn","vec2");
-        HgiShaderFunctionAddStageOutput(&vertex,"gl_Position","vec4","position");
-        HgiShaderFunctionAddStageOutput(&vertex,"uvOut","vec2");
-        vertex.shaderCode="void main() { gl_Position=position; uvOut=uvIn; }";
-        fragment.debugName="Prism presentation fragment";
-        fragment.shaderStage=HgiShaderStageFragment;
-        HgiShaderFunctionAddStageInput(&fragment,"uvOut","vec2");
-        HgiShaderFunctionAddStageOutput(&fragment,"hd_FragColor","vec4","color");
-        HgiShaderFunctionAddTexture(&fragment,"source",0);
-        HgiShaderFunctionAddConstantParam(&fragment,"background","vec4");
-        fragment.shaderCode=R"(
-            void main() {
-                vec4 c=vec4(HgiGet_source(uvOut));
-                if (background.a != 0.0) {
-                    float a=clamp(background.a,0.0,1.0)*(1.0-clamp(c.a,0.0,1.0));
-                    c.rgb += background.rgb*a;
-                    c.a += a;
-                }
-                hd_FragColor=c;
-            })";
-        HgiShaderProgramDesc program;
-        program.debugName="Prism presentation";
-        program.shaderFunctions={hgi->CreateShaderFunction(vertex),hgi->CreateShaderFunction(fragment)};
-        shader=hgi->CreateShaderProgram(program);
-        if (!shader || !shader->IsValid() ||
-            !program.shaderFunctions[0]->IsValid() || !program.shaderFunctions[1]->IsValid()) {
-            if (shader) TF_WARN("Prism presentation program: %s",shader->GetCompileErrors().c_str());
-            for (auto const &function : program.shaderFunctions)
-                if (function && !function->IsValid())
-                    TF_WARN("Prism presentation shader: %s",function->GetCompileErrors().c_str());
-            _DestroyShaderProgram(&shader);
-            return;
-        }
-        _SetShaderProgram(shader);
-        HgiVertexAttributeDesc position,uv;
-        position.format=HgiFormatFloat32Vec4; position.offset=0; position.shaderBindLocation=0;
-        uv.format=HgiFormatFloat32Vec2; uv.offset=4*sizeof(float); uv.shaderBindLocation=1;
-        HgiVertexBufferDesc vertices;
-        vertices.bindingIndex=0; vertices.vertexStride=sizeof(Vertex);
-        vertices.vertexAttributes={position,uv};
-        _SetVertexBufferDescs({vertices});
-        _SetPrimitiveType(HgiPrimitiveTypeTriangleList);
-        HgiDepthStencilState depth;
-        depth.depthTestEnabled=false; depth.depthWriteEnabled=false;
-        depth.stencilTestEnabled=false;
-        _SetDepthStencilState(depth);
-        HgiMultiSampleState multisample;
-        multisample.alphaToCoverageEnable=false;
-        _SetMultiSampleState(multisample);
-        HgiRasterizationState raster;
-        raster.cullMode=HgiCullModeNone;
-        _SetRasterizationState(raster);
-        HgiSamplerDesc samplerDesc;
-        samplerDesc.maxAnisotropy=1;
-        sampler=hgi->CreateSampler(samplerDesc);
-    }
-    ~PresentationCompositor() override {
-        _DestroyShaderProgram(&shader);
-        if (sampler) _GetHgi()->DestroySampler(&sampler);
-    }
-    bool IsValid() const { return bool(shader) && bool(sampler); }
-    static void Quad(std::vector<Vertex> *vertices,float x0,float y0,float x1,float y1,
-                     float u0=0,float v0=0,float u1=1,float v1=1) {
-        vertices->insert(vertices->end(),{
-            {x0,y0,0,1,u0,v0},{x1,y0,0,1,u1,v0},{x1,y1,0,1,u1,v1},
-            {x0,y0,0,1,u0,v0},{x1,y1,0,1,u1,v1},{x0,y1,0,1,u0,v1}});
-    }
-    void Draw(HgiTextureHandle source,HgiTextureHandle destination,
-              std::vector<Vertex> const &vertices,GfVec4f background,bool preserve) {
-        HgiBufferDesc desc;
-        desc.debugName="Prism presentation quads"; desc.usage=HgiBufferUsageVertex;
-        desc.byteSize=vertices.size()*sizeof(Vertex); desc.vertexStride=sizeof(Vertex);
-        desc.initialData=vertices.data();
-        vertexBuffer=_GetHgi()->CreateBuffer(desc);
-        vertexCount=static_cast<uint32_t>(vertices.size());
-        HgiTextureBindDesc binding;
-        binding.bindingIndex=0; binding.stageUsage=HgiShaderStageFragment;
-        binding.resourceType=HgiBindResourceTypeCombinedSamplerImage;
-        binding.textures={source}; binding.samplers={sampler};
-        _SetTextureBindings({binding});
-        HgiAttachmentDesc attachment;
-        attachment.loadOp=preserve ? HgiAttachmentLoadOpLoad : HgiAttachmentLoadOpDontCare;
-        attachment.storeOp=HgiAttachmentStoreOpStore;
-        attachment.blendEnabled=false;
-        _SetColorAttachments({attachment});
-        _SetShaderConstants(sizeof(background),background.data(),HgiShaderStageFragment);
-        auto dim=destination->GetDescriptor().dimensions;
-        _CreateAndSubmitGraphicsCmds({destination},{},{},{},GfVec4i(0,0,dim[0],dim[1]));
-        // Every atlas and vertex buffer is immutable until Hgi's deferred
-        // destruction releases GPU commands that reference it.
-        _GetHgi()->DestroyBuffer(&vertexBuffer);
-    }
-private:
-    void _RecordDrawCmds() override {
-        _DrawNonIndexed(vertexBuffer,vertexCount,0,1,0);
-    }
-    HgiShaderProgramHandle shader;
-    HgiSamplerHandle sampler;
-    HgiBufferHandle vertexBuffer;
-    uint32_t vertexCount=0;
-};
+using prism::hydra::ScreenPass;
+
+// Draws a picture, or its updated tiles from their atlas, over the background.
+std::unique_ptr<ScreenPass> MakeCompositor(Hgi *hgi)
+{
+    HgiShaderFunctionDesc fragment;
+    HgiShaderFunctionAddTexture(&fragment,"source",0);
+    HgiShaderFunctionAddConstantParam(&fragment,"background","vec4");
+    fragment.shaderCode=R"(
+        void main() {
+            vec4 c=vec4(HgiGet_source(uvOut));
+            if (background.a != 0.0) {
+                float a=clamp(background.a,0.0,1.0)*(1.0-clamp(c.a,0.0,1.0));
+                c.rgb += background.rgb*a;
+                c.a += a;
+            }
+            hd_FragColor=c;
+        })";
+    return std::make_unique<ScreenPass>(hgi,"Prism presentation",std::move(fragment),uint32_t(sizeof(GfVec4f)));
+}
 
 // CPU exports retain the raw AOV. The optimized Float32 RGBA path has a
 // pristine GPU source; Hdx color correction/selection only touch working
@@ -192,7 +98,7 @@ public:
             (!depthBuffer || (dynamic_cast<PrismRenderBuffer *>(depthBuffer) &&
                               depthBuffer->GetFormat()==HdFormatFloat32));
         if (optimized && !compositor)
-            compositor=std::make_unique<PresentationCompositor>(_GetHgi());
+            compositor=MakeCompositor(_GetHgi());
         optimized=optimized && compositor->IsValid();
         if (optimized) _GetHgi()->StartFrame();
         else HdxAovInputTask::Prepare(ctx,index);
@@ -358,9 +264,7 @@ private:
     void DrawColor(HdTaskContext *ctx,unsigned width,unsigned height,GfVec4f const &background) {
         EnsureTarget(workingTexture,width,height,HgiFormatFloat32Vec4,HgiTextureUsageBitsColorTarget);
         EnsureTarget(intermediateTexture,width,height,HgiFormatFloat32Vec4,HgiTextureUsageBitsColorTarget);
-        std::vector<PresentationCompositor::Vertex> fullQuad;
-        PresentationCompositor::Quad(&fullQuad,-1,-1,1,1);
-        compositor->Draw(sourceTexture,workingTexture,fullQuad,background,false);
+        compositor->Draw(sourceTexture,workingTexture,background.data(),false);
         (*ctx)[HdAovTokens->color]=VtValue(workingTexture);
         (*ctx)[HdxAovTokens->colorIntermediate]=VtValue(intermediateTexture);
     }
@@ -438,8 +342,8 @@ private:
                 std::vector<float> atlas(size_t(atlasWidth)*atlasHeight*4,0);
                 const prism::frame_timeline::Scope span(prism::frame_timeline::Event::Upload,
                     atlas.size()*sizeof(float));
-                std::vector<PresentationCompositor::Vertex> vertices;
-                vertices.reserve(count*6);
+                ScreenPass::Quads quads;
+                quads.reserve(count*6);
                 for (size_t i=0;i<count;++i) {
                     auto const &tile=*changed[begin+i];
                     const unsigned ax=static_cast<unsigned>(i%columns)*32;
@@ -447,7 +351,7 @@ private:
                     for (unsigned y=0;y<tile.height;++y)
                         std::memcpy(atlas.data()+(size_t(ay+y)*atlasWidth+ax)*4,
                             tile.rgba.data()+size_t(y)*tile.width*4,size_t(tile.width)*4*sizeof(float));
-                    PresentationCompositor::Quad(&vertices,
+                    ScreenPass::AddQuad(&quads,
                         2.0f*tile.x/raw.width-1,2.0f*tile.y/raw.height-1,
                         2.0f*(tile.x+tile.width)/raw.width-1,2.0f*(tile.y+tile.height)/raw.height-1,
                         float(ax)/atlasWidth,float(ay)/atlasHeight,
@@ -458,7 +362,8 @@ private:
                     HgiTextureUsageBitsShaderRead,atlas.data(),bytes);
                 RecordUpload(bytes); transferred=true;
                 context->presentationAtlasBytes.fetch_add(bytes,std::memory_order_relaxed);
-                compositor->Draw(texture,sourceTexture,vertices,GfVec4f(0),true);
+                // Pixels outside the quads belong to earlier tiles, which stay.
+                compositor->DrawQuads(texture,sourceTexture,GfVec4f(0).data(),quads);
                 context->presentationAtlasDraws.fetch_add(1,std::memory_order_relaxed);
                 _GetHgi()->DestroyTexture(&texture);
             }
@@ -535,7 +440,7 @@ private:
     bool uploadedConverged = false;
     bool optimized=false;
     std::shared_ptr<prism::hydra::TaskContext> context;
-    std::unique_ptr<PresentationCompositor> compositor;
+    std::unique_ptr<ScreenPass> compositor;
     std::unique_ptr<prism::hydra::CardImporter> importer;
     // The picture that sourceTexture and depthTexture hold; ExecuteCached clears it.
     std::weak_ptr<prism::device::CardPicture> cardPicture;

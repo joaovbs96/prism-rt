@@ -17,7 +17,6 @@
 #include <pxr/imaging/hdx/pickFromRenderBufferTask.h>
 #include <pxr/imaging/hdx/selectionTracker.h>
 #include <pxr/imaging/hdx/tokens.h>
-#include <pxr/imaging/hdx/effectsShader.h>
 #include <pxr/imaging/hdx/hgiConversions.h>
 #include <pxr/imaging/cameraUtil/conformWindow.h>
 #include <pxr/imaging/hgi/hgi.h>
