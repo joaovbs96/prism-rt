@@ -82,7 +82,7 @@ std::optional<VolumeMaterialDocument> ReadVolumeMaterial(HdContainerDataSourceHa
     try {
         // Every node is in the library, so the conversion does not extend it.
         std::shared_lock lock(HdMtlxLibraryMutex());
-        mx::DocumentPtr const& library = HdMtlxStdLibraries();
+        mx::DocumentPtr const& library = StandardLibrary(libraries);
         std::set<TfToken> visited;
         std::set<std::string> fields;
         result.problem = CheckNetwork(net, shader, library, visited, fields);
