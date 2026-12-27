@@ -70,10 +70,13 @@ def package_label(commit: str, given: str | None) -> tuple[str, str]:
     version = version_at(commit)
     if given is None:
         return version, label(commit, None)
-    sha = git("rev-parse", "--short=7", f"{commit}^{{commit}}").strip()
+    check_label(given, version, git("rev-parse", "--short=7", f"{commit}^{{commit}}").strip())
+    return version, given
+
+
+def check_label(given: str, version: str, sha: str) -> None:
     if given not in (version, f"{version}-dev-g{sha}"):
         raise SystemExit(f"error: package version {given!r} is neither {version} nor {version}-dev-g{sha}")
-    return version, given
 
 
 def main() -> int:
