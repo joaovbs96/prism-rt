@@ -100,7 +100,10 @@ RULES = (
     ("-", PATH_MARKER),
     ("+", PRISM_LIBRARY),
     ("?", "{lib}/{dll}"),
-    ("+", "{lib}/resources/**"),
+    # The light of a scene that has none, and the stage that shows a material.
+    ("+", "{lib}/resources/default_dome/**"),
+    ("+", "{lib}/resources/material_preview.usda"),
+    ("+", "{lib}/resources/shaderball/**"),
     ("?", "{lib}/prism_shaders.pack"),
     ("?", "{lib}/vk_oidn/**"),
     ("-", "bin/*"),
@@ -469,7 +472,9 @@ def check_programs(folder: Path, system: System) -> None:
     if system is not WINDOWS and b"parent process exited" not in (tree / "bin/hydra_viewport_host").read_bytes():
         raise SystemExit("the viewer's host does not watch its parent process")
     assets = tree / "bin/assets"
-    samples = [*sorted(assets.glob("scenes/*.usda")), *assets.glob("materials/*.mtlx")]
+    # The repository's scenes, so that one that the package lacks is noticed.
+    samples = [assets / "scenes" / scene.name for scene in sorted((ROOT / "assets/scenes").glob("*.usda"))]
+    samples += assets.glob("materials/*.mtlx")
     others = [ROOT / "tests/hydra/fixtures/scene_plugins" / name for name, _ in SCENE_PLUGIN_FIXTURES]
     others += [ROOT / "tests/obj/textured.mtl"]
     if (tree / "usd/plugin/usd/usdObj").is_dir():

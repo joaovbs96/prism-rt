@@ -46,6 +46,8 @@ FILES = """
 + {lib}/<prism>
 ? {lib}/<OpenColorIO_2_6>
 ? {lib}/<openvdb>
++ {lib}/resources/default_dome/default_dome.hdr
++ {lib}/resources/material_preview.usda
 + {lib}/resources/shaderball/LICENCE
 ? {lib}/resources/shaderball/maps/uvgrid.exr
 ? {lib}/prism_shaders.pack
@@ -417,6 +419,8 @@ def test_programs(base: Path) -> None:
                               'test "$4" = /standard_shader_ball_scene/camera && echo "Warning: $SET_UP"'}
     for file, text in programs.items():
         write(folder / file, f"#!/bin/bash\n{text}\n")
+    for scene in (ROOT / "assets/scenes").glob("*.usda"):
+        write(folder / "bin/assets/scenes" / scene.name)
     os.environ["PRISM_CHECK_TEST"] = "warning: a setting of this user"
     viewer.check_programs(folder, viewer.LINUX)
     del os.environ["PRISM_CHECK_TEST"]
@@ -438,6 +442,9 @@ def test_programs(base: Path) -> None:
         said = stops(viewer.check_programs, folder, viewer.LINUX)
         check(message in said, f"{what} stops: '{said}'")
         write(folder / file, f"#!/bin/bash\n{text}\n")
+    (folder / "bin/assets/scenes/QuadTest.usda").unlink()
+    said = stops(viewer.check_programs, folder, viewer.LINUX)
+    check("QuadTest.usda" in said, f"a package without one of the samples stops: '{said}'")
 
 
 def value(line: str) -> str:
