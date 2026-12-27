@@ -3058,6 +3058,10 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             std::string name;
             std::function<void()> select;
             std::function<bool(size_t)> expected;
+            // The same in usdview: the authored path and the authored
+            // instance, -1 for the whole prim.
+            SdfPath path;
+            int authoredInstance = -1;
             // Selects whole rprims, which the stock task highlights as
             // shipped; selections of instances need its instance decoding
             // (kStockColorizeInstanceType).
@@ -3075,7 +3079,8 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         // One point instance, as a host selects it through the tracker
         // (HdSelection::AddInstance with Hydra's instance index): index 1 is
         // the authored instance 2, as instance 1 is hidden.
-        auto secondInstance = [&](std::string const &name, SdfPath const &prototype, SdfPath const &rprim) {
+        auto secondInstance = [&](std::string const &name, SdfPath const &prototype, SdfPath const &rprim,
+                                  SdfPath const &instancer) {
             return Case{name, [&scenes, &tracker, rprim] {
                 scenes.selectionSceneIndex->ClearSelection();
                 auto selection = std::make_shared<HdSelection>();
@@ -3083,22 +3088,42 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
                 tracker->SetSelection(selection);
             }, [&shown, &shownContext, prototype](size_t i) {
                 return shown[i] == prototype && shownContext[i].size() == 1 && shownContext[i].front().second == 2;
-            }};
+            }, instancer, 2};
+        };
+        auto whole = [&](std::string const &name, char const *path, bool wholePrims) {
+            const SdfPath selected(path);
+            return Case{name, [&selectUsd, selected] { selectUsd(selected); }, under(selected), selected, -1,
+                        wholePrims};
         };
         std::vector<Case> cases{
-            {"mesh", [&] { selectUsd(SdfPath("/World/Plate")); }, under(SdfPath("/World/Plate")), true},
-            {"curves", [&] { selectUsd(SdfPath("/World/Strands")); }, under(SdfPath("/World/Strands")), true},
-            {"native instance", [&] { selectUsd(SdfPath("/World/Group/Outer_1")); },
-             under(SdfPath("/World/Group/Outer_1"))},
-            {"nested instance", [&] { selectUsd(SdfPath("/World/Group/Outer_0/Inner_1")); },
-             under(SdfPath("/World/Group/Outer_0/Inner_1"))},
-            {"point instancer", [&] { selectUsd(SdfPath("/World/Cards")); }, under(SdfPath("/World/Cards")), true},
-            {"point instancer of curves", [&] { selectUsd(SdfPath("/World/Tufts")); }, under(SdfPath("/World/Tufts")),
-             true},
-            secondInstance("point instance", card, cardRprim),
-            secondInstance("point instance of curves", strand, strandRprim),
+            whole("mesh", "/World/Plate", true),
+            whole("curves", "/World/Strands", true),
+            whole("native instance", "/World/Group/Outer_1", false),
+            whole("nested instance", "/World/Group/Outer_0/Inner_1", false),
+            whole("point instancer", "/World/Cards", true),
+            whole("point instancer of curves", "/World/Tufts", true),
+            secondInstance("point instance", card, cardRprim, SdfPath("/World/Cards")),
+            secondInstance("point instance of curves", strand, strandRprim, SdfPath("/World/Tufts")),
         };
         Require(!cardRprim.IsEmpty() && !strandRprim.IsEmpty(), label + ": no rprim for a point instancer's prototype");
+        // The colours that PrismRT's own task uploads; their alpha is what stays of the picture.
+        auto requireOwnHighlight = [&](Case const &c, std::string const &where) {
+            hgi.uploads.clear();
+            control->SetTaskContextData(HdxTokens->selectionState, VtValue(HdxSelectionTrackerSharedPtr(tracker)));
+            control->SetTaskContextData(HdAovTokens->color, VtValue(picture));
+            control->Execute(selectionPaths);
+            const std::vector<uint8_t> &drawn = hgi.uploads["Prism selection"];
+            const std::string what = label + ": select " + c.name + where + ": PrismRT's selection task ";
+            Require(drawn.size() == shown.size() * 4, what + "uploads " + std::to_string(drawn.size()) + " bytes");
+            size_t wrong = 0;
+            for (size_t i = 0; i < shown.size(); ++i) {
+                const std::array<uint8_t, 4> colour = c.expected(i) ? std::array<uint8_t, 4>{127, 127, 0, 127}
+                                                                    : std::array<uint8_t, 4>{0, 0, 0, 255};
+                wrong += !std::equal(colour.begin(), colour.end(), &drawn[4 * i]);
+            }
+            std::cout << "pick-selection: " << what << "colours " << wrong << " pixels wrong\n";
+            Require(wrong == 0, what + "highlights the wrong pixels");
+        };
         for (Case const &c : cases) {
             c.select();
             tracker->UpdateSelection(renderIndex);
@@ -3126,25 +3151,16 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             if (c.wholePrims)
                 Require(shippedWrong == 0, label + ": select " + c.name +
                         ": the stock task's highlight differs from the selection");
-            if (!native || classic) continue;
-            // The colours that PrismRT's own task uploads; their alpha is what stays of the picture.
-            hgi.uploads.clear();
-            control->SetTaskContextData(HdxTokens->selectionState, VtValue(HdxSelectionTrackerSharedPtr(tracker)));
-            control->SetTaskContextData(HdAovTokens->color, VtValue(picture));
-            control->Execute(selectionPaths);
-            const std::vector<uint8_t> &drawn = hgi.uploads["Prism selection"];
-            Require(drawn.size() == prim.size() * 4, label + ": select " + c.name +
-                    ": PrismRT's selection task uploads " + std::to_string(drawn.size()) + " bytes");
-            size_t drawnWrong = 0;
-            for (size_t i = 0; i < prim.size(); ++i) {
-                const std::array<uint8_t, 4> colour = c.expected(i) ? std::array<uint8_t, 4>{127, 127, 0, 127}
-                                                                    : std::array<uint8_t, 4>{0, 0, 0, 255};
-                drawnWrong += !std::equal(colour.begin(), colour.end(), &drawn[4 * i]);
-            }
-            std::cout << "pick-selection: " << label << ": select " << c.name
-                      << ": PrismRT's selection task colours " << drawnWrong << " pixels wrong\n";
-            Require(drawnWrong == 0, label + ": select " + c.name +
-                    ": PrismRT's selection task highlights the wrong pixels");
+            if (native && !classic) requireOwnHighlight(c, "");
+        }
+        // As in usdview: the engine selects the whole prim, and PrismRT's plugin prismUsdview sends the
+        // instances. Last, as this setting is for good.
+        for (Case const &c : cases) {
+            if (!native || classic) break;
+            selectUsd(c.path);
+            set("prism:selection:usdviewSelection", VtValue(VtStringArray{
+                c.path.GetString() + "\t" + std::to_string(c.authoredInstance)}));
+            requireOwnHighlight(c, " in usdview");
         }
         scenes.selectionSceneIndex->ClearSelection();
     }
