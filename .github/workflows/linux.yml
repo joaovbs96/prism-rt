@@ -287,6 +287,7 @@ jobs:
       # loader (tools/ci/package_no_gpu_test.sh), then the archive written and
       # scanned for build-machine paths.
       - uses: ./.github/actions/manylinux
+        id: package
         with:
           args: >-
             --package --ref ${{ github.ref }}
@@ -338,10 +339,11 @@ jobs:
       # (tools/ci/manylinux/test_build.sh): CTest as an unprivileged user and
       # no Vulkan driver reachable, so the CPU tests run as on a user's machine
       # without a GPU. A test that passes only on the retry is flaky: a
-      # warning and a line in the job summary, not a failure.
+      # warning and a line in the job summary, not a failure. Also after a
+      # failed picture check, so that one run shows both results.
       - name: Test (CPU only)
         id: tests
-        if: inputs.full-tests
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && inputs.full-tests }}
         env:
           TEST_JOBS: ${{ inputs.test-jobs }}
         run: |
