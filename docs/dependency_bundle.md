@@ -19,10 +19,10 @@ or set `PRISM_DEPS_PREFIX` to the prefix and use a `bundle-<os>` preset. `tools/
 downloads the release manifest, checks it against the lock (stack, commit, manifest SHA-256) and
 against the submodule's commit, verifies the SHA-256 of every archive (and its attestation when `gh`
 is installed and the CI asks for it), and extracts into `PRISM_DEPS_DIR` or the platform cache
-folder. Profiles: `full` (main tree, usdview package, Hydra), `wheel` (the wheels, the Linux CLI
-package), `usd-plugins`. The checks that need the network are skipped when the prefix is already
-extracted for the same manifest. `cmake/PrismLocalDependencies.cmake` still overrides everything for
-developers with their own stacks.
+folder. Profiles: `full` (main tree, usdview package, Hydra), `wheel` (the wheels), `usd-plugins`.
+The checks that need the network are skipped when the prefix is already extracted for the same
+manifest. `cmake/PrismLocalDependencies.cmake` still overrides everything for developers with their
+own stacks.
 
 The `full` profile has the CPython that OpenUSD's bindings were built with: in `<prefix>/python` on
 Windows, in the prefix itself elsewhere. On Windows `prism-deps.cmake` selects it; with a preset, pass it
@@ -91,5 +91,4 @@ to name a published release.
 
 ## Source archives
 
-GitHub's automatic source archives omit submodules. Use `git clone --recursive` or the
-`prismrt-<version>-source.tar.gz` of a release.
+GitHub's automatic source archives of a release omit the submodules. Use `git clone --recursive`.
