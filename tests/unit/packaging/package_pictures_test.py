@@ -173,6 +173,9 @@ def test_launchers(folder: Path) -> None:
         changed = [line for line, before in zip(lines, original) if line != before]
         check(len(lines) == len(original) and all("PICTURE_CHECK_" in line for line in changed), f"other lines of {name} changed")
         check(any("PICTURE_CHECK_SCRIPT" in line for line in changed), f"{name} starts the check's file")
+        data = copy.read_bytes()
+        check(data.count(b"\r") == (0 if system else data.count(b"\n")) and data.count(b"\r\n") == data.count(b"\r"),
+              f"wrong line ends in the copy of {name}")
     pictures.WINDOWS = sys.platform == "win32"
 
 
@@ -232,6 +235,7 @@ def stand_ins(package: Path) -> None:
     (package / "stand_in.py").write_text(STAND_IN, encoding="utf-8")
     (package / "good.png").write_bytes(png(paint(box)))
     (package / "black.png").write_bytes(png(paint(lambda x, y: (0, 0, 0))))
+    (package / "magenta.png").write_bytes(png(paint(lambda x, y: (1, 0, 1))))
     for name in ("prism_render", "prism_viewer", "usdview"):
         if pictures.WINDOWS:
             usdview = ' "%PRISM_PKG%usdview.py"' if name == "usdview" else ""
@@ -245,10 +249,11 @@ def stand_ins(package: Path) -> None:
 
 
 def test_usdview(folder: Path, package: Path) -> None:
-    """A viewport that shows nothing fails, unless the session or the user's own setting is the reason."""
+    """A viewport that shows nothing fails, unless the session, the user's own setting or a virtual Mac is the reason."""
     says, own_qt = "usdview needs X11 or XWayland, and DISPLAY is not set", {"QT_QPA_PLATFORM": "wayland"}
     right = {"qt": "xcb", "opengl": "4.6", "opengl_es": False, "renderer": pictures.STORM, "refined": True, "device": ""}
     on_es = {**right, "qt": "wayland", "opengl": "OpenGL ES 3.2", "opengl_es": True}
+    no_card = {**right, "qt": "cocoa", "opengl": "2.1, Apple Software Renderer"}
     cases = (  # facts, picture, last line, exit code, expected, the user's settings, result, part of its text
         (right, "good.png", "", 0, pictures.PICTURE, None, "passed", ""),
         (right, "black.png", "", 0, pictures.PICTURE, None, "failed", "the picture is black"),
@@ -269,6 +274,14 @@ def test_usdview(folder: Path, package: Path) -> None:
         (NO_DRIVER, "", "", 0, pictures.PICTURE, None, "not run", "no graphics driver"),
         (NO_DRIVER, "", "", 3, pictures.PICTURE, None, "failed", "the exit code is 3"),
         (NO_DRIVER, "", "Could not load the Qt platform plugin", 0, pictures.PICTURE, None, "failed", "Qt platform plugin"),
+        (no_card, "black.png", "", 0, pictures.PICTURE, None, "no picture", "the picture is black: this Mac has no graphics card"),
+        (no_card, "good.png", "", 0, pictures.PICTURE, None, "passed", ""),
+        (no_card, "black.png", "", 3, pictures.PICTURE, None, "failed", "the exit code is 3"),
+        (no_card, "black.png", "Could not load the Qt platform plugin", 0, pictures.PICTURE, None, "failed", "the picture is black"),
+        ({**no_card, "renderer": pictures.PRISM}, "black.png", "", 0, pictures.PICTURE, None, "failed", "the renderer is"),
+        ({**no_card, "refined": False}, "black.png", "", 0, pictures.PICTURE, None, "failed", "not refined in time"),
+        (no_card, "magenta.png", "", 0, pictures.PICTURE, None, "failed", "one colour"),
+        ({"qt": "cocoa", "opengl": no_card["opengl"]}, "", "", 0, pictures.PICTURE, None, "failed", "there is no picture"),
     )
     out = folder / "usdview"
     env = pictures.clean_environment(out, {})
@@ -294,6 +307,11 @@ def test_usdview(folder: Path, package: Path) -> None:
         found = checker.results[-1]
         lines = [line for line in found["details"] if "its mean colour is" in line]
         check(found["result"] == result and len(lines) == (2 if result == "failed" else 0), f"{name} must be {result} for its brightness: {found}")
+    black = {"facts": {**prism, "opengl": no_card["opengl"]}, "picture": "black.png", "line": "", "code": 0}
+    (package / "case.json").write_text(json.dumps(black), encoding="utf-8")
+    with contextlib.redirect_stdout(io.StringIO()):
+        checker.case("cpu-no-card", lambda work: checker.usdview(work, env, pictures.PICTURE, pictures.PRISM, "cpu", None), [])
+    check(checker.results[-1]["result"] == "failed", f"PrismRT on the CPU needs no graphics card for its picture: {checker.results[-1]}")
 
 
 def test_no_driver(folder: Path) -> None:

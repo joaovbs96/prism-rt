@@ -116,6 +116,8 @@ BAD_LINES = re.compile("|".join((
 # Windows' own OpenGL 1.1, which draws when no graphics driver is installed: the programs must start and end there,
 # and the viewer must say what is missing.
 NO_DRIVER = "GDI Generic"
+NO_CARD = "Apple Software Renderer"  # a virtual Mac: OpenUSD's own renderer draws nothing there, PrismRT on the CPU does
+BLACK = "the picture is black"
 NO_OPENGL = re.compile(r"cannot draw its window|\bOpenGL: no |needs an OpenGL \S+ driver")
 
 # ---- Pictures ----
@@ -213,7 +215,7 @@ def empty(picture: Picture, small: list) -> str:
     if picture.channels == 4 and not any(picture.data[3::4]):
         return "the picture is fully transparent"
     if max(max(v) for v in small) < 0.04:
-        return "the picture is black"
+        return BLACK
     if max(max(v[c] for v in small) - min(v[c] for v in small) for c in range(3)) < 0.04:
         return "the picture has one colour, " + "#%02x%02x%02x" % tuple(round(255 * x) for x in small[0])
     light = [sum(v) / 3 for v in small]
@@ -317,7 +319,7 @@ def inside_usdview(request: dict) -> None:
     """Runs the package's usdview; a timer takes the viewport's picture once it is refined and closes the window."""
     program, out = request["program"], Path(request["out"])
     sys.argv[0], sys.path[0] = program, os.path.dirname(program)
-    from pxr import Gf, Usd, UsdGeom, Usdviewq
+    from pxr import Usdviewq
     from pxr.Usdviewq.qt import QtCore, QtGui
 
     facts = {}
@@ -357,6 +359,7 @@ def inside_usdview(request: dict) -> None:
         if request["renderer"] == PRISM:
             view.SetRendererSetting("prism:sampling:samples", SAMPLES)
         else:  # The camera's own range leaves OpenGL no depth between the lamp and the ceiling close above it.
+            from pxr import Gf, Usd, UsdGeom
             stage = controller._dataModel.stage
             with Usd.EditContext(stage, stage.GetSessionLayer()):
                 UsdGeom.Camera.Get(stage, CAMERA).GetClippingRangeAttr().Set(Gf.Vec2f(100, 10000))
@@ -535,8 +538,8 @@ class Check:
             raise ValueError(f"{original.name} has changed: it does not name {program} and {own_place}")
         text = text.replace(own_place, "%PICTURE_CHECK_PACKAGE%\\" if WINDOWS else "$PICTURE_CHECK_PACKAGE/usdview.sh")
         copy = folder / original.name
-        copy.write_text(text.replace(program, "%PICTURE_CHECK_SCRIPT%" if WINDOWS else "$PICTURE_CHECK_SCRIPT"),
-                        encoding="utf-8", newline="\r\n" if WINDOWS else "\n")
+        text = text.replace(program, "%PICTURE_CHECK_SCRIPT%" if WINDOWS else "$PICTURE_CHECK_SCRIPT")
+        copy.write_bytes(text.replace("\n", "\r\n" if WINDOWS else "\n").encode("utf-8"))
         copy.chmod(0o755)
         return copy, self.package / ("usdview.py" if WINDOWS else "usd/bin/usdview")
 
@@ -583,6 +586,9 @@ class Check:
         elif wrong and expected is not PICTURE:
             reason = said(expected)
             wrong += [] if reason else ["its output does not say what this session lacks"]
+        elif (wrong[:1] == [BLACK] and shown and inside["refined"] and inside["renderer"] == renderer == STORM
+              and NO_CARD in inside.get("opengl", "")):  # an exit code or a bad line would come first in the list
+            reason = f"this Mac has no graphics card for OpenUSD's own renderer ({inside['opengl']})"
         if wrong and reason:
             if (folder / "picture.png").is_file():
                 picture = read_png(folder / "picture.png")
