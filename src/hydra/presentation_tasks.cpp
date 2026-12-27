@@ -2,6 +2,7 @@
 // and the compositor that draws the updated tiles.
 #include "native_tasks_impl.h"
 #include "vulkan_to_gl.h"
+#include "metal_depth.h"
 #include "scene_bridge.h"
 #include "render_buffer.h"
 #include "core/frame_timeline.h"
@@ -30,6 +31,7 @@
 #include <pxr/imaging/hgi/shaderFunction.h>
 #include <pxr/imaging/hgi/shaderProgram.h>
 #include <pxr/imaging/hgi/sampler.h>
+#include <pxr/imaging/hgi/tokens.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -475,9 +477,14 @@ private:
                 if (!depthTexture || depthPixels.lock()!=view.pixels ||
                     depthTexture->GetDescriptor().dimensions!=GfVec3i(view.width,view.height,1)) {
                     const prism::frame_timeline::Scope span(prism::frame_timeline::Event::Upload,view.pixels->size());
-                    if (depthTexture) _GetHgi()->DestroyTexture(&depthTexture);
-                    depthTexture=CreateTexture(view.width,view.height,HgiFormatFloat32,
-                        HgiTextureUsageBitsDepthTarget,view.pixels->data(),view.pixels->size());
+                    if (_GetHgi()->GetAPIName()==HgiTokens->Metal)
+                        EnsureTarget(depthTexture,view.width,view.height,HgiFormatFloat32,
+                            HgiTextureUsageBitsDepthTarget);
+                    if (!prism::hydra::UploadMetalDepth(_GetHgi(),depthTexture,view.pixels->data())) {
+                        if (depthTexture) _GetHgi()->DestroyTexture(&depthTexture);
+                        depthTexture=CreateTexture(view.width,view.height,HgiFormatFloat32,
+                            HgiTextureUsageBitsDepthTarget,view.pixels->data(),view.pixels->size());
+                    }
                     RecordUpload(view.pixels->size()); depthPixels=view.pixels;
                 } else context->presentationSkippedUploads.fetch_add(1,std::memory_order_relaxed);
                 ShareDepth(ctx,view.width,view.height);
