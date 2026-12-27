@@ -16,4 +16,9 @@ PRISM_USD_INTERNAL_API pxr::UsdStageRefPtr OpenStage(std::string const& path);
 PRISM_USD_INTERNAL_API pxr::UsdStageRefPtr OpenStage(pxr::SdfLayerHandle const& root,
                                                      pxr::SdfLayerHandle const& session);
 
+// Call before the first use of OpenUSD's shader registry. The registry reads
+// the MaterialX libraries when it is created; on Windows this creates it so
+// that they, too, can be in such a folder.
+void CreateShaderRegistry();
+
 } // namespace prism::usd
