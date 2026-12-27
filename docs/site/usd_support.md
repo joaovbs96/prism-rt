@@ -203,7 +203,7 @@ A path ends after 1024 scattering events in volumes. Thick volumes that absorb a
 
 A scene with volumes renders without [manifold next-event estimation and the caustic pass](../hydra_settings.md#paths-prismpaths): light through smooth glass is noisier there. A volume inside a closed mesh whose fog only absorbs light (IOR 1, no scattering) gets no light samples: it is noisier, and lights without a size, such as distant lights with angle 0, do not light it.
 
-Open only volume files that you trust. The sizes in a file are not checked, so a damaged one can ask for any amount of memory.
+A file that is cut short gives a warning and no volume, even when only another grid is incomplete. Open only volume files that you trust: the sizes in a file's voxel data are not checked, so a damaged one can ask for any amount of memory.
 
 ## Motion
 
