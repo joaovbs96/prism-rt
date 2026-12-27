@@ -175,6 +175,9 @@ void SceneBridge::Render()
             {
                 std::lock_guard lock(impl.mutex);
                 impl.endedCameraRevision = cameraRevision;
+                // Ended without a picture: a later run of this camera starts
+                // later, so its time is not that of a preview.
+                if (impl.previewTimedCamera == cameraRevision) impl.previewTimedCamera = 0;
             }
             impl.previewWake.notify_all();
         }
