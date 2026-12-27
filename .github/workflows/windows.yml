@@ -923,6 +923,24 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      # This run uploads no wheels, so the job wheel-test cannot get them: the other CPythons test
+      # them here. Last, because setup-python changes the job's Python.
+      - uses: ./.github/actions/wheel-test
+        if: ${{ !cancelled() }}
+        with:
+          python-version: "3.13"
+          wheels: ${{ env.OUT }}\wheels
+      - uses: ./.github/actions/wheel-test
+        if: ${{ !cancelled() }}
+        with:
+          python-version: "3.14"
+          wheels: ${{ env.OUT }}\wheels
+      - uses: ./.github/actions/wheel-test
+        if: ${{ !cancelled() }}
+        with:
+          python-version: "3.15"
+          wheels: ${{ env.OUT }}\wheels
+
   # The wheels on every supported CPython (.github/actions/wheel-test), each
   # in a fresh venv with a sanitized environment. Any version failing fails
   # the run. Free-threaded CPython (3.13t and later) cannot load stable-ABI
