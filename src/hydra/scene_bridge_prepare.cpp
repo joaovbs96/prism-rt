@@ -193,7 +193,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     // left alone, and so is a scene that could not be prepared: a fold would
     // prepare it again. Called with the mutex held.
     auto refoldDue = [&] {
-        if (_impl->failedGeneration == _impl->requestedGeneration && !_impl->generationFailure.empty()) return false;
+        if (_impl->PreparationFailedLocked()) return false;
         const int target = std::max(1, _impl->settings.samples);
         return _impl->settings.materialRefoldDelay > 0.0f && _impl->snapshot && _impl->materialService &&
             !_impl->sceneDirty && !_impl->captureActive && !_impl->buildFuture.valid() &&
@@ -264,7 +264,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         CameraState const &camera = *cameraInput;
         TfTokenVector const &renderTags = *renderTagsInput;
         std::lock_guard lock(_impl->mutex);
-        if (renderTagsChanged && _impl->snapshot) {
+        if (renderTagsChanged && _impl->SceneBuiltLocked()) {
             if (_impl->buildCancel)
                 _impl->buildCancel->store(true, std::memory_order_relaxed);
             _impl->sceneDirty = true;
@@ -302,9 +302,10 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     SceneBridge::Impl::BuildResult completed;
     bool hasCompleted = false;
     bool published = false;
-    // A lighting-only build that newer edits did not cancel (only further
-    // lighting edits followed it): complete, and published although superseded.
-    bool completedLightingOnly = false;
+    // A lighting-only build, or the first scene's, that newer edits did not
+    // cancel (only lighting edits followed it): complete, and published
+    // although superseded.
+    bool supersededByLighting = false;
     {
         std::lock_guard lock(_impl->mutex);
         if (_impl->buildFuture.valid() &&
@@ -326,7 +327,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                 _impl->materialWorkTotals.programWaitSeconds += work.programWaitSeconds;
                 _impl->materialWorkTotals.textureBytes += work.textureBytes;
             }
-            completedLightingOnly = _impl->buildLightingOnly && !_impl->buildIsSpare &&
+            supersededByLighting = (_impl->buildLightingOnly || !_impl->snapshot) && !_impl->buildIsSpare &&
                 !(_impl->buildCancel && _impl->buildCancel->load(std::memory_order_relaxed));
             _impl->buildingGeneration = 0;
             _impl->buildCancel.reset();
@@ -374,12 +375,12 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         bool gaveUp = false;
         {
             std::lock_guard lock(_impl->mutex);
-            // A superseded lighting-only snapshot is shown until the newer
+            // A snapshot superseded by lighting alone is shown until the newer
             // generation's: the dirty journal keeps the records after it for
             // the next job, which replays them over the inactive bank.
             publish = completed.snapshot && completed.error.empty() &&
                 ((completed.generation == _impl->requestedGeneration && !_impl->sceneDirty) ||
-                 (completedLightingOnly && completed.generation > _impl->activeGeneration));
+                 (supersededByLighting && completed.generation > _impl->activeGeneration));
             prism::load_profile::Mark(publish ? "snapshot.published" : "snapshot.discarded",
                 "generation=" + std::to_string(completed.generation) +
                 " requested=" + std::to_string(_impl->requestedGeneration) +
@@ -641,7 +642,6 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                     if (_impl->captureQueued.insert(path).second)
                         _impl->captureQueue.push_back(path);
             }
-            _impl->captureRenderTags = _impl->renderTags;
             _impl->captureDirtyKinds = _impl->dirtyKinds;
             _impl->captureDirtyPaths = _impl->dirtyPaths;
             _impl->captureResolverContext =
@@ -679,7 +679,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         {
             std::lock_guard lock(_impl->mutex);
             if (!_impl->captureActive) break;
-            if (_impl->captureGeneration != _impl->requestedGeneration) {
+            if (_impl->CaptureSupersededLocked()) {
                 _impl->captureActive = false;
                 _impl->captureScene.Reset();
                 _impl->captureQueue.clear();
@@ -734,7 +734,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         }
         std::lock_guard lock(_impl->mutex);
         if (!_impl->captureActive) break;
-        if (_impl->captureGeneration != _impl->requestedGeneration) {
+        if (_impl->CaptureSupersededLocked()) {
             _impl->captureActive = false;
             _impl->captureScene.Reset();
             _impl->captureQueue.clear();
@@ -789,7 +789,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             std::chrono::steady_clock::now() - captureStart).count();
         if (captureWorked) _impl->captureBudgetMilliseconds = captureBudget;
         if (_impl->captureActive && _impl->captureQueue.empty() &&
-            _impl->captureGeneration != _impl->requestedGeneration) {
+            _impl->CaptureSupersededLocked()) {
             _impl->captureActive = false;
             _impl->captureScene.Reset();
         }
@@ -826,7 +826,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                                       _impl->settings.mnee != prism::MneeMode::Off,
                                                       !_impl->settings.domeLightCameraVisibility};
             HdSceneIndexBaseRefPtr retained = _impl->captureScene;
-            TfTokenVector tags = _impl->captureRenderTags;
+            TfTokenVector tags = _impl->renderTags;
             RenderSettings jobSettings = _impl->settings;
             // The motion samples the captured scene holds.
             jobSettings.motionShutterOpen = _impl->captureMotionOn ? double(_impl->captureMotion.open) : 0.0;
@@ -947,6 +947,14 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             _impl->dirtyPaths.clear();
             _impl->dirtyStructuralChanges.clear();
             _impl->dirtyStructuralSafe = true;
+            // Edits of lights that came during the first capture: the next one takes them.
+            for (auto const &record : _impl->dirtyJournal) {
+                if (record.generation <= generation) continue;
+                _impl->sceneDirty = true;
+                _impl->dirtyKinds |= record.kinds;
+                _impl->dirtyAllPaths |= record.paths.empty();
+                _impl->dirtyPaths.insert(record.paths.begin(), record.paths.end());
+            }
             _impl->buildingGeneration = generation;
             _impl->jobScene = retained;
             _impl->jobRenderTags = tags;
