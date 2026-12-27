@@ -20,8 +20,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
+#include <system_error>
 #include <tuple>
 #endif
 
@@ -213,9 +216,75 @@ bool DensityCandidate(openvdb::GridBase const& grid)
            grid.getGridClass() != openvdb::GRID_LEVEL_SET;
 }
 
+// Throws when a length or a position in the file's header or in a grid's
+// description lies past the end. OpenVDB reads on after a failed read, so a file
+// that is cut short gives it random lengths and gigabytes of memory to fill.
+void RejectIncomplete(std::filesystem::path const& path)
+{
+    std::error_code error;
+    const uint64_t size = std::filesystem::file_size(path, error);
+    std::ifstream file(path, std::ios::binary);
+    if (error || !file) return;   // File::open says why
+    uint64_t position = 0;
+    auto check = [](bool inside) {
+        if (!inside) throw std::runtime_error("the file is damaged or incomplete");
+    };
+    auto moveTo = [&](uint64_t next) {
+        check(next >= position && next <= size);
+        // A short way stays in the stream's buffer.
+        if (next - position < 4096) file.ignore(std::streamsize(next - position));
+        else file.seekg(std::streamoff(next));
+        position = next;
+    };
+    auto read = [&](auto value) {
+        check(sizeof(value) <= size - position);
+        file.read(reinterpret_cast<char*>(&value), sizeof(value));
+        position += sizeof(value);
+        return value;
+    };
+    auto skipText = [&] {
+        const uint32_t length = read(uint32_t(0));
+        moveTo(position + length);
+    };
+    auto skipMetadata = [&] {
+        const uint64_t entries = read(uint32_t(0));
+        check(entries * 12 <= size - position);
+        for (uint64_t i = 0; i < 3 * entries; ++i) skipText();   // name, type and value
+    };
+
+    if (size < 8 || read(int64_t(0)) != openvdb::OPENVDB_MAGIC) return;   // File::open rejects it
+    const uint32_t version = read(uint32_t(0));
+    if (version < 221 || version > 225) return;   // older ones are rejected, newer ones may differ
+    // The compression: a byte in the header of version 221, then 4 bytes in each grid's description.
+    const bool oneCompression = version == 221;
+    moveTo(position + 2 * sizeof(uint32_t));   // the library's version
+    const bool hasPositions = read(char(0)) != 0;
+    moveTo(position + (oneCompression ? 1 : 0) + 36);   // the file's identifier
+    skipMetadata();
+    for (int32_t grids = read(int32_t(0)); grids > 0; --grids) {
+        skipText();   // name
+        skipText();   // type
+        skipText();   // the grid whose tree it shares
+        const uint64_t begin = read(uint64_t(0));
+        read(uint64_t(0));   // the position of its voxels: 0 with a shared tree
+        const uint64_t end = read(uint64_t(0));
+        const uint64_t next = position;
+        if (hasPositions) moveTo(begin);
+        if (!oneCompression) moveTo(position + sizeof(uint32_t));
+        skipMetadata();
+        skipText();   // the type of its transform
+        // Without positions, voxels of unknown size follow. Nothing reads the last grid's end: it may be 0.
+        if (!hasPositions || (grids == 1 && end == 0)) return;
+        position = next;
+        file.seekg(std::streamoff(next));
+        moveTo(end);
+    }
+}
+
 // LoadGrid's reading and conversion; its errors don't name the file.
 std::shared_ptr<const Grid> ReadGrid(std::string const& path, std::string const& name, int index)
 {
+    RejectIncomplete(Utf8Path(path));
     openvdb::GridBase::Ptr base;
     openvdb::io::File file(path);
     {
