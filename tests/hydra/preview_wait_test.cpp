@@ -254,7 +254,8 @@ bool ShowsItsCamera(Viewport &view, int index, std::vector<Picture> const &expec
         return false;
     }
     Require(view.Read() == expected[index], "an output read after an Execute is of another camera");
-    return true;
+    // The preview ends the wait, not the limit.
+    return view.LastWait() < kLimitMs - 2.0;
 }
 
 void PicturesOfTheirCamera(prism::device::DevicePreference device)
@@ -264,11 +265,12 @@ void PicturesOfTheirCamera(prism::device::DevicePreference device)
     second.Settle();
     auto const expected = Previews(first);
     Require(Previews(second) == expected, "two viewports preview a camera differently");
-    RequireMost(3 * kCameras, [&] {
-        int shown = 0;
-        for (int i = 0; i < 3 * kCameras; ++i) shown += ShowsItsCamera(first, i % kCameras, expected);
-        return shown;
-    }, "most Executes did not wait for their preview");
+    for (int i = 0; i < 3; ++i)
+        RequireMost(kCameras, [&] {
+            int shown = 0;
+            for (int camera = 0; camera < kCameras; ++camera) shown += ShowsItsCamera(first, camera, expected);
+            return shown;
+        }, "most Executes did not wait for their preview");
     RequireMost(2 * kCameras, [&] {
         int shown = 0;
         for (int i = 0; i < kCameras; ++i) {
@@ -279,12 +281,14 @@ void PicturesOfTheirCamera(prism::device::DevicePreference device)
     }, "most Executes of two viewports did not wait for their preview");
 }
 
-// The time to load the first scene is not a preview's: the first camera change
-// after it is measured, the second one waits.
+// The time to load the first scene, longer than the limit here, is not a
+// preview's: the first camera change after it is measured, the second one waits.
 void AfterTheFirstScene(prism::device::DevicePreference device)
 {
     for (int attempt = 0; attempt < 10; ++attempt) {
         Viewport view(device);
+        view.Execute();
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
         view.Settle();
         view.Look(1);
         view.Settle();
@@ -305,7 +309,6 @@ void ConvergedPictures(prism::device::DevicePreference device)
         view.Look(i);
         expected.push_back(view.Converged());
     }
-    Require(view.Count("previewWaits") == 0, "an Execute waits with previews off");
     view.Set([](RenderSettings &s) { s.previewEnabled = true; });
     view.Settle();
     for (int round = 0; round < 3; ++round)
@@ -338,6 +341,14 @@ void NoWaits(prism::device::DevicePreference device)
         view.Execute();
         view.thread.ResumeRender();
     });
+    view.Quick(1);
+    view.Set([](RenderSettings &s) { s.previewEnabled = false; });
+    view.Settle();
+    none("an Execute waits with previews off", [&] {
+        view.Look(9);
+        view.Execute();
+    });
+    view.Set([](RenderSettings &s) { s.previewEnabled = true; });
     view.Quick(1);
     none("an Execute waits after a new size", [&] {
         view.Resize(200);
