@@ -2,7 +2,7 @@
 
 The site reuses docs/ in place. Six things need help:
 
-* The download buttons (home page and Install page) name the release assets of
+* The download buttons (home page, Install page and the viewer's page) name the release assets of
   the version that CMakeLists.txt states (project VERSION plus
   PRISM_VERSION_SUFFIX, as tools/ci/package_version.py reads it), so no page
   writes a version. PRISM_SITE_VERSION overrides it for a preview build.
@@ -68,10 +68,11 @@ def release_version(root):
     return base.group(1) + (suffix.group(1) if suffix else "")
 
 
-_PACKAGES = (  # (OS key for the script and the icon, name, what it holds, file suffix)
-    ("windows", "Windows", "usdview + CLI &middot; .zip", "windows-x86_64.zip"),
-    ("linux", "Linux", "usdview + CLI &middot; .tar.gz", "linux-x86_64.tar.gz"),
-    ("macos", "macOS", "usdview + CLI &middot; .tar.gz", "macos-arm64.tar.gz"),
+_HOLDS = "usdview + viewer + CLI"  # every package
+_PACKAGES = (  # (OS key for the script and the icon, name, file suffix)
+    ("windows", "Windows", "windows-x86_64.zip"),
+    ("linux", "Linux", "linux-x86_64.tar.gz"),
+    ("macos", "macOS", "macos-arm64.tar.gz"),
 )
 _ICONS = {"windows": "brand-windows", "linux": "brand-linux", "macos": "brand-apple"}
 
@@ -87,32 +88,38 @@ _WHEEL_BUNDLES = (("windows", "Windows", "windows-x86_64"), ("linux", "Linux", "
 _SHORT_ARCH = {"windows": "x64", "linux": "x64", "macos": "Apple Silicon"}
 
 
+def _file_type(suffix):
+    return "." + suffix.split(".", 1)[1]
+
+
 def _label(version, key, name, suffix):
     """What a download link says to a screen reader and in its tooltip."""
-    return "PrismRT %s for %s %s, usdview + CLI, .%s" % (version, name, _ARCH[key], suffix.split(".", 1)[1])
+    return "PrismRT %s for %s %s, %s, %s" % (version, name, _ARCH[key], _HOLDS, _file_type(suffix))
 
 
-def downloads_html(version, root):
-    """The download area: one button per system, the pip line and the other release files."""
+def downloads_html(version, root, wheels=True):
+    """The download area: one button per system, the wheels and pip line, and the other release files."""
     base = "%s/releases/download/v%s/prismrt-%s-" % (GITHUB, version, version)
     out = ['<div class="pr-downloads" id="download-files">',
            '<ul class="pr-downloads__main">']
-    for key, name, what, suffix in _PACKAGES:
+    for key, name, suffix in _PACKAGES:
         label = _label(version, key, name, suffix)
         out.append('<li><a class="pr-dl" href="%s%s" data-os="%s" title="%s" aria-label="%s">%s'
                    '<span class="pr-dl__text"><strong>%s <span class="pr-dl__arch">&middot; %s</span></strong>'
-                   '<span class="pr-dl__what">%s</span></span></a></li>'
-                   % (base, suffix, key, label, label, _icon(root, _ICONS[key]), name, _SHORT_ARCH[key], what))
+                   '<span class="pr-dl__what">%s &middot; %s</span></span></a></li>'
+                   % (base, suffix, key, label, label, _icon(root, _ICONS[key]), name, _SHORT_ARCH[key], _HOLDS,
+                      _file_type(suffix)))
     out.append("</ul>")
-    out.append('<p class="pr-downloads__row"><span>Python wheels</span> '
-               + " ".join('<a class="pr-sb" href="%spython-%s.zip">%s%s</a>'
-                          % (base, bundle, _icon(root, _ICONS[key], 14, "pr-sb__icon"), name)
-                          for key, name, bundle in _WHEEL_BUNDLES)
-               + ' <span class="pr-chipwrap"><span class="pr-chip">'
-               '<a class="pr-chip__text" href="https://pypi.org/project/prismrt/" title="prismrt on PyPI" '
-               'aria-label="prismrt on PyPI"><code>pip install prismrt</code></a>'
-               '<button type="button" class="pr-chip__copy" data-clipboard-text="pip install prismrt" '
-               'title="Copy" aria-label="Copy the install command"></button></span></span></p>')
+    if wheels:
+        out.append('<p class="pr-downloads__row"><span>Python wheels</span> '
+                   + " ".join('<a class="pr-sb" href="%spython-%s.zip">%s%s</a>'
+                              % (base, bundle, _icon(root, _ICONS[key], 14, "pr-sb__icon"), name)
+                              for key, name, bundle in _WHEEL_BUNDLES)
+                   + ' <span class="pr-chipwrap"><span class="pr-chip">'
+                   '<a class="pr-chip__text" href="https://pypi.org/project/prismrt/" title="prismrt on PyPI" '
+                   'aria-label="prismrt on PyPI"><code>pip install prismrt</code></a>'
+                   '<button type="button" class="pr-chip__copy" data-clipboard-text="pip install prismrt" '
+                   'title="Copy" aria-label="Copy the install command"></button></span></span></p>')
     out.append('<p class="pr-downloads__row pr-downloads__row--end">'
                '<a class="pr-sb" href="%sSHA256SUMS.txt">SHA256SUMS</a> '
                '<a class="pr-sb" href="%s/releases/tag/v%s">All release files</a></p>' % (base, GITHUB, version))
@@ -134,11 +141,11 @@ def download_button_html(version, root, page):
            'aria-controls="pr-dlmenu" aria-label="Download for another system" hidden>%s</button>' % _icon(root, "chevron-down", 16, "pr-dlbtn__chevron"),
            "</div>",
            '<ul class="pr-dlbtn__menu" id="pr-dlmenu" role="menu" aria-label="Download for" hidden>']
-    for key, name, what, suffix in _PACKAGES:
+    for key, name, suffix in _PACKAGES:
+        label = _label(version, key, name, suffix)
         out.append('<li role="none"><a role="menuitem" tabindex="-1" href="%s%s" data-os="%s" title="%s" aria-label="%s">%s'
-                   '<span>%s</span><em>usdview + CLI</em></a></li>'
-                   % (base, suffix, key, _label(version, key, name, suffix), _label(version, key, name, suffix),
-                      _icon(root, _ICONS[key], 18, "pr-dlbtn__icon"), name))
+                   '<span>%s</span><em>%s</em></a></li>'
+                   % (base, suffix, key, label, label, _icon(root, _ICONS[key], 18, "pr-dlbtn__icon"), name, _HOLDS))
     out.append('<li role="separator" class="pr-dlbtn__sep"></li>')
     out.append('<li role="none"><a role="menuitem" tabindex="-1" class="pr-dlbtn__other" href="%s">Other downloads</a></li>' % page)
     out.append("</ul>")
@@ -146,7 +153,9 @@ def download_button_html(version, root, page):
     return "\n".join(out)
 
 
-_DOWNLOADS_MARK = "{{ downloads }}"
+# Comments: GitHub shows nothing in their place.
+_DOWNLOADS_MARK = "<!-- downloads -->"
+_PACKAGES_MARK = "<!-- package downloads -->"  # without the wheels
 
 
 def _repo_root_of(config):
@@ -349,7 +358,9 @@ def _from_root(target):
 
 def on_page_markdown(markdown, page, config, files):
     base = page.file.src_uri
-    markdown = markdown.replace(_DOWNLOADS_MARK, downloads_html(config.extra["version"], _repo_root_of(config)))
+    for mark, wheels in ((_DOWNLOADS_MARK, True), (_PACKAGES_MARK, False)):
+        if mark in markdown:
+            markdown = markdown.replace(mark, downloads_html(config.extra["version"], _repo_root_of(config), wheels))
     if base in _ROOT_PAGES:
         # Read the file here, so that its links are rewritten with the page's.
         with open(os.path.join(_repo_root, _ROOT_PAGES[base]), encoding="utf-8") as fh:

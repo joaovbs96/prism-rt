@@ -456,12 +456,12 @@ def main() -> int:
         f"  Python {python_dir[len('python'):]}, PySide6 {distribution_version(venv_python, 'PySide6')}"))
     if "{" in versions or "'" in versions:
         raise SystemExit("the README's dependency versions are not plain versions:\n" + versions)
-    for name in LAUNCHERS + ((package_viewer.LAUNCHER,) if viewer else ()):
+    for name in LAUNCHERS + (package_viewer.LAUNCHERS if viewer else ()):
         text = (TEMPLATES / name).read_text(encoding="utf-8").replace("@PRISM_DEPENDENCY_VERSIONS@", versions)
         if not viewer:
             text = package_viewer.readme_without_viewer(text)
         (package / name).write_text(text, encoding="utf-8")
-        (package / name).chmod(0o755 if name.endswith(".sh") and name != "env_setup.sh" else 0o644)
+        (package / name).chmod(0o755 if name.endswith((".sh", ".command")) and name != "env_setup.sh" else 0o644)
     (package / "VERSION.txt").write_text(f"{sha}\nversion {version}\n", encoding="ascii")
     # VERSION.txt names CMakeLists.txt's version, never another value held in `version`.
     sys.path.insert(0, str(ROOT / "tools/ci"))

@@ -3,6 +3,7 @@
 
 # Shell and Python scripts keep LF in every checkout.
 *.sh text eol=lf
+*.command text eol=lf
 *.py text eol=lf
 
 # Radiance images are binary (their pixel bytes can look like line ends).
