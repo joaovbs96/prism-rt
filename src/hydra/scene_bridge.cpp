@@ -14,12 +14,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <set>
 #include <thread>
 #include <type_traits>
 #include <unordered_set>
+#include <utility>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -128,6 +130,34 @@ void SceneBridge::NoteHostExecute()
 
 void SceneBridge::RestoreHostThread() { _impl->hostBoost.Restore(); }
 
+void SceneBridge::WaitForPreview()
+{
+    // PRISM_HYDRA_WAIT_FOR_PREVIEW=0: the host draws what is published, the
+    // preview of an earlier camera while the camera moves.
+    const char *value = std::getenv("PRISM_HYDRA_WAIT_FOR_PREVIEW");
+    const bool enabled = !value || std::strcmp(value, "0") != 0;
+    std::unique_lock lock(_impl->mutex);
+    if (!std::exchange(_impl->previewWaitDue, false) || !enabled || !_impl->previewWait.Waits() ||
+        _impl->renderThread->IsPauseRequested())
+        return;
+    const uint64_t wanted = _impl->cameraRevision;
+    auto const start = std::chrono::steady_clock::now();
+    // The run publishes the preview, or ends without one (a failure, a stop,
+    // a newer camera from another thread). A start or a stop that never
+    // becomes a run, and a device that hangs, end at the limit.
+    const bool ended = _impl->previewWake.wait_until(lock, start + PreviewWaitPolicy::kLimit, [&] {
+        return _impl->endedCameraRevision >= wanted ||
+            (_impl->lastPublishedFrame && _impl->lastPublishedFrame->cameraRevision >= wanted);
+    });
+    ++_impl->previewWaits;
+    if (!ended) {
+        ++_impl->previewWaitTimeouts;
+        _impl->previewWait.TimedOut();
+    }
+    _impl->previewWaitMilliseconds = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+}
+
 void SceneBridge::MarkSceneDirty()
 {
     MarkSceneDirty(SceneDirtyKind::Unknown);
@@ -181,7 +211,10 @@ void SceneBridge::MarkSceneDirtyBatch(std::vector<SceneDirtyNotice> const &notic
     // the spare each full build launches. Any other edit cancels either.
     const bool lightingOnlyEdit = groups.size() == 1 &&
         groups.begin()->first == SceneDirtyKind::Environment;
-    if (_impl->buildCancel && !(lightingOnlyEdit && (_impl->buildLightingOnly || _impl->buildIsSpare)))
+    // The first scene's build also finishes: a host light that follows the
+    // camera is edited with every move, and nothing shows until that build ends.
+    const bool finishes = _impl->buildLightingOnly || _impl->buildIsSpare || !_impl->snapshot;
+    if (_impl->buildCancel && !(lightingOnlyEdit && finishes))
         _impl->buildCancel->store(true, std::memory_order_relaxed);
     _impl->sceneDirty = true;
     ++_impl->requestedGeneration;
@@ -345,7 +378,7 @@ void SceneBridge::RestartAccumulation()
     // A scene that could not be prepared is prepared again: the host's
     // Restart is an explicit request to retry. This holds the mutex of the
     // worker's failure path, so it cannot race the worker's own retry.
-    if (_impl->failedGeneration == _impl->requestedGeneration && !_impl->generationFailure.empty()) {
+    if (_impl->PreparationFailedLocked()) {
         _impl->generationFailure.clear();
         _impl->failedBuildAttempts = 0;
         _impl->sceneDirty = true;
@@ -503,10 +536,12 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.materialBindingPurposes == settings.materialBindingPurposes)
             return;
         bindingsChanged = current.materialBindingPurposes != settings.materialBindingPurposes;
+        // Without a backdrop, its up axis, shape and azimuth change nothing.
         backdropChanged = current.backdrop != settings.backdrop ||
-            current.backdropUpAxis != settings.backdropUpAxis ||
-            current.backdropShape != settings.backdropShape ||
-            current.backdropAzimuth != settings.backdropAzimuth;
+            (settings.backdrop != prism::BackdropStyle::None &&
+             (current.backdropUpAxis != settings.backdropUpAxis ||
+              current.backdropShape != settings.backdropShape ||
+              current.backdropAzimuth != settings.backdropAzimuth));
         geometryChanged = _SubdivisionSettingsFrom(current) != _SubdivisionSettingsFrom(settings) ||
             current.defaultCurveWidth != settings.defaultCurveWidth ||
             current.curveAcceleration != settings.curveAcceleration;
@@ -587,10 +622,11 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
     // Presentation controls are read at preview boundaries and need no stop.
     if (imageChanged || budgetChanged) _impl->renderThread->StopRender();
     std::lock_guard lock(_impl->mutex);
+    const bool built = _impl->SceneBuiltLocked();
     if (_impl->materialService)
         _impl->materialService->SetResourceRevision(
             static_cast<uint64_t>(settings.resourceRevision));
-    if (_impl->snapshot &&
+    if (built &&
         _impl->settings.resourceRevision != settings.resourceRevision) {
         if (_impl->materialService) _impl->materialService->InvalidateAll();
         _impl->sceneDirty = true;
@@ -611,7 +647,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
     if (bindingsChanged) {
         // Every prim may bind another material (snapshots resolve bindings
         // for their settings' purposes, Snapshot::bindingPurposes).
-        if (_impl->snapshot) {
+        if (built) {
             _impl->sceneDirty = true;
             if (_impl->buildCancel)
                 _impl->buildCancel->store(true, std::memory_order_relaxed);
@@ -625,7 +661,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             _impl->lastRebuildReason = "material binding purposes changed";
         }
     }
-    if (backdropChanged && _impl->snapshot) {
+    if (backdropChanged && built) {
         // The scene's lights and domes come and go with the backdrop's
         // (Snapshot::backdropLighting); its prims arrive as notices.
         _impl->sceneDirty = true;
@@ -643,7 +679,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
     // A new working space changes every converted colour: materials (their
     // generated colour transforms), lights, domes and their textures.
     if (colorChanged) _impl->renderer->setUntaggedColors(settings.untaggedColors);
-    if (_impl->snapshot && colorChanged) {
+    if (built && colorChanged) {
         if (_impl->materialService) _impl->materialService->InvalidateAll();
         _impl->sceneDirty = true;
         if (_impl->buildCancel)
@@ -658,7 +694,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
         ++_impl->conservativeRebuilds;
         _impl->lastRebuildReason = "colour management changed";
     }
-    if (_impl->snapshot &&
+    if (built &&
         _impl->settings.sphereBatching != settings.sphereBatching) {
         _impl->sceneDirty = true;
         if (_impl->buildCancel)
@@ -678,7 +714,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             std::lock_guard poolLock(_impl->prototypePool->mutex);
             _impl->prototypePool->conversions.clear();
         }
-        if (_impl->snapshot) {
+        if (built) {
             _impl->sceneDirty = true;
             if (_impl->buildCancel)
                 _impl->buildCancel->store(true, std::memory_order_relaxed);
@@ -701,7 +737,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
     if (sssChanged || repairsChanged || mediaUnitsChanged) {
         _impl->renderer->setSssFallback(settings.sssFallback);
         _impl->renderer->setMediaUnits(settings.mediaUnits);
-        if (_impl->snapshot) {
+        if (built) {
             if (_impl->materialService) _impl->materialService->InvalidateAll();
             _impl->sceneDirty = true;
             if (_impl->buildCancel)
@@ -721,7 +757,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
     // parameters, or none).
     if (compileModeChanged) {
         if (_impl->materialService) _impl->materialService->SetCompileMode(settings.compileMode);
-        if (_impl->snapshot) {
+        if (built) {
             if (_impl->materialService) _impl->materialService->InvalidateAll();
             _impl->sceneDirty = true;
             if (_impl->buildCancel)
@@ -735,7 +771,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             _impl->lastRebuildReason = "material compile mode changed";
         }
     }
-    if (_impl->snapshot &&
+    if (built &&
         _impl->settings.honorDoubleSided != settings.honorDoubleSided) {
         _impl->sceneDirty = true;
         if (_impl->buildCancel)
@@ -749,7 +785,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
         _impl->lastRebuildReason = "honorDoubleSided changed";
     }
     // The scene's media are scaled by it (SceneManager::metersPerUnit).
-    if (_impl->snapshot && MediaScale(_impl->settings) != MediaScale(settings)) {
+    if (built && MediaScale(_impl->settings) != MediaScale(settings)) {
         _impl->sceneDirty = true;
         if (_impl->buildCancel)
             _impl->buildCancel->store(true, std::memory_order_relaxed);
