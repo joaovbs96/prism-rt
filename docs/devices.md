@@ -4,7 +4,7 @@ PrismRT renders on the CPU, on a Vulkan GPU or on Apple silicon with Metal. All 
 
 ```
 PrismRT --list-devices
-PrismRT --scene scene.usda --device vulkan --output out.png
+PrismRT --scene scene.usda --camera /World/Camera --device vulkan --output out.png
 ```
 
 `--device` takes `auto`, `cpu`, `vulkan` or `metal`. `auto`, the default, uses the GPU when it can and the CPU otherwise.
