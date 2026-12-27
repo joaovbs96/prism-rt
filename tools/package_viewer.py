@@ -82,6 +82,8 @@ MACOS = System("macos", "macos-arm64.zip", f"{APP}/Contents/MacOS/prismrt-viewer
 SYSTEM = {"win32": WINDOWS, "darwin": MACOS}.get(sys.platform, LINUX)
 
 PRISM_LIBRARY = "{lib}/*prism.*"
+# PrismRT reads there how long the path of a package can be on Windows. Each package has its own.
+PATH_MARKER = "bin/prism_paths.txt"
 
 # Which files of the PrismRT package the viewer's has: the first pattern that matches a file decides. "+" takes the
 # file and has to find one, "?" may find none, "-" leaves it out. A file without a pattern stops the script.
@@ -95,7 +97,7 @@ RULES = (
     # The viewer converts .mtl files with the command line and shows the scenes as samples.
     ("+", "bin/PrismRT{exe}"),
     ("+", "bin/assets/**"),
-    ("-", "bin/prism_paths.txt"),
+    ("-", PATH_MARKER),
     ("+", PRISM_LIBRARY),
     ("?", "{lib}/{dll}"),
     ("+", "{lib}/resources/**"),
@@ -374,7 +376,7 @@ def content_problems(folder: Path, system: System) -> list[str]:
     """What a package's folder lacks, without starting any of it."""
     tree = folder / system.tree
     files = files_of(tree)
-    own = own_files(system)
+    own = [*own_files(system)] + ([PATH_MARKER] if system is WINDOWS else [])
     problems = [f"{part}: not found" for part in absent_parts(files, system)]
     problems += [f"{place}: not found" for place in own if not (folder / place).is_file()]
     problems += [f"{place}: cannot be run" for place in {*own, system.start}
@@ -561,7 +563,7 @@ def main() -> int:
         shutil.rmtree(folder)
     assemble(package, prefix, folder, SYSTEM)
     if SYSTEM is WINDOWS:
-        write_path_marker([folder], folder / "bin/prism_paths.txt", root="..")
+        write_path_marker([folder], folder / PATH_MARKER, root="..")
     elif SYSTEM is LINUX:
         relocate_linux(folder)
     else:

@@ -249,9 +249,11 @@ def test_package(base: Path, system) -> Path:
     make_package(package, system)
     make_prefix(prefix, system)
     viewer.assemble(package, prefix, folder, system)
+    if system is viewer.WINDOWS:
+        write(folder / "bin/prism_paths.txt")
 
     top = {"windows": "", "linux": "", "macos": "PrismRT Viewer.app/Contents/Resources/"}[system.name]
-    own = {"windows": ["PrismRT Viewer.exe", "bin/hydra_viewport_host.exe"],
+    own = {"windows": ["PrismRT Viewer.exe", "bin/hydra_viewport_host.exe", "bin/prism_paths.txt"],
            "linux": ["prism_viewer.sh", "add_to_menu.sh", "bin/prismrt-viewer", "bin/hydra_viewport_host",
                      "share/applications/prismrt-viewer.desktop", "share/icons/prismrt-viewer.png"],
            "macos": ["PrismRT Viewer.app/Contents/MacOS/prismrt-viewer", f"{top}bin/hydra_viewport_host"]}[system.name]
