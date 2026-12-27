@@ -2,7 +2,7 @@
 # usdview with the PrismRT renderer. No scene (or only options): the bundled
 # Cornell box through its camera (usdview's free camera starts inside the sky
 # for this scene).
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/env_setup.sh"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/env_setup.sh"
 # usdview's Hydra Settings dialog has no scroll bar: list the everyday settings there.
 export PRISM_HYDRA_SETTINGS="${PRISM_HYDRA_SETTINGS:-basic}"
 # usdview's own selection highlight needs PrismRT's tasks (docs/hydra_settings.md): the

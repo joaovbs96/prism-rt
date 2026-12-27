@@ -132,7 +132,7 @@ The packages have a small viewer for USD scenes and MaterialX materials, `prism_
 
 ## Launchers
 
-The launchers are in the package's folder. They end in `.bat` on Windows and in `.sh` on Linux and macOS.
+The launchers are in the package's folder. They end in `.bat` on Windows and in `.sh` on Linux and macOS, where they also start through a link, such as one in a folder on your `PATH`.
 
 | Launcher | Use |
 | --- | --- |
