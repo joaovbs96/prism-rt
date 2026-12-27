@@ -1865,7 +1865,7 @@ body[data-md-color-scheme="slate"] .pr-404 .pr-404__big {
 }
 
 /* Downloads: one button per package (tools/site/hooks.py writes the markup),
-   on the home page and the Install page. */
+   on the home page, the Install page and the viewer's page. */
 .pr-downloads {
   --pr-on-link: #ffffff;
 }
