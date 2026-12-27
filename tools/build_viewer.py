@@ -121,8 +121,20 @@ def build_viewer(source: Path, host: Path, rust: str, args) -> Path:
     return tree
 
 
+def discard_other_source(tree: Path, source: Path) -> None:
+    """Deletes a build folder that CMake made for another source folder: it cannot be used again."""
+    cache = tree / "CMakeCache.txt"
+    if cache.is_file():
+        home = re.search(r"^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$", cache.read_text(encoding="utf-8", errors="replace"),
+                         re.MULTILINE)
+        # By file, not by name: CMake can write macOS's /private/tmp as /tmp.
+        if not (home and Path(home[1]).exists() and source.samefile(home[1])):
+            shutil.rmtree(tree)
+
+
 def build_host(source: Path, args) -> Path:
     tree, sdk = args.work_dir / "build/host", args.work_dir / "prism-sdk"
+    discard_other_source(tree, source / "hydra-host")
     if sdk.exists():
         shutil.rmtree(sdk)
     run(["cmake", "--install", str(args.prism_build), "--config", args.config, "--prefix", str(sdk)],

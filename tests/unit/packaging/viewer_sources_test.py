@@ -77,6 +77,15 @@ def main() -> int:
             check(False, "a checkout at another commit stops the build")
         args.allow_other_commit = True
         check(build_viewer.checkout(source, REPOSITORY, commits[0], args) == source, "--allow-other-commit")
+
+        tree, cache = base / "tree", base / "tree/CMakeCache.txt"
+        build_viewer.discard_other_source(tree, source)
+        tree.mkdir()
+        cache.write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={source.as_posix()}\n")
+        build_viewer.discard_other_source(tree, source)
+        check(cache.is_file(), "the build folder of the same source stays")
+        build_viewer.discard_other_source(tree, clone)
+        check(not tree.exists(), "the build folder of another source goes")
     print("viewer sources: ok")
     return 0
 
