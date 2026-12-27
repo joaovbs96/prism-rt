@@ -21,7 +21,7 @@ Each `field:<name>` relationship of the `Volume` names a field. `filePath` names
 
 Without a material, only the `density` field renders. The extinction is the density per scene unit (per metre with auto [media units](site/media_units.md)). The volume scatters all of it (albedo 1), equally in every direction.
 
-A small scene. Save it as `cloud.usda` beside your `cloud.vdb`:
+The [OpenVDB site](https://www.openvdb.org/download/) has sample files. Take a cloud, smoke or fire, not a level set, and name it `cloud.vdb`. Save this small scene beside it as `cloud.usda`:
 
 ```usda
 #usda 1.0
@@ -68,6 +68,8 @@ def Xform "World"
 ```sh
 PrismRT --scene cloud.usda --camera /World/Camera --output cloud.png
 ```
+
+From a package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`.
 
 The camera above looks down -Z from 6 units away. Move it to fit the size of your grid.
 

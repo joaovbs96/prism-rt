@@ -4,9 +4,11 @@
 
 Twenty-two small scripts for the [`prismrt` package](../python.md). They need only NumPy, except example 19 (a build with a denoiser) and example 09, which needs `pxr` from the same OpenUSD build as `prismrt`: use a source build or a release package, not the wheel with `usd-core` (see [USD stages](../python.md#usd)).
 
-The examples load files from the repository's `assets/`. Clone the repository and, with the package installed, run them from its root:
+The examples load files from the repository's `assets/`. Clone the repository at the tag of the version that you installed. Then run the examples from its root:
 
 ```
+git clone --branch v<version> https://github.com/joaovbs96/prism-rt.git
+cd prism-rt
 python examples/python/02_scene_from_numpy/scene_from_numpy.py
 ```
 

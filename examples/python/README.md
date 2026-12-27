@@ -10,15 +10,17 @@ You need Python 3.12 or later and NumPy. Install the package:
 pip install prismrt
 ```
 
-Or use a build, from the repository root:
+Or use a build, from the repository root. On Windows:
 
 ```powershell
-. .\prism_env.ps1                                        # Windows
+. .\prism_env.ps1
 $env:PYTHONPATH = "$PWD\build\python;$env:PYTHONPATH"
 ```
 
+On Linux (on macOS, the folder is `build-mac`):
+
 ```sh
-. ./prism_env.sh                                         # Linux; build-mac on macOS
+. ./prism_env.sh
 export PYTHONPATH="$PWD/build-linux/python:$PYTHONPATH"
 ```
 

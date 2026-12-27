@@ -11,11 +11,12 @@ one release `stack-<N>` of that repository; PrismRT pins one by the submodule co
 
 ```
 git submodule update --init --recursive
-python tools/fetch_deps.py --profile full            # prints the prefix
+python tools/fetch_deps.py --profile full
 cmake -C <prefix>/prism-deps.cmake -B build -DPRISM_BUILD_HYDRA=ON
 ```
 
-or set `PRISM_DEPS_PREFIX` to the prefix and use a `bundle-<os>` preset. `tools/fetch_deps.py`
+`fetch_deps.py` prints the prefix. Instead of passing it with `-C`, you can set `PRISM_DEPS_PREFIX` to it and
+use a `bundle-<os>` preset. `tools/fetch_deps.py`
 downloads the release manifest, checks it against the lock (stack, commit, manifest SHA-256) and
 against the submodule's commit, verifies the SHA-256 of every archive (and its attestation when `gh`
 is installed and the CI asks for it), and extracts into `PRISM_DEPS_DIR` or the platform cache
