@@ -5,7 +5,7 @@ PrismRT repairs known MaterialX and MDL problems in memory when it loads a docum
 To render without a repair, name it with a minus sign:
 
 ```
-PrismRT --material look.mtlx --materialx-repairs=-black-bases --output look.png
+PrismRT --material look.mtlx --materialx-repairs -black-bases --output look.png
 ```
 
 [MaterialX repair details](materialx_compatibility_details.md) explains how the repairs work.

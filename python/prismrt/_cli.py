@@ -1,7 +1,7 @@
 """The ``prismrt`` command: the PrismRT command line from the Python package.
 
-``prismrt --scene scene.usda --output image.exr`` takes the arguments,
-environment variables and exit status of the PrismRT executable
+``prismrt --scene scene.usda --camera /World/Camera --output image.exr`` takes
+the arguments, environment variables and exit status of the PrismRT executable
 (docs/python.md, "The prismrt command"). The package sets up its libraries
 first, as for ``import prismrt``.
 """
