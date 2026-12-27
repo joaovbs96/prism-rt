@@ -1,6 +1,7 @@
-// Settings and render tags that change while the first scene is captured or
-// built (CPU device): the image that settles is the one of a session that had
-// the change from the start.
+// Lights, settings and render tags that change while the first scene is
+// captured or built (CPU device): the image that settles is the one of a
+// session that had the change from the start, and a light alone keeps neither
+// the capture nor the build from finishing.
 #include "integration_fixture.h"
 #include "job_hold.h"
 
@@ -100,7 +101,20 @@ std::vector<float> Fresh(Change const& addScene, Change const& change)
     return Image(fixture);
 }
 
+void EditDome(Fixture& fixture)
+{
+    fixture.scene->AddPrims({{SdfPath("/Dome"), HdPrimTypeTokens->domeLight, Dome({}, 2)}});
+    fixture.bridge->MarkSceneDirty(SceneDirtyKind::Environment, SdfPath("/Dome"));
+}
+
 void ShowProxies(Fixture& fixture) { fixture.tags.push_back(HdRenderTagTokens->proxy); }
+
+void LightAfterTag(Fixture& fixture)
+{
+    ShowProxies(fixture);
+    Prepare(fixture);
+    EditDome(fixture);
+}
 
 void WidenLine(Fixture& fixture)
 {
@@ -118,7 +132,8 @@ void SetUpAxis(Fixture& fixture)
 
 void TestDuringCapture(std::string const& name, Change const& change)
 {
-    // The mesh ends the step that reads it: what is below it waits for the next one.
+    // The mesh ends the step that reads it, after the dome: what is below it
+    // waits for the next one.
     auto points = SlowPoints::New();
     auto addScene = [&](Fixture& fixture) {
         AddScene(fixture);
@@ -161,10 +176,13 @@ void TestDuringBuild(std::string const& name, Change const& change, int64_t disc
 int RunFirstSceneEditTests()
 {
     try {
+        TestDuringCapture("A light", EditDome);
         TestDuringCapture("A setting", WidenLine);
         TestDuringCapture("A render tag", ShowProxies);
+        TestDuringBuild("A light", EditDome, 0);
         TestDuringBuild("A setting", WidenLine, 1);
         TestDuringBuild("A render tag", ShowProxies, 1);
+        TestDuringBuild("A light after a render tag", LightAfterTag, 1);
         TestDuringBuild("The up axis of no backdrop", SetUpAxis, 0, false);
     } catch (std::exception const& error) {
         std::cerr << "FAILED: " << error.what() << '\n';
