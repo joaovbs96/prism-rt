@@ -238,7 +238,8 @@ void USDMesh::emit(prism::Scene& scene, LinkCategories const& categories,
     for (size_t p = 0; p < m_curvePlacements.size(); ++p) {
         CurvePlacement const& placement = m_curvePlacements[p];
         auto& prototype = curves[placement.curves];
-        if (!prototype) {
+        // Null curves: the scene rejected them at an earlier placement.
+        if (!prototype && m_curves[placement.curves]) {
             try {
                 prototype = scene.addCurves(*m_curves[placement.curves]);
             } catch (prism::Error const& error) {
