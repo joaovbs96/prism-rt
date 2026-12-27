@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests where tools/build_viewer.py takes the viewer's and its host's sources from: a clone of
-the repository at the pinned commit, or a checkout that was given, which must be at that commit.
+the repository at the pinned commit, or a checkout that was given, which must be at that commit;
+the viewer's crate of the host's repository must be at the host's commit.
 Also tools/ci/check_viewer_commits.py, which looks for both commits before a build.
 
 usage: viewer_sources_test.py
@@ -77,6 +78,25 @@ def main() -> int:
             check(False, "a checkout at another commit stops the build")
         args.allow_other_commit = True
         check(build_viewer.checkout(source, REPOSITORY, commits[0], args) == source, "--allow-other-commit")
+
+        viewer = base / "viewer"
+        viewer.mkdir()
+        lock = '[[package]]\nname = "connection"\nsource = "git+https://github.com/{0}?rev={1}#{1}"\n'.format
+        for text in ("", lock("owner/viewer-kit", commits[0]), lock(REPOSITORY, commits[1])):
+            (viewer / "Cargo.lock").write_text(text)
+            build_viewer.check_host_crates(viewer, REPOSITORY, source)
+        (viewer / "Cargo.lock").write_text(lock(REPOSITORY, commits[1]) + lock(REPOSITORY, commits[0]))
+        try:
+            build_viewer.check_host_crates(viewer, REPOSITORY, source)
+        except SystemExit as error:
+            check(f"{REPOSITORY} at {', '.join(sorted(commits))}; the host is built from {commits[1]}" in str(error),
+                  f"the message names the commits: {error}")
+        else:
+            check(False, "a crate at another commit than the host stops the build")
+        os.environ.update(build_viewer.redirect("owner/kit", source))
+        for repository in ("owner/kit", REPOSITORY):
+            check(git(viewer, "ls-remote", f"https://github.com/{repository}", "HEAD").startswith(commits[1]),
+                  f"git takes {repository} from its folder")
 
         tree, cache = base / "tree", base / "tree/CMakeCache.txt"
         build_viewer.discard_other_source(tree, source)

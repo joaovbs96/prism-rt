@@ -16,6 +16,8 @@ has no share/icons, and only Linux has share/applications:
 
 tools/deps.json ("viewer") has the two repositories, their commits and the Rust
 version. A repository is cloned at its commit unless a checkout of it is given.
+The viewer's own crate of the host's repository, the other end of their connection,
+has to be at the host's commit; Cargo takes it from the checkout that was given.
 The host is built with the packages of the PrismRT build, which its CMake package
 records (cmake/PrismConfig.cmake.in); that OpenUSD needs GPU imaging. The viewer
 gets PrismRT's version.
@@ -59,6 +61,25 @@ def checkout(source: Path | None, repository: str, commit: str, args) -> Path:
     if head != commit and not args.allow_other_commit:
         raise SystemExit(f"{source} is at {head}; tools/deps.json pins {repository} at {commit}")
     return source.resolve()
+
+
+def check_host_crates(viewer: Path, repository: str, host: Path) -> None:
+    """The crates that the viewer's Cargo.lock takes from the host's repository are at the host's commit."""
+    lock = (viewer / "Cargo.lock").read_text(encoding="utf-8")
+    address = re.escape(f"git+https://github.com/{repository}")
+    commits = set(re.findall(rf'^source = "{address}(?:\.git)?(?:\?[^"#]*)?#([0-9a-f]+)"$', lock, re.MULTILINE))
+    head = git_head(host)
+    if commits - {head}:
+        raise SystemExit(f"{viewer / 'Cargo.lock'} takes {repository} at {', '.join(sorted(commits))}; "
+                         f"the host is built from {head}")
+
+
+def redirect(repository: str, checkout: Path) -> dict[str, str]:
+    """The environment in which git, and Cargo through it, takes the repository from the checkout."""
+    count = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    return {"CARGO_NET_GIT_FETCH_WITH_CLI": "true", "GIT_CONFIG_COUNT": str(count + 1),
+            f"GIT_CONFIG_KEY_{count}": f"url.{checkout.as_uri()}.insteadOf",
+            f"GIT_CONFIG_VALUE_{count}": f"https://github.com/{repository}"}
 
 
 def dependency_roots(build: Path) -> list[Path]:
@@ -201,6 +222,9 @@ def main() -> int:
         os.environ.setdefault("MACOSX_DEPLOYMENT_TARGET", "14.0")
     viewer = checkout(args.viewer_source, pins["repository"], pins["commit"], args)
     host = checkout(args.host_source, pins["host_repository"], pins["host_commit"], args)
+    check_host_crates(viewer, pins["host_repository"], host)
+    if args.host_source:
+        os.environ.update(redirect(pins["host_repository"], host))
     check_sample_cards(viewer, ROOT / "assets/scenes")
     prefix = args.root / f"prism-viewer-{git_head(viewer)[:7]}-{git_head(host)[:7]}"
     install(viewer, host, build_viewer(viewer, host, pins["rust"], args), build_host(host, args), prefix)
