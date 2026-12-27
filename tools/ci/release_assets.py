@@ -3,20 +3,22 @@
 
     release_assets.py --version <version> --packages <dir> --wheels <dir> --out <dir>
 
-The assets, all named prismrt-<version>-...:
-- the three packages as built, already named by the version, each with the top-level folder
+The assets:
+- PrismRT's three packages as built, already named by the version, each with the top-level folder
   prismrt-<version>:
   prismrt-<version>-windows-x86_64.zip, prismrt-<version>-linux-x86_64.tar.gz and
   prismrt-<version>-macos-arm64.tar.gz;
+- PrismRT Viewer's three (tools/package_viewer.py), as built too:
+  prismrt-viewer-<version>-windows-x86_64.zip, prismrt-viewer-<version>-linux-x86_64.tar.gz and
+  prismrt-viewer-<version>-macos-arm64.zip;
 - the four wheels of each platform in one zip, prismrt-<version>-python-<os>-<arch>.zip, whose
   top-level folder, prismrt-<version> as in the packages, holds the wheels (their PyPI names
   unchanged);
 - prismrt-<version>-SHA256SUMS.txt, the SHA-256 of every other asset (sha256sum -c reads it).
 
-Fails when a package is missing, carries another name or lacks a file of the options CI builds with
-(PACKAGE_FILES), when a platform does not have exactly four wheels of the version, or when the
-folders hold anything else. The packages are copied, not changed, so their build provenance still
-holds.
+Fails when a package is missing, carries another name or lacks one of its files in PACKAGES, when a
+platform does not have exactly four wheels of the version, or when the folders hold anything else.
+The packages are copied, not changed, so their build provenance still holds.
 """
 import argparse
 import hashlib
@@ -30,20 +32,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from build_wheel import ships_file_formats  # noqa: E402
 
-PACKAGES = ("windows-x86_64.zip", "linux-x86_64.tar.gz", "macos-arm64.tar.gz")
-# Files of build options in each package (regular expressions of the paths under its top-level
-# folder): with the option off, a package is made all the same and works without the feature.
-PACKAGE_FILES = {
-    "windows-x86_64.zip": (r"bin/openvdb\.dll", r"bin/prism_shaders\.pack", r"prism_viewer\.bat",
-                           r"bin/prismrt-viewer\.exe", r"bin/hydra_viewport_host\.exe"),
-    "linux-x86_64.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack",
-                            r"prism_viewer\.sh", r"bin/prismrt-viewer", r"bin/hydra_viewport_host",
-                            r"share/applications/prismrt-viewer\.desktop", r"share/icons/prismrt-viewer\.png"),
-    "macos-arm64.tar.gz": (r"lib/libopenvdb[^/]*\.dylib", r"prism_viewer\.sh",
-                           r"bin/prismrt-viewer", r"bin/hydra_viewport_host"),
+# The library of the glTF and OBJ plugins, in every package where tools/deps.json ships them.
+FILE_FORMATS_LIBRARY = r"(Contents/Resources/)?(bin|lib)/(lib)?fileformatUtils\.[a-z]+"
+# The packages, and files that each one has (regular expressions of the paths under its top-level folder): those of
+# build options, without which a package is made all the same and works without the feature, and the viewer's programs.
+PACKAGES = {
+    "prismrt-{}-windows-x86_64.zip": (r"bin/openvdb\.dll", r"bin/prism_shaders\.pack"),
+    "prismrt-{}-linux-x86_64.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack"),
+    "prismrt-{}-macos-arm64.tar.gz": (r"lib/libopenvdb[^/]*\.dylib",),
+    "prismrt-viewer-{}-windows-x86_64.zip": (r"PrismRT Viewer\.exe", r"bin/hydra_viewport_host\.exe"),
+    "prismrt-viewer-{}-linux-x86_64.tar.gz": (r"prism_viewer\.sh", r"add_to_menu\.sh", r"bin/prismrt-viewer",
+                                              r"bin/hydra_viewport_host"),
+    "prismrt-viewer-{}-macos-arm64.zip": (r"Contents/MacOS/prismrt-viewer", r"Contents/Resources/bin/hydra_viewport_host"),
 }
-# The library of the glTF and OBJ plugins, in the packages where tools/deps.json ships them.
-FILE_FORMATS_LIBRARY = r"(bin|lib)/(lib)?fileformatUtils\.[a-z]+"
 # Bundle name: the wheel platform tag (tools/ci/check_dists.py PLATFORMS).
 WHEEL_PLATFORMS = {"windows-x86_64": "win_amd64", "linux-x86_64": "manylinux_2_28_x86_64",
                    "macos-arm64": "macosx_14_0_arm64"}
@@ -75,17 +76,16 @@ def missing_files(package: Path, patterns: tuple[str, ...]) -> list[str]:
 def make(version: str, packages: Path, wheels: Path, out: Path) -> list[str]:
     errors = []
     out.mkdir(parents=True, exist_ok=True)
-    expected = {f"prismrt-{version}-{name}" for name in PACKAGES}
+    expected = {name.format(version): files for name, files in PACKAGES.items()}
     present = {p.name for p in packages.iterdir() if p.is_file()}
     errors += [f"package {name}: not one of the release's packages (expected {', '.join(sorted(expected))})"
-               for name in sorted(present - expected)]
-    errors += [f"package {name}: missing" for name in sorted(expected - present)]
+               for name in sorted(present - expected.keys())]
+    errors += [f"package {name}: missing" for name in sorted(expected.keys() - present)]
     file_formats = (FILE_FORMATS_LIBRARY,) if ships_file_formats() else ()
-    for name in sorted(expected & present):
-        patterns = PACKAGE_FILES[name.removeprefix(f"prismrt-{version}-")] + file_formats
+    for name in sorted(expected.keys() & present):
         try:
-            errors += [f"package {name}: holds no {pattern}, which CI builds with"
-                       for pattern in missing_files(packages / name, patterns)]
+            errors += [f"package {name}: holds no {pattern}"
+                       for pattern in missing_files(packages / name, expected[name] + file_formats)]
         except (OSError, EOFError, tarfile.TarError, zipfile.BadZipFile) as error:
             errors.append(f"package {name}: {error}")
         shutil.copyfile(packages / name, out / name)

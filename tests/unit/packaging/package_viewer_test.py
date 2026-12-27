@@ -21,8 +21,9 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
 import package_viewer as viewer  # noqa: E402
+import release_assets  # noqa: E402
 
 VERSION = "1.2.3"
 POSIX = sys.platform != "win32"
@@ -526,6 +527,8 @@ def test_main(base: Path, system) -> None:
 
 
 def test_texts() -> None:
+    archives = {f"prismrt-viewer-{{}}-{system.archive}" for system in (viewer.WINDOWS, viewer.LINUX, viewer.MACOS)}
+    check(archives == {name for name in release_assets.PACKAGES if "viewer" in name}, f"the release's names: {archives}")
     notices = viewer.viewer_notices((ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"))
     for name in ("PySide6", "PyOpenGL", "NumPy", "nanobind"):
         check(name not in notices, f"the viewer's notices name {name}")

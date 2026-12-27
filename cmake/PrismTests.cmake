@@ -2330,6 +2330,11 @@ add_test(NAME prism_attach_release_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/attach_release_test.py")
 set_tests_properties(prism_attach_release_test PROPERTIES
     PASS_REGULAR_EXPRESSION "attach release: ok" SKIP_RETURN_CODE 77)
+# Which workflow must have attested each of its files (tools/ci/verify_attestations.sh).
+add_test(NAME prism_verify_attestations_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/verify_attestations_test.py")
+set_tests_properties(prism_verify_attestations_test PROPERTIES
+    PASS_REGULAR_EXPRESSION "verify attestations: ok" SKIP_RETURN_CODE 77)
 # The CI's retries (tools/ci/retry.py): the backoff, the step summary, the prefix of a failed attempt.
 add_test(NAME prism_ci_retry_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/ci_retry_test.py")
