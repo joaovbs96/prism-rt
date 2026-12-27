@@ -313,7 +313,7 @@ private:
             }
             cardPicture=view.picture;
             presentation.drawn.fetch_add(1,std::memory_order_relaxed);
-            CheckCardPreview(depth,view.frame);
+            CheckCardPreview(depth,view,depthView);
         } else context->presentationSkippedUploads.fetch_add(1,std::memory_order_relaxed);
         ShowTextures(ctx,depth,width,height,view.background);
         prism::frame_timeline::Mark(prism::frame_timeline::Event::Served,4,view.labels);
@@ -321,18 +321,17 @@ private:
     }
     // Test hook: PRISM_TEST_PRESENTATION=1 compares the textures of each preview copied on the
     // card with what Map returns for it.
-    void CheckCardPreview(PrismRenderBuffer *depth,PrismRenderBuffer::Frame const &frame) {
+    void CheckCardPreview(PrismRenderBuffer *depth,PrismRenderBuffer::CardView const &view,
+                          PrismRenderBuffer::CardView const &depthView) {
         static const bool enabled=std::getenv("PRISM_TEST_PRESENTATION")!=nullptr;
         if (!enabled) return;
         std::vector<float> color,depths;
         importer->ReadBack(sourceTexture,depth ? depthTexture : HgiTextureHandle(),&color,&depths);
-        auto difference=[&](std::vector<float> const &texture,PrismRenderBuffer *buffer,bool clamped) {
-            auto const published=buffer->Capture();
-            auto const &mapped=published.pixels;
-            // -1: a newer publication, or no pixels of this size.
-            if (published.frame!=frame || !mapped || mapped->size()!=texture.size()*sizeof(float))
+        auto difference=[&](std::vector<float> const &texture,std::vector<uint8_t> const &mapped,bool clamped) {
+            // -1: the card did not give the picture.
+            if (mapped.size()!=texture.size()*sizeof(float))
                 return std::pair{-1.0f,size_t(0)};
-            auto const *expected=reinterpret_cast<float const *>(mapped->data());
+            auto const *expected=reinterpret_cast<float const *>(mapped.data());
             float largest=0; size_t above=0;
             for (size_t i=0;i<texture.size();++i) {
                 // OpenGL clamps depth in either path: hits before the near plane lie below 0.
@@ -343,8 +342,8 @@ private:
             }
             return std::pair{largest,above};
         };
-        auto const c=difference(color,buffer,false);
-        auto const d=depth ? difference(depths,depth,true) : std::pair{0.0f,size_t(0)};
+        auto const c=difference(color,buffer->ReadCard(view),false);
+        auto const d=depth ? difference(depths,depth->ReadCard(depthView),true) : std::pair{0.0f,size_t(0)};
         std::fprintf(stderr,"card preview %ux%u: largest difference %g (%zu above) colour, %g (%zu above) depth\n",
             buffer->GetWidth(),buffer->GetHeight(),c.first,c.second,d.first,d.second);
     }
