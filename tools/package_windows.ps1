@@ -621,9 +621,9 @@ Copy-License "MaterialX" @(Installed-License $MaterialXRoot "materialx" "THIRD-P
 Copy-License "OpenSubdiv" (@(Installed-License $OpenSubdivRoot "opensubdiv" "LICENSE.txt") +
     @(Join-Path $trackedLicenses "OpenSubdiv-LICENSE.txt")) $lic "OpenSubdiv-LICENSE.txt"
 Copy-License "the MDL SDK" @(Installed-License $MdlSdkRoot "mdl-sdk" @("LICENSE.md", "LICENSE.txt", "LICENSE")) $lic "MDL-SDK-LICENSE.md"
-foreach ($n in @("LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md")) {
-    Copy-License "the MDL SDK" @(Installed-License $MdlSdkRoot "mdl-sdk" $n) $lic "MDL-SDK-$n" -Optional
-}
+# The bundle keeps the name these notices have in the SDK's sources.
+Copy-License "the MDL SDK" @(Installed-License $MdlSdkRoot "mdl-sdk" @("LICENSE_THIRDPARTY.md", "LICENSE_THIRD_PARTY.md")) $lic "MDL-SDK-LICENSE_THIRDPARTY.md"
+Copy-License "the MDL SDK" @(Installed-License $MdlSdkRoot "mdl-sdk" "LICENSE_IMAGES.md") $lic "MDL-SDK-LICENSE_IMAGES.md" -Optional
 $embreeRoot = Split-Path -Parent $EmbreeRuntime
 Copy-License "Embree" @(Installed-License $embreeRoot "embree" "LICENSE.txt" @("", "doc")) $lic "Embree-LICENSE.txt"
 Copy-License "Embree" @(Installed-License $embreeRoot "embree" "third-party-programs.txt" @("", "doc")) `
