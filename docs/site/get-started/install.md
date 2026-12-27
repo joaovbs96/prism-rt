@@ -67,8 +67,10 @@ The package has usdview, [PrismRT Viewer](#prismrt-viewer), the command line, an
 ```sh
 tar -xzf prismrt-<version>-linux-x86_64.tar.gz
 cd prismrt-<version>
-./prism_render.sh       # writes cornell_box.png
+./prism_render.sh
 ```
+
+The last command renders a sample scene to `cornell_box.png`.
 
 For the command line without usdview, or `prismrt` in a Python that you have, install the [Python wheel](#python-wheel): it also installs the `prismrt` command.
 
@@ -101,10 +103,10 @@ To find a missing library, run `ldd python/lib/python3.12/site-packages/PySide6/
 tar -xzf prismrt-<version>-macos-arm64.tar.gz
 xattr -dr com.apple.quarantine prismrt-<version>
 cd prismrt-<version>
-./prism_render.sh       # writes cornell_box.png
+./prism_render.sh
 ```
 
-The `xattr` command is necessary because the programs are not notarized.
+The `xattr` command is necessary because the programs are not notarized. The last command renders a sample scene to `cornell_box.png`.
 
 To look at your own scenes, run `./usdview.sh` or `./prism_viewer.sh` ([PrismRT Viewer](#prismrt-viewer)).
 

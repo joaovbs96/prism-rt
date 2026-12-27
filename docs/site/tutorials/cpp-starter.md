@@ -146,8 +146,10 @@ scene.commit();
 
 ```
 cmake -S examples/cpp/hello_render -B build-hello -DHELLO_RENDER_USD=ON "-DCMAKE_PREFIX_PATH=<prefix>;<OpenUSD prefix>;<dependency prefixes>"
-build-hello/hello_usd scene.usda /World/Camera out.ppm    # build-hello\RelWithDebInfo\hello_usd.exe on Windows
+build-hello/hello_usd scene.usda /World/Camera out.ppm
 ```
+
+On Windows, the program is `build-hello\RelWithDebInfo\hello_usd.exe`.
 
 <figure markdown="span">
   ![The Cornell box](../../images/guides/cpp_hello_usd.jpg){ loading=lazy width="360" }

@@ -6,11 +6,16 @@ Render a first image with a package, with Python, or from a source build.
 
 Download the package for your system from [Releases](https://github.com/joaovbs96/prism-rt/releases) and extract it. On Windows, extract it to a [short folder](get-started/install.md#keep-the-path-short). On macOS, first run `xattr -dr com.apple.quarantine prismrt-<version>`.
 
-In the `prismrt-<version>` folder:
+In the `prismrt-<version>` folder on Windows:
 
 ```powershell
-.\prism_render.bat          # Windows
-./prism_render.sh           # Linux, macOS
+.\prism_render.bat
+```
+
+On Linux and macOS:
+
+```sh
+./prism_render.sh
 ```
 
 This writes `cornell_box.png`. The first render is slower, because PrismRT compiles the materials and [caches](../caches.md) the result.
@@ -32,10 +37,10 @@ glTF and OBJ files work too. An OBJ file has no camera, so add one:
 ./prism_render.sh --scene model.obj --camera-position 0,1,3 --camera-target 0,0.5,0 --output out.png
 ```
 
-Open a scene in usdview, with PrismRT already selected:
+Open a scene in usdview, with PrismRT already selected (on Windows, `.\usdview.bat scene.usda`):
 
 ```sh
-./usdview.sh scene.usda     # .\usdview.bat on Windows
+./usdview.sh scene.usda
 ```
 
 See the [command line](cli.md) and [usdview and Hydra](../hydra.md).
@@ -109,11 +114,16 @@ On macOS, the build folder is `build-mac`.
 
 ## Sample scenes
 
-The packages have these scenes in `bin/assets/scenes`, the repository has them in `assets/scenes`. Each opens on its own and names its render camera and resolution in its render settings. In the folder of the package:
+The packages have these scenes in `bin/assets/scenes`, and the repository has them in `assets/scenes`. Each opens on its own and names its render camera and resolution in its render settings. In the folder of the package on Windows:
 
 ```powershell
-.\prism_render.bat --scene bin\assets\scenes\BackdropToys.usda --camera /World/Camera --output toys.png   # Windows
-./prism_render.sh --scene bin/assets/scenes/BackdropToys.usda --camera /World/Camera --output toys.png      # Linux, macOS
+.\prism_render.bat --scene bin\assets\scenes\BackdropToys.usda --camera /World/Camera --output toys.png
+```
+
+On Linux and macOS:
+
+```sh
+./prism_render.sh --scene bin/assets/scenes/BackdropToys.usda --camera /World/Camera --output toys.png
 ```
 
 | Scene | Shows | Camera |

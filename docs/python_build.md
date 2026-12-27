@@ -7,11 +7,16 @@ How to build the `prismrt` module with PrismRT, use it from the build tree and m
 Requirements, besides those of [Build PrismRT](building.md):
 
 - CPython 3.12 or newer with its development files, including the stable ABI library (CMake's `Development.SABIModule`), and NumPy.
-- nanobind 3.1.0, installed in its own folder:
+- nanobind 3.1.0, installed in its own folder. On Windows:
 
+```powershell
+py -3.12 -m pip install --no-deps --target <deps>\nanobind-3.1.0 nanobind==3.1.0
 ```
-py -3.12 -m pip install --no-deps --target <deps>\nanobind-3.1.0 nanobind==3.1.0    # Windows
-python3.12 -m pip install --no-deps --target <deps>/nanobind-3.1.0 nanobind==3.1.0  # macOS, Linux
+
+On macOS and Linux:
+
+```sh
+python3.12 -m pip install --no-deps --target <deps>/nanobind-3.1.0 nanobind==3.1.0
 ```
 
 Pass `-Dnanobind_DIR=<deps>/nanobind-3.1.0/nanobind/cmake`, or set `PRISM_NANOBIND_ROOT`, which `cmake/PrismLocalDependencies.cmake` reads. Otherwise CMake asks `python -m nanobind --cmake_dir`.
