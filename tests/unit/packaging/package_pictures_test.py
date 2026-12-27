@@ -232,6 +232,7 @@ def stand_ins(package: Path) -> None:
     (package / "stand_in.py").write_text(STAND_IN, encoding="utf-8")
     (package / "good.png").write_bytes(png(paint(box)))
     (package / "black.png").write_bytes(png(paint(lambda x, y: (0, 0, 0))))
+    (package / "magenta.png").write_bytes(png(paint(lambda x, y: (1, 0, 1))))
     for name in ("prism_render", "prism_viewer", "usdview"):
         if pictures.WINDOWS:
             usdview = ' "%PRISM_PKG%usdview.py"' if name == "usdview" else ""
@@ -245,7 +246,7 @@ def stand_ins(package: Path) -> None:
 
 
 def test_usdview(folder: Path, package: Path) -> None:
-    """A viewport that shows nothing fails, unless the session or the user's own setting is the reason."""
+    """A viewport that shows nothing fails, unless the session, the user's own setting or a virtual Mac is the reason."""
     says, own_qt = "usdview needs X11 or XWayland, and DISPLAY is not set", {"QT_QPA_PLATFORM": "wayland"}
     right = {"qt": "xcb", "opengl": "4.6", "opengl_es": False, "renderer": pictures.STORM, "refined": True, "device": ""}
     on_es = {**right, "qt": "wayland", "opengl": "OpenGL ES 3.2", "opengl_es": True}
@@ -273,6 +274,11 @@ def test_usdview(folder: Path, package: Path) -> None:
         (no_card, "black.png", "", 0, pictures.PICTURE, None, "no picture", "the picture is black: this Mac has no graphics card"),
         (no_card, "good.png", "", 0, pictures.PICTURE, None, "passed", ""),
         (no_card, "black.png", "", 3, pictures.PICTURE, None, "failed", "the exit code is 3"),
+        (no_card, "black.png", "Could not load the Qt platform plugin", 0, pictures.PICTURE, None, "failed", "the picture is black"),
+        ({**no_card, "renderer": pictures.PRISM}, "black.png", "", 0, pictures.PICTURE, None, "failed", "the renderer is"),
+        ({**no_card, "refined": False}, "black.png", "", 0, pictures.PICTURE, None, "failed", "not refined in time"),
+        (no_card, "magenta.png", "", 0, pictures.PICTURE, None, "failed", "one colour"),
+        ({"qt": "cocoa", "opengl": no_card["opengl"]}, "", "", 0, pictures.PICTURE, None, "failed", "there is no picture"),
     )
     out = folder / "usdview"
     env = pictures.clean_environment(out, {})

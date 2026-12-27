@@ -117,6 +117,7 @@ BAD_LINES = re.compile("|".join((
 # and the viewer must say what is missing.
 NO_DRIVER = "GDI Generic"
 NO_CARD = "Apple Software Renderer"  # a virtual Mac: OpenUSD's own renderer draws nothing there, PrismRT on the CPU does
+BLACK = "the picture is black"
 NO_OPENGL = re.compile(r"cannot draw its window|\bOpenGL: no |needs an OpenGL \S+ driver")
 
 # ---- Pictures ----
@@ -214,7 +215,7 @@ def empty(picture: Picture, small: list) -> str:
     if picture.channels == 4 and not any(picture.data[3::4]):
         return "the picture is fully transparent"
     if max(max(v) for v in small) < 0.04:
-        return "the picture is black"
+        return BLACK
     if max(max(v[c] for v in small) - min(v[c] for v in small) for c in range(3)) < 0.04:
         return "the picture has one colour, " + "#%02x%02x%02x" % tuple(round(255 * x) for x in small[0])
     light = [sum(v) / 3 for v in small]
@@ -585,7 +586,8 @@ class Check:
         elif wrong and expected is not PICTURE:
             reason = said(expected)
             wrong += [] if reason else ["its output does not say what this session lacks"]
-        elif wrong and renderer == STORM and NO_CARD in inside.get("opengl", "") and not code and not said(BAD_LINES):
+        elif (wrong[:1] == [BLACK] and shown and inside["refined"] and inside["renderer"] == renderer == STORM
+              and NO_CARD in inside.get("opengl", "")):  # an exit code or a bad line would come first in the list
             reason = f"this Mac has no graphics card for OpenUSD's own renderer ({inside['opengl']})"
         if wrong and reason:
             if (folder / "picture.png").is_file():

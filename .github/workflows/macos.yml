@@ -790,7 +790,7 @@ jobs:
 
       # The runner has few processor cores and draws windows with them too.
       - name: Check the pictures of the package's programs
-        timeout-minutes: 45
+        timeout-minutes: 60
         run: |
           no_viewer=""
           [ -n "${PRISM_VIEWER_ROOT:-}" ] || no_viewer=--no-viewer
