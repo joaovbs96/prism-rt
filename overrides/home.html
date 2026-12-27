@@ -90,17 +90,16 @@
     <div class="pr-use">
       <div>
         <h3>Hydra render delegate</h3>
-        <p>hdPrism renders in usdview and in other Hydra applications with a matching OpenUSD. The packages include usdview.</p>
+        <p>hdPrism renders in usdview and in other Hydra applications with a matching OpenUSD. The packages include usdview. On Windows, run <code>usdview.bat</code>.</p>
         <p class="pr-more"><a href="{{ 'hydra/' | url }}">Hydra render delegate</a></p>
       </div>
-<pre class="pr-code highlight"><code>{% filter pr_code("text") %}.\usdview.bat scene.usda   # Windows
-./usdview.sh scene.usda    # macOS, Linux{% endfilter %}</code></pre>
+<pre class="pr-code highlight"><code>{% filter pr_code("text") %}./usdview.sh scene.usda{% endfilter %}</code></pre>
     </div>
 
     <div class="pr-use">
       <div>
         <h3>Command line</h3>
-        <p>Renders a USD, glTF or OBJ file to an image.</p>
+        <p>Renders a USD, glTF or OBJ file to an image. On Windows, run <code>prism_render.bat</code>.</p>
         <p class="pr-more"><a href="{{ 'cli/' | url }}">Command-line reference</a></p>
       </div>
 <pre class="pr-code highlight"><code>{% filter pr_code("text") %}./prism_render.sh --scene scene.usda --camera /World/Camera \

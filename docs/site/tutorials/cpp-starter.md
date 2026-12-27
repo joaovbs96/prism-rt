@@ -146,6 +146,7 @@ scene.commit();
 
 ```
 cmake -S examples/cpp/hello_render -B build-hello -DHELLO_RENDER_USD=ON "-DCMAKE_PREFIX_PATH=<prefix>;<OpenUSD prefix>;<dependency prefixes>"
+cmake --build build-hello --config RelWithDebInfo
 build-hello/hello_usd scene.usda /World/Camera out.ppm
 ```
 
