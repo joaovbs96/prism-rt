@@ -801,7 +801,7 @@ void RepeatedExecute(std::string const &scene)
 void PreviewWait(std::string const &scene)
 {
     // Read at the first preview: previews between the bounds of the wait.
-    SetEnvironment("PRISM_TEST_PREVIEW_DELAY_MS", "33,0");
+    SetEnvironment("PRISM_TEST_PREVIEW_DELAY_MS", "29,0");
     Options options; options.width = options.height = 64; options.spp = 100000;
     Host host(Open(scene), options);
     host.Set("prism:preview:maxDimension", VtValue(16));
