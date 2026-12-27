@@ -32,16 +32,18 @@ struct FilterParams {
     uint32_t width = 0, height = 0, mode = 0;
     int32_t step = 0;
 };
-static_assert(sizeof(FilterParams) == 16);
+static_assert(sizeof(FilterParams) == 16 && sizeof(FilterParams) <= kMaxPreviewParams);
 enum FilterMode : uint32_t { kPrepare = 0, kFireflyScale = 1, kFireflyApply = 2, kVariance = 3, kPass = 4, kCombine = 5 };
 
 // The shader's buffers: its bindings, or the entries of its descriptor heap.
 enum FilterBuffer { kColour, kGuides, kPrepared, kDirect, kSource, kTarget, kScale, kParams, kBufferCount };
-static_assert(kBufferCount == kPreviewFilterBuffers);
+static_assert(kBufferCount == kPreviewShaderBuffers);
 
-// Each dispatch of the shader converter's kernel has its descriptor heap and,
-// after it, its parameters, this many bytes apart.
+// From one dispatch's descriptor heap and parameters to the next's, bytes.
 constexpr size_t kDispatchStride = 256;
+#if PRISM_HAS_METAL_IRCONVERTER
+static_assert(kPreviewShaderBuffers * sizeof(IRDescriptorTableEntry) + kMaxPreviewParams <= kDispatchStride);
+#endif
 
 // Copies an image between the host's memory and a shared buffer.
 void Copy(void* to, void const* from, size_t bytes)
@@ -53,7 +55,69 @@ void Copy(void* to, void const* from, size_t bytes)
     });
 }
 
+uint32_t FilterDispatches(int passes) { return 5 + uint32_t(std::max(0, passes)); }
+
 } // namespace
+
+void PreviewDispatches::Reserve(PreviewFilterDevice const& device, uint32_t dispatches)
+{
+    if (device.spirvCross || (m_heaps && m_heaps.length >= dispatches * kDispatchStride)) return;
+    m_heaps = [device.device newBufferWithLength:dispatches * kDispatchStride options:MTLResourceStorageModeShared];
+    if (!m_heaps) throw std::runtime_error("cannot allocate the preview filter's descriptors");
+}
+
+void PreviewDispatches::Begin(PreviewFilterDevice const& device, id<MTLComputeCommandEncoder> encoder,
+                              NSArray<id<MTLBuffer>>* read, NSArray<id<MTLBuffer>>* written)
+{
+    m_device = &device;
+    m_encoder = encoder;
+    m_next = 0;
+    [encoder setComputePipelineState:device.pipeline];
+    if (device.spirvCross) return;
+    for (id<MTLBuffer> buffer in written)
+        [encoder useResource:buffer usage:MTLResourceUsageRead | MTLResourceUsageWrite];
+    for (id<MTLBuffer> buffer in read) [encoder useResource:buffer usage:MTLResourceUsageRead];
+    [encoder useResource:m_heaps usage:MTLResourceUsageRead];
+}
+
+void PreviewDispatches::Run(PreviewBinding const (&bindings)[kPreviewShaderBuffers - 1], void const* params,
+                            size_t paramBytes, size_t threads)
+{
+    constexpr uint32_t kLast = kPreviewShaderBuffers - 1;
+    if (m_device->spirvCross) {
+        for (NSUInteger i = 0; i < kLast; ++i)
+            [m_encoder setBuffer:bindings[i].buffer offset:bindings[i].offset atIndex:i];
+        [m_encoder setBytes:params length:paramBytes atIndex:kLast];
+    }
+#if PRISM_HAS_METAL_IRCONVERTER
+    else {
+        const size_t at = m_next++ * kDispatchStride;
+        const size_t paramsAt = at + kPreviewShaderBuffers * sizeof(IRDescriptorTableEntry);
+        auto* bytes = static_cast<char*>(m_heaps.contents);
+        auto* heap = reinterpret_cast<IRDescriptorTableEntry*>(bytes + at);
+        std::memcpy(bytes + paramsAt, params, paramBytes);
+        for (uint32_t i = 0; i < kLast; ++i)
+            IRDescriptorTableSetBuffer(&heap[i], bindings[i].buffer.gpuAddress + bindings[i].offset,
+                                       bindings[i].buffer.length - bindings[i].offset);
+        IRDescriptorTableSetBuffer(&heap[kLast], m_heaps.gpuAddress + paramsAt, paramBytes);
+        [m_encoder setBuffer:m_heaps offset:at atIndex:kIRDescriptorHeapBindPoint];
+    }
+#endif
+    [m_encoder dispatchThreads:MTLSizeMake(threads, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+}
+
+double CompletePreviewCommands(PreviewFilterDevice const& device, id<MTLCommandBuffer> commands)
+{
+    [commands commit];
+    [commands waitUntilCompleted];
+    if (commands.status != MTLCommandBufferStatusCompleted)
+        throw std::runtime_error("Metal command buffer failed: " + device.commandError(commands));
+    // Metal gives these times on the timeline's clock, in seconds.
+    if (frame_timeline::Enabled())
+        frame_timeline::RecordCard(frame_timeline::Event::Filter, int64_t(commands.GPUStartTime * 1e9),
+                                   int64_t((commands.GPUEndTime - commands.GPUStartTime) * 1e9), 0);
+    return (commands.GPUEndTime - commands.GPUStartTime) * 1e3;
+}
 
 bool PreviewFilterSource(std::string* source, std::string* error)
 {
@@ -74,16 +138,11 @@ struct MetalPreviewFilter::Impl {
     id<MTLBuffer> colour = nil; // shared: the input, then the filtered colour
     id<MTLBuffer> guides = nil; // shared
     id<MTLBuffer> work = nil;   // private: the filtered light, the pass's other image, the prepared guides, the factors
-    id<MTLBuffer> heaps = nil;  // shared: the dispatches' descriptor heaps (shader converter)
-
-    struct Binding {
-        id<MTLBuffer> buffer = nil;
-        size_t offset = 0;
-    };
+    PreviewDispatches dispatches;
 
     void reserve(size_t pixels);
-    void dispatch(id<MTLComputeCommandEncoder> encoder, uint32_t index, Binding const (&bindings)[kParams],
-                  FilterParams const& params);
+    void encode(id<MTLComputeCommandEncoder> encoder, PreviewBinding image, uint32_t width, uint32_t height,
+                int passes);
     void filter(PreviewFilterRequest const& request);
 };
 
@@ -110,41 +169,36 @@ void MetalPreviewFilter::Impl::reserve(size_t pixels)
     }
 }
 
-void MetalPreviewFilter::Impl::dispatch(id<MTLComputeCommandEncoder> encoder, uint32_t index,
-                                        Binding const (&bindings)[kParams], FilterParams const& params)
+void MetalPreviewFilter::Impl::encode(id<MTLComputeCommandEncoder> encoder, PreviewBinding image, uint32_t width,
+                                      uint32_t height, int passes)
 {
-    if (d.spirvCross) {
-        for (NSUInteger i = 0; i < kParams; ++i)
-            [encoder setBuffer:bindings[i].buffer offset:bindings[i].offset atIndex:i];
-        [encoder setBytes:&params length:sizeof(params) atIndex:kParams];
+    const size_t count = size_t(width) * height, bytes = count * 16;
+    dispatches.Begin(d, encoder, @[ guides ], @[ image.buffer, work ]);
+    auto run = [&](FilterMode mode, PreviewBinding direct, PreviewBinding source, PreviewBinding target, int32_t step) {
+        const PreviewBinding bindings[kParams] = {image, {guides, 0}, {work, 2 * bytes}, direct, source, target,
+                                                  {work, 4 * bytes}};
+        const FilterParams params{width, height, mode, step};
+        dispatches.Run(bindings, &params, sizeof(params), count);
+    };
+    const PreviewBinding first{work, 0}, second{work, bytes};
+    run(kPrepare, first, first, second, 0);
+    run(kFireflyScale, first, first, second, 0);
+    run(kFireflyApply, first, first, second, 0);
+    // The variance into the other image, then the passes back and forth.
+    run(kVariance, first, first, second, 0);
+    PreviewBinding from = second, to = first;
+    for (int pass = 0; pass < passes; ++pass) {
+        run(kPass, first, from, to, 1 << pass);
+        std::swap(from, to);
     }
-#if PRISM_HAS_METAL_IRCONVERTER
-    else {
-        static_assert(kBufferCount * sizeof(IRDescriptorTableEntry) + sizeof(FilterParams) <= kDispatchStride);
-        const size_t at = index * kDispatchStride, paramsAt = at + kBufferCount * sizeof(IRDescriptorTableEntry);
-        auto* bytes = static_cast<char*>(heaps.contents);
-        auto* heap = reinterpret_cast<IRDescriptorTableEntry*>(bytes + at);
-        std::memcpy(bytes + paramsAt, &params, sizeof(params));
-        for (int i = 0; i < kParams; ++i)
-            IRDescriptorTableSetBuffer(&heap[i], bindings[i].buffer.gpuAddress + bindings[i].offset,
-                                       bindings[i].buffer.length - bindings[i].offset);
-        IRDescriptorTableSetBuffer(&heap[kParams], heaps.gpuAddress + paramsAt, sizeof(params));
-        [encoder setBuffer:heaps offset:at atIndex:kIRDescriptorHeapBindPoint];
-    }
-#endif
-    [encoder dispatchThreads:MTLSizeMake(NSUInteger(params.width) * params.height, 1, 1)
-        threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+    run(kCombine, from, from, to, 0);
 }
 
 void MetalPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
 {
     const size_t count = size_t(request.width) * request.height, image = count * 16;
-    const uint32_t dispatches = 5 + uint32_t(std::max(0, request.passes));
     reserve(count);
-    if (!d.spirvCross && (!heaps || heaps.length < dispatches * kDispatchStride)) {
-        heaps = [d.device newBufferWithLength:dispatches * kDispatchStride options:MTLResourceStorageModeShared];
-        if (!heaps) throw std::runtime_error("cannot allocate the preview filter's descriptors");
-    }
+    dispatches.Reserve(d, FilterDispatches(request.passes));
     Copy(colour.contents, request.colour, image);
     Copy(guides.contents, request.guides, image);
 
@@ -152,41 +206,9 @@ void MetalPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
         id<MTLCommandBuffer> commands = [d.queue commandBuffer];
         // Dispatches of a serial encoder see the writes of those before.
         id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
-        [encoder setComputePipelineState:d.pipeline];
-        if (!d.spirvCross) {
-            for (id<MTLBuffer> buffer in @[ colour, work ])
-                [encoder useResource:buffer usage:MTLResourceUsageRead | MTLResourceUsageWrite];
-            for (id<MTLBuffer> buffer in @[ guides, heaps ])
-                [encoder useResource:buffer usage:MTLResourceUsageRead];
-        }
-        uint32_t index = 0;
-        auto run = [&](FilterMode mode, Binding direct, Binding source, Binding target, int32_t step) {
-            const Binding bindings[kParams] = {{colour, 0}, {guides, 0}, {work, 2 * image}, direct, source, target,
-                                               {work, 4 * image}};
-            dispatch(encoder, index++, bindings, {request.width, request.height, mode, step});
-        };
-        const Binding first{work, 0}, second{work, image};
-        run(kPrepare, first, first, second, 0);
-        run(kFireflyScale, first, first, second, 0);
-        run(kFireflyApply, first, first, second, 0);
-        // The variance into the other image, then the passes back and forth.
-        run(kVariance, first, first, second, 0);
-        Binding from = second, to = first;
-        for (int pass = 0; pass < request.passes; ++pass) {
-            run(kPass, first, from, to, 1 << pass);
-            std::swap(from, to);
-        }
-        run(kCombine, from, from, to, 0);
+        encode(encoder, {colour, 0}, request.width, request.height, request.passes);
         [encoder endEncoding];
-        [commands commit];
-        [commands waitUntilCompleted];
-        if (commands.status != MTLCommandBufferStatusCompleted)
-            throw std::runtime_error("Metal command buffer failed: " + d.commandError(commands));
-        gpuMilliseconds = (commands.GPUEndTime - commands.GPUStartTime) * 1e3;
-        // Metal gives these times on the timeline's clock, in seconds.
-        if (frame_timeline::Enabled())
-            frame_timeline::RecordCard(frame_timeline::Event::Filter, int64_t(commands.GPUStartTime * 1e9),
-                                       int64_t((commands.GPUEndTime - commands.GPUStartTime) * 1e9), 0);
+        gpuMilliseconds = CompletePreviewCommands(d, commands);
     }
     Copy(request.colour, colour.contents, image);
 }
@@ -215,5 +237,21 @@ bool MetalPreviewFilter::Filter(PreviewFilterRequest const& request, std::string
 }
 
 double MetalPreviewFilter::LastGpuMilliseconds() const { return m_impl->gpuMilliseconds; }
+
+std::unique_lock<std::mutex> MetalPreviewFilter::Lock() { return std::unique_lock(m_impl->mutex); }
+
+void MetalPreviewFilter::Reserve(uint32_t width, uint32_t height, int passes)
+{
+    m_impl->reserve(size_t(width) * height);
+    m_impl->dispatches.Reserve(m_impl->d, FilterDispatches(passes));
+}
+
+id<MTLBuffer> MetalPreviewFilter::Guides() const { return m_impl->guides; }
+
+void MetalPreviewFilter::Encode(id<MTLComputeCommandEncoder> encoder, PreviewBinding colour, uint32_t width,
+                                uint32_t height, int passes)
+{
+    m_impl->encode(encoder, colour, width, height, passes);
+}
 
 } // namespace prism::device::metal

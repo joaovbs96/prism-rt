@@ -1,5 +1,5 @@
 // Before and after the filter of an approximate preview that stays on the device, one pixel per
-// thread. The platform's file (vulkan/preview_present.hlsl) comes before this one: it
+// thread. The platform's file (vulkan/ or metal/preview_present.hlsl) comes before this one: it
 // declares `params` and the images' accesses below as macros, so that each platform's code is
 // what a file of its own would give.
 //   0 gather: the traced colour and the primary hits (top row first) into the filter's colour and
