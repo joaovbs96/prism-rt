@@ -316,7 +316,7 @@ With `on`, a scene that does not use the pass prints a warning with the reason. 
 To lay a render over a photo or another render, hide the domes from the camera with `domeLightCameraVisibility`: the background becomes transparent, also behind glass:
 
 ```
-PrismRT --scene glasses.usda --dome-camera-visibility false --output glasses.exr
+PrismRT --scene glasses.usda --camera /World/Camera --dome-camera-visibility false --output glasses.exr
 ```
 
 A scene without a dome has a transparent background too. On the command line, still pass `--dome-camera-visibility false` for it: `--output` has an alpha only with this flag, or when the scene has a [shadow catcher](shadow_catcher.md) and no dome.
@@ -409,7 +409,7 @@ Without the MaterialX libraries or the MDL SDK, no material compiles and every m
 `--material-aov NAME=SOURCE` writes a value of the materials as a layer of every EXR file, for example for baking. The option can be repeated.
 
 ```
-PrismRT --scene scene.usda --material-aov base_color --material-aov rough=specular_roughness --output out.exr
+PrismRT --scene scene.usda --camera /World/Camera --material-aov base_color --material-aov rough=specular_roughness --output out.exr
 ```
 
 - `SOURCE` is an input of the surface shader, or the path of a MaterialX element. For USD materials the path is the NodeGraph, the shader and the input: `NG/Mul/in2`. Without `SOURCE`, the name is used.

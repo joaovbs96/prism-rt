@@ -47,7 +47,7 @@ The changes of 1.1 that you are likely to notice, grouped by what you do. If you
 | --- | --- | --- |
 | **OpenUSD 26.11.1 and MaterialX 1.39.6** in the packages and wheels | Install the new package or `pip install -U prismrt` | [Supported versions](supported-versions.md) |
 | **The C++ SDK in the packages** | `find_package(Prism CONFIG)` with `CMAKE_PREFIX_PATH` set to the package | [C++ SDK](../sdk.md#use-it-from-a-release-package) |
-| **The `prismrt` command** in the wheel | `prismrt --scene <file> --output out.png` after `pip install prismrt` | [Python](../python.md#the-prismrt-command) |
+| **The `prismrt` command** in the wheel | `prismrt --scene <file> --camera <camera path> --output out.png` after `pip install prismrt` | [Python](../python.md#the-prismrt-command) |
 | **Five more sample scenes:** two on the studio backdrop, a glass mug of beads, a car paint and a ball of yarn | Render a file of `bin/assets/scenes` in the package | [Sample scenes](quickstart.md#sample-scenes) |
 | **A self-test** that checks your GPU against the CPU | `PrismRT --self-test`, or `python -m prismrt.self_test` | [Self-test](../self_test.md) |
 | **`find_package(Prism)` keeps the dependencies** PrismRT was built with | `CMAKE_PREFIX_PATH` needs no entries for them | [C++ SDK](../sdk.md) |
