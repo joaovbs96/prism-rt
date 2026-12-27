@@ -32,6 +32,9 @@
 // dome's importance tables, beyond what the whole-scene conversions allowed above may cost;
 // --expect-device fails when no GPU device prepared the edited scenes. --output FILE writes the
 // last edit's converged colour buffer (raw render-buffer bytes) for exact comparisons.
+// --first-scene N edits the first dome light with every frame, as a host's light that follows the camera is, from the
+// session's start until N frames after the first image. It fails when no image comes meanwhile, when an edit discards a
+// build, or when the last edit's converged image is not the one of a new session.
 #include "core/load_profile.h"
 
 #include <pxr/base/gf/matrix4d.h>
@@ -59,7 +62,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -231,6 +236,63 @@ VtValue ParseSetting(std::string const& text)
     return VtValue(TfToken(text));
 }
 
+UsdLuxDomeLight FirstDome(UsdStageRefPtr const& stage)
+{
+    for (UsdPrim prim : stage->Traverse())
+        if (prim.IsA<UsdLuxDomeLight>()) return UsdLuxDomeLight(prim);
+    throw std::runtime_error("no dome light to edit");
+}
+
+std::vector<unsigned char> Pixels(UsdImagingGLEngine& engine)
+{
+    HdRenderBuffer* buffer = engine.GetAovRenderBuffer(HdAovTokens->color);
+    if (!buffer) throw std::runtime_error("no colour buffer");
+    const size_t bytes = size_t(buffer->GetWidth()) * buffer->GetHeight() * HdDataSizeOfFormat(buffer->GetFormat());
+    auto const* pixels = static_cast<unsigned char const*>(buffer->Map());
+    std::vector<unsigned char> copy;
+    if (pixels) copy.assign(pixels, pixels + bytes);
+    buffer->Unmap();
+    if (copy.empty()) throw std::runtime_error("cannot map the colour buffer");
+    return copy;
+}
+
+// The edits while the first scene is prepared (--first-scene): returns the process status. "fresh" makes a session
+// like the one under test.
+int FirstScene(UsdImagingGLEngine& engine, UsdStageRefPtr const& stage, int frames, Options const& options,
+               std::function<std::unique_ptr<UsdImagingGLEngine>()> const& fresh)
+{
+    UsdGeomXformable xformable(FirstDome(stage).GetPrim());
+    xformable.ClearXformOpOrder();
+    UsdGeomXformOp rotate = xformable.AddRotateYOp(UsdGeomXformOp::PrecisionFloat, TfToken("firstScene"));
+    UsdImagingGLRenderParams params;
+    params.enableSceneMaterials = true;
+    params.enableSceneLights = true;
+    const auto start = Clock::now();
+    int edits = 0, shown = 0;
+    while (shown < frames) {
+        rotate.Set(float(++edits) * 3.0f);
+        engine.Render(stage->GetPseudoRoot(), params);
+        const VtDictionary stats = engine.GetRenderStats();
+        if (Stat(stats, "displayedGeneration") > 0 &&
+            (Stat(stats, "previewPublishes") > 0 || Stat(stats, "completedSamples") >= 1)) ++shown;
+        const double discarded = Stat(stats, "discardedSnapshotBuilds");
+        if (discarded > 0 || std::chrono::duration<double>(Clock::now() - start).count() > 300) {
+            std::fprintf(stderr, "check failed: %d edits of a light, %d frames with an image, %g builds discarded\n",
+                         edits, shown, discarded);
+            return 1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    Render(engine, stage, Clock::now(), options);
+    const std::vector<unsigned char> edited = Pixels(engine);
+    std::unique_ptr<UsdImagingGLEngine> other = fresh();
+    Render(*other, stage, Clock::now(), options);
+    const bool same = Pixels(*other) == edited;
+    std::printf("FIRSTSCENE edits=%d same_as_new_session=%d\n", edits, int(same));
+    if (!same) std::fprintf(stderr, "check failed: the last edit's image is not the one of a new session\n");
+    return same ? 0 : 1;
+}
+
 // The dome burst (--dome-burst): returns the process status.
 int DomeBurst(UsdImagingGLEngine& engine, UsdStageRefPtr const& stage, int count, int intervalMs,
               std::string const& kind, Options const& options)
@@ -238,13 +300,7 @@ int DomeBurst(UsdImagingGLEngine& engine, UsdStageRefPtr const& stage, int count
     // The results reach a redirected stdout even if the process ends without
     // flushing it (a device's teardown).
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    UsdLuxDomeLight dome;
-    for (UsdPrim prim : stage->Traverse())
-        if (prim.IsA<UsdLuxDomeLight>()) {
-            dome = UsdLuxDomeLight(prim);
-            break;
-        }
-    if (!dome) throw std::runtime_error("no dome light to edit");
+    UsdLuxDomeLight dome = FirstDome(stage);
     UsdImagingGLRenderParams params;
     params.enableSceneMaterials = true;
     params.enableSceneLights = true;
@@ -395,7 +451,7 @@ int main(int argc, char** argv)
         int width = 640, height = 360, spp = 4, repeats = 2;
         std::string meshPath, inputPath, first;
         bool subdiv = false, firstOnly = false;
-        int domeBurst = 0, domeInterval = 33;
+        int domeBurst = 0, domeInterval = 33, firstScene = 0;
         std::string domeEdit = "rotation";
         Options options;
         std::vector<std::pair<std::string, std::string>> settings;
@@ -422,6 +478,7 @@ int main(int argc, char** argv)
             else if (option == "--dome-burst") domeBurst = std::stoi(next());
             else if (option == "--dome-interval") domeInterval = std::stoi(next());
             else if (option == "--dome-edit") domeEdit = next();
+            else if (option == "--first-scene") firstScene = std::stoi(next());
             else if (option == "--setting") {
                 std::string name = next();
                 settings.emplace_back(name, next());
@@ -432,20 +489,26 @@ int main(int argc, char** argv)
         UsdImagingGLEngine::Parameters parameters;
         parameters.gpuEnabled = false;
         parameters.rendererPluginId = TfToken("HdPrismRendererPlugin");
-        UsdImagingGLEngine engine(parameters);
-        if (engine.GetCurrentRendererId() != parameters.rendererPluginId)
-            throw std::runtime_error("PrismRT plugin not loaded");
-        engine.SetCameraPath(SdfPath(argv[2]));
-        engine.SetRenderViewport(GfVec4d(0, 0, width, height));
-        auto set = [&](std::string const& name, VtValue value) { engine.SetRendererSetting(TfToken(name), value); };
-        set("prism:device:type", VtValue(TfToken("cpu")));
-        set("prism:sampling:samples", VtValue(spp));
-        set("prism:sampling:seed", VtValue(1));
-        set("prism:sampling:adaptiveThreshold", VtValue(0.0f));
-        for (auto const& [name, text] : settings) set(name, ParseSetting(text));
-        engine.SetEnablePresentation(false);
-        engine.SetRendererAovs({HdAovTokens->color});
+        auto makeEngine = [&] {
+            auto made = std::make_unique<UsdImagingGLEngine>(parameters);
+            if (made->GetCurrentRendererId() != parameters.rendererPluginId)
+                throw std::runtime_error("PrismRT plugin not loaded");
+            made->SetCameraPath(SdfPath(argv[2]));
+            made->SetRenderViewport(GfVec4d(0, 0, width, height));
+            auto set = [&](std::string const& name, VtValue value) { made->SetRendererSetting(TfToken(name), value); };
+            set("prism:device:type", VtValue(TfToken("cpu")));
+            set("prism:sampling:samples", VtValue(spp));
+            set("prism:sampling:seed", VtValue(1));
+            set("prism:sampling:adaptiveThreshold", VtValue(0.0f));
+            for (auto const& [name, text] : settings) set(name, ParseSetting(text));
+            made->SetEnablePresentation(false);
+            made->SetRendererAovs({HdAovTokens->color});
+            return made;
+        };
+        const std::unique_ptr<UsdImagingGLEngine> owned = makeEngine();
+        UsdImagingGLEngine& engine = *owned;
         UsdEditContext session(stage, stage->GetSessionLayer());
+        if (firstScene > 0) return FirstScene(engine, stage, firstScene, options, makeEngine);
         if (domeBurst > 0) return DomeBurst(engine, stage, domeBurst, domeInterval, domeEdit, options);
 
         UsdGeomMesh mesh = FindMesh(stage, meshPath);

@@ -181,7 +181,10 @@ void SceneBridge::MarkSceneDirtyBatch(std::vector<SceneDirtyNotice> const &notic
     // the spare each full build launches. Any other edit cancels either.
     const bool lightingOnlyEdit = groups.size() == 1 &&
         groups.begin()->first == SceneDirtyKind::Environment;
-    if (_impl->buildCancel && !(lightingOnlyEdit && (_impl->buildLightingOnly || _impl->buildIsSpare)))
+    // The first scene's build also finishes: a host light that follows the
+    // camera is edited with every move, and nothing shows until that build ends.
+    const bool finishes = _impl->buildLightingOnly || _impl->buildIsSpare || !_impl->snapshot;
+    if (_impl->buildCancel && !(lightingOnlyEdit && finishes))
         _impl->buildCancel->store(true, std::memory_order_relaxed);
     _impl->sceneDirty = true;
     ++_impl->requestedGeneration;

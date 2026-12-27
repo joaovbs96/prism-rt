@@ -22,6 +22,7 @@
 #include "pxr/imaging/hd/xformSchema.h"
 #include "pxr/imaging/hdsi/velocityMotionResolvingSceneIndex.h"
 
+#include <algorithm>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -206,6 +207,18 @@ public:
     // render tags it started with: a change of those needs another build.
     // Call with mutex held.
     bool SceneBuiltLocked() const { return snapshot || buildFuture.valid() || PreparationFailedLocked(); }
+
+    // Whether edits newer than its generation make the running capture
+    // useless. The capture of the first scene goes on under edits of lights
+    // alone: the next one takes them. Call with mutex held.
+    bool CaptureSupersededLocked() const
+    {
+        if (captureGeneration == requestedGeneration) return false;
+        return snapshot || std::any_of(dirtyJournal.begin(), dirtyJournal.end(), [this](auto const &record) {
+            return record.generation > captureGeneration &&
+                record.kinds != static_cast<unsigned int>(SceneDirtyKind::Environment);
+        });
+    }
 
     // The fallback notes warned about (render worker only).
     std::set<std::string> deviceNotesWarned;

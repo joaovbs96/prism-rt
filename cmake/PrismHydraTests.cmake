@@ -309,6 +309,13 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/edit_latency.cpp")
             ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/edit_path/cache_dome"
             TIMEOUT 600)
     endforeach()
+    # A light edited with every frame from the session's first one on: the scene still shows.
+    add_test(NAME prism_hydra_first_scene_light_edits_cpu
+        COMMAND prism_hydra_edit_latency "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/InOneWeekend.usda" /World/Camera
+            --size 160 90 --spp 4 --first-scene 20)
+    set_tests_properties(prism_hydra_first_scene_light_edits_cpu PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/edit_path/cache_first_scene"
+        TIMEOUT 600)
     # The same rotation burst on a GPU device: each lighting edit's preparation uploads only the lights
     # and the domes, and keeps the geometry, the other scene buffers, the dome's tables and the top level.
     foreach(_prism_dome_device vulkan metal)
@@ -996,7 +1003,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         COMMAND prism_hydra_scene_bridge_test shadow-catcher-edit)
     set_tests_properties(prism_hydra_shadow_catcher_edit_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu")
-    # Settings and render tags that change while the first scene is captured or built.
+    # Lights, settings and render tags that change while the first scene is prepared.
     add_test(NAME prism_hydra_first_scene_edit_test
         COMMAND prism_hydra_scene_bridge_test first-scene-edits)
     set_tests_properties(prism_hydra_first_scene_edit_test PROPERTIES
