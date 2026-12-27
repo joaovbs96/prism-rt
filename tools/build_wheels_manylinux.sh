@@ -25,25 +25,27 @@
 # image; its failure fails the build and no
 # wheelhouse is written.
 #
-# --package builds the package with usdview and the Hydra delegate instead of
-# the wheels (docs/deployment.md, "Linux package"): the stages up to plugins,
-# then cpython, usd-gl, plugins-gl, file-formats-gl, prism-usdview,
-# package-usdview (tools/package_linux.py, with its own render checks)
-# and package-usdview-test, which tests the package's command line in the
-# clean manylinux image without OpenGL, X11 or a Vulkan loader
-# (tools/ci/package_no_gpu_test.sh); its failure fails the build. The archive
-# goes to <out dir>/package-usdview; it is then extracted and its files
+# --package builds the package with usdview and the Hydra delegate, and from it
+# PrismRT Viewer's package, instead of the wheels (docs/deployment.md, "Linux
+# package"): the stages up to plugins, then cpython, usd-gl, plugins-gl,
+# file-formats-gl, prism-usdview, package-usdview (tools/package_linux.py and
+# tools/package_viewer.py, with their own render checks) and
+# package-usdview-test, which tests the package's command line in the clean
+# manylinux image without OpenGL, X11 or a Vulkan loader
+# (tools/ci/package_no_gpu_test.sh); its failure fails the build. The archives
+# go to <out dir>/package-usdview; they are then extracted and their files
 # checked for the build machine's paths and the container's source folders.
 # --until package-usdview stops before the test.
 # A container of the prism-usdview image builds PrismRT Viewer and its Hydra
 # host (tools/ci/manylinux/build_viewer.sh, log <logs>/viewer.log), so that no
 # layer holds Rust and the viewer's crates. It clones both at the commits of
 # tools/deps.json ("viewer"); --viewer-source and --viewer-host-source name
-# clones of your own at these commits (.git a folder). --skip-viewer builds the
-# package without the viewer.
-# The archive is named prismrt-<version>-linux-x86_64, its top-level
-# folder prismrt-<version>; tools/ci/package_version.py gives the
-# version on this machine, since the container's clone has no tags: --ref REF
+# clones of your own at these commits (.git a folder). --skip-viewer leaves out
+# the viewer's package.
+# The archives are named prismrt-<version>-linux-x86_64 and
+# prismrt-viewer-<version>-linux-x86_64, their top-level folders
+# prismrt-<version> and prismrt-viewer-<version>; tools/ci/package_version.py
+# gives the version on this machine, since the container's clone has no tags: --ref REF
 # (a CI run's github.ref) names a build of main or of the tag v<version> by
 # the version and any other by <version>-dev-g<commit>; without it, the
 # commit's tags decide.
@@ -311,7 +313,8 @@ if [ -n "$bundle" ]; then
 fi
 stages="$deps_stages python $openvdb_stage plugins file-formats prism wheels test"
 package_dir="$out/package-usdview" package_target=package-usdview-archive
-archive_name="prismrt-$package_version-linux-x86_64"
+packages=("prismrt-$package_version")
+[ $skip_viewer = 1 ] || packages+=("prismrt-viewer-$package_version")
 if [ $package = 1 ]; then
     stages="$deps_stages python $openvdb_stage $usdview_stages plugins-gl file-formats-gl"
     stages="$stages prism-usdview package-usdview package-usdview-test"
@@ -356,36 +359,38 @@ if [ $package = 1 ]; then
         "${version_arg[@]}" -v "$logs/inner:/logs" \
         --output "type=local,dest=$package_dir" "$context" > "$logs/$package_target.log" 2>&1 ||
         { tail -30 "$logs/$package_target.log" >&2; exit 1; }
-    archive="$package_dir/$archive_name.tar.gz"
-    [ -f "$archive" ] || { echo "error: no $archive_name.tar.gz in $package_dir: $(ls "$package_dir")" >&2; exit 1; }
-    # No file of the package may name the build machine's folders or the
+    check=$(mktemp -d "$out/package-check.XXXXXX")
+    bad=0
+    # VERSION.txt: the commit, then the version without a dev suffix.
+    expected=$(printf '%s\nversion %s' "$(git -C "$repo" rev-parse --short=7 "$commit")" \
+        "$(python3 -I "$repo/tools/ci/package_version.py" --commit "$commit" --version-only)")
+    for name in "${packages[@]}"; do
+        archive="$package_dir/$name-linux-x86_64.tar.gz"
+        [ -f "$archive" ] || { echo "error: no $(basename "$archive") in $package_dir: $(ls "$package_dir")" >&2; exit 1; }
+        tar -xzf "$archive" -C "$check"
+        if [ "$(cat "$check/$name/VERSION.txt")" != "$expected" ]; then
+            echo "error: VERSION.txt of $name is not '$expected':" >&2
+            cat "$check/$name/VERSION.txt" >&2
+            bad=1
+        fi
+    done
+    # No file of the packages may name the build machine's folders or the
     # container's source folders, as whole path components (as
     # check_no_local_paths does): Qt's third-party notices name
     # qtbase/src/plugins, which is not /src/plugins.
-    check=$(mktemp -d "$out/package-check.XXXXXX")
-    tar -xzf "$archive" -C "$check"
-    bad=0
     IFS=: read -ra paths <<< "$build_paths:/src/prismrt:/src/plugins:/src/viewer:/src/host"
     for path in "${paths[@]}"; do
         [ "${#path}" -gt 1 ] || continue   # never "/" or ""
-        if found=$(LC_ALL=C.UTF-8 grep -rlaP "(?<![\w.-])\Q$path\E(?![\w.-])" "$check/prismrt-$package_version"); then
-            echo "error: files of the package name $path:" >&2
+        if found=$(LC_ALL=C.UTF-8 grep -rlaP "(?<![\w.-])\Q$path\E(?![\w.-])" "$check"); then
+            echo "error: files of the packages name $path:" >&2
             echo "$found" | sed "s|^$check/||" >&2
             bad=1
         fi
     done
-    # VERSION.txt: the commit, then the version without a dev suffix.
-    expected=$(printf '%s\nversion %s' "$(git -C "$repo" rev-parse --short=7 "$commit")" \
-        "$(python3 -I "$repo/tools/ci/package_version.py" --commit "$commit" --version-only)")
-    if [ "$(cat "$check/prismrt-$package_version/VERSION.txt")" != "$expected" ]; then
-        echo "error: VERSION.txt of the package is not '$expected':" >&2
-        cat "$check/prismrt-$package_version/VERSION.txt" >&2
-        bad=1
-    fi
     rm -rf "$check"
     [ $bad = 0 ] || { rm -rf "$package_dir"; exit 1; }
     ls -l "$package_dir"
-    echo "built the package of $commit in $(( $(date +%s) - start )) s"
+    echo "built the packages of $commit in $(( $(date +%s) - start )) s"
     exit 0
 fi
 "$engine" build ${cache_args[@]+"${cache_args[@]}"} --target wheelhouse -f "$repo/tools/ci/manylinux/Containerfile" \
