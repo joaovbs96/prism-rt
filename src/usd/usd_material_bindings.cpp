@@ -3,6 +3,7 @@
 // per-prim material lookups (usd_stage_mesh.h).
 #include "usd/usd_stage_mesh.h"
 #include "usd/loaded_prims.h"
+#include "usd/open_stage.h"
 
 #include <pxr/usd/sdf/schema.h>
 #include <pxr/usd/usd/colorSpaceAPI.h>
@@ -178,6 +179,7 @@ UsdMaterialDataSource(const UsdShadeMaterial& material, UsdTimeCode time)
     const TfTokenVector contexts{TfToken("mtlx")};
     const UsdShadeShader surface = material.ComputeSurfaceSource(contexts);
     if (!surface) return nullptr;
+    prism::usd::CreateShaderRegistry();
     HdMaterialNetworkMap networkMap;
     UsdImagingBuildHdMaterialNetworkFromTerminal(surface.GetPrim(),
         HdMaterialTerminalTokens->surface, contexts, contexts, &networkMap, time);
@@ -198,6 +200,7 @@ HdContainerDataSourceHandle UsdVolumeMaterialDataSource(const UsdShadeMaterial& 
     const TfTokenVector contexts{TfToken("mtlx")};
     const UsdShadeShader volume = material.ComputeVolumeSource(contexts);
     if (!volume) return nullptr;
+    prism::usd::CreateShaderRegistry();
     HdMaterialNetworkMap networkMap;
     UsdImagingBuildHdMaterialNetworkFromTerminal(volume.GetPrim(),
         HdMaterialTerminalTokens->volume, contexts, contexts, &networkMap, time);
