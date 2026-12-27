@@ -537,8 +537,8 @@ class Check:
             raise ValueError(f"{original.name} has changed: it does not name {program} and {own_place}")
         text = text.replace(own_place, "%PICTURE_CHECK_PACKAGE%\\" if WINDOWS else "$PICTURE_CHECK_PACKAGE/usdview.sh")
         copy = folder / original.name
-        copy.write_text(text.replace(program, "%PICTURE_CHECK_SCRIPT%" if WINDOWS else "$PICTURE_CHECK_SCRIPT"),
-                        encoding="utf-8", newline="\r\n" if WINDOWS else "\n")
+        text = text.replace(program, "%PICTURE_CHECK_SCRIPT%" if WINDOWS else "$PICTURE_CHECK_SCRIPT")
+        copy.write_bytes(text.replace("\n", "\r\n" if WINDOWS else "\n").encode("utf-8"))
         copy.chmod(0o755)
         return copy, self.package / ("usdview.py" if WINDOWS else "usd/bin/usdview")
 
