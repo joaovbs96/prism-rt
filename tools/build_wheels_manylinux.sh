@@ -291,6 +291,8 @@ build_viewer() {
         tail -30 "$logs/viewer.log" >&2
         exit 1
     fi
+    # The steps that had to be tried again.
+    grep '^::warning::' "$logs/viewer.log" || true
     cp -r "$out"/viewer/prism-viewer-* "$context/viewer/"
 }
 epoch=$(git -C "$repo" log -1 --format=%ct)
