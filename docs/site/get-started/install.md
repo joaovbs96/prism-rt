@@ -1,10 +1,10 @@
 # Install
 
-Download a package for usdview and the command line, or install the Python wheel.
+Download a package with usdview, PrismRT Viewer and the command line, or install the Python wheel.
 
 | You want | Get |
 | --- | --- |
-| usdview and the command line | A package from [Releases](https://github.com/joaovbs96/prism-rt/releases) |
+| usdview, [PrismRT Viewer](../../viewer.md) (preview) and the command line | A package from [Releases](https://github.com/joaovbs96/prism-rt/releases) |
 | `import prismrt` in your own Python, or the `prismrt` command | `pip install prismrt` |
 | The C++ SDK | A package ([use it from a release package](../../sdk.md#use-it-from-a-release-package)) |
 | Your own changes | [A build from source](../../building.md) |
@@ -13,7 +13,7 @@ The packages install nothing and need no environment variables. They contain the
 
 ## Download
 
-{{ downloads }}
+<!-- downloads -->
 
 ## Requirements
 
@@ -124,7 +124,7 @@ Each release also has the four wheels of each platform in one zip, `prismrt-<ver
 
 ## PrismRT Viewer
 
-The packages have a small viewer for USD and MaterialX files, `prism_viewer`. It is a preview. It needs, also to render on the CPU:
+The packages have a small viewer for USD scenes and MaterialX materials, `prism_viewer`. It is a preview, and [its page](../../viewer.md) describes it. It needs, also to render on the CPU:
 
 - Windows: a graphics driver with OpenGL 4.5.
 - Linux: an X11 or Wayland session, `libxkbcommon`, and a graphics driver with Vulkan and with OpenGL 4.5 and EGL. The **Open** button needs a desktop portal (`xdg-desktop-portal`). Without one, name the file after the launcher.
@@ -146,7 +146,7 @@ The launchers are in the package's folder. They end in `.bat` on Windows and in 
 
 | Variable | Effect |
 | --- | --- |
-| `PRISM_DEVICE` | `auto`, `cpu`, `vulkan` or `metal` |
+| `PRISM_DEVICE` | `auto`, `cpu`, `vulkan` or `metal`. PrismRT Viewer knows only `cpu` and chooses by itself otherwise |
 | `PRISM_CACHE_DIR` | [Cache](../../caches.md) folder |
 | `PRISM_USDVIEW_COLOR_CORRECTION`, `PRISM_USDVIEW_OCIO_DISPLAY`, `PRISM_USDVIEW_OCIO_VIEW`, `PRISM_USDVIEW_DEFAULT_DOME_LIGHT` | Colour and default light of usdview at start. See [usdview](../../hydra.md#launcher-variables) |
 | `PRISM_HYDRA_SETTINGS` | `all` or `basic`: the settings the Hydra delegate lists to hosts. The usdview launchers set `basic`. See [usdview](../../hydra.md#launcher-variables) |
