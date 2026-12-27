@@ -671,12 +671,12 @@ if(Python3_EXECUTABLE AND (MSVC OR UNIX))
     endif()
     if(NOT PRISM_EMBED_BUILD_PATHS AND PRISM_DXC_EXECUTABLE)
         # Only a build that does not embed the configured DXC is checked for its folder: the Vulkan
-        # SDK on Windows, the folder above the DXC's bin directory elsewhere.
+        # SDK on Windows, the DXC's bin directory elsewhere (the folder above it can hold every
+        # dependency, which the run paths name).
         if(MSVC)
             list(APPEND _prism_path_roots "$ENV{VULKAN_SDK}")
         else()
             get_filename_component(_prism_dxc_root "${PRISM_DXC_EXECUTABLE}" DIRECTORY)
-            get_filename_component(_prism_dxc_root "${_prism_dxc_root}" DIRECTORY)
             list(APPEND _prism_path_roots "${_prism_dxc_root}")
         endif()
     endif()
