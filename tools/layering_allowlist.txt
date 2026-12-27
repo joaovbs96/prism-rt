@@ -37,10 +37,15 @@ src/device/opaque_occluders.cpp -> src/hydra/fallback_material.h  # device inclu
 src/device/vulkan/vulkan_device.h -> src/device/cpu/cpu_device.h  # device_vulkan must not include device_cpu
 src/device/vulkan/vulkan_material_calls.h -> src/renderer/logger.h  # device_vulkan includes the higher layer session
 src/hydra/bridge/lights.cpp -> src/device/light_table.h  # hydra must not include device
+src/hydra/card_copy_check.h -> src/device/card_picture.h  # hydra must not include device
+src/hydra/metal_to_hgi.mm -> src/device/card_picture.h  # hydra must not include device
+src/hydra/presentation_tasks.cpp -> src/device/card_picture.h  # hydra must not include device
+src/hydra/render_buffer.cpp -> src/device/card_picture.h  # hydra must not include device
 src/hydra/scene_bridge.h -> src/device/device.h  # hydra must not include device
 src/hydra/scene_bridge_impl.h -> src/material/mdl/context.h  # hydra must not include mdl
 src/hydra/task_delegate.cpp -> src/device/device.h  # hydra must not include device
 src/hydra/task_delegate.cpp -> src/device/device_teardown.h  # hydra must not include device
+src/hydra/vulkan_to_gl.cpp -> src/device/card_picture.h  # hydra must not include device
 src/lights/ies.cpp -> src/renderer/logger.h  # foundation includes the higher layer session
 src/material/materialx/mdl_generator.cpp -> src/renderer/logger.h  # materialx includes the higher layer session
 src/material/materialx/prepared_template.h -> src/material/mdl/mdl_material.h  # materialx must not include mdl
