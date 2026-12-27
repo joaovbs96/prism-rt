@@ -350,8 +350,9 @@ private:
         };
         auto const c=difference(color,buffer->ReadCard(view),false);
         auto const d=depth ? difference(depths,depth->ReadCard(depthView),true) : std::pair{0.0f,size_t(0)};
-        std::fprintf(stderr,"card preview %ux%u: largest difference %g (%zu above) colour, %g (%zu above) depth\n",
-            buffer->GetWidth(),buffer->GetHeight(),c.first,c.second,d.first,d.second);
+        std::fprintf(stderr,"card preview %ux%u: largest difference %g (%zu above) colour, %g (%zu above) depth, "
+            "memory %llu\n",buffer->GetWidth(),buffer->GetHeight(),c.first,c.second,d.first,d.second,
+            static_cast<unsigned long long>(view.picture->SharedMemory().id));
     }
     // The colour as the host's later tasks take it: sourceTexture over the background.
     void DrawColor(HdTaskContext *ctx,unsigned width,unsigned height,GfVec4f const &background) {
