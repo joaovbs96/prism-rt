@@ -10,7 +10,8 @@
 //   - a grid in use is shared until its file changes;
 //   - a file whose name has characters outside ASCII is read by its UTF-8
 //     name, with the code page of the system;
-//   - a file that is cut short is an error that names it.
+//   - a file that is cut short is an error that names it, also one with
+//     several grids or a damaged header, which OpenVDB must not read.
 //   prism_volume_grid_load_test <directory for the files>
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/types.h"
@@ -19,12 +20,16 @@
 #include "core/utf8_path.h"
 #include "device/cpu/cpu_volumes.h"
 
+#include <openvdb/io/Stream.h>
 #include <openvdb/openvdb.h>
 #include <openvdb/tools/LevelSetSphere.h>
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <random>
@@ -300,6 +305,74 @@ void CutShort()
     }
 }
 
+// The error of loading a grid of a file, empty when it loads.
+std::string LoadError(std::string const& path, std::string const& name)
+{
+    try {
+        return prism::volume::LoadGrid(path, name, -1)->activeVoxels > 0 ? "" : "no active voxels";
+    } catch (std::exception const& e) {
+        return e.what();
+    }
+}
+
+std::string WriteBytes(std::string const& name, std::string const& bytes)
+{
+    const std::filesystem::path path = directory / name;
+    std::ofstream(path, std::ios::binary).write(bytes.data(), std::streamsize(bytes.size()));
+    return path.string();
+}
+
+std::string Bytes(std::string const& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(file), {});
+}
+
+// Whole files with several grids load; one that is cut short or has a damaged
+// header is rejected before OpenVDB reads it.
+void Incomplete()
+{
+    auto density = Blob<openvdb::FloatGrid>("density");
+    // A grid that shares its tree with the first, as OpenVDB writes instances.
+    auto smoke = density->copyWithNewTree();
+    smoke->setName("smoke");
+    smoke->setTree(density->treePtr());
+    const openvdb::GridPtrVec grids{density, Blob<openvdb::FloatGrid>("temperature"), smoke};
+    const std::string path = Write("several.vdb", grids);
+    const std::string bytes = Bytes(path);
+    // A file without the grids' positions, for writers that cannot go back.
+    const std::string streamed = (directory / "streamed.vdb").string();
+    {
+        std::ofstream file(streamed, std::ios::binary);
+        openvdb::io::Stream(file).write(grids);
+    }
+    // The end of the last grid, which nothing reads, missing.
+    std::string one = Bytes(Write("one.vdb", {density}));
+    const uint64_t end = one.size();
+    const size_t at = one.find(std::string(reinterpret_cast<char const*>(&end), sizeof(end)));
+    Check(at < 200, "the end of a file's only grid is in its list");
+    if (at < 200) one.replace(at, sizeof(end), std::string(sizeof(end), '\0'));
+    for (char const* name : {"density", "temperature", "smoke"}) {
+        Check(LoadError(path, name).empty(), "a whole file with several grids loads: " + LoadError(path, name));
+        Check(LoadError(streamed, name).empty(), "a file without positions loads: " + LoadError(streamed, name));
+    }
+    const std::string open = WriteBytes("no-end.vdb", one);
+    Check(LoadError(open, "density").empty(), "a file without its last end loads: " + LoadError(open, "density"));
+
+    const std::string rejected = "damaged or incomplete";
+    for (size_t size = 9; size < bytes.size(); size += 1 + bytes.size() / 97) {
+        const std::string error = LoadError(WriteBytes("several-cut.vdb", bytes.substr(0, size)), "density");
+        Check(error.find(rejected) != std::string::npos, "several grids cut short are rejected: " + error);
+    }
+    // The number of the file's metadata entries follows its 57-byte header.
+    std::string damaged = bytes;
+    damaged.replace(57, 4, "\xff\xff\xff\x7f");
+    Check(LoadError(WriteBytes("damaged.vdb", damaged), "density").find(rejected) != std::string::npos,
+          "a damaged header is rejected");
+    Check(LoadError(WriteBytes("text.vdb", "text"), "").find("not a VDB file") != std::string::npos,
+          "a file of another kind keeps OpenVDB's error");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -317,6 +390,7 @@ int main(int argc, char** argv)
     Sharing();
     NonAsciiName();
     CutShort();
+    Incomplete();
     if (failures) return 1;
     std::printf("volume grid loading: ok\n");
     return 0;
