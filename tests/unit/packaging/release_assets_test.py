@@ -5,20 +5,27 @@ hold their platform's four wheels in the folder prismrt-<version>, SHA256SUMS
 covers every other asset, and a missing, extra or misnamed file fails, as does a
 package without a file of CI's build options or without the viewer's programs.
 The glTF and OBJ plugins' library counts only where tools/deps.json ships them.
+The website's buttons link to the same files (tools/site/hooks.py).
 
 usage: release_assets_test.py
 """
 import hashlib
 import io
+import re
 import sys
 import tarfile
 import tempfile
+import types
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tools/ci"))
+sys.path[:0] = [str(ROOT / "tools/ci"), str(ROOT / "tools/site")]
 import release_assets  # noqa: E402
+# What the site's hooks import of MkDocs; the buttons need none of it.
+sys.modules["mkdocs.structure.files"] = types.ModuleType("mkdocs.structure.files")
+sys.modules["mkdocs.structure.files"].File = None
+import hooks  # noqa: E402
 
 VERSION = "1.2.3"
 # Each package's name, and the paths in it.
@@ -136,6 +143,15 @@ def main() -> int:
             errors = release_assets.make(VERSION, packages, wheels, case_dir / "assets")
             if len(errors) != (len(FILES) if ships else 0):
                 failures.append(f"packages without the glTF and OBJ plugins, which ship: {ships}: {errors}")
+
+    pages = {"install": (hooks.downloads_html(VERSION, ROOT), ASSETS),
+             "viewer's": (hooks.downloads_html(VERSION, ROOT, viewer_only=True), [*ASSETS[3:6], ASSETS[-1]]),
+             "home": (hooks.download_button_html(VERSION, ROOT, "install", "viewer")
+                      + hooks.buttons_html(VERSION, ROOT, hooks._VIEWER), ASSETS[:6])}
+    for page, (html, files) in pages.items():
+        links = re.findall(rf'"https://github\.com/joaovbs96/prism-rt/releases/download/v{VERSION}/([^"]*)"', html)
+        if sorted(links) != sorted(files):
+            failures.append(f"the {page} page links to {sorted(links)}")
 
     for failure in failures:
         print(f"FAIL: {failure}")
