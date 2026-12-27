@@ -50,8 +50,8 @@
     </div>
     <div>
       <h2>Interfaces</h2>
-      <p class="pr-chips"><span>Hydra</span><span>CLI</span><span>C++</span><span>Python</span></p>
-      <p>One renderer with the same materials and defaults in usdview, on the command line, and from C++ and Python.</p>
+      <p class="pr-chips"><span>Hydra</span><span>Viewer</span><span>CLI</span><span>C++</span><span>Python</span></p>
+      <p>One renderer with the same materials and defaults in usdview, in its own viewer, on the command line, and from C++ and Python.</p>
     </div>
   </section>
 
@@ -85,7 +85,7 @@
   </section>
 
   <section class="pr-section">
-    <h2 class="pr-h2">Four ways to use it</h2>
+    <h2 class="pr-h2">Five ways to use it</h2>
 
     <div class="pr-use">
       <div>
@@ -94,6 +94,15 @@
         <p class="pr-more"><a href="{{ 'hydra/' | url }}">Hydra render delegate</a></p>
       </div>
 <pre class="pr-code highlight"><code>{% filter pr_code("text") %}./usdview.sh scene.usda{% endfilter %}</code></pre>
+    </div>
+
+    <div class="pr-use">
+      <div>
+        <h3>PrismRT Viewer</h3>
+        <p>A small window for USD scenes and MaterialX materials, as a preview. Every package has it. On Windows, run <code>prism_viewer.bat</code>.</p>
+        <p class="pr-more"><a href="{{ 'viewer/' | url }}">PrismRT Viewer</a> <a href="{{ 'get-started/install/' | url }}#download">Download</a></p>
+      </div>
+<pre class="pr-code highlight"><code>{% filter pr_code("text") %}./prism_viewer.sh scene.usda{% endfilter %}</code></pre>
     </div>
 
     <div class="pr-use">

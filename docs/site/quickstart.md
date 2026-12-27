@@ -43,7 +43,13 @@ Open a scene in usdview, with PrismRT already selected (on Windows, `.\usdview.b
 ./usdview.sh scene.usda
 ```
 
-See the [command line](cli.md) and [usdview and Hydra](../hydra.md).
+For a simpler window, open it in PrismRT Viewer, which is a preview (on Windows, `.\prism_viewer.bat scene.usda`):
+
+```sh
+./prism_viewer.sh scene.usda
+```
+
+See the [command line](cli.md), [usdview and Hydra](../hydra.md) and [PrismRT Viewer](../viewer.md).
 
 ## From pip
 

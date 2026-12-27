@@ -10,11 +10,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from build_viewer import DESKTOP_FILES, HOST, LICENSES, VIEWER
 
 LAUNCHER = "prism_viewer.sh"
+# On macOS also one that the Finder opens in the Terminal after a double click.
+LAUNCHERS = (LAUNCHER, "PrismRT Viewer.command") if sys.platform == "darwin" else (LAUNCHER,)
 LICENSE_FILES = tuple(f"PrismRT-Viewer-{name}" for name in (
     "LICENSE.txt", "NOTICE.txt", "third-party-notices.txt", "Rust-COPYRIGHT-library.html", "host-LICENSE.txt",
     "host-NOTICE.txt"))
@@ -60,20 +63,21 @@ def readme_without_viewer(text: str) -> str:
 
 
 def check_viewer(package: Path, version: str) -> None:
-    """Without a window: the launcher starts the viewer, which has the package's version, and the
+    """Without a window: each launcher starts the viewer, which has the package's version, and the
     host, in the launchers' environment, finds the PrismRT delegate. The viewer's About window
     shows every licence file as text."""
     binary = [str(file) for file in (package / "licenses").rglob("*") if file.is_file() and b"\0" in file.read_bytes()]
     if binary:
         raise SystemExit("licences that are not text files: " + ", ".join(binary))
-    missing = [name for name in DESKTOP_FILES if not (package / name).is_file()]
+    missing = [name for name in (*DESKTOP_FILES, *LAUNCHERS) if not (package / name).is_file()]
     if missing:
         raise SystemExit("the package lacks " + ", ".join(missing))
-    said = subprocess.run([str(package / LAUNCHER), "--version"], capture_output=True, text=True, errors="replace",
-                          timeout=120)
-    if said.returncode != 0 or said.stdout.strip() != f"PrismRT Viewer {version} (preview)":
-        raise SystemExit(f"the packaged viewer does not say version {version} ({said.returncode}):\n"
-                         f"{said.stdout}{said.stderr}")
+    for launcher in LAUNCHERS:
+        said = subprocess.run([str(package / launcher), "--version"], capture_output=True, text=True, errors="replace",
+                              timeout=120)
+        if said.returncode != 0 or said.stdout.strip() != f"PrismRT Viewer {version} (preview)":
+            raise SystemExit(f"{launcher}: the packaged viewer does not say version {version} ({said.returncode}):\n"
+                             f"{said.stdout}{said.stderr}")
     # Built with an older system's headers, the host can lose this watch, and SIGTERM's orderly end with it.
     if b"parent process exited" not in (package / "bin" / HOST).read_bytes():
         raise SystemExit("the packaged viewer host does not watch its parent process")

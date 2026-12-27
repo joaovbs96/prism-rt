@@ -6,6 +6,12 @@ It is a **preview**: controls and features can change in later releases.
 
 It renders with PrismRT's Hydra delegate, in a separate process. If that process stops, the viewer stays open and says why.
 
+## Get it
+
+The viewer is in the PrismRT package of each system, with usdview and the command line. There is no installer: [download the package](site/get-started/install.md#download), extract it and start the viewer from its folder.
+
+<!-- package downloads -->
+
 ## Start it
 
 In the folder of the package, run `prism_viewer.bat` on Windows, or `./prism_viewer.sh` on Linux and macOS. You can pass a file, and on Windows also drop one on the launcher:
@@ -15,6 +21,8 @@ In the folder of the package, run `prism_viewer.bat` on Windows, or `./prism_vie
 ```
 
 On Windows, `bin\prismrt-viewer.exe` starts it without the launcher's short console window. It finds the package from its own folder.
+
+On macOS, unlock a downloaded package once before the first start (`xattr -dr com.apple.quarantine prismrt-<version>`, see [Install](site/get-started/install.md#macos)). Then a double click on `PrismRT Viewer.command` in the Finder starts the viewer too, in a Terminal window. Keep that window open while you use the viewer.
 
 [Install](site/get-started/install.md#prismrt-viewer) lists what the viewer needs on each system.
 
@@ -66,6 +74,8 @@ The viewer never changes your files.
 
 `F` and `Home` do nothing while a window or menu is open over the scene.
 
+The controls work from the keyboard too: `Tab` goes to the next one, `Return` or the space bar presses it, and the arrow keys move a slider.
+
 The **Camera** list has the scene's cameras and a free camera. Dragging in a scene camera moves a copy of it, from its own pose. The reset button next to the list returns to the camera's own view.
 
 ## The picture's size
@@ -85,7 +95,7 @@ A large size takes more memory and more time, and the preview while moving can b
 | --- | --- |
 | **Material** or **Camera** list | Chooses the material of a `.mtlx` file, or the camera |
 | **AOV** list | Shows another output, such as normals or depth ([AOVs](#aovs)) |
-| Sun button | The **Dome light** window: intensity, exposure, rotation, texture (`.exr`, `.hdr`, `.png`, `.jpg`, `.tif`, `.tx`). If the scene has none, you can add one |
+| Sun button | The **Dome light** window: intensity, exposure, rotation, texture (`.exr`, `.hdr`, `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.tx`). If the scene has none, you can add one |
 | **CPU** / **GPU** | Chooses the render device |
 | **Save image** | Saves the picture as an 8-bit PNG at render resolution, without the selection outline. `color` keeps the alpha of a [transparent background](hydra_settings.md#transparent-background) |
 | Sliders button | The **Render settings** menu |
@@ -113,7 +123,7 @@ The **AOV** list offers every AOV that PrismRT gives to Hydra, grouped as colour
 
 **GPU** uses Vulkan, or Metal on macOS, and falls back to the CPU when it cannot. The status bar then says why. **CPU** does not use the GPU at all. Changing the device restarts the render process. After the GPU is lost, press **GPU** to try again.
 
-Start on the CPU with `--device cpu` or `PRISM_DEVICE=cpu`. [Tested systems](site/get-started/install.md#tested-systems) lists the GPUs that were tried.
+Start on the CPU with `--device cpu` or `PRISM_DEVICE=cpu`. Any other value of `PRISM_DEVICE` leaves the choice to the viewer. [Tested systems](site/get-started/install.md#tested-systems) lists the GPUs that were tried.
 
 The first render of a scene on a GPU takes longer ([The first GPU image](gpu_startup.md)).
 
@@ -152,11 +162,14 @@ The viewer does not save settings: each start uses the defaults.
 | `--log-dir <folder>` | Where the log files go. Default: a folder for each run, removed at exit unless there was an error, in `%TEMP%\prismrt-viewer` on Windows and `~/.local/state/prismrt-viewer` elsewhere |
 | `--help`, `--version` | |
 
+`--help` also lists the options for development and tests.
+
 ## When something goes wrong
 
 - **The render process stops three times in a row.** The window shows the last error lines and offers to try again. The full text is in the Log window and in `host.log`.
 - **Nothing happens for two minutes.** The viewer reports it but waits: a large scene or a shader compile can take that long. **Restart** opens the file again.
 - **The GPU is lost.** The render goes on on the CPU and the status bar says so.
+- **The window is closed, but the program still runs.** It ends when PrismRT has stopped. While PrismRT loads a large scene or the graphics driver compiles shaders, that can take some minutes, about ten at most.
 
 ## About and licences
 

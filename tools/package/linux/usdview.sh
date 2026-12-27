@@ -3,7 +3,7 @@
 # Cornell box through its camera (usdview's free camera starts inside the sky
 # for this scene).
 _prism_qpa="${QT_QPA_PLATFORM:-}"  # env_setup.sh clears QT_*
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/env_setup.sh"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/env_setup.sh"
 # On Wayland the NVIDIA driver gives usdview OpenGL ES, for which its shaders do
 # not compile: use X11 (XWayland) and tell PyOpenGL, which follows the session.
 # A QT_QPA_PLATFORM set before this launcher runs wins.
