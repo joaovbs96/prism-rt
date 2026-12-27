@@ -1,6 +1,7 @@
 // Presentation of the delegate's AOVs as Hgi textures: the AOV input task
 // and the compositor that draws the updated tiles.
 #include "native_tasks_impl.h"
+#include "metal_depth.h"
 #include "scene_bridge.h"
 #include "render_buffer.h"
 #include "selection_settings.h"
@@ -27,6 +28,7 @@
 #include <pxr/imaging/hgi/shaderFunction.h>
 #include <pxr/imaging/hgi/shaderProgram.h>
 #include <pxr/imaging/hgi/sampler.h>
+#include <pxr/imaging/hgi/tokens.h>
 #include <cstring>
 #include <algorithm>
 #include <array>
@@ -342,9 +344,14 @@ private:
             if (view.pixels && view.width && view.height) {
                 if (!depthTexture || depthPixels.lock()!=view.pixels ||
                     depthTexture->GetDescriptor().dimensions!=GfVec3i(view.width,view.height,1)) {
-                    if (depthTexture) _GetHgi()->DestroyTexture(&depthTexture);
-                    depthTexture=CreateTexture(view.width,view.height,HgiFormatFloat32,
-                        HgiTextureUsageBitsDepthTarget,view.pixels->data(),view.pixels->size());
+                    if (_GetHgi()->GetAPIName()==HgiTokens->Metal)
+                        EnsureTarget(depthTexture,view.width,view.height,HgiFormatFloat32,
+                            HgiTextureUsageBitsDepthTarget);
+                    if (!prism::hydra::UploadMetalDepth(_GetHgi(),depthTexture,view.pixels->data())) {
+                        if (depthTexture) _GetHgi()->DestroyTexture(&depthTexture);
+                        depthTexture=CreateTexture(view.width,view.height,HgiFormatFloat32,
+                            HgiTextureUsageBitsDepthTarget,view.pixels->data(),view.pixels->size());
+                    }
                     RecordUpload(view.pixels->size()); depthPixels=view.pixels;
                 } else context->presentationSkippedUploads.fetch_add(1,std::memory_order_relaxed);
                 EnsureTarget(depthIntermediate,view.width,view.height,HgiFormatFloat32,HgiTextureUsageBitsDepthTarget);
