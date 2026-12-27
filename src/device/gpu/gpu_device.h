@@ -133,8 +133,8 @@ protected:
         (void)width;
         (void)height;
     }
-    // A preview that stays on the device (PreviewRequest::card): Begin binds device memory for
-    // the traced colour and takes the picture's, Finish makes request.card->picture and waits for
+    // A preview that stays on the device (PreviewRequest::card): Begin takes its memory (on Vulkan
+    // also device memory for the traced colour), Finish makes request.card->picture and waits for
     // it, End binds the render buffer of RenderBuffer again. False with the reason.
     virtual bool BeginCardPreview(PreviewRequest const& request, std::string* error)
     {

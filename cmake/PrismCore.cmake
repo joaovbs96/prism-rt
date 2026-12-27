@@ -182,6 +182,7 @@ if(PRISM_ENABLE_METAL)
     endif()
     set(_prism_metal_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/device/metal/metal_device.mm"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/device/metal/metal_preview_filter.mm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/device/metal/metal_card_preview.mm"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/selftest/metal_info.mm")
     # The Metal device's denoiser: OIDN's Metal device on the render queue
     # (docs/denoising.md). Built with any OIDN; an OIDN built without

@@ -48,12 +48,14 @@ public:
         std::weak_ptr<const void> alive;
     };
     virtual Memory const& SharedMemory() const = 0;
-    // As the device itself reads them back.
+    // As the device itself reads them back; Metal finishes them apart from the memory.
     virtual CardSamples const& Samples() const = 0;
     // New handles of the memory and of the semaphore signalled with each picture in it.
     virtual bool ExportHandles(SharedHandle* memory, SharedHandle* semaphore, std::string* error) const = 0;
-    // True for one caller, who then waits for the semaphore in its graphics API. The signal has
-    // been given: PrismRT offers a picture only after its own fence passed.
+    // Metal: the memory itself, an MTLBuffer that lives as long as the picture, without a semaphore.
+    virtual void* MetalBuffer() const { return nullptr; }
+    // True for one caller (Metal: every caller), who then waits for the semaphore in its graphics
+    // API. The signal has been given: PrismRT offers a picture only after its own fence passed.
     virtual bool TakeSignal() = 0;
     // The importer failed after TakeSignal, or lets go before its copy is done: the memory is not
     // written again.
