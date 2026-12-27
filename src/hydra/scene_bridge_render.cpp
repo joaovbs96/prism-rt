@@ -763,7 +763,7 @@ bool SceneBridge::IsConverged() const
     if (!_converged.load()) return false;
     std::lock_guard lock(_impl->mutex);
     if (_impl->lastRunWithoutImage) return true;
-    if (_impl->failedGeneration == _impl->requestedGeneration && !_impl->generationFailure.empty()) return true;
+    if (_impl->PreparationFailedLocked()) return true;
     const uint64_t displayedCameraRevision = _impl->lastPublishedFrame
         ? _impl->lastPublishedFrame->cameraRevision : 0;
     return !_impl->DisplayedScenePredatesEditsLocked() && displayedCameraRevision != 0 &&

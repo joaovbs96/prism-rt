@@ -193,7 +193,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     // left alone, and so is a scene that could not be prepared: a fold would
     // prepare it again. Called with the mutex held.
     auto refoldDue = [&] {
-        if (_impl->failedGeneration == _impl->requestedGeneration && !_impl->generationFailure.empty()) return false;
+        if (_impl->PreparationFailedLocked()) return false;
         const int target = std::max(1, _impl->settings.samples);
         return _impl->settings.materialRefoldDelay > 0.0f && _impl->snapshot && _impl->materialService &&
             !_impl->sceneDirty && !_impl->captureActive && !_impl->buildFuture.valid() &&
@@ -264,7 +264,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         CameraState const &camera = *cameraInput;
         TfTokenVector const &renderTags = *renderTagsInput;
         std::lock_guard lock(_impl->mutex);
-        if (renderTagsChanged && _impl->snapshot) {
+        if (renderTagsChanged && _impl->SceneBuiltLocked()) {
             if (_impl->buildCancel)
                 _impl->buildCancel->store(true, std::memory_order_relaxed);
             _impl->sceneDirty = true;
@@ -641,7 +641,6 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                     if (_impl->captureQueued.insert(path).second)
                         _impl->captureQueue.push_back(path);
             }
-            _impl->captureRenderTags = _impl->renderTags;
             _impl->captureDirtyKinds = _impl->dirtyKinds;
             _impl->captureDirtyPaths = _impl->dirtyPaths;
             _impl->captureResolverContext =
@@ -826,7 +825,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                                       _impl->settings.mnee != prism::MneeMode::Off,
                                                       !_impl->settings.domeLightCameraVisibility};
             HdSceneIndexBaseRefPtr retained = _impl->captureScene;
-            TfTokenVector tags = _impl->captureRenderTags;
+            TfTokenVector tags = _impl->renderTags;
             RenderSettings jobSettings = _impl->settings;
             // The motion samples the captured scene holds.
             jobSettings.motionShutterOpen = _impl->captureMotionOn ? double(_impl->captureMotion.open) : 0.0;

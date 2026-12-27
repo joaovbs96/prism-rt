@@ -356,6 +356,31 @@ void RestartRetryChecks(Fixture &fixture)
     Require(Current(fixture), "the recovered scene's render is not current");
 }
 
+// A first scene that could not be prepared is prepared again once a setting
+// or a render tag that its build reads changes.
+void FirstSceneFailureChecks()
+{
+    for (const bool setting : {true, false}) {
+        SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", "1");
+        Fixture fixture;
+        fixture.scene->AddPrims({{SdfPath("/Plane"), HdPrimTypeTokens->mesh, Plane()}});
+        PrepareSettled(fixture);
+        Require(!StringStat(fixture.bridge->GetStats(), "snapshotError").empty(),
+                "the first scene's failure is not reported");
+        SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", nullptr);
+        if (setting) {
+            auto settings = fixture.bridge->GetSettings();
+            settings.defaultCurveWidth = 0.3;
+            fixture.bridge->SetSettings(settings);
+        } else fixture.tags.push_back(HdRenderTagTokens->proxy);
+        Wait([&] {
+            fixture.bridge->Prepare(fixture.camera, fixture.bindings, fixture.tags, Fixture::Size, Fixture::Size);
+            return Stat(fixture.bridge->GetStats(), "displayedGeneration") > 0;
+        }, setting ? "a setting does not prepare the failed first scene again"
+                   : "a render tag does not prepare the failed first scene again");
+    }
+}
+
 // A preparation that fails for good while the earlier scene renders: the
 // render still converges, without another host frame.
 void FailureWhileRenderingChecks(Fixture &fixture)
@@ -506,6 +531,7 @@ int RunHostStatsTests()
 {
     try {
         FirstStatsChecks();
+        FirstSceneFailureChecks();
         Fixture fixture;
         auto settings = fixture.bridge->GetSettings();
         settings.device = prism::device::DevicePreference::Cpu;
