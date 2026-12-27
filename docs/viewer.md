@@ -79,7 +79,7 @@ The viewer never changes your files.
 | Input | Action |
 | --- | --- |
 | Left drag | Orbit |
-| Middle drag | Pan |
+| Middle drag, `Shift` + left drag | Pan |
 | Right drag, mouse wheel | Zoom |
 | Left click | Select the object under the pointer |
 | `F` | Frame the scene with the free camera |
@@ -113,7 +113,7 @@ A large size takes more memory and more time, and the preview while moving can b
 | **AOV** list | Shows another output, such as normals or depth ([AOVs](#aovs)) |
 | Sun button | The **Dome light** window: intensity, exposure, rotation, texture (`.exr`, `.hdr`, `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.tx`). If the scene has none, you can add one |
 | **CPU** / **GPU** | Chooses the render device |
-| **Save image** | Saves the picture as an 8-bit PNG at render resolution, without the selection outline. `color` keeps the alpha of a [transparent background](hydra_settings.md#transparent-background) |
+| **Save image** | Saves the picture as PNG, JPEG or OpenEXR ([Save a picture](#save-a-picture)) |
 | Sliders button | The **Render settings** menu |
 | Terminal button, bottom right | The **Log** window, with **Copy all** |
 | Info button | The **About** window: versions, links and licences |
@@ -122,6 +122,18 @@ A large size takes more memory and more time, and the preview while moving can b
 The status bar shows the preparation stage while a file loads, then the samples and the rate, and the time when the render converges.
 
 On Linux, `RUNE_LINUX_FRAME=1` or `0` before `./prism_viewer.sh` chooses between the viewer's own window frame, which is the default, and the desktop's title bar.
+
+## Save a picture
+
+**Save image** writes the AOV that is shown, at render resolution and without the selection outline. The ending of the file name chooses the type:
+
+| Ending | What the file holds |
+| --- | --- |
+| `.png` | The picture as shown, 8 bits per channel. `color` keeps the alpha of a [transparent background](hydra_settings.md#transparent-background) |
+| `.jpg`, `.jpeg` | The same, over black |
+| `.exr` | The renderer's values as 32-bit floats: linear in the output colour space, with the exposure and without the view |
+
+The status bar then shows `Saved to` with the name of the file.
 
 ## AOVs
 
@@ -217,4 +229,4 @@ The source is in two repositories, both under the Apache 2.0 licence: [prism-rt-
 
 - It renders one view of one file. It does not edit or save scenes.
 - There is no timeline: you see the stage's start time.
-- **Save image** offers only 8-bit PNG. For EXR, AOVs and animation, use the [command line](site/cli.md).
+- **Save image** writes one AOV of one picture. For files with several AOVs and for animation, use the [command line](site/cli.md).
