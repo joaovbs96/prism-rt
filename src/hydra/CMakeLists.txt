@@ -14,11 +14,12 @@ set(PRISM_HYDRA_IMAGING_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/mtlx_color_space_adapter.cpp")
 set(PRISM_HYDRA_SHARED_SOURCES ${PRISM_HYDRA_SOURCES})
 list(REMOVE_ITEM PRISM_HYDRA_SHARED_SOURCES ${PRISM_HYDRA_PLUGIN_SOURCES} ${PRISM_HYDRA_IMAGING_SOURCES})
-# Copies into the depth textures of a viewport that draws with HgiMetal.
+# Copies into the textures of a viewport that draws with HgiMetal: depth, and the Metal device's previews.
 set(PRISM_HYDRA_HGI_METAL OFF)
 if(PRISM_ENABLE_METAL AND TARGET hgiMetal)
     set(PRISM_HYDRA_HGI_METAL ON)
-    set(_prism_hgi_metal_sources "${CMAKE_CURRENT_SOURCE_DIR}/metal_depth.mm")
+    set(_prism_hgi_metal_sources "${CMAKE_CURRENT_SOURCE_DIR}/metal_depth.mm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/metal_to_hgi.mm")
     list(APPEND PRISM_HYDRA_SHARED_SOURCES ${_prism_hgi_metal_sources})
     set_source_files_properties(${_prism_hgi_metal_sources} PROPERTIES
         LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")

@@ -338,9 +338,11 @@ private:
             auto const *expected=reinterpret_cast<float const *>(mapped.data());
             float largest=0; size_t above=0;
             for (size_t i=0;i<texture.size();++i) {
-                // OpenGL clamps depth in either path: hits before the near plane lie below 0.
+                // OpenGL clamps depth in either path, Metal in neither: hits before the near plane
+                // lie below 0.
                 const float e=clamped ? std::clamp(expected[i],0.0f,1.0f) : expected[i];
-                const float d=std::abs(texture[i]-e)/std::max(1.0f,std::abs(e));
+                const float t=clamped ? std::clamp(texture[i],0.0f,1.0f) : texture[i];
+                const float d=std::abs(t-e)/std::max(1.0f,std::abs(e));
                 if (!(d<=1e-3f)) ++above;
                 if (!(d<=largest)) largest=d;
             }
