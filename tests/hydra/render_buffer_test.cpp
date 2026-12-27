@@ -269,8 +269,10 @@ void MapWaitIsCounted()
     PrismRenderBuffer buffer(SdfPath("/waited"), nullptr);
     buffer.Allocate(GfVec3i(2048, 2048, 1), HdFormatFloat32Vec4, false);
     std::atomic<bool> stop{false};
+    // The pause lets the Map have the buffer: with none between the clears it may never get the lock.
     auto clears = std::async(std::launch::async, [&] {
-        for (; !stop.load(); std::this_thread::yield()) buffer.Clear(VtValue(GfVec4f(1)));
+        for (; !stop.load(); std::this_thread::sleep_for(std::chrono::milliseconds(1)))
+            buffer.Clear(VtValue(GfVec4f(1)));
     });
     bool counted = false;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
