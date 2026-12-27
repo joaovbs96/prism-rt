@@ -173,6 +173,9 @@ def test_launchers(folder: Path) -> None:
         changed = [line for line, before in zip(lines, original) if line != before]
         check(len(lines) == len(original) and all("PICTURE_CHECK_" in line for line in changed), f"other lines of {name} changed")
         check(any("PICTURE_CHECK_SCRIPT" in line for line in changed), f"{name} starts the check's file")
+        data = copy.read_bytes()
+        check(data.count(b"\r") == (0 if system else data.count(b"\n")) and data.count(b"\r\n") == data.count(b"\r"),
+              f"wrong line ends in the copy of {name}")
     pictures.WINDOWS = sys.platform == "win32"
 
 
