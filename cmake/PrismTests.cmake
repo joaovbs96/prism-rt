@@ -2299,6 +2299,10 @@ set_tests_properties(prism_wheel_resources_test PROPERTIES PASS_REGULAR_EXPRESSI
 add_test(NAME prism_package_licences_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_licenses_test.py")
 set_tests_properties(prism_package_licences_test PROPERTIES PASS_REGULAR_EXPRESSION "package licences: ok")
+# PrismRT Viewer's packages for the three systems (tools/package_viewer.py), made from small made-up packages.
+add_test(NAME prism_package_viewer_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_viewer_test.py")
+set_tests_properties(prism_package_viewer_test PROPERTIES PASS_REGULAR_EXPRESSION "package viewer: ok")
 # The viewer builds from clones at the commits of tools/deps.json, or from checkouts at these commits.
 add_test(NAME prism_viewer_sources_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/viewer_sources_test.py")
