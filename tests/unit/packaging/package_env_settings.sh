@@ -86,5 +86,30 @@ expect "usdview.sh: the user's xcb with an option" "xcb:x=y glx $arguments 0" \
     "$(usdview DISPLAY=:1 QT_QPA_PLATFORM=xcb:x=y)"
 expect "usdview.sh: the user's PYOPENGL_PLATFORM" "xcb egl $arguments 0" \
     "$(usdview DISPLAY=:1 PYOPENGL_PLATFORM=egl)"
+# Every launcher finds its package also through a link in another folder. The package's programs are
+# stand-ins that name themselves; the command-line package's prism_python.sh names its PYTHONPATH.
+for platform in macos linux; do
+    here="$package/$platform package"
+    mkdir -p "$here/bin" "$here/python/bin" "$package/links $platform"
+    here=$(cd "$here" && pwd -P)
+    cp "$source_dir/tools/package/$platform/"*.sh "$here"
+    for program in bin/PrismRT bin/prismrt-viewer python/bin/python3; do
+        printf '#!/bin/bash\necho "$0"\n' > "$here/$program"
+        chmod +x "$here/$program"
+    done
+    printf '#!/bin/bash\n[ "$1" = -c ] || echo "$PYTHONPATH"\n' > "$here/system python"
+    chmod +x "$here/system python"
+    for launcher in "$here/"*.sh; do
+        name=${launcher##*/}
+        [ "$name" != env_setup.sh ] || continue
+        ln -s "$launcher" "$package/links $platform/$name"
+        started=$(cd / && env -i HOME="$HOME" PATH=/usr/bin:/bin PRISM_PYTHON="$here/system python" \
+            /bin/bash "$package/links $platform/$name" 2>&1)
+        case "$started" in
+            "$here/"*) ;;
+            *) echo "FAILED: $platform: $name through a link: $started"; failures=$((failures + 1)) ;;
+        esac
+    done
+done
 [ $failures -eq 0 ] || exit 1
 echo "package env settings: ok"
