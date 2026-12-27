@@ -1,8 +1,9 @@
 // The selection highlight: a selection tracker that encodes the delegate's
-// picking ids, and the colorize-selection task that draws with it.
+// picking ids, and the task that draws the highlight of the encoded ids.
 #include "native_tasks_impl.h"
 #include "scene_bridge.h"
 #include "render_buffer.h"
+#include "screen_pass.h"
 #include "selection_settings.h"
 #include <pxr/imaging/hd/camera.h>
 #include <pxr/imaging/hd/renderIndex.h>
@@ -18,15 +19,12 @@
 #include <pxr/imaging/hdx/pickFromRenderBufferTask.h>
 #include <pxr/imaging/hdx/selectionTracker.h>
 #include <pxr/imaging/hdx/tokens.h>
-#include <pxr/imaging/hdx/effectsShader.h>
 #include <pxr/imaging/hdx/hgiConversions.h>
 #include <pxr/imaging/cameraUtil/conformWindow.h>
 #include <pxr/imaging/hgi/hgi.h>
 #include <pxr/imaging/hgi/blitCmds.h>
 #include <pxr/imaging/hgi/blitCmdsOps.h>
-#include <pxr/imaging/hgi/shaderFunction.h>
-#include <pxr/imaging/hgi/shaderProgram.h>
-#include <pxr/imaging/hgi/sampler.h>
+#include <pxr/imaging/hgi/shaderFunctionDesc.h>
 #include <cstring>
 #include <algorithm>
 #include <array>
@@ -40,6 +38,9 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 namespace {
+
+// What a table of the encoded selection lists below a prim.
+constexpr int kElementTable = 0, kInstanceTable = 3;
 
 void AppendInstanceSelection(
     std::vector<prism::hydra::PickingTable::InstanceLevel> const &chain,
@@ -97,7 +98,7 @@ void AppendUsdviewSelection(
     }
 }
 
-// Hdx's compositor is reusable; only its legacy Rprim-ID encoding is replaced.
+// As HdxSelectionTracker encodes the selection, by the delegate's picking ids instead of rprim ids.
 class NativeSelectionTracker final : public HdxSelectionTracker {
 public:
     std::shared_ptr<const prism::hydra::PublishedFrame> frame;
@@ -140,7 +141,6 @@ public:
         for (CacheEntry &entry : cache) entry.valid = false;
         _IncrementVersion();
     }
-    void UpdateSelection(HdRenderIndex*) override {}
     bool GetSelectionOffsetBuffer(HdRenderIndex const*, bool select, bool locate,
                                   VtIntArray* output) const override {
         TaskTimer timer(&context->selectionOffsetNanoseconds,
@@ -259,10 +259,8 @@ public:
                     for (int i : indices) data[offset+3+i-first] = 1;
                     return offset;
                 };
-                const int elementTable = append(elements,0);
-                // HdxColorizeSelectionTask's CPU decoder uses 3 for INSTANCE
-                // in OpenUSD 26.05 and 26.08 (the GPU shader's newer enum uses 4).
-                const int instanceTable = append(instances,3);
+                const int elementTable = append(elements,kElementTable);
+                const int instanceTable = append(instances,kInstanceTable);
                 if (instanceTable) {
                     if (elementTable) for (int i : instances)
                         data[instanceTable+3+i-*instances.begin()] = elementTable << 1;
@@ -299,17 +297,86 @@ private:
     bool topologyStale = false;
 };
 
-class NativeSelectionTask final : public HdxColorizeSelectionTask {
+// Whether the encoded selection has the pixel of these ids in `mode`.
+bool IsHighlighted(int const *offsets, int mode, int prim, int instance, int element)
+{
+    // A table has its first and its end id, and a value for each id: bit 0 when all of it is
+    // selected, above it the offset of the table for its instances or elements.
+    auto value = [&](int table, int id) {
+        const int first = offsets[table], end = offsets[table + 1];
+        return id >= first && id < end ? offsets[table + 2 + id - first] : 0;
+    };
+    auto continues = [&](int found, int type) { return !(found & 1) && found >> 1 && offsets[found >> 1] == type; };
+    if (mode >= offsets[0] || offsets[mode + 1] == 0) return false;
+    int found = value(offsets[mode + 1], prim);
+    if (continues(found, kInstanceTable)) found = value((found >> 1) + 1, instance);
+    if (continues(found, kElementTable)) found = value((found >> 1) + 1, element);
+    return found & 1;
+}
+
+// The constants of the highlight's shader.
+struct HighlightConstants {
+    GfVec2f texelSize;
+    int enableOutline, radius;
+};
+
+// Draws the highlight over the picture: its colours, or an outline around them that fades with the
+// distance. The alpha of a colour is what stays of the picture.
+std::unique_ptr<prism::hydra::ScreenPass> MakeHighlightPass(Hgi* hgi)
+{
+    HgiShaderFunctionDesc fragment;
+    HgiShaderFunctionAddTexture(&fragment, "highlight", 0);
+    HgiShaderFunctionAddConstantParam(&fragment, "texelSize", "vec2");
+    HgiShaderFunctionAddConstantParam(&fragment, "enableOutline", "int");
+    HgiShaderFunctionAddConstantParam(&fragment, "radius", "int");
+    fragment.shaderCode = R"(
+        bool isHighlighted(vec4 c) { return max(c.r, max(c.g, c.b)) > 0.0001; }
+        void main() {
+            vec4 color = vec4(HgiGet_highlight(uvOut));
+            bool inside = isHighlighted(color);
+            hd_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+            if (enableOutline == 0) {
+                if (inside) hd_FragColor = color;
+            } else if (!inside) {
+                float limit = float(radius * radius);
+                float nearest = limit;
+                for (int y = -radius; y <= radius; ++y)
+                    for (int x = -radius; x <= radius; ++x) {
+                        float d = float(x * x + y * y);
+                        if (d >= nearest) continue;
+                        vec4 c = vec4(HgiGet_highlight(uvOut + vec2(x, y) * texelSize));
+                        if (isHighlighted(c)) { nearest = d; color = c; }
+                    }
+                if (nearest < limit) {
+                    float fade = (limit - nearest) / limit;
+                    hd_FragColor = vec4(color.rgb * (fade * fade), 1.0);
+                }
+            }
+        })";
+    HgiAttachmentDesc blending;
+    blending.blendEnabled = true;
+    blending.srcColorBlendFactor = HgiBlendFactorOne;
+    blending.dstColorBlendFactor = HgiBlendFactorSrcAlpha;
+    blending.srcAlphaBlendFactor = HgiBlendFactorZero;
+    blending.dstAlphaBlendFactor = HgiBlendFactorOne;
+    return std::make_unique<prism::hydra::ScreenPass>(hgi, "Prism selection", std::move(fragment),
+                                                      uint32_t(sizeof(HighlightConstants)), blending);
+}
+
+class NativeSelectionTask final : public HdxTask {
 public:
     NativeSelectionTask(HdSceneDelegate* delegate, SdfPath const& id,
                         HdSceneIndexBaseRefPtr const& scene,
                         std::shared_ptr<prism::hydra::TaskContext> const& context)
-        : HdxColorizeSelectionTask(delegate,id),
+        : HdxTask(id),
           tracker(std::make_shared<NativeSelectionTracker>(scene,context)),
           taskContext(context), sceneDelegate(delegate) {}
-    ~NativeSelectionTask() override { Unpin(); }
+    ~NativeSelectionTask() override {
+        Unpin();
+        if (texture) _GetHgi()->DestroyTexture(&texture);
+    }
     void Execute(HdTaskContext* context) override {
-        HdxColorizeSelectionTask::Execute(context);
+        Highlight(context);
         Unpin();
     }
     bool IsConverged() const override {
@@ -319,7 +386,7 @@ public:
     }
     void Prepare(HdTaskContext* context, HdRenderIndex* index) override {
         Unpin();
-        std::shared_ptr<const prism::hydra::PublishedFrame> selectedFrame;
+        Frame selectedFrame;
         // A preview that lies on the card is not read, unless something is highlighted in it.
         const auto cardFrame=CardFrame();
         if(cardFrame) selectedFrame=cardFrame;
@@ -330,52 +397,44 @@ public:
         // filter's sampled task data source reads the same shared settings.
         const uint64_t revision = taskContext->selectionSettings->revision.load();
         if (revision != selectionRevision) {
-            HdDirtyBits dirty = HdChangeTracker::DirtyParams;
             _GetTaskParams(sceneDelegate, &params);
-            HdxColorizeSelectionTask::_Sync(sceneDelegate, context, &dirty);
             selectionRevision = revision;
         }
-        auto it = context->find(HdxTokens->selectionState);
-        const bool hadOriginal = it != context->end();
-        VtValue original = hadOriginal ? it->second : VtValue();
         HdxSelectionTrackerSharedPtr sourceTracker;
-        if (original.IsHolding<HdxSelectionTrackerSharedPtr>())
-            sourceTracker = original.UncheckedGet<HdxSelectionTrackerSharedPtr>();
-        tracker->SetInputs(std::move(selectedFrame), sourceTracker,
-                           params.enableSelectionHighlight,
-                           params.enableLocateHighlight);
-        if (VtIntArray offsets; cardFrame && tracker->GetSelectionOffsetBuffer(
-                index, params.enableSelectionHighlight, params.enableLocateHighlight, &offsets)) {
-            taskContext->cardPresentation->HostRead();
-            tracker->SetInputs(PinFrame(), sourceTracker, params.enableSelectionHighlight,
+        if (auto it = context->find(HdxTokens->selectionState);
+            it != context->end() && it->second.IsHolding<HdxSelectionTrackerSharedPtr>())
+            sourceTracker = it->second.UncheckedGet<HdxSelectionTrackerSharedPtr>();
+        auto encode = [&](Frame frame) {
+            tracker->SetInputs(std::move(frame), sourceTracker, params.enableSelectionHighlight,
                                params.enableLocateHighlight);
+            highlighted = tracker->GetSelectionOffsetBuffer(index, params.enableSelectionHighlight,
+                                                            params.enableLocateHighlight, &offsets);
+        };
+        encode(std::move(selectedFrame));
+        if (cardFrame && highlighted) {
+            taskContext->cardPresentation->HostRead();
+            encode(PinFrame());
         }
-        (*context)[HdxTokens->selectionState] = VtValue(HdxSelectionTrackerSharedPtr(tracker));
-        HdxColorizeSelectionTask::Prepare(context,index);
-        primId = dynamic_cast<HdRenderBuffer*>(index->GetBprim(
-            HdPrimTypeTokens->renderBuffer, params.primIdBufferPath));
-        instanceId = dynamic_cast<HdRenderBuffer*>(index->GetBprim(
-            HdPrimTypeTokens->renderBuffer, params.instanceIdBufferPath));
-        elementId = dynamic_cast<HdRenderBuffer*>(index->GetBprim(
-            HdPrimTypeTokens->renderBuffer, params.elementIdBufferPath));
-        if (hadOriginal) (*context)[HdxTokens->selectionState] = original;
-        else context->erase(HdxTokens->selectionState);
+        auto find = [&](SdfPath const& path) {
+            return dynamic_cast<HdRenderBuffer*>(index->GetBprim(HdPrimTypeTokens->renderBuffer, path));
+        };
+        primId = find(params.primIdBufferPath);
+        instanceId = find(params.instanceIdBufferPath);
+        elementId = find(params.elementIdBufferPath);
     }
 protected:
-    void _Sync(HdSceneDelegate* delegate, HdTaskContext* context,
-               HdDirtyBits* dirty) override {
-        const bool paramsDirty = (*dirty & HdChangeTracker::DirtyParams) != 0;
-        if (paramsDirty)
+    void _Sync(HdSceneDelegate* delegate, HdTaskContext*, HdDirtyBits* dirty) override {
+        if (*dirty & HdChangeTracker::DirtyParams) {
             _GetTaskParams(delegate, &params);
-        HdxColorizeSelectionTask::_Sync(delegate, context, dirty);
-        if (paramsDirty)
             selectionRevision = taskContext->selectionSettings->revision.load();
+        }
+        *dirty = HdChangeTracker::Clean;
     }
 private:
     using Frame = std::shared_ptr<const prism::hydra::PublishedFrame>;
-    // Pin one coherent published frame through all Hdx Execute calls.
-    // Nested Map calls made by Hdx upload/selection see these same pixels,
-    // while render workers can continue publishing later generations.
+    // Pin one coherent published frame through all Execute calls.
+    // Nested Map calls see these same pixels, while render workers can
+    // continue publishing later generations.
     Frame PinFrame() {
         if(auto* bridge=taskContext->bridge.load()) {
             for(int attempt=0;attempt<2;++attempt) {
@@ -405,6 +464,78 @@ private:
         for(auto* buffer:pinned) buffer->Unmap();
         pinned.clear();
     }
+    // Draws the colours of the highlighted pixels over the picture.
+    void Highlight(HdTaskContext* context) {
+        HgiTextureHandle picture;
+        if (!highlighted || !primId || !_HasTaskContextData(context, HdAovTokens->color) ||
+            !_GetTaskContextData(context, HdAovTokens->color, &picture) || !picture) return;
+        if (!pass) pass = MakeHighlightPass(_GetHgi());
+        const GfVec3i size(int(primId->GetWidth()), int(primId->GetHeight()), 1);
+        if (!pass->IsValid() || !ColourPixels(size_t(size[0]) * size_t(size[1]))) return;
+        if (texture && texture->GetDescriptor().dimensions != size) _GetHgi()->DestroyTexture(&texture);
+        if (texture) {
+            HgiTextureCpuToGpuOp upload;
+            upload.cpuSourceBuffer = pixels.data();
+            upload.bufferByteSize = pixels.size() * sizeof(Pixel);
+            upload.gpuDestinationTexture = texture;
+            HgiBlitCmdsUniquePtr commands = _GetHgi()->CreateBlitCmds();
+            commands->CopyTextureCpuToGpu(upload);
+            _GetHgi()->SubmitCmds(commands.get());
+        } else {
+            HgiTextureDesc description;
+            description.debugName = "Prism selection";
+            description.usage = HgiTextureUsageBitsShaderRead;
+            description.format = HgiFormatUNorm8Vec4;
+            description.dimensions = size;
+            description.initialData = pixels.data();
+            description.pixelsByteSize = pixels.size() * sizeof(Pixel);
+            texture = _GetHgi()->CreateTexture(description);
+        }
+        const HighlightConstants constants{GfVec2f(1.0f / float(size[0]), 1.0f / float(size[1])),
+                                           params.enableOutline, int(params.outlineRadius)};
+        pass->Draw(texture, picture, &constants, true);
+    }
+    // Fills `pixels` from the id buffers; false when they cannot be read.
+    bool ColourPixels(size_t count) {
+        struct Ids {
+            HdRenderBuffer* buffer;
+            int const* values = nullptr;
+            explicit Ids(HdRenderBuffer* buffer) : buffer(buffer) {
+                if (!buffer) return;
+                buffer->Resolve();
+                values = static_cast<int const*>(buffer->Map());
+            }
+            ~Ids() { if (buffer) buffer->Unmap(); }
+            bool Holds(size_t count) const {
+                return values && size_t(buffer->GetWidth()) * buffer->GetHeight() == count;
+            }
+            int operator[](size_t pixel) const { return values ? values[pixel] : -1; }
+        };
+        const Ids prims(primId), instances(instanceId), elements(elementId);
+        if (count == 0 || !prims.Holds(count) || (instanceId && !instances.Holds(count)) ||
+            (elementId && !elements.Holds(count))) return false;
+        // The colour of each combination of the two modes, selected and located.
+        std::array<Pixel, 4> colours;
+        for (size_t modes = 0; modes < colours.size(); ++modes) {
+            GfVec4f colour(0, 0, 0, 1);
+            for (size_t mode = 0; mode < 2; ++mode) {
+                if (!(modes & (size_t(1) << mode))) continue;
+                GfVec4f const& over = mode == 0 ? params.selectionColor : params.locateColor;
+                for (int i = 0; i < 3; ++i) colour[i] = over[3] * over[i] + (1 - over[3]) * colour[i];
+                colour[3] *= 1 - over[3];
+            }
+            for (int i = 0; i < 4; ++i)
+                colours[modes][size_t(i)] = uint8_t(std::clamp(colour[i], 0.0f, 1.0f) * 255.0f);
+        }
+        pixels.resize(count);
+        int const* const encoded = offsets.cdata();
+        for (size_t i = 0; i < count; ++i) {
+            const int prim = prims[i], instance = instances[i], element = elements[i];
+            pixels[i] = colours[size_t(IsHighlighted(encoded, 0, prim, instance, element)) |
+                                size_t(IsHighlighted(encoded, 1, prim, instance, element)) << 1];
+        }
+        return true;
+    }
     std::vector<PrismRenderBuffer*> pinned;
     std::shared_ptr<NativeSelectionTracker> tracker;
     std::shared_ptr<prism::hydra::TaskContext> taskContext;
@@ -414,6 +545,13 @@ private:
     HdRenderBuffer *primId = nullptr;
     HdRenderBuffer *instanceId = nullptr;
     HdRenderBuffer *elementId = nullptr;
+    // What the tracker encoded for this draw, and whether it highlights anything.
+    VtIntArray offsets;
+    bool highlighted = false;
+    using Pixel = std::array<uint8_t, 4>;
+    std::vector<Pixel> pixels;
+    HgiTextureHandle texture; // of `pixels`
+    std::unique_ptr<prism::hydra::ScreenPass> pass;
 };
 
 }
