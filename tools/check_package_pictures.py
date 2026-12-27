@@ -317,7 +317,7 @@ def inside_usdview(request: dict) -> None:
     """Runs the package's usdview; a timer takes the viewport's picture once it is refined and closes the window."""
     program, out = request["program"], Path(request["out"])
     sys.argv[0], sys.path[0] = program, os.path.dirname(program)
-    from pxr import Gf, Usd, UsdGeom, Usdviewq
+    from pxr import Usdviewq
     from pxr.Usdviewq.qt import QtCore, QtGui
 
     facts = {}
@@ -357,6 +357,7 @@ def inside_usdview(request: dict) -> None:
         if request["renderer"] == PRISM:
             view.SetRendererSetting("prism:sampling:samples", SAMPLES)
         else:  # The camera's own range leaves OpenGL no depth between the lamp and the ceiling close above it.
+            from pxr import Gf, Usd, UsdGeom
             stage = controller._dataModel.stage
             with Usd.EditContext(stage, stage.GetSessionLayer()):
                 UsdGeom.Camera.Get(stage, CAMERA).GetClippingRangeAttr().Set(Gf.Vec2f(100, 10000))
