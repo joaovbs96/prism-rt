@@ -510,8 +510,13 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
                                  budgetKnown ? gpu::MemorySize(freeBytes) : std::string("unknown"), builds.size(),
                                  chunks.size());
     if (budgetKnown) {
-        const std::string tight = gpu::AccelerationMemoryError(need, freeBytes);
-        if (!tight.empty()) return failed(tight.c_str());
+        std::string tight;
+        const bool fits = makeRoom([&] {
+            (void)freeDeviceMemory(&freeBytes);
+            tight = gpu::AccelerationMemoryError(need, freeBytes);
+            return tight.empty();
+        });
+        if (!fits) return failed(tight.c_str());
     }
 
     auto allocate = [&](StructureBuild& build, VkAccelerationStructureTypeKHR type, AccelerationStructure& structure) {

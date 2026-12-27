@@ -955,6 +955,73 @@ int RunMediaUnitsSettingTests()
     return 0;
 }
 
+// prism:hydra:gpuPresentation: on unless PRISM_HYDRA_GPU_PRESENTATION turns it off, an authored
+// value takes precedence over the variable and the host's over both. Run with the variable unset
+// and set (CTest).
+int RunGpuPresentationSettingTests()
+{
+    try {
+        const TfToken key(prism::settings::key::gpuPresentation);
+        auto current = [&key](PrismTaskDelegate const &delegate) {
+            return delegate.GetRenderSetting(key).UncheckedGet<bool>();
+        };
+        const char *variable = std::getenv("PRISM_HYDRA_GPU_PRESENTATION");
+        const bool fromEnvironment = !variable || std::string(variable) != "0";
+        const std::string environmentName = fromEnvironment ? "on" : "off";
+
+        PrismTaskDelegate delegate;
+        Require(current(delegate) == fromEnvironment, "The default of the GPU presentation is not " + environmentName);
+        bool described = false;
+        for (auto const &descriptor : delegate.AllRenderSettingDescriptors())
+            if (descriptor.key == key) {
+                described = true;
+                Require(descriptor.defaultValue.IsHolding<bool>() &&
+                            descriptor.defaultValue.UncheckedGet<bool>() == fromEnvironment,
+                        "The GPU presentation descriptor's default is not " + environmentName);
+            }
+        Require(described, "prism:hydra:gpuPresentation has no descriptor");
+
+        // The prim's value, then the host's, set before and after the render index exists.
+        auto authored = TfCreateRefPtr(new CountingSceneIndex());
+        authored->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+        HdRenderSettingsSchema::Builder builder;
+        builder.SetNamespacedSettings(HdRetainedContainerDataSource::New(
+                   key, HdRetainedTypedSampledDataSource<bool>::New(!fromEnvironment)))
+            .SetActive(HdRetainedTypedSampledDataSource<bool>::New(true));
+        authored->Add(SdfPath("/Settings"), HdPrimTypeTokens->renderSettings,
+                      HdRetainedContainerDataSource::New(HdRenderSettingsSchema::GetSchemaToken(), builder.Build()));
+        delegate.SetTerminalSceneIndex(AsPlugin(authored));
+        delegate.Update();
+        Require(current(delegate) != fromEnvironment, "The authored GPU presentation does not replace the variable's");
+        delegate.SetRenderSetting(key, VtValue(fromEnvironment));
+        Require(current(delegate) == fromEnvironment, "The host's GPU presentation does not replace the authored one");
+        delegate.SetRenderSetting(key, VtValue(std::string("on")));
+        Require(current(delegate) == fromEnvironment, "A text replaced the GPU presentation");
+
+        PrismTaskDelegate early;
+        early.SetRenderSetting(key, VtValue(!fromEnvironment));
+        auto empty = TfCreateRefPtr(new CountingSceneIndex());
+        empty->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+        early.SetTerminalSceneIndex(AsPlugin(empty));
+        Require(current(early) != fromEnvironment, "A GPU presentation set before the render index is lost");
+        early.SetRenderSetting(key, VtValue());
+        Require(current(early) == fromEnvironment, "An empty value does not bring the default back");
+
+        // The statistics: no preview lies on the GPU yet, with a reason only while it is on.
+        for (bool on : {true, false}) {
+            early.SetRenderSetting(key, VtValue(on));
+            const VtDictionary stats = early.GetRenderStats();
+            auto text = [&stats](const char *name) { return VtDictionaryGet<std::string>(stats, name); };
+            Require(text("presentationPath") == "host", "A preview is said to lie on the GPU");
+            Require(text("presentationFallbackReason").empty() != on, "The fallback's reason does not follow the setting");
+        }
+    } catch (std::exception const &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
+
 // One set of defaults (include/prism/defaults.h) for every front end: the
 // CLI's options, the Hydra delegate's settings and their descriptors, and the
 // C++ API's structs (Python's are the same structs; tests/python/test_defaults.py).

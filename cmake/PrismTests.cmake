@@ -256,6 +256,11 @@ if(PRISM_ENABLE_METAL)
         ENVIRONMENT "${_prism_test_environment}"
         SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
 endif()
+# The handles that name memory of the card for another graphics API.
+add_executable(prism_shared_handle_test tests/unit/devices/shared_handle_test.cpp)
+target_link_libraries(prism_shared_handle_test PRIVATE PrismRT::core)
+add_test(NAME prism_shared_handle_test COMMAND prism_shared_handle_test)
+set_tests_properties(prism_shared_handle_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 # Every core Vulkan function the device calls is in the table that builds
 # opening the loader at run time resolve (src/device/vulkan/vulkan_functions.inc),
 # checked on every platform: a missing one compiles only where the loader is
@@ -2348,6 +2353,14 @@ add_test(NAME prism_exit_status_test
         $<TARGET_FILE:prism_exit_status_test>)
 # It bounds the time the processes take to exit: alone.
 set_tests_properties(prism_exit_status_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" RUN_SERIAL TRUE)
+
+# The frame timeline (src/core/frame_timeline.h): order, picture numbers, threads, exit, clock.
+add_executable(prism_frame_timeline_test tests/unit/core/frame_timeline.cpp)
+target_link_libraries(prism_frame_timeline_test PRIVATE PrismRT::core)
+add_test(NAME prism_frame_timeline_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/core/frame_timeline.py"
+        $<TARGET_FILE:prism_frame_timeline_test> "${CMAKE_BINARY_DIR}/frame_timeline")
+set_tests_properties(prism_frame_timeline_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 
 # Paths and text as UTF-8, in a process with the code page of the system.
 add_executable(prism_utf8_path_test tests/unit/core/utf8_path.cpp)

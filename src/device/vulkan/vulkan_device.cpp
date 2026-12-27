@@ -166,6 +166,7 @@ std::shared_ptr<vulkan::VulkanDenoiser> VulkanDevice::Impl::gpuDenoiser()
             host.queueFamily = queueFamily;
             host.queueMutex = &queueMutex;
             host.extensions = enabledExtensions;
+            host.cardClock = cardClock;
             const auto start = Clock::now();
             denoiser = vulkan::VulkanDenoiser::Create(host, &denoiseUnavailable);
             if (denoiser && gpu::GpuVerbose())
@@ -248,6 +249,7 @@ VulkanDevice::Impl::~Impl()
         // what it uses must not be freed. The device and its objects are
         // leaked (the driver frees them with the process).
         (void)previewFilter.release();
+        if (cardPreview) cardPreview->Shutdown(true);
         if (callableShaders) {
             callableShaders->cancel();
             (void)callableShaders.release();
@@ -259,8 +261,16 @@ VulkanDevice::Impl::~Impl()
         return;
     }
     phase("vulkan.destroy.idle");
-    vkDeviceWaitIdle(device);
+    // A host thread may read a preview: no submission may come after the wait.
+    if (cardPreview) cardPreview->Close();
+    {
+        std::lock_guard lock(queueMutex);
+        vkDeviceWaitIdle(device);
+    }
     previewFilter.reset();
+    // A viewport may still hold a picture: it keeps its own reference to the memory.
+    if (cardPreview) cardPreview->Shutdown(false);
+    destroyBuffer(cardOutput);
     // Device memory first (images, buffers, structures): a device created
     // meanwhile waits for it (WaitForReleasedMemory), not for the compiles.
     phase("vulkan.destroy.images");
@@ -417,6 +427,7 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     // Optional: ray tracing pipelines for the material callables, shader
     // execution reordering, and driver statistics of compiled shaders.
     std::vector<const char*> enabled(std::begin(required), std::end(required));
+    const char* calibratedTimestamps = nullptr;
     {
         uint32_t count = 0;
         vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr);
@@ -473,6 +484,11 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
         // This process's device memory use, for the texture statistics.
         memoryBudget = has(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
         if (memoryBudget) enabled.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+        // Previews that stay on the card (vulkan_card_preview.h).
+        sharesMemory = std::ranges::all_of(vulkan::kCardPreviewExtensions, has);
+        if (sharesMemory)
+            enabled.insert(enabled.end(), std::begin(vulkan::kCardPreviewExtensions),
+                           std::end(vulkan::kCardPreviewExtensions));
         // The cost profile (PRISM_GPU_COST_PROFILE) reads the device clock;
         // without it the device renders as usual.
         if (!vulkan::CostProfilePath().empty()) {
@@ -485,6 +501,10 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
                              "profile\n";
         }
         vulkan::SetCostProfileSupported(costProfile);
+        if (frame_timeline::Enabled()) {
+            calibratedTimestamps = vulkan::CalibratedTimestampsExtension(deviceExtensions);
+            if (calibratedTimestamps) enabled.push_back(calibratedTimestamps);
+        }
     }
 
     VkPhysicalDeviceRayTracingPipelineFeaturesKHR pipelineFeature{
@@ -668,6 +688,9 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
     queryInfo.queryCount = 2 * (1 + kChunkQueryPairs);
     vkCreateQueryPool(device, &queryInfo, nullptr, &timestamps);
+    if (frame_timeline::Enabled())
+        cardClock = std::make_shared<vulkan::CardClock>(instance, physical, device, queueFamily,
+                                                        calibratedTimestamps);
 
     // Samplers: index = wrapS * 3 + wrapT, wraps clamp / repeat / mirror.
     const VkSamplerAddressMode modes[3] = {VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_REPEAT,
@@ -1743,8 +1766,18 @@ void VulkanDevice::RenderPass(SceneManager& scene, PassRequest const& request)
         m_restartAccumulation.store(true);
 }
 
+bool VulkanDevice::KeepsPreviews() const
+{
+    return m_impl->sharesMemory && m_impl->cardPreviewUnavailable.empty() && !Unusable();
+}
+
 bool VulkanDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)
 {
+    if (request.card && RendersOnCpu(scene)) {
+        request.card->reason = "the scene renders on the CPU";
+        request.card->refused = true;
+        return false;
+    }
     if (RendersOnCpu(scene)) return m_cpu.RenderPreview(scene, request);
     TakeBackgroundKernel();
     const bool lostBefore = m_impl->lost.load();
@@ -1753,9 +1786,13 @@ bool VulkanDevice::RenderPreview(SceneManager& scene, PreviewRequest const& requ
         rendered = GpuRenderDevice::RenderPreview(scene, request);
     } catch (...) {
         if (!LostDuringWork(scene, lostBefore)) throw;
+        if (request.card) return !(request.card->refused = true);
         return m_cpu.RenderPreview(scene, request);
     }
-    if (LostDuringWork(scene, lostBefore)) return m_cpu.RenderPreview(scene, request);
+    if (LostDuringWork(scene, lostBefore)) {
+        if (request.card) return !(request.card->refused = true);
+        return m_cpu.RenderPreview(scene, request);
+    }
     return rendered;
 }
 
@@ -2012,6 +2049,7 @@ vulkan::VulkanPreviewFilter* VulkanDevice::Impl::gpuPreviewFilter()
                 (void)freeDeviceMemory(&free);
                 return free;
             };
+            host.cardClock = cardClock;
             previewFilter = vulkan::VulkanPreviewFilter::Create(host, &previewFilterUnavailable);
         }
         if (!previewFilter)
@@ -2019,6 +2057,94 @@ vulkan::VulkanPreviewFilter* VulkanDevice::Impl::gpuPreviewFilter()
                       << previewFilterUnavailable << ")\n";
     }
     return previewFilter.get();
+}
+
+bool VulkanDevice::Impl::beginCardPreview(PreviewRequest const& request, std::string* error)
+{
+    if (!sharesMemory) cardPreviewUnavailable = "the device does not share its memory";
+    vulkan::VulkanPreviewFilter* filter = cardPreviewUnavailable.empty() ? gpuPreviewFilter() : nullptr;
+    if (!filter && cardPreviewUnavailable.empty()) cardPreviewUnavailable = "the device has no preview filter";
+    if (cardPreviewUnavailable.empty() && !cardPreview) {
+        vulkan::CardPreviewDevice host;
+        host.physical = physical;
+        host.device = device;
+        host.queue = queue;
+        host.queueFamily = queueFamily;
+        host.queueMutex = &queueMutex;
+        host.cardClock = cardClock;
+        host.wait = [this](VkFence fence) { return waitFence(fence, true); };
+        host.fits = [this](uint64_t bytes) { return renderBufferFits(bytes); };
+        host.unusable = [this] { return unusable(nullptr); };
+        cardPreview = vulkan::VulkanCardPreview::Create(host, &cardPreviewUnavailable);
+    }
+    if (!cardPreviewUnavailable.empty()) {
+        *error = cardPreviewUnavailable;
+        return false;
+    }
+    if (!cardPreview->Reserve(request.previewWidth, request.previewHeight, request.width, request.height, *filter,
+                              request.stopRequested, error))
+        return false;
+    const VkDeviceSize bytes = VkDeviceSize(request.previewWidth) * request.previewHeight * 16;
+    if (cardOutput.size < bytes) {
+        destroyBuffer(cardOutput);
+        if (!createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &cardOutput, false)) {
+            cardPreview->Cancel();
+            *error = "too little device memory is free";
+            return false;
+        }
+    }
+    (void)drainChunks(nullptr);
+    if (unusable(error)) {
+        cardPreview->Cancel();
+        return false;
+    }
+    bindSlot(kSlotOutput, cardOutput);
+    return true;
+}
+
+bool VulkanDevice::Impl::finishCardPreview(PreviewRequest const& request, std::string* error)
+{
+    vulkan::CardPreviewInput input;
+    input.colour = cardOutput.address;
+    input.hits = buffers[kSlotAccumulation].address;
+    input.previewWidth = request.previewWidth;
+    input.previewHeight = request.previewHeight;
+    input.width = request.width;
+    input.height = request.height;
+    request.card->picture = cardPreview->Finish(input, *request.card, *gpuPreviewFilter(), error);
+    if (request.card->picture) return true;
+    // It failed once: the previews go through host memory from now on.
+    cardPreviewUnavailable = *error;
+    return false;
+}
+
+bool VulkanDevice::Impl::trimCardPreviews(std::chrono::milliseconds unused, bool* freed)
+{
+    if (!cardPreview || unusable(nullptr)) return true;
+    const bool done = cardPreview->Trim(unused, freed);
+    if (done) destroyBuffer(cardOutput);
+    return done;
+}
+
+bool VulkanDevice::TrimPreviews(std::chrono::milliseconds unused)
+{
+    const std::unique_lock lock(m_renderMutex, std::try_to_lock);
+    return lock && m_impl->trimCardPreviews(unused);
+}
+
+bool VulkanDevice::BeginCardPreview(PreviewRequest const& request, std::string* error)
+{
+    return m_impl->beginCardPreview(request, error);
+}
+bool VulkanDevice::FinishCardPreview(PreviewRequest const& request, std::string* error)
+{
+    return m_impl->finishCardPreview(request, error);
+}
+void VulkanDevice::EndCardPreview()
+{
+    m_impl->cardPreview->Cancel();
+    // A submission that timed out may still use the set.
+    if (!m_impl->hung.load()) m_impl->bindSlot(kSlotOutput, m_impl->buffers[kSlotOutput]);
 }
 
 bool VulkanDevice::FilterPreview(PreviewFilterRequest const& request)

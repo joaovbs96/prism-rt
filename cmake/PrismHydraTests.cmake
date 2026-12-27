@@ -326,6 +326,63 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/edit_latency.cpp")
             TIMEOUT 600)
     endforeach()
 endif()
+# A host with a moving camera that records the frame timeline (a measurement tool), and the test of the
+# recorded stages on the CPU device: their order, pictures and camera revisions.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.cpp")
+    add_executable(prism_hydra_view_timeline tests/hydra/view_timeline.cpp)
+    target_include_directories(prism_hydra_view_timeline PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_view_timeline PRIVATE
+        PrismRT::core usdImagingGL garch hd ${PXR_LIBRARIES} OpenImageIO::OpenImageIO)
+    if(WIN32)
+        target_link_libraries(prism_hydra_view_timeline PRIVATE opengl32 user32 gdi32)
+    endif()
+    set_target_properties(prism_hydra_view_timeline PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    foreach(_prism_denoise none replace)
+        add_test(NAME prism_hydra_view_timeline_${_prism_denoise}_cpu
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.py"
+                $<TARGET_FILE:prism_hydra_view_timeline> "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda"
+                /World/Camera $<TARGET_FILE:prism_compare_images> "${CMAKE_BINARY_DIR}/view_timeline"
+                ${_prism_denoise})
+        set_tests_properties(prism_hydra_view_timeline_${_prism_denoise}_cpu PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/view_timeline/cache"
+            TIMEOUT 600)
+    endforeach()
+    # Previews that stay on the graphics card in an OpenGL window (prism:hydra:gpuPresentation): each
+    # copy against the preview read back from the card, and the finished picture against the one with
+    # the setting off. Then the setting and the device change during a movement.
+    if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND PRISM_ENABLE_VULKAN)
+        foreach(_case copies fault_colour fault_depth fault_stale fault_late memory switch preparing lost)
+            add_test(NAME prism_hydra_card_presentation_${_case}_vulkan
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/card_presentation.py"
+                    $<TARGET_FILE:prism_hydra_view_timeline> "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda"
+                    /World/Camera $<TARGET_FILE:prism_compare_images> "${CMAKE_BINARY_DIR}/card_presentation" ${_case})
+            set_tests_properties(prism_hydra_card_presentation_${_case}_vulkan PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/card_presentation/cache"
+                LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77 TIMEOUT 900)
+        endforeach()
+        # The camera goes on moving on the CPU device.
+        set_property(TEST prism_hydra_card_presentation_lost_vulkan APPEND PROPERTY ENVIRONMENT PRISM_GPU_STRICT=0)
+    endif()
+endif()
+# The same in viewports that draw with HgiMetal, without a window: moves, resizes, switches of the setting,
+# the device and the renderer, a selection, two viewports, and faults of the copies.
+if(PRISM_ENABLE_METAL AND TARGET hgiMetal)
+    add_executable(prism_hydra_card_presentation_test tests/hydra/card_presentation_test.cpp)
+    target_include_directories(prism_hydra_card_presentation_test PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_card_presentation_test PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    set_target_properties(prism_hydra_card_presentation_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    add_dependencies(prism_hydra_card_presentation_test hdPrism)
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/card_presentation")
+    add_test(NAME prism_hydra_card_presentation_metal
+        COMMAND prism_hydra_card_presentation_test metal
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" /World/Camera
+            "${CMAKE_BINARY_DIR}/card_presentation/metal.log" "${CMAKE_BINARY_DIR}/card_presentation/cache")
+    set_tests_properties(prism_hydra_card_presentation_metal PROPERTIES TIMEOUT 900
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_HYDRA_NATIVE_TASKS=1;PRISM_TEST_PRESENTATION=1"
+        LABELS gpu RESOURCE_LOCK gpu)
+endif()
 # Materials follow incremental edits of an open session (value edit, texture connected and disconnected,
 # topology): the image equals a fresh engine's after each edit. On Vulkan a structural edit plans a new
 # material set and a replay of the edits finds its kernels in the shader cache; the callables run takes a
@@ -1016,6 +1073,15 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     add_test(NAME prism_hydra_media_units_setting_env COMMAND prism_hydra_scene_bridge_test media-units-setting)
     set_tests_properties(prism_hydra_media_units_setting_env PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_MEDIA_UNITS=auto")
+    # prism:hydra:gpuPresentation: PRISM_HYDRA_GPU_PRESENTATION > on, settings over it (the variable unset and set).
+    add_test(NAME prism_hydra_gpu_presentation_setting
+        COMMAND prism_hydra_scene_bridge_test gpu-presentation-setting)
+    set_tests_properties(prism_hydra_gpu_presentation_setting PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+    add_test(NAME prism_hydra_gpu_presentation_setting_env
+        COMMAND prism_hydra_scene_bridge_test gpu-presentation-setting)
+    set_tests_properties(prism_hydra_gpu_presentation_setting_env PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_HYDRA_GPU_PRESENTATION=0")
     # Every front end starts from the same defaults (include/prism/defaults.h):
     # the CLI's options, the delegate's settings and descriptors and the C++
     # API's structs, with the PRISM_* variables unset and set. No device opens.

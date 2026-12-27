@@ -1,9 +1,12 @@
 // Presentation of the delegate's AOVs as Hgi textures: the AOV input task
 // and the compositor that draws the updated tiles.
 #include "native_tasks_impl.h"
+#include "vulkan_to_gl.h"
 #include "metal_depth.h"
 #include "scene_bridge.h"
 #include "render_buffer.h"
+#include "core/frame_timeline.h"
+#include "device/card_picture.h"
 #include "selection_settings.h"
 #include <pxr/imaging/hd/camera.h>
 #include <pxr/imaging/hd/renderIndex.h>
@@ -29,6 +32,8 @@
 #include <pxr/imaging/hgi/shaderProgram.h>
 #include <pxr/imaging/hgi/sampler.h>
 #include <pxr/imaging/hgi/tokens.h>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <algorithm>
 #include <array>
@@ -39,6 +44,7 @@
 #include <tuple>
 #include <map>
 #include <mutex>
+#include <thread>
 
 PXR_NAMESPACE_OPEN_SCOPE
 namespace {
@@ -165,6 +171,7 @@ public:
                           std::shared_ptr<prism::hydra::TaskContext> context)
         : HdxAovInputTask(delegate, id),context(std::move(context)) {}
     ~PresentationInputTask() override {
+        DropImporter();
         for (auto *texture : {&sourceTexture,&workingTexture,&intermediateTexture,
                               &depthTexture,&depthIntermediate})
             if (*texture) _GetHgi()->DestroyTexture(texture);
@@ -174,6 +181,8 @@ public:
     // an older texture when the render worker finishes during Execute.
     bool IsConverged() const override { return uploadedConverged; }
     void Prepare(HdTaskContext *ctx, HdRenderIndex *index) override {
+        // Before the render pass of this draw may start the next preview.
+        if (importer) importer->Release();
         aovBuffer = aovPath.IsEmpty() ? nullptr : dynamic_cast<HdRenderBuffer *>(index->GetBprim(
             HdPrimTypeTokens->renderBuffer, aovPath));
         buffer = dynamic_cast<PrismRenderBuffer *>(aovBuffer);
@@ -192,6 +201,7 @@ public:
         const bool readyBeforeUpload = !aovBuffer || (aovBuffer->IsConverged() &&
             (!depthBuffer || depthBuffer->IsConverged()));
         uploadedConverged = false;
+        if (optimized && DrawCardPreview(ctx)) return;
         // Pin the same immutable publication for the stock upload and the
         // presentation copy even if a sample pass publishes during Execute.
         // Pin, not Map: this task reads the tiles itself, and the stock
@@ -215,8 +225,13 @@ public:
         // Native selection may pin an earlier frame before this task uploads.
         // Require another Execute after that mapping is released.
         uploadedConverged = readyBeforeUpload && latest(aovBuffer) && latest(depthBuffer);
+        if (uploadedConverged && importer) importer->Trim();
     }
 private:
+    void DropImporter() {
+        if (importer) context->cardPresentation->AddViewport(-1);
+        importer.reset();
+    }
     HgiTextureHandle CreateTexture(unsigned width,unsigned height,HgiFormat format,
                                    HgiTextureUsageBits usage,void const *pixels=nullptr,
                                    size_t bytes=0) {
@@ -238,10 +253,134 @@ private:
         context->presentationUploadBytes.fetch_add(bytes,std::memory_order_relaxed);
         context->presentationUploadCalls.fetch_add(1,std::memory_order_relaxed);
     }
+    // Draws a preview that lies on the card without reading it (prism:hydra:gpuPresentation); false
+    // when the publication is no such preview or cannot be imported.
+    bool DrawCardPreview(HdTaskContext *ctx) {
+        auto &presentation=*context->cardPresentation;
+        if (!presentation.Usable()) { DropImporter(); return false; }
+        std::string reason;
+        if (!importer) {
+            importer=prism::hydra::CardImporter::Create(_GetHgi(),&reason);
+            if (!importer) { presentation.Fail(std::move(reason)); return false; }
+            presentation.AddViewport(1);
+        }
+        importer->Release();
+        auto *depth=dynamic_cast<PrismRenderBuffer *>(depthBuffer);
+        const unsigned width=buffer->GetWidth(),height=buffer->GetHeight();
+        auto view=buffer->CaptureCard(),depthView=depth ? depth->CaptureCard() : view;
+        auto holds=[&](HgiTextureHandle const &texture) {
+            return texture && texture->GetDescriptor().dimensions==GfVec3i(int(width),int(height),1);
+        };
+        const auto limit=std::chrono::steady_clock::now()+std::chrono::milliseconds(20);
+        while ((view.picture || depthView.picture) && view.frame!=depthView.frame) {
+            // The render thread publishes the outputs one after the other. Until it is done, one
+            // draw shows what the last one did.
+            const std::pair<const void *,const void *> frames{view.frame.get(),depthView.frame.get()};
+            if (frames==halfPublished) return false;
+            if (holds(sourceTexture) && (!depth || holds(depthTexture))) {
+                halfPublished=frames;
+                ShowTextures(ctx,depth,width,height,view.background);
+                return true;
+            }
+            if (std::chrono::steady_clock::now()>limit) return false;
+            std::this_thread::yield();
+            view=buffer->CaptureCard();
+            depthView=depth->CaptureCard();
+        }
+        if (!view.picture || depthView.picture!=view.picture) return false;
+        const prism::frame_timeline::LabelScope labels(view.labels);
+        auto const &shared=view.picture->SharedMemory();
+        if (shared.width!=width || shared.height!=height) return false;
+        if (latePicture.lock()==view.picture) return false; // drawn from host memory already
+        if (cardPicture.lock()!=view.picture) {
+            const prism::frame_timeline::Scope span(prism::frame_timeline::Event::Upload);
+            EnsureTarget(sourceTexture,width,height,HgiFormatFloat32Vec4,HgiTextureUsageBitsColorTarget);
+            if (depth) EnsureTarget(depthTexture,width,height,HgiFormatFloat32,HgiTextureUsageBitsDepthTarget);
+            // The textures no longer hold what was uploaded last.
+            cachedPixels.reset(); cachedFrame.reset(); cachedSnapshot.reset(); depthPixels.reset();
+            cachedTiles.clear(); sourceHasTiles=false;
+            cardPicture.reset();
+            using Result=prism::hydra::CardImporter::Result;
+            const Result result=importer->Copy(view.picture,sourceTexture,
+                depth ? depthTexture : HgiTextureHandle(),&reason);
+            if (result==Result::Late) { latePicture=view.picture; return false; }
+            if (result!=Result::Copied) {
+                if (result==Result::Taken) presentation.HostRead();
+                else {
+                    if (result==Result::OtherDevice)
+                        TF_STATUS("PrismRT: previews go through host memory: %s",reason.c_str());
+                    else TF_WARN("PrismRT: previews go through host memory: %s",reason.c_str());
+                    if (result==Result::Wrong) presentation.Reject(std::move(reason));
+                    else presentation.Fail(std::move(reason));
+                }
+                return false;
+            }
+            cardPicture=view.picture;
+            presentation.drawn.fetch_add(1,std::memory_order_relaxed);
+            CheckCardPreview(depth,view,depthView);
+        } else context->presentationSkippedUploads.fetch_add(1,std::memory_order_relaxed);
+        ShowTextures(ctx,depth,width,height,view.background);
+        prism::frame_timeline::Mark(prism::frame_timeline::Event::Served,4,view.labels);
+        return true;
+    }
+    // Test hook: PRISM_TEST_PRESENTATION=1 compares the textures of each preview copied on the
+    // card with what Map returns for it.
+    void CheckCardPreview(PrismRenderBuffer *depth,PrismRenderBuffer::CardView const &view,
+                          PrismRenderBuffer::CardView const &depthView) {
+        static const bool enabled=std::getenv("PRISM_TEST_PRESENTATION")!=nullptr;
+        if (!enabled) return;
+        std::vector<float> color,depths;
+        importer->ReadBack(sourceTexture,depth ? depthTexture : HgiTextureHandle(),&color,&depths);
+        auto difference=[&](std::vector<float> const &texture,std::vector<uint8_t> const &mapped,bool clamped) {
+            // -1: the card did not give the picture.
+            if (mapped.size()!=texture.size()*sizeof(float))
+                return std::pair{-1.0f,size_t(0)};
+            auto const *expected=reinterpret_cast<float const *>(mapped.data());
+            float largest=0; size_t above=0;
+            for (size_t i=0;i<texture.size();++i) {
+                // OpenGL clamps depth in either path, Metal in neither: hits before the near plane
+                // lie below 0.
+                const float e=clamped ? std::clamp(expected[i],0.0f,1.0f) : expected[i];
+                const float t=clamped ? std::clamp(texture[i],0.0f,1.0f) : texture[i];
+                const float d=std::abs(t-e)/std::max(1.0f,std::abs(e));
+                if (!(d<=1e-3f)) ++above;
+                if (!(d<=largest)) largest=d;
+            }
+            return std::pair{largest,above};
+        };
+        auto const c=difference(color,buffer->ReadCard(view),false);
+        auto const d=depth ? difference(depths,depth->ReadCard(depthView),true) : std::pair{0.0f,size_t(0)};
+        std::fprintf(stderr,"card preview %ux%u: largest difference %g (%zu above) colour, %g (%zu above) depth, "
+            "memory %llu\n",buffer->GetWidth(),buffer->GetHeight(),c.first,c.second,d.first,d.second,
+            static_cast<unsigned long long>(view.picture->SharedMemory().id));
+    }
+    // The colour as the host's later tasks take it: sourceTexture over the background.
+    void DrawColor(HdTaskContext *ctx,unsigned width,unsigned height,GfVec4f const &background) {
+        EnsureTarget(workingTexture,width,height,HgiFormatFloat32Vec4,HgiTextureUsageBitsColorTarget);
+        EnsureTarget(intermediateTexture,width,height,HgiFormatFloat32Vec4,HgiTextureUsageBitsColorTarget);
+        std::vector<PresentationCompositor::Vertex> fullQuad;
+        PresentationCompositor::Quad(&fullQuad,-1,-1,1,1);
+        compositor->Draw(sourceTexture,workingTexture,fullQuad,background,false);
+        (*ctx)[HdAovTokens->color]=VtValue(workingTexture);
+        (*ctx)[HdxAovTokens->colorIntermediate]=VtValue(intermediateTexture);
+    }
+    void ShareDepth(HdTaskContext *ctx,unsigned width,unsigned height) {
+        EnsureTarget(depthIntermediate,width,height,HgiFormatFloat32,HgiTextureUsageBitsDepthTarget);
+        (*ctx)[HdAovTokens->depth]=VtValue(depthTexture);
+        (*ctx)[HdxAovTokens->depthIntermediate]=VtValue(depthIntermediate);
+    }
+    void ShowTextures(HdTaskContext *ctx,bool depth,unsigned width,unsigned height,GfVec4f const &background) {
+        ctx->erase(HdAovTokens->color); ctx->erase(HdAovTokens->depth);
+        ctx->erase(HdxAovTokens->colorIntermediate); ctx->erase(HdxAovTokens->depthIntermediate);
+        DrawColor(ctx,width,height,background);
+        if (depth) ShareDepth(ctx,width,height);
+    }
     void ExecuteCached(HdTaskContext *ctx) {
+        cardPicture.reset();
         buffer->Resolve();
         auto state=buffer->CapturePresentationState();
         auto const &raw=state.raw;
+        const prism::frame_timeline::LabelScope labels(state.labels);
         ctx->erase(HdAovTokens->color); ctx->erase(HdAovTokens->depth);
         ctx->erase(HdxAovTokens->colorIntermediate); ctx->erase(HdxAovTokens->depthIntermediate);
         if (!raw.pixels || !raw.width || !raw.height) return;
@@ -259,6 +398,7 @@ private:
         }
         bool transferred=false;
         if (restore) {
+            const prism::frame_timeline::Scope span(prism::frame_timeline::Event::Upload,pixels->size());
             if (!sourceTexture || sourceTexture->GetDescriptor().dimensions !=
                     GfVec3i(raw.width,raw.height,1)) {
                 if (sourceTexture) _GetHgi()->DestroyTexture(&sourceTexture);
@@ -296,6 +436,8 @@ private:
                 const unsigned atlasWidth=columns*32;
                 const unsigned atlasHeight=static_cast<unsigned>((count+columns-1)/columns)*32;
                 std::vector<float> atlas(size_t(atlasWidth)*atlasHeight*4,0);
+                const prism::frame_timeline::Scope span(prism::frame_timeline::Event::Upload,
+                    atlas.size()*sizeof(float));
                 std::vector<PresentationCompositor::Vertex> vertices;
                 vertices.reserve(count*6);
                 for (size_t i=0;i<count;++i) {
@@ -330,20 +472,14 @@ private:
                 cachedTiles[i]={state.snapshot->tiles[i],bool(state.snapshot->tiles[i])};
         } else cachedTiles.clear();
         if (!transferred) context->presentationSkippedUploads.fetch_add(1,std::memory_order_relaxed);
-        EnsureTarget(workingTexture,raw.width,raw.height,HgiFormatFloat32Vec4,HgiTextureUsageBitsColorTarget);
-        EnsureTarget(intermediateTexture,raw.width,raw.height,HgiFormatFloat32Vec4,HgiTextureUsageBitsColorTarget);
-        std::vector<PresentationCompositor::Vertex> fullQuad;
-        PresentationCompositor::Quad(&fullQuad,-1,-1,1,1);
-        compositor->Draw(sourceTexture,workingTexture,fullQuad,
-            state.hasBackground ? state.background : GfVec4f(0),false);
-        (*ctx)[HdAovTokens->color]=VtValue(workingTexture);
-        (*ctx)[HdxAovTokens->colorIntermediate]=VtValue(intermediateTexture);
+        DrawColor(ctx,raw.width,raw.height,state.hasBackground ? state.background : GfVec4f(0));
         if (auto *depth=dynamic_cast<PrismRenderBuffer *>(depthBuffer)) {
             depth->Resolve();
             auto view=depth->Capture();
             if (view.pixels && view.width && view.height) {
                 if (!depthTexture || depthPixels.lock()!=view.pixels ||
                     depthTexture->GetDescriptor().dimensions!=GfVec3i(view.width,view.height,1)) {
+                    const prism::frame_timeline::Scope span(prism::frame_timeline::Event::Upload,view.pixels->size());
                     if (_GetHgi()->GetAPIName()==HgiTokens->Metal)
                         EnsureTarget(depthTexture,view.width,view.height,HgiFormatFloat32,
                             HgiTextureUsageBitsDepthTarget);
@@ -354,11 +490,10 @@ private:
                     }
                     RecordUpload(view.pixels->size()); depthPixels=view.pixels;
                 } else context->presentationSkippedUploads.fetch_add(1,std::memory_order_relaxed);
-                EnsureTarget(depthIntermediate,view.width,view.height,HgiFormatFloat32,HgiTextureUsageBitsDepthTarget);
-                (*ctx)[HdAovTokens->depth]=VtValue(depthTexture);
-                (*ctx)[HdxAovTokens->depthIntermediate]=VtValue(depthIntermediate);
+                ShareDepth(ctx,view.width,view.height);
             }
         }
+        prism::frame_timeline::Mark(prism::frame_timeline::Event::Served,4,state.labels);
     }
     void UploadPresentation(HdTaskContext *ctx) {
         if (!buffer) return;
@@ -401,6 +536,12 @@ private:
     bool optimized=false;
     std::shared_ptr<prism::hydra::TaskContext> context;
     std::unique_ptr<PresentationCompositor> compositor;
+    std::unique_ptr<prism::hydra::CardImporter> importer;
+    // The picture that sourceTexture and depthTexture hold; ExecuteCached clears it.
+    std::weak_ptr<prism::device::CardPicture> cardPicture;
+    std::weak_ptr<prism::device::CardPicture> latePicture; // whose copy the card had not ended in time
+    // The colour's and the depth's frames when a draw last found them apart.
+    std::pair<const void *,const void *> halfPublished;
     HgiTextureHandle sourceTexture,workingTexture,intermediateTexture,depthTexture,depthIntermediate;
     // Identity tracking must not pin the CPU publication after upload; doing
     // so would defeat the worker's raw-buffer storage recycling.

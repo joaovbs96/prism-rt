@@ -6,6 +6,9 @@
 // - a deferred preview reads back as the bytes the immediate publication
 //   writes (Int32 and float formats, block magnification and full size), and
 //   is magnified once, at the first read;
+// - a preview that stays on the card reads back as the immediate one, once,
+//   and a picture the card cannot give leaves the publication before it with
+//   its own frame; a host that reads one keeps nobody else waiting;
 // - a later publication replaces a deferred preview that nobody read;
 // - a preview with the last one's values keeps its pixels with a new frame;
 // - an approximate preview magnifies no id output unless it is read, and
@@ -15,12 +18,21 @@
 // - after convergence every bound output is bit-identical to a render
 //   without a preview.
 #include "integration_fixture.h"
+#include "hydra/card_copy_check.h"
+#include "hydra/card_presentation.h"
+#include "device/card_picture.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <cstring>
+#include <future>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -92,6 +104,330 @@ void DeferredMatchesImmediate()
             Require(values[i] == int32_t(i), "the publication after a deferred preview shows the preview");
         Require(buffer.GetDeferredExpansions() == 0, "a replaced deferred preview was magnified");
     }
+}
+
+// A picture on a card that is not there: its pixels are given, or refused.
+class HostPicture final : public prism::device::CardPicture {
+public:
+    // `late`: so many reads give nothing before the pixels are there.
+    explicit HostPicture(std::shared_ptr<const prism::device::CardPixels> pixels, int late = 0)
+        : _pixels(std::move(pixels)), _late(late) {}
+    Memory const &SharedMemory() const override { return _memory; }
+    prism::device::CardSamples const &Samples() const override { return _samples; }
+    bool ExportHandles(prism::device::SharedHandle *, prism::device::SharedHandle *, std::string *) const override { return false; }
+    bool TakeSignal() override { return false; }
+    void Retire() override {}
+    std::shared_ptr<const prism::device::CardPixels> Read(std::string *error) override
+    {
+        ++reads;
+        if (_pixels && _late-- <= 0) return _pixels;
+        *error = "refused by the test";
+        return nullptr;
+    }
+    int reads = 0;
+
+private:
+    Memory _memory;
+    prism::device::CardSamples _samples;
+    std::shared_ptr<const prism::device::CardPixels> _pixels;
+    int _late;
+};
+
+// A preview on the card reads back as the immediate publication of its values.
+void CardPreviewsMatchImmediate()
+{
+    using prism::device::CardPixels;
+    struct Case {
+        unsigned width, height, previewWidth, previewHeight;
+    };
+    const PrismRenderBuffer::OutputTransform transform =
+        std::array<float, 9>{0.5f, 0.25f, 0.25f, 0.0f, 1.0f, 0.0f, 0.125f, 0.0f, 0.875f};
+    for (Case const c : {Case{37, 23, 9, 6}, Case{20, 12, 20, 12}}) {
+        auto pixels = std::make_shared<CardPixels>();
+        pixels->width = c.previewWidth;
+        pixels->height = c.previewHeight;
+        const size_t count = size_t(c.previewWidth) * c.previewHeight;
+        std::vector<int> ids(count);
+        for (size_t i = 0; i < count; ++i) {
+            for (int k = 0; k < 4; ++k) pixels->colour.push_back(float((i * 5 + k) % 17) * 0.0625f);
+            pixels->depth.push_back(float(i % 9) * 0.125f);
+            ids[i] = int(i % 7) - 1;
+        }
+        for (int output = 0; output < 3; ++output) {
+            const HdFormat format = output == 0 ? HdFormatFloat32Vec4 : output == 1 ? HdFormatFloat32 : HdFormatInt32;
+            PrismRenderBuffer immediate(SdfPath("/immediate"), nullptr), card(SdfPath("/card"), nullptr);
+            for (auto *buffer : {&immediate, &card}) {
+                buffer->Allocate(GfVec3i(int(c.width), int(c.height), 1), format, false);
+                if (output == 0) buffer->SetOutputTransform(transform);
+            }
+            if (output == 2) immediate.PublishPreviewInt(c.previewWidth, c.previewHeight, ids, 1);
+            else immediate.PublishPreviewFloat(c.previewWidth, c.previewHeight, output ? pixels->depth : pixels->colour,
+                                               output ? 1 : 4, {}, output == 0);
+            auto const values = [&, output](CardPixels const &read, std::vector<float> *floats, std::vector<int> *ints) {
+                if (output == 0) *floats = read.colour;
+                else if (output == 1) *floats = read.depth;
+                else *ints = ids;
+            };
+            auto const presentation = std::make_shared<CardPresentation>();
+            auto const picture = std::make_shared<HostPicture>(pixels);
+            auto const frame = std::make_shared<const PublishedFrame>();
+            card.PublishCard(picture, values, presentation, frame);
+            auto const view = card.CaptureCard();
+            Require(view.picture == picture && view.frame == frame && picture->reads == 0,
+                    "a preview on the card was read at its publication");
+            const auto expected = Bytes(immediate);
+            const void *mapped = card.Map();
+            Require(mapped && !expected.empty() && std::memcmp(mapped, expected.data(), expected.size()) == 0,
+                    "a preview on the card reads back other bytes than the immediate one");
+            card.Unmap();
+            Require(picture->reads == 1 && Bytes(card) == expected && !card.CaptureCard().picture,
+                    "a preview on the card was read twice, or is still offered after a read");
+            // The card gives nothing: the publication before stays, with its own frame, through
+            // later previews too.
+            auto const lost = std::make_shared<HostPicture>(nullptr);
+            for (int i = 0; i < 2; ++i) {
+                card.PublishCard(lost, values, presentation, std::make_shared<const PublishedFrame>());
+                const void *shown = card.Map();
+                Require(shown && std::memcmp(shown, expected.data(), expected.size()) == 0,
+                        "a picture that the card refused changed the pixels");
+                Require(card.Capture().frame == frame, "an old view has the frame of a refused picture");
+                card.Unmap();
+                Require(card.CapturePublished().frame == frame && card.CapturePresentationState().raw.frame == frame,
+                        "an old view has the frame of a refused picture");
+                Require(card.CaptureCard().picture == lost, "a refused picture is no longer tried");
+            }
+            // One that comes late is taken at the next read.
+            auto const late = std::make_shared<HostPicture>(pixels, 1);
+            auto const lateFrame = std::make_shared<const PublishedFrame>();
+            card.PublishCard(late, values, presentation, lateFrame);
+            Require(card.Capture().frame == frame, "a late picture was shown before it came");
+            Require(card.Capture().frame == lateFrame && Bytes(card) == expected, "a late picture was not taken");
+        }
+    }
+    // A host that maps: the next previews go through host memory, then the card is tried again.
+    CardPresentation presentation;
+    presentation.Enable(true);
+    Require(!presentation.NextPreview(), "a preview stays on the card with no viewport to show it");
+    presentation.AddViewport(1);
+    Require(presentation.NextPreview() && presentation.Fallback() != "the host reads the previews",
+            "previews do not stay on the card");
+    presentation.HostRead();
+    int mapped = 0;
+    while (mapped < 1000 && !presentation.NextPreview()) ++mapped;
+    Require(mapped > 0 && mapped < 1000, "a host's Map does not hold the previews back for a while");
+    presentation.Fail("a test");
+    Require(!presentation.NextPreview() && presentation.Fallback() == "a test",
+            "a failure does not end the previews on the card");
+    presentation.Enable(true);
+    Require(!presentation.NextPreview(), "a failure is forgotten though the setting did not change");
+    presentation.Enable(false);
+    Require(presentation.Fallback().empty() && !presentation.NextPreview(),
+            "a preview stays on the card though the setting is off");
+    presentation.Enable(true);
+    Require(presentation.NextPreview(), "turning the setting on again does not try again");
+    presentation.NotePreview(false, "a refusal");
+    Require(presentation.Fallback() == "a refusal", "the device's reason is not reported");
+    presentation.NotePreview(false);
+    Require(presentation.Fallback() != "a refusal", "an old reason of the device is reported");
+    presentation.NotePreview(true);
+    Require(presentation.Fallback().empty() && presentation.Path() == std::string("gpu"),
+            "a reason is reported for a preview on the card");
+    // A driver that copies wrongly does so for every viewport.
+    CardPresentation other;
+    other.Enable(true);
+    other.AddViewport(1);
+    Require(other.NextPreview(), "a second viewport does not get previews on the card");
+    presentation.Reject("wrong copies");
+    Require(presentation.Fallback() == "wrong copies" && !other.NextPreview() && !other.Fallback().empty(),
+            "wrong copies in one viewport leave the others on the card");
+    presentation.Enable(false);
+    presentation.Enable(true);
+    Require(presentation.NextPreview() && other.NextPreview(), "turning the setting on again does not try again");
+}
+
+// Previews change between the card and host memory in the middle of a move: the setting is turned
+// off and on, a CPU that rendered for the GPU hands over, or the device is lost.
+void PreviewsChangeTheirWay()
+{
+    auto const presentation = std::make_shared<CardPresentation>();
+    PrismRenderBuffer buffer(SdfPath("/way"), nullptr);
+    buffer.Allocate(GfVec3i(16, 8, 1), HdFormatFloat32Vec4, false);
+    auto frameOf = [](uint64_t revision) {
+        auto frame = std::make_shared<PublishedFrame>();
+        frame->cameraRevision = revision;
+        return frame;
+    };
+    auto host = [&](float value, uint64_t revision) {
+        buffer.PublishPreviewFloat(4, 2, std::vector<float>(32, value), 4, frameOf(revision), true);
+    };
+    auto card = [&](float value, uint64_t revision, bool lost = false) {
+        auto pixels = std::make_shared<prism::device::CardPixels>();
+        pixels->width = 4;
+        pixels->height = 2;
+        pixels->colour.assign(32, value);
+        auto const picture = std::make_shared<HostPicture>(lost ? nullptr : pixels);
+        buffer.PublishCard(picture, [](prism::device::CardPixels const &read, std::vector<float> *floats,
+                                       std::vector<int> *) { *floats = read.colour; }, presentation, frameOf(revision));
+        Require(buffer.CaptureCard().picture == picture && picture->reads == 0, "a preview on the card is not offered");
+        return std::weak_ptr<HostPicture>(picture);
+    };
+    auto shows = [&](float value, uint64_t revision) {
+        const auto view = buffer.Capture();
+        const auto state = buffer.CapturePresentationState();
+        return view.frame->cameraRevision == revision && state.raw.frame == view.frame &&
+            *reinterpret_cast<const float *>(view.pixels->data()) == value;
+    };
+    host(1.0f, 1);
+    Require(shows(1.0f, 1) && !buffer.CaptureCard().picture, "a preview in host memory");
+    const auto drawn = card(2.0f, 2);
+    host(3.0f, 3);
+    Require(drawn.expired() && !buffer.CaptureCard().picture, "a preview in host memory keeps the card's before it");
+    Require(shows(3.0f, 3), "a preview in host memory after one on the card");
+    (void)card(4.0f, 4);
+    Require(shows(4.0f, 4), "a preview on the card after one in host memory");
+    const auto lost = card(5.0f, 5, true);
+    Require(shows(4.0f, 4), "a lost card's preview changes what is shown");
+    host(6.0f, 6);
+    Require(shows(6.0f, 6) && lost.expired(), "the preview after a lost card");
+    // The first pass of the full render.
+    const auto last = card(7.0f, 7);
+    buffer.BeginFrame(VtValue(GfVec4f(0.0f)), true);
+    const float values[4] = {8.0f, 8.0f, 8.0f, 1.0f};
+    for (unsigned y = 0; y < 8; ++y)
+        for (unsigned x = 0; x < 16; ++x) buffer.WriteFloat(x, y, values, 4, false);
+    buffer.Publish(frameOf(7));
+    Require(shows(8.0f, 7) && last.expired(), "the first pass after a preview on the card");
+}
+
+// Which copies of pictures are checked, and against what (card_copy_check.h).
+void CopiesAreChecked()
+{
+    using prism::device::CardSamples;
+    using prism::hydra::CardCopyCheck;
+    for (unsigned size : {1u, 5u, 16u, 270u, 3840u})
+        for (unsigned i = 0; i < CardSamples::kSide; ++i)
+            Require(CardSamples::Place(i, size) < size && (i == 0 || CardSamples::Place(i - 1, size) <= CardSamples::Place(i, size)),
+                    "a sample lies outside the picture");
+    auto samples = [](float colour, float depth) {
+        CardSamples result;
+        result.colour.fill(colour);
+        result.depth.fill(depth);
+        return result;
+    };
+    CardCopyCheck moving;
+    Require(moving.Due(samples(1.0f, 0.5f), true) && moving.Fresh(), "a new memory is not checked");
+    moving.Passed(samples(1.0f, 0.5f), true);
+    Require(moving.Due(samples(1.0f, 0.5f), true) && !moving.Fresh(), "a memory's second picture is not checked");
+    moving.Passed(samples(2.0f, 0.25f), true);
+    Require(!moving.Due(samples(3.0f, 0.75f), true), "the check does not end");
+    // A light that moves changes the colour alone: the depth is proven when the camera moves.
+    CardCopyCheck still;
+    for (float colour : {1.0f, 2.0f}) still.Passed(samples(colour, 1.5f), true);
+    for (int i = 0; i < 100; ++i)
+        Require(!still.Due(samples(float(3 + i), i % 2 ? 1.5f : 1.0f), true), "a picture of the same depth is checked");
+    Require(still.Due(samples(200.0f, 0.5f), true), "the first other depth is not checked");
+    Require(!still.Due(samples(200.0f, 0.5f), false), "a depth that is not copied is checked");
+    still.Passed(samples(200.0f, 0.5f), true);
+    Require(!still.Due(samples(201.0f, 0.25f), true), "the check of a view that was still does not end");
+    // The depth comes later.
+    CardCopyCheck later;
+    for (float colour : {1.0f, 2.0f}) later.Passed(samples(colour, 0.5f), false);
+    Require(!later.Due(samples(3.0f, 0.5f), false) && later.Due(samples(3.0f, 0.5f), true), "a new depth is not checked");
+    // Whatever the depths are, one is left that none of them has.
+    CardSamples depths;
+    for (size_t i = 0; i < depths.depth.size(); ++i) depths.depth[i] = (float(i) + 0.5f) / float(depths.depth.size() + 1);
+    const float none = CardCopyCheck::NoDepth(depths);
+    Require(none > 0.0f && none < 1.0f, "the depth before a copy lies outside the range");
+    for (float depth : depths.depth)
+        Require(!CardCopyCheck::Holds(std::array{depth}, std::array{none}, true), "a sample has the depth before a copy");
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    Require(CardCopyCheck::Holds(std::array{1.0f, nan, inf, -0.25f}, std::array{1.0f, nan, inf, -0.25f}, false),
+            "an unchanged copy fails the check");
+    Require(CardCopyCheck::Holds(std::array{-0.25f, 0.5f, 1.5f}, std::array{0.0f, 0.5f, 1.0f}, true),
+            "a clamped depth fails the check");
+    for (float wrong : {0.999f, nan, CardCopyCheck::kNoColour})
+        Require(!CardCopyCheck::Holds(std::array{1.0f}, std::array{wrong}, false), "a changed copy passes the check");
+    prism::hydra::LateCopies late;
+    Require(!late.Late() && !late.Late(), "a late copy or two end the copies on the card");
+    late.InTime();
+    Require(!late.Late() && !late.Late() && late.Late(), "the third late copy in a row does not end them");
+}
+
+// A picture of one colour whose first read takes until the test lets it end.
+class SlowPicture final : public prism::device::CardPicture {
+public:
+    explicit SlowPicture(float value, bool held = false) : _free(!held)
+    {
+        _pixels->width = _pixels->height = 4;
+        _pixels->colour.assign(64, value);
+    }
+    Memory const &SharedMemory() const override { return _memory; }
+    prism::device::CardSamples const &Samples() const override { return _samples; }
+    bool ExportHandles(prism::device::SharedHandle *, prism::device::SharedHandle *, std::string *) const override { return false; }
+    bool TakeSignal() override { return false; }
+    void Retire() override {}
+    std::shared_ptr<const prism::device::CardPixels> Read(std::string *) override
+    {
+        reading.store(true);
+        while (!_free.load()) std::this_thread::yield();
+        return _pixels;
+    }
+    void Free() { _free.store(true); }
+    std::atomic<bool> reading{false};
+
+private:
+    Memory _memory;
+    prism::device::CardSamples _samples;
+    std::shared_ptr<prism::device::CardPixels> _pixels = std::make_shared<prism::device::CardPixels>();
+    std::atomic<bool> _free;
+};
+
+void ReadsFromTheCardLeaveTheBufferFree()
+{
+    auto const presentation = std::make_shared<CardPresentation>();
+    auto const values = [](prism::device::CardPixels const &read, std::vector<float> *floats, std::vector<int> *) {
+        *floats = read.colour;
+    };
+    PrismRenderBuffer buffer(SdfPath("/slow"), nullptr);
+    buffer.Allocate(GfVec3i(16, 16, 1), HdFormatFloat32Vec4, false);
+    auto publish = [&](std::shared_ptr<SlowPicture> const &picture, uint64_t revision) {
+        auto frame = std::make_shared<PublishedFrame>();
+        frame->cameraRevision = revision;
+        buffer.PublishCard(picture, values, presentation, frame);
+    };
+    auto const first = std::make_shared<SlowPicture>(1.0f, true);
+    publish(first, 1);
+    auto reader = std::async(std::launch::async, [&] {
+        const float value = *static_cast<const float *>(buffer.Map());
+        buffer.Unmap();
+        return value;
+    });
+    while (!first->reading.load()) std::this_thread::yield();
+    // A draw looks at the publication meanwhile, and the render thread publishes the next one.
+    auto others = std::async(std::launch::async, [&] {
+        const bool same = buffer.CaptureCard().picture == first;
+        publish(std::make_shared<SlowPicture>(2.0f), 2);
+        return same;
+    });
+    const bool free = others.wait_for(std::chrono::seconds(20)) == std::future_status::ready;
+    first->Free();
+    Require(others.get(), "a draw sees another picture while a host reads one");
+    Require(free, "a read from the card keeps the draw and the render thread waiting");
+    Require(reader.get() == 2.0f, "a host maps an older picture than the newest");
+    // Pictures come faster than a host reads them: it always gets one with its own frame.
+    std::atomic<bool> done{false};
+    auto writer = std::async(std::launch::async, [&] {
+        for (int i = 3; i < 2000; ++i) publish(std::make_shared<SlowPicture>(float(i)), uint64_t(i));
+        done.store(true);
+    });
+    for (bool last = false; !last;) {
+        last = done.load();
+        const float value = *static_cast<const float *>(buffer.Map());
+        auto const frame = buffer.Capture().frame;
+        buffer.Unmap();
+        Require(frame && float(frame->cameraRevision) == value, "pixels came with another picture's frame");
+    }
+    writer.get();
 }
 
 // A preview with the values of the last one keeps its pixels; any other
@@ -286,6 +622,10 @@ int RunPreviewPublicationTests()
 {
     try {
         DeferredMatchesImmediate();
+        CardPreviewsMatchImmediate();
+        CopiesAreChecked();
+        PreviewsChangeTheirWay();
+        ReadsFromTheCardLeaveTheBufferFree();
         UnchangedPreviewsKeepTheirPixels();
         PreviewsPublishWhatIsRead();
     } catch (std::exception const &error) {

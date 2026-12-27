@@ -182,6 +182,7 @@ if(PRISM_ENABLE_METAL)
     endif()
     set(_prism_metal_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/device/metal/metal_device.mm"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/device/metal/metal_preview_filter.mm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/device/metal/metal_card_preview.mm"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/selftest/metal_info.mm")
     # The Metal device's denoiser: OIDN's Metal device on the render queue
     # (docs/denoising.md). Built with any OIDN; an OIDN built without
@@ -343,6 +344,7 @@ if(PRISM_ENABLE_VULKAN)
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_acceleration.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_dispatch.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_volumes.cpp"
+                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_card_clock.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_dispatch_grid.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_program_pipeline.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_speculation.cpp"
@@ -352,6 +354,7 @@ if(PRISM_ENABLE_VULKAN)
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/link_unit_trimmer.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_cost_profile.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_preview_filter.cpp"
+                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_card_preview.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/packed_shaders.cpp")
     target_compile_definitions(prism PRIVATE PRISM_HAS_VULKAN=1)
     if(WIN32)
