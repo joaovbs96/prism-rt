@@ -256,6 +256,11 @@ if(PRISM_ENABLE_METAL)
         ENVIRONMENT "${_prism_test_environment}"
         SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
 endif()
+# The handles that name memory of the card for another graphics API.
+add_executable(prism_shared_handle_test tests/unit/devices/shared_handle_test.cpp)
+target_link_libraries(prism_shared_handle_test PRIVATE PrismRT::core)
+add_test(NAME prism_shared_handle_test COMMAND prism_shared_handle_test)
+set_tests_properties(prism_shared_handle_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 # Every core Vulkan function the device calls is in the table that builds
 # opening the loader at run time resolve (src/device/vulkan/vulkan_functions.inc),
 # checked on every platform: a missing one compiles only where the loader is

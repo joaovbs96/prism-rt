@@ -395,10 +395,19 @@ endif()
 
 # Previews that stay on the card (device/card_picture.h) against the way through host memory, their
 # memory, their copies into OpenGL textures, and a device that is lost while a viewport holds them.
-if(WIN32 AND PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN)
+set(_prism_card_preview_gl "")
+if(WIN32)
+    set(_prism_card_preview_gl opengl32 user32 gdi32)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(OpenGL QUIET COMPONENTS EGL)
+    if(TARGET OpenGL::EGL)
+        set(_prism_card_preview_gl OpenGL::EGL ${CMAKE_DL_LIBS})
+    endif()
+endif()
+if(_prism_card_preview_gl AND PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN)
     add_executable(prism_card_preview_test tests/unit/devices/card_preview_test.cpp src/hydra/vulkan_to_gl.cpp)
     target_link_libraries(prism_card_preview_test PRIVATE
-        PrismRT::core prism_usd hgi garch ${PXR_LIBRARIES} opengl32 user32 gdi32)
+        PrismRT::core prism_usd hgi garch ${PXR_LIBRARIES} ${_prism_card_preview_gl})
     foreach(_case kept opengl lost)
         add_test(NAME prism_card_preview_${_case}_vulkan COMMAND prism_card_preview_test
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" ${_case})
@@ -406,7 +415,9 @@ if(WIN32 AND PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN)
             ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache"
             LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77 TIMEOUT 600)
     endforeach()
-    set_property(TEST prism_card_preview_lost_vulkan APPEND PROPERTY ENVIRONMENT PRISM_GPU_SIMULATE_DEVICE_LOST=5)
+    # The previews go on through host memory, on the CPU device.
+    set_property(TEST prism_card_preview_lost_vulkan APPEND PROPERTY
+        ENVIRONMENT PRISM_GPU_SIMULATE_DEVICE_LOST=5 PRISM_GPU_STRICT=0)
 endif()
 
 # MDL layout parity: one material set in the compute kernel and as callable

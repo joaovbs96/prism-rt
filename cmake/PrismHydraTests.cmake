@@ -351,7 +351,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.cpp")
     # Previews that stay on the graphics card in an OpenGL window (prism:hydra:gpuPresentation): each
     # copy against the preview read back from the card, and the finished picture against the one with
     # the setting off. Then the setting and the device change during a movement.
-    if(WIN32 AND PRISM_ENABLE_VULKAN)
+    if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND PRISM_ENABLE_VULKAN)
         foreach(_case copies fault_colour fault_depth fault_stale fault_late memory switch preparing lost)
             add_test(NAME prism_hydra_card_presentation_${_case}_vulkan
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/card_presentation.py"
@@ -359,8 +359,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.cpp")
                     /World/Camera $<TARGET_FILE:prism_compare_images> "${CMAKE_BINARY_DIR}/card_presentation" ${_case})
             set_tests_properties(prism_hydra_card_presentation_${_case}_vulkan PROPERTIES
                 ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/card_presentation/cache"
-                LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900)
+                LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77 TIMEOUT 900)
         endforeach()
+        # The camera goes on moving on the CPU device.
+        set_property(TEST prism_hydra_card_presentation_lost_vulkan APPEND PROPERTY ENVIRONMENT PRISM_GPU_STRICT=0)
     endif()
 endif()
 # Materials follow incremental edits of an open session (value edit, texture connected and disconnected,

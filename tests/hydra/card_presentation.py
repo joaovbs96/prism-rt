@@ -1,4 +1,5 @@
-"""Previews that stay on the graphics card while an OpenGL host moves its camera (Vulkan, Windows).
+"""Previews that stay on the graphics card while an OpenGL host moves its camera (Vulkan; Windows and Linux,
+where the host opens an X11 window).
 
 usage: card_presentation.py <prism_hydra_view_timeline> <scene> <camera> <prism_compare_images> <scratch folder>
                             <copies|fault_colour|fault_depth|fault_stale|fault_late|memory|switch|preparing|lost>
@@ -9,6 +10,9 @@ import re
 import subprocess
 import sys
 
+if sys.platform == "linux" and not os.environ.get("DISPLAY"):
+    print("skipped: no X11 display")
+    sys.exit(77)
 host, scene, camera, compare, scratch, case = sys.argv[1:7]
 scratch = pathlib.Path(scratch) / case
 scratch.mkdir(parents=True, exist_ok=True)

@@ -1,9 +1,11 @@
 // Previews that stay on the graphics card (device/card_picture.h) against those through host memory,
-// and their copies into OpenGL textures (hydra/vulkan_to_gl.h) in a window that is never shown.
+// and their copies into OpenGL textures (hydra/vulkan_to_gl.h) in a window that is never
+// shown (Windows) or without one (EGL).
 // prism_card_preview_test <scene.usd> [kept|opengl|lost], lost with PRISM_GPU_SIMULATE_DEVICE_LOST.
 #include "camera/camera_projection.h"
 #include "device/card_picture.h"
 #include "device/device.h"
+#include "device/device_teardown.h"
 #include "hydra/vulkan_to_gl.h"
 #include "session/progressive_target.h"
 #include "../scene_api_test_util.h"
@@ -25,7 +27,17 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
 #include <windows.h>
+#else
+#define EGL_NO_X11
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+
+#include <cstring>
+#include <filesystem>
+#include <iterator>
+#endif
 
 namespace {
 
@@ -43,6 +55,31 @@ void check(bool condition, std::string const& message)
     std::cerr << "FAILED: " << message << '\n';
     ++failures;
 }
+
+void SetVariable(const char* name, const char* value)
+{
+#if defined(_WIN32)
+    _putenv_s(name, value);
+#else
+    if (*value) setenv(name, value, 1);
+    else unsetenv(name);
+#endif
+}
+
+// The files this process has open: each handle of shared memory is one on Linux.
+long OpenFiles()
+{
+#if defined(__linux__)
+    return long(std::distance(std::filesystem::directory_iterator("/proc/self/fd"), {}));
+#else
+    return 0;
+#endif
+}
+
+// What this machine lacks for the test.
+struct Skip : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 
 // A projection's depth, and a colour matrix.
 CardPreview Finish(bool transform)
@@ -197,11 +234,9 @@ void CheckMemory(Previews& previews)
               shared.bytes == uint64_t(shared.width) * shared.height * 20 && shared.allocationBytes >= shared.bytes,
           "the memory has the view's size");
 
-    void *memory = nullptr, *semaphore = nullptr;
+    SharedHandle memory, semaphore;
     std::string error;
     check(held[0]->ExportHandles(&memory, &semaphore, &error) && memory && semaphore, "the handles: " + error);
-    if (memory) CloseHandle(memory);
-    if (semaphore) CloseHandle(semaphore);
     check(held[0]->TakeSignal() && !held[0]->TakeSignal(), "one caller takes the signal");
 
     // Memory that a picture uses stays, whoever asks.
@@ -232,18 +267,19 @@ void CheckLimits(Previews& previews)
     check(previews.device.TrimPreviews(0ms), "the memory of a large view is given back");
     previews.width = before.width;
     previews.height = before.height;
-    _putenv_s("PRISM_GPU_FREE_MEMORY_MIB", "1");
+    SetVariable("PRISM_GPU_FREE_MEMORY_MIB", "1");
     check(!previews.Card(false, &reason) && reason == "too little device memory is free",
           "without free memory a preview is refused: " + reason);
-    _putenv_s("PRISM_GPU_FREE_MEMORY_MIB", "");
+    SetVariable("PRISM_GPU_FREE_MEMORY_MIB", "");
     check(bool(previews.Card()), "with free memory again it is kept");
     check(previews.device.KeepsPreviews(), "the device keeps previews to the end");
 }
 
+#if defined(_WIN32)
 // An OpenGL context of its own.
-class Context {
+class GlContext {
 public:
-    Context()
+    explicit GlContext(CardPicture::Memory const&)
     {
         m_window = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 16, 16, nullptr, nullptr, nullptr, nullptr);
         m_dc = GetDC(m_window);
@@ -252,28 +288,121 @@ public:
         SetPixelFormat(m_dc, ChoosePixelFormat(m_dc, &format), &format);
         m_context = wglCreateContext(m_dc);
         Current(true);
-        if (!m_context || !GarchGLApiLoad()) throw std::runtime_error("no OpenGL context");
-        m_hgi = pxr::Hgi::CreateNamedHgi(pxr::HgiTokens->OpenGL);
+        if (!m_context) throw std::runtime_error("no OpenGL context");
     }
-    ~Context()
+    ~GlContext()
     {
-        Current(true);
-        m_hgi.reset();
         Current(false);
         wglDeleteContext(m_context);
         ReleaseDC(m_window, m_dc);
         DestroyWindow(m_window);
     }
     void Current(bool on) { wglMakeCurrent(on ? m_dc : nullptr, on ? m_context : nullptr); }
-    pxr::Hgi* operator->() { return m_hgi.get(); }
-    pxr::Hgi* Get() { return m_hgi.get(); }
 
 private:
     HWND m_window = nullptr;
     HDC m_dc = nullptr;
     HGLRC m_context = nullptr;
+};
+#else
+// An OpenGL context of its own, without a surface, on the graphics card of `picture`.
+class GlContext {
+public:
+    explicit GlContext(CardPicture::Memory const& picture)
+    {
+        const auto queryDevices = Function<PFNEGLQUERYDEVICESEXTPROC>("eglQueryDevicesEXT");
+        const auto platformDisplay = Function<PFNEGLGETPLATFORMDISPLAYEXTPROC>("eglGetPlatformDisplayEXT");
+        EGLDeviceEXT devices[16] = {};
+        EGLint count = 0;
+        if (!queryDevices || !platformDisplay || !queryDevices(16, devices, &count)) count = 0;
+        for (EGLint i = 0; i < count; ++i) {
+            if (Start(platformDisplay(EGL_PLATFORM_DEVICE_EXT, devices[i], nullptr)) && RunsOn(picture)) return;
+            End();
+        }
+        throw Skip("no EGL device is the graphics card of the Vulkan device");
+    }
+    ~GlContext() { End(); }
+    GlContext(GlContext const&) = delete;
+    void Current(bool on)
+    {
+        eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, on ? m_context : EGL_NO_CONTEXT);
+    }
+
+private:
+    template <typename T>
+    static T Function(const char* name) { return reinterpret_cast<T>(eglGetProcAddress(name)); }
+
+    bool Start(EGLDisplay display)
+    {
+        if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) return false;
+        m_display = display;
+        const EGLint wanted[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
+        const EGLint version[] = {EGL_CONTEXT_MAJOR_VERSION, 4, EGL_CONTEXT_MINOR_VERSION, 5,
+                                  EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT, EGL_NONE};
+        EGLConfig config = nullptr;
+        EGLint count = 0;
+        if (!eglChooseConfig(display, wanted, &config, 1, &count) || count != 1 || !eglBindAPI(EGL_OPENGL_API)) return false;
+        m_context = eglCreateContext(display, config, EGL_NO_CONTEXT, version);
+        return m_context && eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, m_context);
+    }
+    static bool RunsOn(CardPicture::Memory const& picture)
+    {
+        const auto integers = Function<void (*)(GLenum, GLint*)>("glGetIntegerv");
+        const auto uuid = Function<void (*)(GLenum, GLuint, GLubyte*)>("glGetUnsignedBytei_vEXT");
+        constexpr GLenum kCount = 0x9596, kDevice = 0x9597; // GL_NUM_DEVICE_UUIDS_EXT, GL_DEVICE_UUID_EXT
+        GLint count = 0;
+        if (integers && uuid) integers(kCount, &count);
+        for (GLint i = 0; i < count; ++i) {
+            GLubyte device[16] = {};
+            uuid(kDevice, GLuint(i), device);
+            if (std::memcmp(device, picture.deviceId, sizeof(device)) == 0) return true;
+        }
+        return false;
+    }
+    void End()
+    {
+        if (m_display == EGL_NO_DISPLAY) return;
+        Current(false);
+        if (m_context) eglDestroyContext(m_display, m_context);
+        eglTerminate(m_display);
+        m_context = EGL_NO_CONTEXT;
+        m_display = EGL_NO_DISPLAY;
+    }
+
+    EGLDisplay m_display = EGL_NO_DISPLAY;
+    EGLContext m_context = EGL_NO_CONTEXT;
+};
+#endif
+
+// Such a context with OpenUSD's functions for it.
+class Context {
+public:
+    explicit Context(CardPicture::Memory const& picture) : m_gl(picture)
+    {
+        if (!GarchGLApiLoad()) throw std::runtime_error("no OpenGL functions");
+        m_hgi = pxr::Hgi::CreateNamedHgi(pxr::HgiTokens->OpenGL);
+    }
+    ~Context()
+    {
+        Current(true);
+        m_hgi.reset();
+    }
+    void Current(bool on) { m_gl.Current(on); }
+    pxr::Hgi* operator->() { return m_hgi.get(); }
+    pxr::Hgi* Get() { return m_hgi.get(); }
+
+private:
+    GlContext m_gl;
     pxr::HgiUniquePtr m_hgi;
 };
+
+CardPicture::Memory MemoryOf(Previews& previews)
+{
+    std::string error;
+    const Picture picture = previews.Card(false, &error);
+    if (!picture) throw std::runtime_error("no preview on the card: " + error);
+    return picture->SharedMemory();
+}
 
 // A viewport's textures and importer. Copies run with pixel transfer state that none expects.
 class Viewport {
@@ -356,7 +485,7 @@ private:
 void CheckOpenGl(Previews& previews)
 {
     using Result = CardImporter::Result;
-    Context context;
+    Context context(MemoryOf(previews));
     Viewport viewport(context, previews.width, previews.height);
     auto next = [&](bool move = true) {
         if (move) previews.Move();
@@ -386,7 +515,7 @@ void CheckOpenGl(Previews& previews)
     glFinish();
     viewport.importer->Trim();
     check(previews.device.TrimPreviews(0ms), "a view at rest holds no memory: the device frees it");
-    const Picture after = next();
+    Picture after = next();
     check(viewport.Copy(after) == Result::Copied && viewport.Holds(after), "a move after a rest is copied again");
     {
         // Memory that only the device gave back.
@@ -397,12 +526,35 @@ void CheckOpenGl(Previews& previews)
     viewport.importer->Release();
     (void)previews.device.TrimPreviews(0ms);
     viewport.importer->Release();
-    const Picture later = next();
-    check(viewport.Copy(later) == Result::Copied && viewport.Holds(later), "a copy after the device freed its memory");
+    {
+        const Picture later = next();
+        check(viewport.Copy(later) == Result::Copied && viewport.Holds(later), "a copy after the device freed its memory");
+    }
+
+    // At rest a viewport and the device hold no handle, however many sizes and faults came before.
+    auto rest = [&] {
+        glFinish();
+        viewport.importer->Trim();
+        check(previews.device.TrimPreviews(0ms), "a view at rest holds no memory");
+        return OpenFiles();
+    };
+    after.reset();
+    const long filesBefore = rest();
+    const unsigned height = previews.height;
+    for (int i = 1; i <= 100; ++i) {
+        previews.height = previews.previewHeight = height + unsigned(i % 25);
+        Viewport resized(context, previews.width, previews.height);
+        const Picture picture = next();
+        check(resized.Copy(picture) == Result::Copied && resized.Holds(picture), "a copy after a resize: " + resized.reason);
+    }
+    previews.height = previews.previewHeight = height;
+    const long filesResized = rest();
+    check(filesResized <= filesBefore, "100 sizes leave files open: " + std::to_string(filesBefore) + " before, " +
+          std::to_string(filesResized) + " after");
 
     // Each fault of a driver is found, before anything is shown.
     for (std::string const fault : {"colour", "depth", "stale", "late"}) {
-        _putenv_s("PRISM_TEST_GPU_PRESENTATION_FAULT", fault.c_str());
+        SetVariable("PRISM_TEST_GPU_PRESENTATION_FAULT", fault.c_str());
         viewport.Reset();
         int copied = 0;
         auto result = Result::Copied;
@@ -419,14 +571,18 @@ void CheckOpenGl(Previews& previews)
     }
     {
         // A driver that keeps the depth shows no fault before the camera moves.
-        _putenv_s("PRISM_TEST_GPU_PRESENTATION_FAULT", "stale");
+        SetVariable("PRISM_TEST_GPU_PRESENTATION_FAULT", "stale");
         viewport.Reset();
         int copied = 0;
         for (int i = 0; i < 12; ++i) copied += viewport.Copy(next(false)) == Result::Copied;
         check(copied == 12 && viewport.Copy(next()) == Result::Wrong, "a fault is found after a still view: " +
               std::to_string(copied) + ", " + viewport.reason);
     }
-    _putenv_s("PRISM_TEST_GPU_PRESENTATION_FAULT", "");
+    SetVariable("PRISM_TEST_GPU_PRESENTATION_FAULT", "");
+    viewport.Reset();
+    const long filesFaults = rest();
+    check(filesFaults <= filesBefore, "faults leave files open: " + std::to_string(filesBefore) + " before, " +
+          std::to_string(filesFaults) + " after");
 
     // Without its context a viewport touches nothing, and what it held is not written again.
     viewport.Reset();
@@ -445,17 +601,18 @@ void CheckOpenGl(Previews& previews)
 // The device ends while the viewport holds its pictures.
 void CheckLost(Previews& previews)
 {
-    Context context;
-    Viewport viewport(context, previews.width, previews.height);
     std::string error;
+    Picture picture = previews.Card(false, &error);
+    if (!picture) throw std::runtime_error("no preview on the card: " + error);
+    Context context(picture->SharedMemory());
+    Viewport viewport(context, previews.width, previews.height);
     Picture held;
     int copied = 0;
-    for (int i = 0; i < 16; ++i) {
-        Picture picture = previews.Card(false, &error);
-        if (!picture) break;
+    for (int i = 0; i < 16 && picture; ++i) {
         copied += viewport.Copy(picture) == CardImporter::Result::Copied;
         held = std::move(picture);
         previews.Move();
+        picture = previews.Card(false, &error);
     }
     check(!previews.device.KeepsPreviews() && copied > 0, "the device is lost after " + std::to_string(copied) + " copies");
     check(held && !held->Read(&error) && !error.empty(), "a lost device gives no pixels");
@@ -505,10 +662,15 @@ int main(int argc, char** argv)
             CheckLimits(previews);
             const Picture kept = previews.Card();
             device.reset();
-            void *memory = nullptr, *semaphore = nullptr;
+            // The device ends on a thread of its own.
+            check(prism::device::WaitForReleasedMemory(30s), "the device gives its memory back");
+            SharedHandle memory, semaphore;
             check(kept && !kept->Read(&error) && !kept->TakeSignal() && !kept->ExportHandles(&memory, &semaphore, &error),
                   "a picture outlives its device");
         }
+    } catch (Skip const& skip) {
+        std::cout << "skipped: " << skip.what() << '\n';
+        return kSkipped;
     } catch (std::exception const& error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;

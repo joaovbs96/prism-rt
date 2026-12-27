@@ -114,7 +114,7 @@ public:
         : _pixels(std::move(pixels)), _late(late) {}
     Memory const &SharedMemory() const override { return _memory; }
     prism::device::CardSamples const &Samples() const override { return _samples; }
-    bool ExportHandles(void **, void **, std::string *) const override { return false; }
+    bool ExportHandles(prism::device::SharedHandle *, prism::device::SharedHandle *, std::string *) const override { return false; }
     bool TakeSignal() override { return false; }
     void Retire() override {}
     std::shared_ptr<const prism::device::CardPixels> Read(std::string *error) override
@@ -359,7 +359,7 @@ public:
     }
     Memory const &SharedMemory() const override { return _memory; }
     prism::device::CardSamples const &Samples() const override { return _samples; }
-    bool ExportHandles(void **, void **, std::string *) const override { return false; }
+    bool ExportHandles(prism::device::SharedHandle *, prism::device::SharedHandle *, std::string *) const override { return false; }
     bool TakeSignal() override { return false; }
     void Retire() override {}
     std::shared_ptr<const prism::device::CardPixels> Read(std::string *) override
