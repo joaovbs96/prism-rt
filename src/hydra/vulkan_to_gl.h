@@ -1,7 +1,8 @@
 #pragma once
 
-// Copies pictures of a Vulkan device (device/card_picture.h) into a viewport's OpenGL textures
-// on the graphics card. Windows and Linux; elsewhere Create gives null.
+// Copies pictures of a render device (device/card_picture.h) into a viewport's textures on the
+// graphics card: a Vulkan device's into OpenGL's on Windows and Linux (vulkan_to_gl.cpp), the Metal
+// device's into HgiMetal's (metal_to_hgi.mm). Elsewhere Create gives null.
 
 #include <pxr/imaging/hgi/hgi.h>
 #include <pxr/imaging/hgi/texture.h>
@@ -14,10 +15,10 @@ namespace prism::device { class CardPicture; }
 
 namespace prism::hydra {
 
-// Used on the thread whose OpenGL context is the viewport's.
+// Used on the thread that draws the viewport (OpenGL: whose context is the viewport's).
 class CardImporter {
 public:
-    // Null with the reason when `hgi` is not OpenGL or its driver cannot import memory.
+    // Null with the reason when nothing can be imported into textures of `hgi`.
     static std::unique_ptr<CardImporter> Create(pxr::Hgi *hgi, std::string *reason);
     virtual ~CardImporter() = default;
 

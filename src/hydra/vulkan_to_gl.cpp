@@ -465,7 +465,7 @@ std::unique_ptr<CardImporter> CardImporter::Create(Hgi *hgi, std::string *reason
 
 } // namespace prism::hydra
 
-#else
+#elif !PRISM_HAS_HGI_METAL
 
 namespace prism::hydra {
 
