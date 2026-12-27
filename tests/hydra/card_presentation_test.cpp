@@ -2,6 +2,7 @@
 // platform's Hgi, without a window. Each preview copied on the card is compared with what Map returns
 // for it (PRISM_TEST_PRESENTATION=1), the finished pictures with those of a host that keeps none.
 #include "hgi_objects.h"
+#include "viewport_highlight.h"
 
 #include <pxr/base/gf/frustum.h>
 #include <pxr/base/gf/matrix4d.h>
@@ -12,10 +13,6 @@
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/renderBuffer.h>
 #include <pxr/imaging/hd/tokens.h>
-#include <pxr/imaging/hgi/blitCmds.h>
-#include <pxr/imaging/hgi/blitCmdsOps.h>
-#include <pxr/imaging/hgi/hgi.h>
-#include <pxr/imaging/hgi/texture.h>
 #include <pxr/usd/sdf/layer.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
@@ -68,9 +65,9 @@ public:
             UsdGeomCamera(stage->GetPrimAtPath(SdfPath(camera))).GetCamera(UsdTimeCode::EarliestTime());
         m_transform = view.GetTransform();
         // The scene's own range is so wide that every depth is 1.
-        GfFrustum frustum = view.GetFrustum();
-        frustum.SetNearFar(GfRange1d(100, 3000));
-        m_projection = frustum.ComputeProjectionMatrix();
+        m_frustum = view.GetFrustum();
+        m_frustum.SetNearFar(GfRange1d(100, 3000));
+        m_projection = m_frustum.ComputeProjectionMatrix();
         UsdImagingGLEngine::Parameters parameters;
         parameters.rendererPluginId = kPrism;
         m_engine = std::make_unique<UsdImagingGLEngine>(parameters);
@@ -149,22 +146,39 @@ public:
         std::vector<float> picture;
         if (pixels) picture.assign(pixels, pixels + size_t(buffer->GetWidth()) * buffer->GetHeight() * 4);
         buffer->Unmap();
-        const size_t floats = size_t(m_width) * m_height * 4;
-        Require(picture.size() == floats, "no picture of the view's size");
-        HgiTextureGpuToCpuOp copy;
-        copy.gpuSourceTexture = m_engine->GetAovTexture(HdAovTokens->color);
-        Require(copy.gpuSourceTexture &&
-                    copy.gpuSourceTexture->GetDescriptor().format == HgiFormatFloat32Vec4 &&
-                    copy.gpuSourceTexture->GetDescriptor().dimensions == GfVec3i(m_width, m_height, 1),
-                "the viewport shows no float colour of its size");
-        picture.resize(2 * floats);
-        copy.cpuDestinationBuffer = picture.data();
-        copy.destinationByteOffset = floats * sizeof(float);
-        copy.destinationBufferByteSize = floats * sizeof(float);
-        HgiBlitCmdsUniquePtr commands = m_engine->GetHgi()->CreateBlitCmds();
-        commands->CopyTextureGpuToCpu(copy);
-        m_engine->GetHgi()->SubmitCmds(commands.get(), HgiSubmitWaitTypeWaitUntilCompleted);
+        const std::vector<float> shown = Shown();
+        Require(picture.size() == shown.size(), "no picture of the view's size");
+        picture.insert(picture.end(), shown.begin(), shown.end());
         return picture;
+    }
+    std::vector<float> Shown()
+    {
+        std::vector<float> shown = ShownPicture(*m_engine, m_width, m_height);
+        Require(!shown.empty(), "the viewport shows no float colour of its size");
+        return shown;
+    }
+    // Compares the highlight of each prim in the finished picture with what clicks select; the number of
+    // pixels that were compared inside the prims.
+    int CompareHighlights(SdfPathVector const& prims)
+    {
+        const TfToken outline("prism:selection:outline");
+        Set(outline, VtValue(false));
+        Select({});
+        Finish();
+        const std::vector<float> plain = Shown();
+        int selected = 0;
+        for (SdfPath const& prim : prims) {
+            Select({prim});
+            Draw();
+            const HighlightedPixels pixels = CompareHighlight(*m_engine, m_stage->GetPseudoRoot(), m_params, m_frustum,
+                                                              m_width, m_height, prim, plain, Shown());
+            std::cout << prim << ": " << pixels.selected << " pixels, " << pixels.wrong << " wrong" << std::endl;
+            Require(pixels.wrong == 0, "the highlight of " + prim.GetString() + " is not where clicks select it");
+            selected += pixels.selected;
+        }
+        Set(outline, VtValue(true));
+        Select({});
+        return selected;
     }
     std::string Statistic(char const* name) const
     {
@@ -196,6 +210,7 @@ private:
     VtValue m_presentation;
     std::unique_ptr<UsdImagingGLEngine> m_engine;
     UsdImagingGLRenderParams m_params;
+    GfFrustum m_frustum;
     GfMatrix4d m_transform, m_projection;
     int m_width = 0, m_height = 0, m_step = 0;
 };
@@ -255,7 +270,7 @@ int main(int argc, char** argv)
         Require(bool(stage), "cannot open the scene");
         SdfPathVector meshes;
         for (UsdPrim const& prim : stage->Traverse())
-            if (prim.IsA<UsdGeomGprim>() && meshes.empty()) meshes.push_back(prim.GetPath());
+            if (prim.IsA<UsdGeomGprim>()) meshes.push_back(prim.GetPath());
         auto begin = [&](char const* name) {
             std::cout << "- " << (step = name) << std::endl;
             std::fprintf(stderr, "- %s\n", name);
@@ -306,7 +321,7 @@ int main(int argc, char** argv)
 
         Require(!meshes.empty(), "nothing to select");
         begin("a view at rest");
-        for (SdfPathVector const& selected : {SdfPathVector(), meshes}) {
+        for (SdfPathVector const& selected : {SdfPathVector(), {meshes.front()}}) {
             view->Select(selected);
             const uint64_t made = view->ObjectsMade(20);
             Require(made == 0, "20 draws with " + std::to_string(selected.size()) + " prims selected make " +
@@ -314,9 +329,12 @@ int main(int argc, char** argv)
         }
         view->Select({});
 
-        begin("a selection");
+        begin("the highlight of a selection");
+        Require(view->CompareHighlights(meshes) > 1000, "too few pixels show the prims");
+
+        begin("a selection during a move");
         for (int round = 0; round < 2; ++round) {
-            view->Select(meshes);
+            view->Select({meshes.front()});
             for (int i = 0; i < 10; ++i) view->Move();
             view->Select({});
             view->MoveOnCard(5, step);
