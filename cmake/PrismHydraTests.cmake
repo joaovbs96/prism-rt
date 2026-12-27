@@ -365,6 +365,24 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.cpp")
         set_property(TEST prism_hydra_card_presentation_lost_vulkan APPEND PROPERTY ENVIRONMENT PRISM_GPU_STRICT=0)
     endif()
 endif()
+# The same in viewports that draw with HgiMetal, without a window: moves, resizes, switches of the setting,
+# the device and the renderer, a selection, two viewports, and faults of the copies.
+if(PRISM_ENABLE_METAL AND TARGET hgiMetal)
+    add_executable(prism_hydra_card_presentation_test tests/hydra/card_presentation_test.cpp)
+    target_include_directories(prism_hydra_card_presentation_test PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_card_presentation_test PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    set_target_properties(prism_hydra_card_presentation_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    add_dependencies(prism_hydra_card_presentation_test hdPrism)
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/card_presentation")
+    add_test(NAME prism_hydra_card_presentation_metal
+        COMMAND prism_hydra_card_presentation_test metal
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" /World/Camera
+            "${CMAKE_BINARY_DIR}/card_presentation/metal.log" "${CMAKE_BINARY_DIR}/card_presentation/cache")
+    set_tests_properties(prism_hydra_card_presentation_metal PROPERTIES TIMEOUT 900
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_HYDRA_NATIVE_TASKS=1;PRISM_TEST_PRESENTATION=1"
+        LABELS gpu RESOURCE_LOCK gpu)
+endif()
 # Materials follow incremental edits of an open session (value edit, texture connected and disconnected,
 # topology): the image equals a fresh engine's after each edit. On Vulkan a structural edit plans a new
 # material set and a replay of the edits finds its kernels in the shader cache; the callables run takes a
