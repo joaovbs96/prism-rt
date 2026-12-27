@@ -429,6 +429,7 @@ def test_programs(base: Path) -> None:
         "a host that outlives the viewer": ("bin/hydra_viewport_host", "parent process", "", "parent process"),
         "a compiler that does not start": ("dxc/dxc", "--version", "--help", "dxc"),
         "a picture that is never ready": ("env_setup.sh", "converged", "", "'converged'"),
+        "a picture without its materials": ("python/bin/python3", "$SET_UP", "$SET_UP, error material", "do not compile"),
         "a check that writes into the package": ("dxc/dxc", "test", 'touch "${0%/*}/new"; test', "dxc/new")}
     for what, (file, old, new, message) in changes.items():
         text = programs[file]

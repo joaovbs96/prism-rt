@@ -496,7 +496,10 @@ def check_programs(folder: Path, system: System) -> None:
                 command = f'cmd /d /s /c "call "{tree / "env_setup.bat"}" && {python}"'
             else:
                 command = ["/bin/bash", "-c", '. "$1/env_setup.sh" && exec "${@:2}"', "bash", tree, *python]
-            run(command, environment, expected)
+            said = run(command, environment, expected)
+            # Without MDL or the MaterialX libraries, the picture gets ready all the same, in magenta.
+            if "error material" in said:
+                raise SystemExit(f"the package's materials do not compile:\n{said}")
     if files_of(folder) != before:
         raise SystemExit("the checks changed the package: " + ", ".join(sorted({*files_of(folder)} ^ {*before})))
 
