@@ -22,6 +22,8 @@ In the folder of the package, run `prism_viewer.bat` on Windows, or `./prism_vie
 
 On Windows, `bin\prismrt-viewer.exe` starts it without the launcher's short console window. It finds the package from its own folder.
 
+On macOS, unlock a downloaded package once before the first start (`xattr -dr com.apple.quarantine prismrt-<version>`, see [Install](site/get-started/install.md#macos)). Then a double click on `PrismRT Viewer.command` in the Finder starts the viewer too, in a Terminal window. Keep that window open while you use the viewer.
+
 [Install](site/get-started/install.md#prismrt-viewer) lists what the viewer needs on each system.
 
 On Linux, nothing installs itself. For PrismRT Viewer in the application menu and its icon in the task bar, run this once in the folder of the package. It writes the package's desktop entry with the paths of that folder into your own applications folder:

@@ -108,7 +108,7 @@ cd prismrt-<version>
 
 The `xattr` command is necessary because the programs are not notarized. The last command renders a sample scene to `cornell_box.png`.
 
-To look at your own scenes, run `./usdview.sh` or `./prism_viewer.sh` ([PrismRT Viewer](#prismrt-viewer)).
+To look at your own scenes, run `./usdview.sh` or `./prism_viewer.sh` ([PrismRT Viewer](#prismrt-viewer)). A double click on `PrismRT Viewer.command` in the Finder starts the viewer too; on a `.sh` file it opens an editor.
 
 Metal works without more software: the package compiles its shaders with SPIRV-Cross. Apple's [Metal shader converter](https://developer.apple.com/metal/shader-converter/) is used only by PrismRT built from source with its headers. See [Metal shader paths](../../metal_shader_paths.md).
 
@@ -132,7 +132,7 @@ The packages have a small viewer for USD scenes and MaterialX materials, `prism_
 
 ## Launchers
 
-The launchers are in the package's folder. They end in `.bat` on Windows and in `.sh` on Linux and macOS, where they also start through a link, such as one in a folder on your `PATH`.
+The launchers are in the package's folder. They end in `.bat` on Windows and in `.sh` on Linux and macOS, where they also start through a link, such as one in a folder on your `PATH`. On macOS, `PrismRT Viewer.command` starts `prism_viewer.sh` with a double click.
 
 | Launcher | Use |
 | --- | --- |
