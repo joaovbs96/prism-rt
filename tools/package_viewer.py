@@ -485,8 +485,8 @@ def check_programs(folder: Path, system: System) -> None:
             raise SystemExit(f"the package's own scenes give warnings:\n{said}")
         for scene in others:
             run([start, "--check", scene], environment)
-        scripts = ((SAMPLES_CHECK, samples, ""),
-                   (HYDRA_CHECK, [assets / "scenes/ShaderballCarPaint.usda", "/World/Camera"], "converged"))
+        shaderball = [assets / "scenes/ShaderballCarPaint.usda", "/standard_shader_ball_scene/camera"]
+        scripts = ((SAMPLES_CHECK, samples, ""), (HYDRA_CHECK, shaderball, "converged"))
         for text, words, expected in scripts:
             script = home / "check.py"
             script.write_text(text, encoding="utf-8")

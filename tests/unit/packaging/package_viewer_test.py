@@ -414,7 +414,7 @@ def test_programs(base: Path) -> None:
         "dxc/dxc": 'test "$1" = --version',
         "env_setup.sh": "export SET_UP=converged",
         "python/bin/python3": 'test "$1" = -B && test -f "$3" || exit 9; grep -q ComputeAllDependencies "$2" && exit 0; '
-                              'test "$4" = /World/Camera && echo "Warning: $SET_UP"'}
+                              'test "$4" = /standard_shader_ball_scene/camera && echo "Warning: $SET_UP"'}
     for file, text in programs.items():
         write(folder / file, f"#!/bin/bash\n{text}\n")
     os.environ["PRISM_CHECK_TEST"] = "warning: a setting of this user"

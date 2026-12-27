@@ -352,7 +352,7 @@ def check_scene_plugins(python: Path, render: Path) -> None:
 # argument) of a stage (the first) on the CPU until it converges.
 HYDRA_CHECK = """
 import sys, time
-from pxr import Gf, Sdf, Usd, UsdImagingGL
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdImagingGL
 plugins = UsdImagingGL.Engine.GetRendererPlugins()
 assert "HdPrismRendererPlugin" in plugins, plugins
 parameters = UsdImagingGL.Engine.Parameters()
@@ -361,6 +361,7 @@ parameters.rendererPluginId = "HdPrismRendererPlugin"
 engine = UsdImagingGL.Engine(parameters)
 assert engine.GetCurrentRendererId() == "HdPrismRendererPlugin", engine.GetCurrentRendererId()
 stage = Usd.Stage.Open(sys.argv[1])
+assert UsdGeom.Camera.Get(stage, sys.argv[2]), f"{sys.argv[1]} has no camera {sys.argv[2]}"
 engine.SetCameraPath(Sdf.Path(sys.argv[2]))
 engine.SetRenderViewport(Gf.Vec4d(0, 0, 32, 32))
 engine.SetRendererSetting("prism:sampling:samples", 2)
