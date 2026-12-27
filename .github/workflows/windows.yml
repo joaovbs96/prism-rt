@@ -470,6 +470,12 @@ jobs:
           python tools/check_deps.py
           if ($LASTEXITCODE) { throw "the repository disagrees with tools/deps.json" }
 
+      # Early, so that a mistake in these calls shows long before the picture check.
+      - name: OpenGL pixel formats of this machine
+        run: |
+          python -c "import sys; sys.path.insert(0, 'tools'); import check_package_pictures as c; print([hex(f) for f in c.pixel_formats()], c.only_own_opengl())"
+          if ($LASTEXITCODE) { throw "the pixel formats cannot be read" }
+
       # Early, so that a wrong key or commit fails the job at once.
       - name: Get PrismRT Viewer's sources
         if: env.WITH_VIEWER == 'true'
