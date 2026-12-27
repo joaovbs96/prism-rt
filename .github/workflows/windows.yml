@@ -799,6 +799,15 @@ jobs:
           "ZIP=$zip" >> $env:GITHUB_ENV
           # The zip's top-level folder.
           "PACKAGE_FOLDER=prismrt-$version" >> $env:GITHUB_ENV
+          "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
+
+      # PrismRT Viewer's own package, from the finished folder of the other one.
+      - name: Package PrismRT Viewer
+        run: |
+          python -I tools/package_viewer.py --package "$env:OUT\package\$env:PACKAGE_FOLDER" --package-version $env:PACKAGE_VERSION
+          if ($LASTEXITCODE) { throw "packaging the viewer failed" }
+          "VIEWER_ZIP=$env:OUT\package\prismrt-viewer-$env:PACKAGE_VERSION-windows-x86_64.zip" >> $env:GITHUB_ENV
+          "VIEWER_FOLDER=$env:RUNNER_TEMP\viewer test é\prismrt-viewer-$env:PACKAGE_VERSION" >> $env:GITHUB_ENV
 
       - name: Smoke-test the package from a clean environment
         run: |
@@ -817,9 +826,6 @@ jobs:
           cd /d "$dir"
           call "$pkg\list_devices.bat" || exit /b 1
           call "$pkg\prism_render.bat" --scene "$pkg\bin\assets\scenes\CornellBox.usda" --camera /World/Camera --spp 4 --adaptive-threshold 0 --width 128 --height 128 --output smoke.png || exit /b 1
-          "$pkg\bin\prismrt-viewer.exe" --version | findstr /c:"(preview)" || exit /b 1
-          call "$pkg\env_setup.bat" || exit /b 1
-          "$pkg\bin\hydra_viewport_host.exe" --list-renderers | findstr PrismRT || exit /b 1
           "@ | Set-Content $smoke -Encoding ascii
           cmd /c $smoke
           if ($LASTEXITCODE) { throw "package smoke test failed" }
@@ -829,6 +835,15 @@ jobs:
           $expected = "$(git rev-parse --short=7 HEAD)`r`nversion $(python -I tools/ci/package_version.py --version-only)`r`n"
           $actual = [IO.File]::ReadAllText("$pkg\VERSION.txt")
           if ($actual -cne $expected) { throw "VERSION.txt is '$actual', expected '$expected'" }
+
+      # In a folder whose name has a space and an accent, with a new user's environment (tools/package_viewer.py).
+      - name: Smoke-test the viewer's package from a clean environment
+        run: |
+          $dir = Split-Path -Parent $env:VIEWER_FOLDER
+          New-Item -ItemType Directory $dir | Out-Null
+          tar -xf $env:VIEWER_ZIP -C $dir
+          python -I tools/package_viewer.py --check $env:VIEWER_FOLDER
+          if ($LASTEXITCODE) { throw "the viewer's package is not complete" }
 
       # The package's SDK: a C++ program that finds it with find_package(Prism CONFIG) on the extracted
       # folder alone and renders on the CPU.
@@ -844,12 +859,12 @@ jobs:
 
       # Without a graphics driver, usdview and the viewer cannot draw: the check starts them and then says
       # "not run", which is allowed here. Their pictures need a machine with a graphics card.
-      - name: Check the pictures of the package's programs
+      - name: Check the pictures of the packages' programs
         timeout-minutes: 20
         run: |
           python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER" `
-            --out "$env:OUT\pictures" --allow-not-run "desktop/*"
-          if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
+            --viewer $env:VIEWER_FOLDER --out "$env:OUT\pictures" --allow-not-run "desktop/*"
+          if ($LASTEXITCODE) { throw "a program of the packages does not show the right picture" }
       - name: Keep the pictures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -864,14 +879,18 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-windows
-          path: ${{ env.ZIP }}
+          path: |
+            ${{ env.ZIP }}
+            ${{ env.VIEWER_ZIP }}
           retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
-          compression-level: 0 # the zip is already compressed
+          compression-level: 0 # the zips are already compressed
           if-no-files-found: error
       - name: Attest the provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ env.ZIP }}
+          subject-path: |
+            ${{ env.ZIP }}
+            ${{ env.VIEWER_ZIP }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

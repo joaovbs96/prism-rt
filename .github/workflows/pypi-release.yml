@@ -1,9 +1,9 @@
 name: Release
 
-# Publishes a release: the Windows, macOS and Linux packages and the four split
-# prismrt wheels of each platform. It checks the twelve wheels, publishes them
-# to PyPI and attaches the packages and wheels to a draft GitHub release of the
-# tag.
+# Publishes a release: the packages of PrismRT and of PrismRT Viewer for
+# Windows, macOS and Linux and the four split prismrt wheels of each platform.
+# It checks the twelve wheels, publishes them to PyPI and attaches the packages
+# and wheels to a draft GitHub release of the tag.
 #
 # Started by hand on a release tag (vX.Y.Z, the version of CMakeLists.txt).
 # It does not build: it takes the files of the CI run (ci.yml) that built and
@@ -30,7 +30,8 @@ name: Release
 # uploads the wheels with attestations. The companions go first, since
 # prismrt pins them.
 #
-# The assets are named prismrt-<version>-<os>-<arch>: the three
+# The assets are named prismrt-<version>-<os>-<arch> and, for the viewer,
+# prismrt-viewer-<version>-<os>-<arch>: the six
 # packages as main's run built them (a build of main or of the tag is named by
 # the version, top-level folder included; tools/ci/package_version.py), the
 # four wheels of each platform in one zip, prismrt-<version>-python-<os>-<arch>
@@ -301,10 +302,10 @@ jobs:
           merge-multiple: true
           run-id: ${{ needs.version.outputs.run-id }}
           github-token: ${{ github.token }}
-      - name: Three packages
+      - name: Six packages
         run: |
           ls -l packages
-          [ "$(find packages -type f | wc -l)" -eq 3 ] || { echo "::error::expected 3 packages"; exit 1; }
+          [ "$(find packages -type f | wc -l)" -eq 6 ] || { echo "::error::expected 6 packages"; exit 1; }
       - name: Build provenance of the packages and wheels
         env:
           GH_TOKEN: ${{ github.token }}
