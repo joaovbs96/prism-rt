@@ -54,11 +54,11 @@ jobs:
       VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
-      id-token: write # build provenance
-      attestations: write
+      actions: read # another run's dependency bundle
     with:
       full-tests: true
       test-jobs: 1
+      deps-run: "51354037333"
 
   linux:
     needs: [paths]
@@ -70,12 +70,12 @@ jobs:
       VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
-      packages: write # the layer cache in the registry
-      id-token: write # build provenance
-      attestations: write
+      actions: read # another run's dependency bundle
+      packages: read # the layer cache in the registry
     with:
       full-tests: true
       test-jobs: 1
+      deps-run: "51354037333"
 
   macos:
     needs: [paths]
@@ -87,8 +87,8 @@ jobs:
       VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
-      id-token: write # build provenance
-      attestations: write
+      actions: read # another run's dependency bundle
     with:
       full-tests: true
       test-jobs: 1
+      deps-run: "51354037333"
