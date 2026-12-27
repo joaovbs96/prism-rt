@@ -20,7 +20,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_wheel  # noqa: E402
-import wheel_linux  # noqa: E402
 
 # (component, prefix folder, share/licenses name, file, the wheel's licence file)
 FILES = [
@@ -165,8 +164,8 @@ def check_scene_plugins() -> list[str]:
             problems.append(f"scene plugins: absent licences {absent}, copied {copied}")
         files = [f"usd/plugin/usd/{name}" for name in names] + ["bin/libfileformatUtils.so"]
         problems += [f"scene plugins: {problem}" for problem in
-                     wheel_linux.libraries_without_licence(files + [f"licenses/{name}" for name in copied])]
-        if len(wheel_linux.libraries_without_licence(files)) != len(files):
+                     build_wheel.libraries_without_licence(files + [f"licenses/{name}" for name in copied])]
+        if len(build_wheel.libraries_without_licence(files)) != len(files):
             problems.append("scene plugins: the Linux wheels' check misses an absent licence")
         for component in components:
             licence = base / "PRISM_USD_FILEFORMATS_ROOT/share/licenses" / component / "LICENSE.txt"
