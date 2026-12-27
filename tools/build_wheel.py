@@ -893,8 +893,11 @@ def licenses(stage: Path, runtime: dict, cache: dict, image_prefix: Path, with_u
     for candidates in openvdb_licenses(runtime):
         take("OpenVDB", *candidates)
     mdl = Path(runtime["mdlSdkRoot"])
-    for name in ("LICENSE.md", "LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md"):
+    for name in ("LICENSE.md", "LICENSE_IMAGES.md"):
         take(f"MDL-SDK-{Path(name).stem}", *installed_license(mdl, "mdl-sdk", name))
+    # The bundle for Windows keeps the name these notices have in the SDK's sources.
+    take("MDL-SDK", *installed_license(mdl, "mdl-sdk", "LICENSE_THIRDPARTY.md"),
+         *installed_license(mdl, "mdl-sdk", "LICENSE_THIRD_PARTY.md"), name="MDL-SDK-LICENSE_THIRDPARTY.md")
     materialx = Path(runtime["materialXRoot"])
     take("MaterialX", *installed_license(materialx, "materialx", "LICENSE"))
     take("MaterialX", *installed_license(materialx, "materialx", "THIRD-PARTY.md"), required=False)

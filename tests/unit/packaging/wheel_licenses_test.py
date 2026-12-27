@@ -32,7 +32,7 @@ FILES = [
     ("OpenUSD", "usd", "openusd", "LICENSE.txt", "OpenUSD-LICENSE.txt"),
     ("OpenUSD-NOTICE", "usd", "openusd", "NOTICE.txt", "OpenUSD-NOTICE.txt"),
     ("MDL-SDK-LICENSE", "mdl", "mdl-sdk", "LICENSE.md", "MDL-SDK-LICENSE.md"),
-    ("MDL-SDK-LICENSE_THIRDPARTY", "mdl", "mdl-sdk", "LICENSE_THIRDPARTY.md", "MDL-SDK-LICENSE_THIRDPARTY.md"),
+    ("MDL-SDK", "mdl", "mdl-sdk", "LICENSE_THIRDPARTY.md", "MDL-SDK-LICENSE_THIRDPARTY.md"),
     ("MDL-SDK-LICENSE_IMAGES", "mdl", "mdl-sdk", "LICENSE_IMAGES.md", "MDL-SDK-LICENSE_IMAGES.md"),
     ("OpenVDB", "vdb", "openvdb", "LICENSE", "OpenVDB-LICENSE"),
     ("OpenVDB", "vdb", "openvdb", "THIRD-PARTY.md", "OpenVDB-THIRD-PARTY.md"),
@@ -108,6 +108,13 @@ def check_bundle() -> list[str]:
             if component not in take("without").absent:
                 problems.append(f"bundle: without its licence, {component} is not absent")
             folder.with_name("moved").rename(folder)
+        # The bundle for Windows names the MDL SDK's third-party notices as the SDK's sources do.
+        notices = bundle / "share/licenses/mdl-sdk/LICENSE_THIRDPARTY.md"
+        text = notices.read_text(encoding="utf-8")
+        notices.rename(notices.with_name("LICENSE_THIRD_PARTY.md"))
+        copied = take("windows").out / "MDL-SDK-LICENSE_THIRDPARTY.md"
+        if not copied.is_file() or copied.read_text(encoding="utf-8") != text:
+            problems.append("bundle: the MDL SDK's LICENSE_THIRD_PARTY.md is not taken")
     return problems
 
 
