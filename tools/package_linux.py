@@ -57,7 +57,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "ci")]
 from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, SCENE_PLUGIN_FIXTURES, SHADER_PACK,  # noqa: E402
                          LicenseFolder, check_file_formats, check_no_embedded_build_paths, check_no_local_paths,
                          check_scene_plugins, dependency_bundle, embree_root, installed_license,
@@ -68,6 +68,7 @@ from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, SCENE_P
 import wheel_linux  # noqa: E402
 from wheel_linux import (MDL_LIBRARIES, SYSTEM_LICENSES, Dynamic, Walker, check, dxc_library, file_name,  # noqa: E402
                          is_elf, private_name, relink, run, strip_symbols)
+from package_version import package_label, version_at  # noqa: E402
 import package_viewer  # noqa: E402
 
 # Licences of the system libraries the package bundles besides the wheel's.
@@ -100,22 +101,6 @@ wheel_linux.SYSTEM = re.compile(
 assert "libpython" not in wheel_linux.SYSTEM.pattern
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def package_label(commit: str, given: str | None) -> tuple[str, str]:
-    """(version, label). The label names the archive and its top-level folder: the version for a
-    release build, else <version>-dev-g<sha> (tools/ci/package_version.py). CI passes it
-    (--package-version, from the workflow's ref: a shallow clone or a container cannot see the
-    tags); a local build takes it from the tags. VERSION.txt names the version only."""
-    sys.path.insert(0, str(ROOT / "tools/ci"))
-    import package_version
-    version = package_version.version_at(commit)
-    if given is None:
-        return version, package_version.label(commit, None)
-    sha = package_version.git("rev-parse", "--short=7", f"{commit}^{{commit}}").strip()
-    if given not in (version, f"{version}-dev-g{sha}"):
-        raise SystemExit(f"--package-version {given} is neither {version} nor {version}-dev-g{sha}")
-    return version, given
 TEMPLATES = ROOT / "tools/package/linux"
 LAUNCHERS = ("env_setup.sh", "usdview.sh", "prism_render.sh", "list_devices.sh", "prism_python.sh", "README.txt")
 # The command-line package's launchers: (template, name in the package).
@@ -764,10 +749,8 @@ def main() -> int:
         (package / name).chmod(0o755 if name.endswith(".sh") and name != "env_setup.sh" else 0o644)
     (package / "VERSION.txt").write_text(f"{sha}\nversion {version}\n", encoding="ascii")
     # VERSION.txt names CMakeLists.txt's version, never another value held in `version`.
-    sys.path.insert(0, str(ROOT / "tools/ci"))
-    import package_version
-    if version != package_version.version_at(args.commit):
-        raise SystemExit(f"VERSION.txt would name {version!r}, not {package_version.version_at(args.commit)}")
+    if version != version_at(args.commit):
+        raise SystemExit(f"VERSION.txt would name {version!r}, not {version_at(args.commit)}")
 
     # 7. Licences where the dependencies ship them.
     folder = LicenseFolder(package / "licenses")

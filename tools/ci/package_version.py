@@ -63,6 +63,19 @@ def label(commit: str, ref: str | None) -> str:
     return version if release else f"{version}-dev-g{sha}"
 
 
+def package_label(commit: str, given: str | None) -> tuple[str, str]:
+    """(version, label) of a package of the commit. The label names the archive and its top-level folder; CI
+    gives it (--package-version, from the workflow's ref: a shallow clone or a container cannot see the tags),
+    a local build takes it from the tags. VERSION.txt names the version only."""
+    version = version_at(commit)
+    if given is None:
+        return version, label(commit, None)
+    sha = git("rev-parse", "--short=7", f"{commit}^{{commit}}").strip()
+    if given not in (version, f"{version}-dev-g{sha}"):
+        raise SystemExit(f"error: package version {given!r} is neither {version} nor {version}-dev-g{sha}")
+    return version, given
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--commit", default="HEAD")
@@ -75,14 +88,9 @@ def main() -> int:
         return 0
     if args.check is None:
         print(label(args.commit, args.ref))
-        return 0
-    version = version_at(args.commit)
-    sha = git("rev-parse", "--short=7", f"{args.commit}^{{commit}}").strip()
-    if args.check in (version, f"{version}-dev-g{sha}"):
-        return 0
-    print(f"error: package version {args.check!r} is neither {version} nor {version}-dev-g{sha}",
-          file=sys.stderr)
-    return 1
+    else:
+        package_label(args.commit, args.check)
+    return 0
 
 
 if __name__ == "__main__":
