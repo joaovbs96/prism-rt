@@ -59,13 +59,14 @@ def main() -> int:
 
         clone = build_viewer.checkout(None, REPOSITORY, commits[0], args)
         check(clone.is_relative_to(args.work_dir) and git(clone, "rev-parse", "HEAD") == commits[0], "a clone")
-        check(git(build_viewer.checkout(None, REPOSITORY, commits[1], args), "rev-parse", "HEAD") == commits[1],
-              "the clone at another commit")
         try:
             build_viewer.checkout(None, REPOSITORY, "0" * 40, args)
             check(False, "a commit that the repository does not have stops the build")
         except subprocess.CalledProcessError:
             pass
+        git(clone, "remote", "set-url", "origin", (base / "nowhere").as_uri())
+        check(build_viewer.checkout(None, REPOSITORY, commits[1], args) == clone and
+              git(clone, "rev-parse", "HEAD") == commits[1], "a clone that has the commit needs no network")
 
         check(build_viewer.checkout(source, REPOSITORY, commits[1], args) == source, "a checkout at the commit")
         try:
