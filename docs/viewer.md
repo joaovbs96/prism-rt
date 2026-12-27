@@ -10,7 +10,7 @@ It renders with PrismRT's Hydra delegate, in a separate process. If that process
 
 The viewer is in the PrismRT package of each system, with usdview and the command line. There is no installer: [download the package](site/get-started/install.md#download), extract it and start the viewer from its folder.
 
-<!-- downloads -->
+<!-- package downloads -->
 
 ## Start it
 

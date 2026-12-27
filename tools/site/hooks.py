@@ -2,7 +2,7 @@
 
 The site reuses docs/ in place. Six things need help:
 
-* The download buttons (home page and Install page) name the release assets of
+* The download buttons (home page, Install page and the viewer's page) name the release assets of
   the version that CMakeLists.txt states (project VERSION plus
   PRISM_VERSION_SUFFIX, as tools/ci/package_version.py reads it), so no page
   writes a version. PRISM_SITE_VERSION overrides it for a preview build.
@@ -97,8 +97,8 @@ def _label(version, key, name, suffix):
     return "PrismRT %s for %s %s, %s, %s" % (version, name, _ARCH[key], _HOLDS, _file_type(suffix))
 
 
-def downloads_html(version, root):
-    """The download area: one button per system, the pip line and the other release files."""
+def downloads_html(version, root, wheels=True):
+    """The download area: one button per system, the wheels and pip line, and the other release files."""
     base = "%s/releases/download/v%s/prismrt-%s-" % (GITHUB, version, version)
     out = ['<div class="pr-downloads" id="download-files">',
            '<ul class="pr-downloads__main">']
@@ -110,15 +110,16 @@ def downloads_html(version, root):
                    % (base, suffix, key, label, label, _icon(root, _ICONS[key]), name, _SHORT_ARCH[key], _HOLDS,
                       _file_type(suffix)))
     out.append("</ul>")
-    out.append('<p class="pr-downloads__row"><span>Python wheels</span> '
-               + " ".join('<a class="pr-sb" href="%spython-%s.zip">%s%s</a>'
-                          % (base, bundle, _icon(root, _ICONS[key], 14, "pr-sb__icon"), name)
-                          for key, name, bundle in _WHEEL_BUNDLES)
-               + ' <span class="pr-chipwrap"><span class="pr-chip">'
-               '<a class="pr-chip__text" href="https://pypi.org/project/prismrt/" title="prismrt on PyPI" '
-               'aria-label="prismrt on PyPI"><code>pip install prismrt</code></a>'
-               '<button type="button" class="pr-chip__copy" data-clipboard-text="pip install prismrt" '
-               'title="Copy" aria-label="Copy the install command"></button></span></span></p>')
+    if wheels:
+        out.append('<p class="pr-downloads__row"><span>Python wheels</span> '
+                   + " ".join('<a class="pr-sb" href="%spython-%s.zip">%s%s</a>'
+                              % (base, bundle, _icon(root, _ICONS[key], 14, "pr-sb__icon"), name)
+                              for key, name, bundle in _WHEEL_BUNDLES)
+                   + ' <span class="pr-chipwrap"><span class="pr-chip">'
+                   '<a class="pr-chip__text" href="https://pypi.org/project/prismrt/" title="prismrt on PyPI" '
+                   'aria-label="prismrt on PyPI"><code>pip install prismrt</code></a>'
+                   '<button type="button" class="pr-chip__copy" data-clipboard-text="pip install prismrt" '
+                   'title="Copy" aria-label="Copy the install command"></button></span></span></p>')
     out.append('<p class="pr-downloads__row pr-downloads__row--end">'
                '<a class="pr-sb" href="%sSHA256SUMS.txt">SHA256SUMS</a> '
                '<a class="pr-sb" href="%s/releases/tag/v%s">All release files</a></p>' % (base, GITHUB, version))
@@ -152,7 +153,9 @@ def download_button_html(version, root, page):
     return "\n".join(out)
 
 
-_DOWNLOADS_MARK = "<!-- downloads -->"  # a comment: GitHub shows nothing in its place
+# Comments: GitHub shows nothing in their place.
+_DOWNLOADS_MARK = "<!-- downloads -->"
+_PACKAGES_MARK = "<!-- package downloads -->"  # without the wheels
 
 
 def _repo_root_of(config):
@@ -355,7 +358,9 @@ def _from_root(target):
 
 def on_page_markdown(markdown, page, config, files):
     base = page.file.src_uri
-    markdown = markdown.replace(_DOWNLOADS_MARK, downloads_html(config.extra["version"], _repo_root_of(config)))
+    for mark, wheels in ((_DOWNLOADS_MARK, True), (_PACKAGES_MARK, False)):
+        if mark in markdown:
+            markdown = markdown.replace(mark, downloads_html(config.extra["version"], _repo_root_of(config), wheels))
     if base in _ROOT_PAGES:
         # Read the file here, so that its links are rewritten with the page's.
         with open(os.path.join(_repo_root, _ROOT_PAGES[base]), encoding="utf-8") as fh:
