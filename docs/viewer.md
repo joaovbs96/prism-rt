@@ -179,6 +179,8 @@ The info button or `F1` opens the **About** window. It shows the version of the 
 
 **Licences** shows the viewer's licence and every file in the package's `licenses` folder.
 
+The source is in two repositories, both under the Apache 2.0 licence: [prism-rt-viewer](https://github.com/joaovbs96/prism-rt-viewer) has the window, and [hydra-viewport-ipc](https://github.com/joaovbs96/hydra-viewport-ipc) the process that renders. [PrismRT Viewer](deployment.md#prismrt-viewer) in the package guide says how to build them.
+
 ## Limits
 
 - The viewer is a preview. The packages include it, the wheels do not.

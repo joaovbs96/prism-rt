@@ -3,7 +3,7 @@
 finished PrismRT build.
 
     python tools/build_viewer.py --prism-build <build folder> --root <deps root>
-        --viewer-source <checkout> --host-source <checkout> [--work-dir <dir>]
+        [--viewer-source <checkout>] [--host-source <checkout>] [--work-dir <dir>]
 
 The package scripts (tools/package_*) copy the prefix it installs, which
 PRISM_VIEWER_ROOT names; the layout is the same on every platform, but only
@@ -14,13 +14,11 @@ Linux has the desktop entry and its icon:
         share/licenses/prism-viewer/  the licences of both and of what they contain
         share/applications/, share/icons/  prismrt-viewer.desktop and .png
 
-The checkouts must be at the commits of tools/deps.json ("viewer"), which also
-has the Rust version. The host is built with the packages of the PrismRT build,
-which its CMake package records (cmake/PrismConfig.cmake.in); that OpenUSD
-needs GPU imaging. The viewer gets PrismRT's version.
-
-The sources are not public and CI's log is: the output of their builds goes to
-<work dir>/output.log, also when one fails.
+tools/deps.json ("viewer") has the two repositories, their commits and the Rust
+version. A repository is cloned at its commit unless a checkout of it is given.
+The host is built with the packages of the PrismRT build, which its CMake package
+records (cmake/PrismConfig.cmake.in); that OpenUSD needs GPU imaging. The viewer
+gets PrismRT's version.
 """
 
 from __future__ import annotations
@@ -34,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from build_scene_plugins import ROOT, git_head, mapped_environment, run
+from build_scene_plugins import ROOT, fetch, git_head, mapped_environment, run
 from build_wheel import check_no_local_paths
 
 SUFFIX = ".exe" if sys.platform == "win32" else ""
@@ -53,16 +51,14 @@ def output_of(command: list[str], **kwargs) -> str:
     return subprocess.run(command, check=True, capture_output=True, text=True, **kwargs).stdout
 
 
-def run_private(what: str, command: list[str], log: Path, **kwargs) -> None:
-    """Runs a step on the private sources; prints only its exit status and where its output is."""
-    with log.open("ab") as file:
-        file.write(f"+ {' '.join(command)}\n".encode())
-        file.flush()
-        status = subprocess.run(command, stdout=file, stderr=subprocess.STDOUT, **kwargs).returncode
-    result = f"{what}: exit {status}, output in {log}"
-    if status:
-        raise SystemExit(result)
-    print(result, flush=True)
+def checkout(source: Path | None, repository: str, commit: str, args) -> Path:
+    """The repository at its commit: the checkout that was given, else a clone in the work folder."""
+    if source is None:
+        source = fetch(repository.rpartition("/")[2], {"repository": repository, "commit": commit}, args.work_dir)
+    head = git_head(source)
+    if head != commit and not args.allow_other_commit:
+        raise SystemExit(f"{source} is at {head}; tools/deps.json pins {repository} at {commit}")
+    return source.resolve()
 
 
 def dependency_roots(build: Path) -> list[Path]:
@@ -112,16 +108,16 @@ def build_viewer(source: Path, host: Path, rust: str, args) -> Path:
     elif sys.platform == "darwin":
         flags += ["-C", f"link-arg={NO_DEBUG_MAP}"]
     environment = dict(os.environ, PRISM_VERSION=version, CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags))
-    run_private("viewer build", ["cargo", "build", "--release", "--locked", "--target-dir", str(tree),
-                                 "--jobs", str(args.jobs)], args.log, cwd=source, env=environment)
+    run(["cargo", "build", "--release", "--locked", "--target-dir", str(tree), "--jobs", str(args.jobs)],
+        cwd=source, env=environment)
     # Rust strings have no separators, so any occurrence counts (check_no_local_paths looks for whole paths).
     program = (tree / "release" / VIEWER).read_bytes()
     left = [str(folder) for folder in names
             if any(os.fsencode(form) in program for form in (str(folder), folder.as_posix()))]
     if left:
         raise SystemExit(f"{VIEWER} names folders of the build machine: {', '.join(left)}")
-    run_private("viewer licences", [sys.executable, "tools/third_party_notices.py", "--target", compiler["host"],
-                                    "--output", str(tree / "notices")], args.log, cwd=source)
+    run([sys.executable, "tools/third_party_notices.py", "--target", compiler["host"],
+         "--output", str(tree / "notices")], cwd=source)
     return tree
 
 
@@ -148,9 +144,9 @@ def build_host(source: Path, args) -> Path:
     mapped = [(folder, folder.name) for folder in dependency_roots(args.prism_build)]
     mapped += [(source, "viewer-host"), (tree, "build"), (sdk, "prism-sdk")]
     environment = mapped_environment(mapped, args.jobs)
-    run_private("host configure", command, args.log, env=environment)
-    run_private("host build", ["cmake", "--build", str(tree), "--config", args.config, "--target",
-                               "hydra_viewport_host", "--parallel", str(args.jobs)], args.log, env=environment)
+    run(command, env=environment)
+    run(["cmake", "--build", str(tree), "--config", args.config, "--target", "hydra_viewport_host",
+         "--parallel", str(args.jobs)], env=environment)
     return next(path for path in (tree / args.config / HOST, tree / HOST) if path.is_file())
 
 
@@ -176,32 +172,24 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--prism-build", type=Path, required=True, help="the finished PrismRT build")
     parser.add_argument("--root", type=Path, required=True, help="where the prefix goes")
-    parser.add_argument("--viewer-source", type=Path, required=True, help="checkout of the viewer")
-    parser.add_argument("--host-source", type=Path, required=True, help="checkout of its Hydra host")
-    parser.add_argument("--work-dir", type=Path, help="build trees (default <root>/build/viewer)")
+    parser.add_argument("--viewer-source", type=Path, help="checkout of the viewer (default: clone it)")
+    parser.add_argument("--host-source", type=Path, help="checkout of its Hydra host (default: clone it)")
+    parser.add_argument("--work-dir", type=Path, help="clones and build trees (default <root>/build/viewer)")
     parser.add_argument("--config", default="RelWithDebInfo")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
     parser.add_argument("--allow-other-commit", action="store_true", help="skip the pinned commit check")
     args = parser.parse_args()
     args.prism_build, args.root = args.prism_build.resolve(), args.root.resolve()
     args.work_dir = (args.work_dir or args.root / "build/viewer").resolve()
-    args.work_dir.mkdir(parents=True, exist_ok=True)
-    args.log = args.work_dir / "output.log"
-    args.log.write_bytes(b"")
     pins = json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))["viewer"]
     os.environ["RUSTUP_TOOLCHAIN"] = pins["rust"]
     if sys.platform == "darwin":
         # The deployment target of PrismRT's own libraries (CMakeLists.txt), for both compilers.
         os.environ.setdefault("MACOSX_DEPLOYMENT_TARGET", "14.0")
-    viewer, host = args.viewer_source.resolve(), args.host_source.resolve()
-    commits = []
-    for source, key in ((viewer, "commit"), (host, "host_commit")):
-        head = git_head(source)
-        if head != pins[key] and not args.allow_other_commit:
-            raise SystemExit(f"{source} is at {head}; tools/deps.json pins the viewer's {key} {pins[key]}")
-        commits.append(head[:7])
+    viewer = checkout(args.viewer_source, pins["repository"], pins["commit"], args)
+    host = checkout(args.host_source, pins["host_repository"], pins["host_commit"], args)
     check_sample_cards(viewer, ROOT / "assets/scenes")
-    prefix = args.root / "-".join(["prism-viewer", *commits])
+    prefix = args.root / f"prism-viewer-{git_head(viewer)[:7]}-{git_head(host)[:7]}"
     install(viewer, host, build_viewer(viewer, host, pins["rust"], args), build_host(host, args), prefix)
     check_no_local_paths(prefix, (viewer, host, args.work_dir, args.prism_build, *rust_folders(),
                                   *dependency_roots(args.prism_build)), "viewer")

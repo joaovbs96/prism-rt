@@ -7,7 +7,7 @@
 #   source/             PrismRT at the commit being built (a shallow clone,
 #                       with its submodules' files)
 #   viewer/             the built prefix of PrismRT Viewer, if the package has
-#                       it; its sources are in no layer (build_viewer.sh)
+#                       it (build_viewer.sh)
 #   plugins/            the scene plugins at their pinned commits, each an
 #                       export (no git metadata) with its core in external/core
 #   bundle/             with DEPS=bundle: what fetches prism-rt-deps' bundles

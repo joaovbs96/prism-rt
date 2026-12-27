@@ -7,7 +7,7 @@
 #   tools/build_wheels_manylinux.sh [--engine podman|docker] [--jobs N] [--logs DIR] [--package]
 #       [--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO] [--bundle | --bundle-assets DIR]
 #       --pbrt-source DIR --mitsuba-source DIR --core-source DIR <out dir>
-#   with --package also [--viewer-source DIR --viewer-host-source DIR]
+#   with --package also [--viewer-source DIR --viewer-host-source DIR | --skip-viewer]
 #
 # The scene plugins build from local checkouts of usd-pbrt, usd-mitsuba and
 # usd-scene-import-core (their core) at the commits tools/deps.json pins
@@ -35,12 +35,12 @@
 # goes to <out dir>/package-usdview; it is then extracted and its files
 # checked for the build machine's paths and the container's source folders.
 # --until package-usdview stops before the test.
-# --viewer-source and --viewer-host-source name clones (.git a folder) of
-# PrismRT Viewer and its Hydra host at the commits of tools/deps.json
-# ("viewer"); without them the package has no viewer. Their sources are not
-# public: a container of the prism-usdview image builds them from read-only
-# mounts (tools/ci/manylinux/build_viewer.sh), so that no layer holds them,
-# and the compilers' output stays out of <logs>, in <out dir>/viewer/output.log.
+# A container of the prism-usdview image builds PrismRT Viewer and its Hydra
+# host (tools/ci/manylinux/build_viewer.sh, log <logs>/viewer.log), so that no
+# layer holds Rust and the viewer's crates. It clones both at the commits of
+# tools/deps.json ("viewer"); --viewer-source and --viewer-host-source name
+# clones of your own at these commits (.git a folder). --skip-viewer builds the
+# package without the viewer.
 # The archive is named prismrt-<version>-linux-x86_64, its top-level
 # folder prismrt-<version>; tools/ci/package_version.py gives the
 # version on this machine, since the container's clone has no tags: --ref REF
@@ -61,7 +61,7 @@
 # DIR, a folder with its manifest.json and archives.
 set -euo pipefail
 
-viewer="" viewer_host=""
+viewer="" viewer_host="" skip_viewer=0
 engine="" jobs=$(( $(nproc) > 2 ? $(nproc) - 2 : 1 )) logs="" pbrt="" mitsuba="" core="" package=0
 until="" cache_from="" cache_to="" ref="" bundle="" bundle_assets=""
 while [ $# -gt 0 ]; do
@@ -74,6 +74,7 @@ while [ $# -gt 0 ]; do
         --core-source) core=$2; shift 2 ;;
         --viewer-source) viewer=$2; shift 2 ;;
         --viewer-host-source) viewer_host=$2; shift 2 ;;
+        --skip-viewer) skip_viewer=1; shift ;;
         --package) package=1; shift ;;
         --until) until=$2; shift 2 ;;
         --ref) ref=$2; shift 2 ;;
@@ -89,11 +90,12 @@ if [ $# -ne 1 ] || [ -z "$pbrt" ] || [ -z "$mitsuba" ] || [ -z "$core" ]; then
     echo "usage: $0 [--engine podman|docker] [--jobs N] [--logs DIR] [--package]" \
          "[--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO] [--bundle | --bundle-assets DIR]" \
          "--pbrt-source DIR --mitsuba-source DIR --core-source DIR <out dir>" >&2
-    echo "with --package also: [--viewer-source DIR --viewer-host-source DIR]" >&2
+    echo "with --package also: [--viewer-source DIR --viewer-host-source DIR | --skip-viewer]" >&2
     exit 2
 fi
-if [ -n "$viewer$viewer_host" ] && { [ -z "$viewer" ] || [ -z "$viewer_host" ] || [ $package = 0 ]; }; then
-    echo "error: --viewer-source and --viewer-host-source go together, with --package" >&2
+if [ -n "$viewer$viewer_host" ] &&
+        { [ -z "$viewer" ] || [ -z "$viewer_host" ] || [ $package = 0 ] || [ $skip_viewer = 1 ]; }; then
+    echo "error: --viewer-source and --viewer-host-source go together, with --package and without --skip-viewer" >&2
     exit 2
 fi
 if [ -z "$engine" ]; then
@@ -261,31 +263,31 @@ for plugin in usd_pbrt:usd-pbrt:"$pbrt" usd_mitsuba:usd-mitsuba:"$mitsuba"; do
     fi
 done
 touch -d "@$(git -C "$core" log -1 --format=%ct "$core_pin")" "$context/plugins"
-# The viewer's checkouts. Its built prefix joins the context before the package stage.
+# The viewer. Its built prefix joins the context before the package stage.
 mkdir -p "$context/viewer"
-if [ -n "$viewer" ]; then
-    viewer_pin() { python3 -I -c "import json, sys
+viewer_pin() { python3 -I -c "import json, sys
 print(json.load(open(sys.argv[1]))['viewer'][sys.argv[2]])" "$repo/tools/deps.json" "$1"; }
+viewer_mounts=()
+if [ -n "$viewer" ]; then
     checkout "$viewer" "$(viewer_pin commit)" "the viewer"
     checkout "$viewer_host" "$(viewer_pin host_commit)" "the viewer's host"
     viewer=$(cd "$viewer" && pwd) viewer_host=$(cd "$viewer_host" && pwd)
+    viewer_mounts=(-v "$viewer:/src/viewer:ro" -v "$viewer_host:/src/host:ro")
 fi
 build_viewer() {
-    local status=0
     rm -rf "$context/viewer"
     mkdir -p "$context/viewer" "$out/viewer"
     # A file in any case: COPY of an empty folder is not portable.
-    echo "PrismRT Viewer: ${viewer:+$(viewer_pin commit)}" > "$context/viewer/README"
-    if [ -z "$viewer" ]; then
-        echo "warning: no --viewer-source: the package has no PrismRT Viewer" >&2
+    if [ $skip_viewer = 1 ]; then
+        echo "No PrismRT Viewer (--skip-viewer)" | tee "$context/viewer/README"
         return
     fi
+    echo "PrismRT Viewer: $(viewer_pin commit)" > "$context/viewer/README"
     echo "== viewer (log $logs/viewer.log)"
-    "$engine" run --rm -v "$viewer:/src/viewer:ro" -v "$viewer_host:/src/host:ro" -v "$out/viewer:/viewer" \
+    if ! "$engine" run --rm ${viewer_mounts[@]+"${viewer_mounts[@]}"} -v "$out/viewer:/viewer" \
         prismrt-manylinux:prism-usdview \
-        bash /src/prismrt/tools/ci/manylinux/build_viewer.sh "$jobs" > "$logs/viewer.log" 2>&1 || status=$?
-    if [ $status != 0 ]; then
-        echo "error: the viewer failed; last lines of $logs/viewer.log (the compilers' output: $out/viewer/output.log):" >&2
+        bash /src/prismrt/tools/ci/manylinux/build_viewer.sh "$jobs" > "$logs/viewer.log" 2>&1; then
+        echo "error: the viewer failed; last lines of $logs/viewer.log:" >&2
         tail -30 "$logs/viewer.log" >&2
         exit 1
     fi

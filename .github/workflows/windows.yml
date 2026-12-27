@@ -47,17 +47,6 @@ on:
         description: A CI run of prism-rt-deps to take the bundles from instead of its release
         type: string
         default: ""
-    # PrismRT Viewer's sources are not public: the names of the two repositories
-    # and their read-only deploy keys. Without them the package has no viewer.
-    secrets:
-      VIEWER_REPOSITORY:
-        required: false
-      VIEWER_HOST_REPOSITORY:
-        required: false
-      VIEWER_KEY:
-        required: false
-      VIEWER_HOST_KEY:
-        required: false
   workflow_dispatch:
     inputs:
       test-jobs:
@@ -438,7 +427,6 @@ jobs:
       id-token: write # the build provenance of the packages and wheels
       attestations: write
     env:
-      WITH_VIEWER: ${{ secrets.VIEWER_KEY != '' }}
       # Not on main or a tag, whose files a release publishes: these runs
       # compile every shader of the pack.
       REUSE_SHADERS: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
@@ -470,21 +458,6 @@ jobs:
         run: |
           python tools/check_deps.py
           if ($LASTEXITCODE) { throw "the repository disagrees with tools/deps.json" }
-
-      # Early, so that a wrong key or commit fails the job at once.
-      - name: Get PrismRT Viewer's sources
-        if: env.WITH_VIEWER == 'true'
-        env:
-          VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
-          VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
-          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
-          VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
-        run: |
-          Import-Module ./tools/deps.psm1
-          Invoke-PrismRetry "fetch of the viewer" {
-            python tools/ci/fetch_viewer.py viewer-src
-            if ($LASTEXITCODE) { throw "PrismRT Viewer's sources are missing" }
-          }
 
       # The full profile last: it is the one of PRISM_DEPS_PREFIX.
       - name: Fetch the wheels' dependency bundle
@@ -788,18 +761,19 @@ jobs:
             --compare build\hydra\plugin\prism_compare_images.exe --work-dir "$env:OUT\wheel-test"
           if ($LASTEXITCODE) { throw "wheel install test failed" }
 
-      # PrismRT Viewer and its Hydra host, against this build and its OpenUSD.
+      # PrismRT Viewer and its Hydra host at the commits tools/deps.json pins,
+      # against this build and its OpenUSD.
       - name: Build PrismRT Viewer
-        if: env.WITH_VIEWER == 'true'
         run: |
           Import-Module ./tools/deps.psm1
           Invoke-PrismRetry "Rust install" {
             rustup toolchain install (Get-PrismDeps).viewer.rust --profile minimal --no-self-update
             if ($LASTEXITCODE) { throw "Rust install failed" }
           }
-          python tools/build_viewer.py --viewer-source viewer-src/viewer --host-source viewer-src/host `
-            --prism-build build --root $env:DEPS --work-dir "$env:OUT\viewer-work" --jobs 4
-          if ($LASTEXITCODE) { throw "viewer build failed" }
+          Invoke-PrismRetry "viewer" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows viewer" {
+            python tools/build_viewer.py --prism-build build --root $env:DEPS --work-dir "$env:OUT\viewer-work" --jobs 4
+            if ($LASTEXITCODE) { throw "viewer build failed" }
+          }
           $viewer = Get-ChildItem $env:DEPS -Directory -Filter "prism-viewer-*" | Select-Object -First 1
           if (-not $viewer) { throw "viewer prefix missing" }
           "PRISM_VIEWER_ROOT=$($viewer.FullName.Replace('\', '/'))" >> $env:GITHUB_ENV
@@ -813,9 +787,8 @@ jobs:
         run: |
           $version = python -I tools/ci/package_version.py --ref $env:REF
           if ($LASTEXITCODE -or -not $version) { throw "no package version" }
-          if (-not $env:PRISM_VIEWER_ROOT) { "::warning::This run cannot read PrismRT Viewer's sources: the package has no viewer" }
           # The package script reads the dependency roots from build\prism-runtime.json.
-          ./tools/package_windows.ps1 -OutputDir "$env:OUT\package" -PackageVersion $version -SkipViewer:(-not $env:PRISM_VIEWER_ROOT)
+          ./tools/package_windows.ps1 -OutputDir "$env:OUT\package" -PackageVersion $version
           if ($LASTEXITCODE) { throw "packaging failed" }
           $zip = Join-Path "$env:OUT\package" "prismrt-$version-windows-x86_64.zip"
           if (-not (Test-Path -LiteralPath $zip)) { throw "no $zip" }
@@ -840,7 +813,6 @@ jobs:
           cd /d "$dir"
           call "$pkg\list_devices.bat" || exit /b 1
           call "$pkg\prism_render.bat" --scene "$pkg\bin\assets\scenes\CornellBox.usda" --camera /World/Camera --spp 4 --adaptive-threshold 0 --width 128 --height 128 --output smoke.png || exit /b 1
-          if not exist "$pkg\prism_viewer.bat" exit /b 0
           "$pkg\bin\prismrt-viewer.exe" --version | findstr /c:"(preview)" || exit /b 1
           call "$pkg\env_setup.bat" || exit /b 1
           "$pkg\bin\hydra_viewport_host.exe" --list-renderers | findstr PrismRT || exit /b 1
@@ -871,9 +843,8 @@ jobs:
       - name: Check the pictures of the package's programs
         timeout-minutes: 20
         run: |
-          $noViewer = @(if (-not $env:PRISM_VIEWER_ROOT) { "--no-viewer" })
           python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER" `
-            --out "$env:OUT\pictures" --allow-not-run "desktop/*" @noViewer
+            --out "$env:OUT\pictures" --allow-not-run "desktop/*"
           if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
       - name: Keep the pictures
         if: ${{ !cancelled() }}

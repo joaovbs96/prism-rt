@@ -76,7 +76,7 @@ def git_head(source: Path) -> str:
 
 
 def fetch(directory: str, pin: dict, work: Path) -> Path:
-    """Clones the plugin's repository at the pinned commit with its submodules."""
+    """Clones the pin's repository at its commit with its submodules."""
     source = work / "src" / directory
     if not (source / ".git").exists():
         source.parent.mkdir(parents=True, exist_ok=True)
