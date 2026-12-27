@@ -188,10 +188,12 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_USD_FILEFORMATS_ROOT=$(find /deps -maxdepth 1 -name 'usd-fileformats-*') PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
     && if [ -e /deps/bundle ]; then roots=$(python3 -I /src/prismrt/tools/bundle_env.py /deps/bundle) && export $roots; fi \
     && mkdir -p /logs/prism \
+    && python3 -I /src/prismrt/tools/ci/retry.py -- /opt/python/cp312-cp312/bin/python3 -I \
+        /src/prismrt/tools/build_wheel.py --build-dir /build --fetch-default-dome > /logs/prism/configure.log 2>&1 \
     && cmake -S /src/prismrt -B /build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
         -DPython3_EXECUTABLE=/opt/python/cp312-cp312/bin/python3 -DPRISM_PYTHON_WHEEL_SPLIT=ON -DPRISM_SHADER_PACK=ON -DPRISM_SHADER_PACK_JOBS=4 \
         -DPRISM_ENABLE_VULKAN=ON -DPRISM_ENABLE_OIDN=ON -DPRISM_ENABLE_OPENVDB=ON -DPRISM_EMBED_BUILD_PATHS=OFF \
-        > /logs/prism/configure.log 2>&1 \
+        >> /logs/prism/configure.log 2>&1 \
     && cmake --build /build --target prismrt_wheel -j "$JOBS" > /logs/prism/build.log 2>&1 \
     || { tail -n 60 /logs/prism/configure.log /logs/prism/build.log; exit 1; }
 
