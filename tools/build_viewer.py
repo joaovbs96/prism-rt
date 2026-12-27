@@ -64,13 +64,13 @@ def checkout(source: Path | None, repository: str, commit: str, args) -> Path:
 
 
 def check_host_crates(viewer: Path, repository: str, host: Path) -> None:
-    """The crates that the viewer's Cargo.lock takes from the host's repository are at the host's commit."""
+    """The viewer's Cargo.lock takes its crate of the host's repository at the host's commit."""
     lock = (viewer / "Cargo.lock").read_text(encoding="utf-8")
     address = re.escape(f"git+https://github.com/{repository}")
     commits = set(re.findall(rf'^source = "{address}(?:\.git)?(?:\?[^"#]*)?#([0-9a-f]+)"$', lock, re.MULTILINE))
     head = git_head(host)
-    if commits - {head}:
-        raise SystemExit(f"{viewer / 'Cargo.lock'} takes {repository} at {', '.join(sorted(commits))}; "
+    if commits != {head}:
+        raise SystemExit(f"{viewer / 'Cargo.lock'} takes {repository} at {', '.join(sorted(commits)) or 'no commit'}; "
                          f"the host is built from {head}")
 
 

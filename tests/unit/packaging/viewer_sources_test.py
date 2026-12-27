@@ -82,17 +82,18 @@ def main() -> int:
         viewer = base / "viewer"
         viewer.mkdir()
         lock = '[[package]]\nname = "connection"\nsource = "git+https://github.com/{0}?rev={1}#{1}"\n'.format
-        for text in ("", lock("owner/viewer-kit", commits[0]), lock(REPOSITORY, commits[1])):
+        (viewer / "Cargo.lock").write_text(lock("owner/viewer-kit", commits[0]) + lock(REPOSITORY, commits[1]))
+        build_viewer.check_host_crates(viewer, REPOSITORY, source)
+        for text, found in ((lock("owner/viewer-kit", commits[1]), "no commit"), (lock(REPOSITORY, commits[0]), commits[0]),
+                            (lock(REPOSITORY, commits[1]) + lock(REPOSITORY, commits[0]), ", ".join(sorted(commits)))):
             (viewer / "Cargo.lock").write_text(text)
-            build_viewer.check_host_crates(viewer, REPOSITORY, source)
-        (viewer / "Cargo.lock").write_text(lock(REPOSITORY, commits[1]) + lock(REPOSITORY, commits[0]))
-        try:
-            build_viewer.check_host_crates(viewer, REPOSITORY, source)
-        except SystemExit as error:
-            check(f"{REPOSITORY} at {', '.join(sorted(commits))}; the host is built from {commits[1]}" in str(error),
-                  f"the message names the commits: {error}")
-        else:
-            check(False, "a crate at another commit than the host stops the build")
+            try:
+                build_viewer.check_host_crates(viewer, REPOSITORY, source)
+            except SystemExit as error:
+                check(f"{REPOSITORY} at {found}; the host is built from {commits[1]}" in str(error),
+                      f"the message names the commits: {error}")
+            else:
+                check(False, f"the viewer's crate at {found} and not at the host's commit stops the build")
         os.environ.update(build_viewer.redirect("owner/kit", source))
         for repository in ("owner/kit", REPOSITORY):
             check(git(viewer, "ls-remote", f"https://github.com/{repository}", "HEAD").startswith(commits[1]),
