@@ -1071,10 +1071,10 @@ MSVC_RUNTIME_MINIMUM = {msvc_minimum!r}
 '''
 
 
-def write_path_marker(stages: list[Path], marker: Path) -> None:
-    """prism_paths.txt beside prism.dll: the longest path of the wheels' files
-    relative to site-packages (each stage), with its leading separator. The
-    install root is two levels above bin (site-packages)."""
+def write_path_marker(stages: list[Path], marker: Path, root: str = r"..\..") -> None:
+    """prism_paths.txt beside prism.dll: the longest path of the files relative
+    to `root`, with its leading separator. For the wheels that is site-packages
+    (each stage), two levels above bin."""
     longest_required = longest_all = 0
     for stage in stages:
         for path in stage.rglob("*"):
@@ -1082,9 +1082,9 @@ def write_path_marker(stages: list[Path], marker: Path) -> None:
                 continue
             relative = "\\" + path.relative_to(stage).as_posix().replace("/", "\\")
             longest_all = max(longest_all, len(relative))
-            if not re.match(r"^\\prismrt(_\w+)?\\licenses\\", relative):
+            if not re.match(r"^\\(prismrt(_\w+)?\\)?licenses\\", relative):
                 longest_required = max(longest_required, len(relative))
-    marker.write_text(f"root=..\\..\nrequired={longest_required}\nall={longest_all}\n", encoding="ascii")
+    marker.write_text(f"root={root}\nrequired={longest_required}\nall={longest_all}\n", encoding="ascii")
 
 
 PRISMRT_SUMMARY = ("Physically based path tracer for USD, glTF and OBJ scenes, with MaterialX materials compiled "
