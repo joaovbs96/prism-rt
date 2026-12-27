@@ -92,7 +92,7 @@ elif case.startswith("fault_"):
     run = Run("on", PRISM_TEST_GPU_PRESENTATION_FAULT=fault)
     check(run.path == "host" and run.copies < 10, "the previews go through host memory once a copy was wrong")
     check((run.copies > 0) == (fault == "stale"), "the first wrong copy is found")
-    run.warned(1, {"colour": "colour", "late": "too long"}.get(fault, "depth"))
+    run.warned(1, {"colour": "colour", "late": "late"}.get(fault, "depth"))
 elif case == "memory":
     run = Run("on", PRISM_GPU_FREE_MEMORY_MIB="512")
     check(run.copies == 0 and run.reason == "too little device memory is free", "a full card keeps no preview")

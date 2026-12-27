@@ -6,6 +6,7 @@
 #include "device/card_picture.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <span>
 #include <tuple>
@@ -65,6 +66,21 @@ private:
     };
     Part<decltype(prism::device::CardSamples::colour)> _colour;
     Part<decltype(prism::device::CardSamples::depth)> _depth;
+};
+
+// Checked copies that the card had not ended in time. One says nothing about the driver: the card
+// may be busy with another program. Several in a row would hold the viewport up again and again.
+class LateCopies final {
+public:
+    // How long a viewport waits for a checked copy.
+    static constexpr std::chrono::milliseconds kLimit{100};
+    static constexpr int kInARow = 3;
+    // Notes a late copy; true when it is the last one to try.
+    bool Late() { return ++_count >= kInARow; }
+    void InTime() { _count = 0; }
+
+private:
+    int _count = 0;
 };
 
 } // namespace prism::hydra

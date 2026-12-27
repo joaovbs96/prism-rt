@@ -347,6 +347,10 @@ void CopiesAreChecked()
             "a clamped depth fails the check");
     for (float wrong : {0.999f, nan, CardCopyCheck::kNoColour})
         Require(!CardCopyCheck::Holds(std::array{1.0f}, std::array{wrong}, false), "a changed copy passes the check");
+    prism::hydra::LateCopies late;
+    Require(!late.Late() && !late.Late(), "a late copy or two end the copies on the card");
+    late.InTime();
+    Require(!late.Late() && !late.Late() && late.Late(), "the third late copy in a row does not end them");
 }
 
 // A picture of one colour whose first read takes until the test lets it end.
