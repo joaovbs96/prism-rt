@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <iosfwd>
@@ -226,6 +227,8 @@ struct PassRequest {
     std::atomic<uint64_t>* primaryNanoseconds = nullptr;
 };
 
+struct CardPreview; // card_picture.h
+
 // A reduced-resolution single-sample preview of a width x height raster.
 struct PreviewRequest {
     prism::CameraRayParameters camera;
@@ -258,6 +261,9 @@ struct PreviewRequest {
     std::function<void(unsigned px, unsigned py, Color3 const& through)> writeThrough;
     float* backgroundLight = nullptr;
     std::atomic<uint64_t>* colorPixels = nullptr;
+    // An approximate preview that stays on the device (RenderDevice::KeepsPreviews): it is
+    // filtered and finished there, and writePixel is not called.
+    CardPreview* card = nullptr;
     // Receives the time spent tracing, without scene preparation.
     double* traceMilliseconds = nullptr;
 };
@@ -403,6 +409,12 @@ public:
 
     virtual std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) = 0;
     virtual void RenderPass(SceneManager& scene, PassRequest const& request) = 0;
+    // Whether RenderPreview takes PreviewRequest::card.
+    virtual bool KeepsPreviews() const { return false; }
+    // Gives back the memory of such previews that no picture uses, unless one was made within
+    // `unused`: at rest, or after a failure. False: not all of it, ask again. A device does it by
+    // itself for a scene that needs the room.
+    virtual bool TrimPreviews(std::chrono::milliseconds unused) { (void)unused; return true; }
     // Returns false if stopped before every pixel was written.
     virtual bool RenderPreview(SceneManager& scene, PreviewRequest const& request) = 0;
     // Closest hit of a single ray (picking).

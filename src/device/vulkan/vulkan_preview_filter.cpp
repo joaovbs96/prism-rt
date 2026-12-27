@@ -118,7 +118,7 @@ struct VulkanPreviewFilter::Impl {
     // take longer, and unevenly long, on the host's memory.
     bool copies = false;
     bool copied = false; // the last filter did
-    Buffer images;  // device: the input, whose colour the filtered one replaces
+    Buffer images;  // device: the input, copied or made there; filter() puts the filtered colour in it
 
     ~Impl() { destroy(); }
     bool initialize(PreviewFilterDevice const& device, std::string* error);
@@ -127,8 +127,10 @@ struct VulkanPreviewFilter::Impl {
     void createBuffer(VkDeviceSize size, Memory kind, Buffer* buffer);
     void destroyBuffer(Buffer& buffer);
     void reserve(Buffer& buffer, VkDeviceSize size, Memory kind);
+    void reserveWork(uint32_t count);
     bool reserveImages(VkDeviceSize size);
     void dispatch(VkCommandBuffer commands, FilterParams params, uint32_t count);
+    void record(VkCommandBuffer commands, FilterParams base, int passes);
     void filter(PreviewFilterRequest const& request);
 };
 
@@ -194,6 +196,12 @@ void VulkanPreviewFilter::Impl::reserve(Buffer& buffer, VkDeviceSize size, Memor
     if (buffer.size >= size) return;
     destroyBuffer(buffer);
     createBuffer(size, kind, &buffer);
+}
+
+// The memory of the passes over `count` pixels. Nothing on the card uses it.
+void VulkanPreviewFilter::Impl::reserveWork(uint32_t count)
+{
+    reserve(work, VkDeviceSize(count) * (2 * 16 + 32 + 4), Memory::Device);
 }
 
 // False without device memory for the copies: the shader then works on the host's.
@@ -311,13 +319,47 @@ void VulkanPreviewFilter::Impl::dispatch(VkCommandBuffer commands, FilterParams 
     ComputeBarrier(commands);
 }
 
+// The filter's passes over base.colour and base.guides into base.output, after reserveWork.
+void VulkanPreviewFilter::Impl::record(VkCommandBuffer commands, FilterParams base, int passes)
+{
+    const uint32_t count = base.width * base.height;
+    const VkDeviceSize image = VkDeviceSize(count) * 16;
+    const VkDeviceAddress direct = work.address, directOther = work.address + image;
+    base.prepared = work.address + 2 * image;
+    base.scale = base.prepared + VkDeviceSize(count) * 32;
+    base.direct = direct;
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+
+    auto run = [&](FilterMode mode, auto&& set) {
+        FilterParams params = base;
+        params.mode = mode;
+        set(params);
+        dispatch(commands, params, count);
+    };
+    run(kPrepare, [](FilterParams&) {});
+    run(kFireflyScale, [](FilterParams&) {});
+    run(kFireflyApply, [](FilterParams&) {});
+    // The variance into the other image, then the passes back and forth.
+    run(kVariance, [&](FilterParams& p) { p.source = direct; p.target = directOther; });
+    VkDeviceAddress from = directOther, to = direct;
+    for (int pass = 0; pass < passes; ++pass) {
+        run(kPass, [&](FilterParams& p) {
+            p.source = from;
+            p.target = to;
+            p.step = 1 << pass;
+        });
+        std::swap(from, to);
+    }
+    run(kCombine, [&](FilterParams& p) { p.direct = from; });
+}
+
 void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
 {
     if (hung) throw std::runtime_error("preview filter: " + FenceTimeoutError());
     const uint32_t count = request.width * request.height;
     const VkDeviceSize image = VkDeviceSize(count) * 16;
     reserve(input, image + VkDeviceSize(count) * 16, Memory::Upload);
-    reserve(work, image * 2 + VkDeviceSize(count) * 32 + VkDeviceSize(count) * 4, Memory::Device);
+    reserveWork(count);
     reserve(output, image, Memory::Readback);
     copied = copies && reserveImages(image * 2);
     std::memcpy(input.mapped, request.colour, size_t(image));
@@ -326,10 +368,6 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
     FilterParams base;
     base.colour = copied ? images.address : input.address;
     base.guides = base.colour + image;
-    const VkDeviceAddress direct = work.address, directOther = work.address + image;
-    base.prepared = work.address + 2 * image;
-    base.scale = base.prepared + VkDeviceSize(count) * 32;
-    base.direct = direct;
     base.output = copied ? images.address : output.address;
     base.width = request.width;
     base.height = request.height;
@@ -351,29 +389,7 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
         Barrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
     }
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-
-    auto run = [&](FilterMode mode, auto&& set) {
-        FilterParams params = base;
-        params.mode = mode;
-        set(params);
-        dispatch(commands, params, count);
-    };
-    run(kPrepare, [](FilterParams&) {});
-    run(kFireflyScale, [](FilterParams&) {});
-    run(kFireflyApply, [](FilterParams&) {});
-    // The variance into the other image, then the passes back and forth.
-    run(kVariance, [&](FilterParams& p) { p.source = direct; p.target = directOther; });
-    VkDeviceAddress from = directOther, to = direct;
-    for (int pass = 0; pass < request.passes; ++pass) {
-        run(kPass, [&](FilterParams& p) {
-            p.source = from;
-            p.target = to;
-            p.step = 1 << pass;
-        });
-        std::swap(from, to);
-    }
-    run(kCombine, [&](FilterParams& p) { p.direct = from; });
+    record(commands, base, request.passes);
     if (copied) {
         Barrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
@@ -391,6 +407,7 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &commands;
     vkResetFences(d.device, 1, &fence);
+    const int64_t submitTime = d.cardClock ? frame_timeline::Now() : 0;
     VkResult result;
     {
         std::lock_guard lock(*d.queueMutex);
@@ -406,8 +423,11 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
     CheckVk(result, "the preview filter's submission");
     uint64_t ticks[2] = {0, 0};
     if (vkGetQueryPoolResults(d.device, timestamps, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
-                              VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                              VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
         gpuMilliseconds = double(ticks[1] - ticks[0]) * timestampPeriod * 1e-6;
+        if (d.cardClock)
+            d.cardClock->Record(frame_timeline::Event::Filter, ticks, submitTime, frame_timeline::Now());
+    }
     std::memcpy(request.colour, output.mapped, size_t(image));
 }
 
@@ -427,6 +447,42 @@ bool VulkanPreviewFilter::Filter(PreviewFilterRequest const& request, std::strin
     std::lock_guard lock(m_impl->mutex);
     try {
         m_impl->filter(request);
+        return true;
+    } catch (std::exception const& e) {
+        if (error) *error = e.what();
+        return false;
+    }
+}
+
+std::unique_lock<std::mutex> VulkanPreviewFilter::Lock() { return std::unique_lock(m_impl->mutex); }
+
+bool VulkanPreviewFilter::Reserve(unsigned width, unsigned height, std::string* error)
+{
+    const uint32_t count = width * height;
+    try {
+        if (m_impl->hung) throw std::runtime_error("preview filter: " + FenceTimeoutError());
+        m_impl->reserveWork(count);
+        if (m_impl->reserveImages(VkDeviceSize(count) * 32)) return true;
+        *error = "too little device memory is free";
+    } catch (std::exception const& e) {
+        *error = e.what();
+    }
+    return false;
+}
+
+VkDeviceAddress VulkanPreviewFilter::Input() const { return m_impl->images.address; }
+
+bool VulkanPreviewFilter::Record(VkCommandBuffer commands, VkDeviceAddress output, unsigned width, unsigned height,
+                                 int passes, std::string* error)
+{
+    FilterParams base;
+    base.colour = Input();
+    base.guides = base.colour + VkDeviceSize(width) * height * 16;
+    base.output = output;
+    base.width = width;
+    base.height = height;
+    try {
+        m_impl->record(commands, base, passes);
         return true;
     } catch (std::exception const& e) {
         if (error) *error = e.what();

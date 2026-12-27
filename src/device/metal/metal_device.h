@@ -24,6 +24,8 @@ public:
     void SceneChanged(SceneManager& scene) override;
     std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) override;
     void RenderPass(SceneManager& scene, PassRequest const& request) override;
+    bool KeepsPreviews() const override;
+    bool TrimPreviews(std::chrono::milliseconds unused) override;
     bool RenderPreview(SceneManager& scene, PreviewRequest const& request) override;
     void Prepare(SceneManager& scene) override;
     void PrepareAhead(SceneManager& scene) override;
@@ -62,6 +64,8 @@ protected:
                   std::string* error) override;
     const char* LogPrefix() const override { return "PrismRT Metal: "; }
     bool Unusable() const override;
+    bool BeginCardPreview(PreviewRequest const& request, std::string* error) override;
+    bool FinishCardPreview(PreviewRequest const& request, std::string* error) override;
     bool DenoiseAccumulation(ImageRequest const& request, std::vector<int> const& samples) override;
 
 private:

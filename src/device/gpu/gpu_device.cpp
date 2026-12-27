@@ -1,10 +1,12 @@
 #include "gpu_device.h"
 #include "kernel_features.h"
+#include "device/card_picture.h"
 #include "device/caustic_scene.h"
 #include "integrator/caustic.h"
 #include "integrator/sample_types.h"
 #include "device/motion_time.h"
 #include "device/pixel_center_hit.h"
+#include "core/frame_timeline.h"
 #include "motion/motion.h"
 #include "renderer/logger.h"
 #include "shader_failure.h"
@@ -936,6 +938,8 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         auto const dispatched = Clock::now();
         dispatchSeconds += std::chrono::duration<double>(dispatched - rayStart).count();
         if (traceColor && chunk.submitted) {
+            const frame_timeline::Scope readbackSpan(frame_timeline::Event::Readback,
+                                                     uint64_t(outputBytes / pixels) * chunk.size);
             // Buffers may move when resized; fetch them again after the dispatch.
             output = static_cast<float*>(RenderBuffer(kSlotOutput, outputBytes));
             rngEntries = chunk.offset + chunk.size;
@@ -1074,6 +1078,21 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
                         {{"output", outputBytes}, {"primary hits", request.tracePrimary ? uint64_t(count) * 48 : 0}});
     RenderBuffer(kSlotOutput, outputBytes);
     if (request.tracePrimary) RenderBuffer(kSlotAccumulation, size_t(count) * 48);
+    // Bound while the preview traces, whichever way this call ends.
+    struct CardOutput {
+        GpuRenderDevice* device = nullptr;
+        ~CardOutput() { if (device) device->EndCardPreview(); }
+    } cardOutput;
+    if (request.card) {
+        // The colour of what glass lets through is added in host memory; the device's buffer has
+        // no room for it either.
+        if (through) request.card->reason = "glass stands before a transparent background";
+        if (through || !BeginCardPreview(request, &request.card->reason)) {
+            request.card->refused = true;
+            return false;
+        }
+        cardOutput.device = this;
+    }
     GpuFrame frame = BaseFrame(request.camera, request.width, request.height);
     frame.size.z = request.previewWidth;
     frame.size.w = request.previewHeight;
@@ -1127,6 +1146,17 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
                                  request.previewWidth, request.previewHeight, gpuSeconds * 1e3, parts.Dispatches(),
                                  parts.Longest() * 1e3);
     if (request.colorPixels) request.colorPixels->fetch_add(count, std::memory_order_relaxed);
+    if (request.card) {
+        const bool finished = FinishCardPreview(request, &request.card->reason);
+        request.card->refused = !finished;
+        if (!finished) std::cerr << LogPrefix() << request.card->reason << '\n';
+        if (request.traceMilliseconds)
+            *request.traceMilliseconds = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - traceStart).count();
+        return finished;
+    }
+    const frame_timeline::Scope readbackSpan(frame_timeline::Event::Readback,
+                                             outputBytes + (request.tracePrimary ? uint64_t(count) * 48 : 0));
     if (request.tracePrimary && !DownloadRenderBuffer(kSlotAccumulation, {{0, size_t(count) * 48}}, &error)) {
         std::cerr << LogPrefix() << "cannot read the primary hits back: " << error << '\n';
         return false;

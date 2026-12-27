@@ -7,6 +7,7 @@
 
 #include "device/device.h"
 #include "vulkan_api.h"
+#include "vulkan_card_clock.h"
 
 #include <cstdint>
 #include <functional>
@@ -25,6 +26,7 @@ struct PreviewFilterDevice {
     uint32_t queueFamily = 0;
     std::mutex* queueMutex = nullptr;
     VkPipelineCache pipelineCache = VK_NULL_HANDLE;
+    std::shared_ptr<CardClock> cardClock; // null unless the frame timeline is recorded
     std::function<uint64_t()> freeMemory; // free device-local memory, bytes
 };
 
@@ -36,6 +38,15 @@ public:
     // False (with the reason) when the submission fails; *request.colour is
     // then unchanged.
     bool Filter(PreviewFilterRequest const& request, std::string* error);
+    // For an input made on the device: the caller holds Lock from Reserve until the submission of
+    // Record's commands has ended. False with the reason.
+    std::unique_lock<std::mutex> Lock();
+    bool Reserve(unsigned width, unsigned height, std::string* error);
+    // Where that input goes: the colour, then the guides.
+    VkDeviceAddress Input() const;
+    // Records its filter; the colour goes to `output`, its rows as the input's.
+    bool Record(VkCommandBuffer commands, VkDeviceAddress output, unsigned width, unsigned height, int passes,
+                std::string* error);
     // The GPU time of the last filter, milliseconds.
     double LastGpuMilliseconds() const;
     // Whether the last filter copied its images to the card's own memory.

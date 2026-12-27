@@ -59,18 +59,16 @@ VkResult VulkanDevice::Impl::waitFence(VkFence fence, bool kernel)
 {
     const bool wasHung = hung.load();
     VkResult result = vkWaitForFences(device, 1, &fence, VK_TRUE, wasHung ? 0 : vulkan::FenceTimeoutNanoseconds());
-    // Test hooks: the first kernel wait reports a timeout, or the n-th
-    // (PRISM_GPU_SIMULATE_DEVICE_LOST=<n>, 1 the first) a lost device (after
-    // the real wait, so no work is left running when the process ends).
-    static std::atomic<bool> simulateTimeout = [] {
-        const char* value = std::getenv("PRISM_GPU_SIMULATE_TIMEOUT");
-        return value && std::string_view(value) == "1";
-    }();
-    static std::atomic<int> simulateLost = [] {
-        const char* value = std::getenv("PRISM_GPU_SIMULATE_DEVICE_LOST");
+    // Test hooks: the n-th kernel wait reports a timeout or a lost device, after
+    // the real wait, so no work is left running when the process ends.
+    auto countOf = [](const char* name) {
+        const char* value = std::getenv(name);
         return value && *value ? std::max(0, std::atoi(value)) : 0;
-    }();
-    if (kernel && result == VK_SUCCESS && simulateTimeout.exchange(false)) result = VK_TIMEOUT;
+    };
+    static std::atomic<int> simulateTimeout = countOf("PRISM_GPU_SIMULATE_TIMEOUT");
+    static std::atomic<int> simulateLost = countOf("PRISM_GPU_SIMULATE_DEVICE_LOST");
+    if (kernel && result == VK_SUCCESS && simulateTimeout.load() > 0 && simulateTimeout.fetch_sub(1) == 1)
+        result = VK_TIMEOUT;
     if (kernel && result == VK_SUCCESS && simulateLost.load() > 0 && simulateLost.fetch_sub(1) == 1)
         result = VK_ERROR_DEVICE_LOST;
     if (result == VK_TIMEOUT && !hung.exchange(true))
@@ -251,8 +249,11 @@ void VulkanDevice::Impl::finishChunk(Chunk& chunk)
     } else {
         uint64_t ticks[2] = {};
         if (vkGetQueryPoolResults(device, timestamps, chunk.query, 2, sizeof(ticks), ticks, sizeof(uint64_t),
-                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
             chunk.seconds = double(ticks[1] - ticks[0]) * timestampPeriod * 1e-9;
+            if (cardClock)
+                cardClock->Record(frame_timeline::Event::Trace, ticks, chunk.submitted, frame_timeline::Now());
+        }
     }
     // The command buffer and fence of a submission the GPU may still run stay.
     if (result != VK_TIMEOUT) {
@@ -495,6 +496,7 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         VkSubmitInfo info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         info.commandBufferCount = 1;
         info.pCommandBuffers = &commands;
+        if (cardClock) chunk->submitted = frame_timeline::Now();
         VkResult result;
         {
             std::lock_guard lock(queueMutex);
@@ -519,6 +521,7 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         chunk->readback = readback;
         return true;
     }
+    const int64_t submitTime = cardClock ? frame_timeline::Now() : 0;
     const bool submitted = submit(commands, error, true);
     if (readback >= 0) {
         {
@@ -528,11 +531,14 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         s.changed.notify_all();
     }
     if (!submitted) return false;
-    if (gpuSeconds) {
+    if (gpuSeconds || cardClock) {
         uint64_t ticks[2] = {};
         if (vkGetQueryPoolResults(device, timestamps, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
-                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
-            *gpuSeconds += double(ticks[1] - ticks[0]) * timestampPeriod * 1e-9;
+                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+            if (gpuSeconds) *gpuSeconds += double(ticks[1] - ticks[0]) * timestampPeriod * 1e-9;
+            if (cardClock)
+                cardClock->Record(frame_timeline::Event::Trace, ticks, submitTime, frame_timeline::Now());
+        }
     }
     return true;
 }

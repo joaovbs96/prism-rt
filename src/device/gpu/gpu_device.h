@@ -133,6 +133,22 @@ protected:
         (void)width;
         (void)height;
     }
+    // A preview that stays on the device (PreviewRequest::card): Begin takes its memory (on Vulkan
+    // also device memory for the traced colour), Finish makes request.card->picture and waits for
+    // it, End binds the render buffer of RenderBuffer again. False with the reason.
+    virtual bool BeginCardPreview(PreviewRequest const& request, std::string* error)
+    {
+        (void)request;
+        *error = "the device has no previews of its own";
+        return false;
+    }
+    virtual bool FinishCardPreview(PreviewRequest const& request, std::string* error)
+    {
+        (void)request;
+        (void)error;
+        return false;
+    }
+    virtual void EndCardPreview() {}
     // Whether the running render call was asked to stop; stays true until the call ends.
     bool StopsDispatch()
     {

@@ -144,6 +144,7 @@ inline constexpr char renderingColorSpace[] = "renderingColorSpace";
 
 // The Hydra delegate's own task handling (docs/hydra_settings.md).
 inline constexpr char nativeTasks[] = "prism:hydra:nativeTasks";
+inline constexpr char gpuPresentation[] = "prism:hydra:gpuPresentation";
 inline constexpr char hostThreadPriority[] = "prism:hydra:hostThreadPriority";
 inline constexpr char keepPassScratch[] = "prism:hydra:keepPassScratch";
 
@@ -285,6 +286,7 @@ inline constexpr Entry kTable[] = {
     {8, key::renderingColorSpace, "Rendering color space (below the settings prim's; empty: lin_rec709)"},
 
     {9, key::nativeTasks, "Prism's own presentation, pick and selection tasks"},
+    {9, key::gpuPresentation, "Keep the picture on the GPU"},
     {9, key::hostThreadPriority, "Host render thread priority while rendering (auto, above, highest, normal; Windows)",
      List::full, "auto,above,highest,normal"},
     {9, key::keepPassScratch, "Keep the render storage between camera moves"},

@@ -179,6 +179,8 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `denoiser`, `denoises`, `denoiseMilliseconds` | The denoiser, how often it ran and its last time |
 | `denoisedSamples` | The passes the shown denoise read: those of the denoised colour and the `denoised` AOV. 0 before the first denoise of the render |
 | `nativeTaskRuns`, `hostTaskRuns` | How often PrismRT's own tasks and the host's stock tasks ran in their place (`prism:hydra:nativeTasks`) |
+| `presentationPath`, `presentationFallbackReason` | Where the last preview lay for the viewport (`gpu` or `host`), and with `prism:hydra:gpuPresentation` on why it was not the GPU |
+| `presentationCardPreviews`, `presentationCardCopies` | Previews that stayed on the GPU, and those copied into a viewport's textures there |
 | `sceneFiltersFromHost`, `sceneFiltersOwn` | How many of the delegate's [scene filters](#scene-filters) the host applied as scene index plugins, and how many the delegate added |
 | `prismVersion`, `prismVersionNumber` | The PrismRT version, as the string `prism::Version()` returns (`1.1.0`) and as the integer major * 10000 + minor * 100 + patch (`10100`), present from the renderer's construction, before any scene is prepared. A host that gates on a feature compares the integer; a missing key means PrismRT 1.0.x |
 | `prismDevice` | The device, with the reason after a fallback |
@@ -242,6 +244,7 @@ PrismRT's usdview plugin (`prismUsdview`, in `tools/usdview_plugins/`) builds it
 | Variable | Effect |
 | --- | --- |
 | `PRISM_LOAD_PROFILE=1` | Prints a timeline of the loading phases to standard error, with wall and CPU time |
+| `PRISM_FRAME_TIMELINE=<file>` | Writes when each stage of each picture ran (below) |
 | `PRISM_PROFILE_BUFFERS=1` | Measures the time spent writing buffers |
 | `PRISM_MDL_VERBOSE=1` | Prints the MDL compiler's messages |
 | `PRISM_VERBOSE_LIGHTS=1` | Prints the light table |
@@ -250,6 +253,17 @@ PrismRT's usdview plugin (`prismUsdview`, in `tools/usdview_plugins/`) builds it
 | `PRISM_MATERIAL_CONVERSION=hdmtlx` or `check` | Converts material networks with USD's hdMtlx, or with both converters to compare them |
 
 `tools/bench/benchmark_loading.py` measures loading in `testusdview`.
+
+### The frame timeline
+
+`PRISM_FRAME_TIMELINE=<file>` records an interactive session, from each camera change to the copy of its picture that the host shows. The file is a CSV table with one row per stage: `event`, `start` and `duration` in nanoseconds, `value`, `picture`, `view`, `error`, `thread` and `card`.
+
+- `start` is on the clock of Python's `time.perf_counter_ns()`, so a host's script can add its own times. Rows with `card` 1 give the graphics card's own time of a stage; `error` says how far their `start` may be off.
+- `picture` counts the previews, passes and denoised images; `view` is the camera revision they show.
+- The stages are `camera`, `stop`, `preview`, `pass`, `trace`, `readback`, `filter`, `denoise`, `film`, `publish`, `tiles`, `execute`, `wait`, `upload` and `served`; `src/core/frame_timeline.h` describes them and their values. `upload` is the time between a host's `Map()` and `Unmap()`, or the upload in PrismRT's own tasks.
+- The records stay in memory and are written when a render is complete, when the delegate is deleted and at exit. A row `lost` counts the records that found no memory.
+
+`prism_hydra_view_timeline` is a small host that moves a camera at a fixed rate and adds its own rows `input`, `draw` and `shown`, in an OpenGL window with `--present`; without it the host maps each picture. The last line of its output gives the schedule: the time of the first input, the seconds of movement and rest, the inputs per movement, the repeats and the size.
 
 ## Tests
 

@@ -355,9 +355,12 @@ struct PublishedFrame {
     CameraState camera;
     unsigned int width = 0;
     unsigned int height = 0;
+    // The same without pickScene: what a render buffer keeps for pixels that it may show again.
+    std::shared_ptr<const PublishedFrame> withoutScene;
 };
 
 namespace test { struct PlacementCheck; }
+class CardPresentation;
 
 class SceneBridge final
 {
@@ -395,6 +398,8 @@ public:
                  pxr::HdRenderPassAovBindingVector const &bindings,
                  pxr::TfTokenVector const &renderTags,
                  unsigned int width, unsigned int height);
+    // The delegate's prism:hydra:gpuPresentation, before the render thread starts.
+    void SetCardPresentation(std::shared_ptr<CardPresentation> presentation);
     // The host's Stop: stops the render thread, and the preparation worker
     // does not restart it until the host's next Execute or Restart.
     void Stop();

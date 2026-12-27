@@ -1034,6 +1034,16 @@
     }
 
     parm {
+	name	"xn__prismhydragpuPresentation_rhbf"
+	label	"Keep the picture on the GPU"
+	type	toggle
+	default	{ "1" }
+	help	"Keep the picture on the GPU"
+	parmtag	{ "spare_category" "Hydra" }
+	parmtag	{ "usdvaluetype" "bool" }
+    }
+
+    parm {
 	name	"xn__prismhydrahostThreadPriority_nmbf"
 	label	"Host render thread priority while rendering"
 	type	string

@@ -47,6 +47,7 @@
 #include "metal_device.h"
 #include "metal_archive_target.h"
 #include "metal_errors.h"
+#include "metal_card_preview.h"
 #include "metal_preview_filter.h"
 #if PRISM_HAS_METAL_SPIRV_CROSS
 #include "metal_spirv_cross.h"
@@ -91,6 +92,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include "device/gpu/metal_material_callable.h"
 #include "device/gpu/shader_sources.h"
 #include "core/exit_guard.h"
+#include "core/frame_timeline.h"
 #include "core/load_profile.h"
 #include "material/program/layout_rules.h"
 #include "material/program/texcoord_sets.h"
@@ -874,7 +876,18 @@ struct MetalDevice::Impl {
     std::atomic<bool> previewFilterFailed{false}; // a filter failed, which is logged once
     metal::MetalPreviewFilter* gpuPreviewFilter(bool wait);
     void setUpPreviewFilter();
-    id<MTLComputePipelineState> compilePreviewFilter(std::string* error);
+    // The pipeline of a preview shader: the filter's, or the card previews'.
+    id<MTLComputePipelineState> compilePreviewShader(std::string source, std::string* error);
+    metal::PreviewFilterDevice previewShaderDevice(id<MTLComputePipelineState> shaderPipeline);
+    // Previews that stay on the card (metal_card_preview.h), set up in the
+    // background from the first one asked for; false with the reason.
+    std::future<void> cardPreviewSetup;
+    std::unique_ptr<metal::MetalCardPreview> cardPreview; // read once cardPreviewSetup is ready
+    std::string cardPreviewError;                         // of the setup, as cardPreview
+    std::string cardPreviewUnavailable;                   // render thread
+    void freeCardPreviews(); // the memory of those that no viewport holds
+    bool beginCardPreview(PreviewRequest const& request, std::string* error);
+    bool finishCardPreview(PreviewRequest const& request, std::string* error);
     ~Impl();
 };
 
@@ -953,6 +966,7 @@ MetalDevice::Impl::~Impl()
     copyWriter.wait();
     joinAovCompiles(nullptr);
     if (previewFilterSetup.valid()) previewFilterSetup.wait();
+    if (cardPreviewSetup.valid()) cardPreviewSetup.wait();
 #if PRISM_HAS_METAL_OIDN
     // A frontend may still hold the denoiser (the delegate's denoise jobs):
     // its Metal and OIDN objects go now, later calls use the CPU device.
@@ -2247,10 +2261,8 @@ id<MTLLibrary> MetalDevice::Impl::compileMsl(std::vector<char> const& msl, bool 
     return library;
 }
 
-id<MTLComputePipelineState> MetalDevice::Impl::compilePreviewFilter(std::string* error)
+id<MTLComputePipelineState> MetalDevice::Impl::compilePreviewShader(std::string source, std::string* error)
 {
-    std::string source;
-    if (!metal::PreviewFilterSource(&source, error)) return nil;
     source.insert(0, ShaderSaltDefine());
     const bool spirvCross = SpirvCrossPath();
     const std::string key = spirvCross ? gpu::SourceDigest(source + metal::SpirvToMslSignature() + " buffers 1")
@@ -2299,7 +2311,7 @@ id<MTLComputePipelineState> MetalDevice::Impl::compilePreviewFilter(std::string*
         std::vector<uint32_t> spirv(compiled.size() / sizeof(uint32_t));
         std::memcpy(spirv.data(), compiled.data(), spirv.size() * sizeof(uint32_t));
         std::string text;
-        if (!metal::SpirvBuffersToMsl(spirv, metal::kPreviewFilterBuffers, &text, error)) return nil;
+        if (!metal::SpirvBuffersToMsl(spirv, metal::kPreviewShaderBuffers, &text, error)) return nil;
         code.assign(text.begin(), text.end());
     }
 #if PRISM_HAS_METAL_IRCONVERTER
@@ -2339,22 +2351,91 @@ void MetalDevice::Impl::setUpPreviewFilter()
     const char* simulate = std::getenv("PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE");
     if (simulate && std::string_view(simulate) == "1")
         error = "simulated failure (PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE)";
-    else
-        filterPipeline = compilePreviewFilter(&error);
+    else if (std::string source; metal::PreviewFilterSource(&source, &error))
+        filterPipeline = compilePreviewShader(std::move(source), &error);
     if (!filterPipeline) {
         std::cerr << "PrismRT Metal: the approximate preview is filtered on the host (" << error << ")\n";
         return;
     }
+    previewFilter = std::make_unique<metal::MetalPreviewFilter>(previewShaderDevice(filterPipeline));
+    if (Verbose())
+        std::cerr << std::format("PrismRT Metal: preview filter set up in {:.1f} ms\n", SecondsSince(start) * 1e3);
+}
+
+metal::PreviewFilterDevice MetalDevice::Impl::previewShaderDevice(id<MTLComputePipelineState> shaderPipeline)
+{
     metal::PreviewFilterDevice host;
     host.device = device;
     host.queue = queue;
-    host.pipeline = filterPipeline;
+    host.pipeline = shaderPipeline;
     host.spirvCross = SpirvCrossPath();
     host.freeMemory = [this] { return freeDeviceMemory(); };
     host.commandError = [this](id<MTLCommandBuffer> commands) { return commandError(commands); };
-    previewFilter = std::make_unique<metal::MetalPreviewFilter>(std::move(host));
-    if (Verbose())
-        std::cerr << std::format("PrismRT Metal: preview filter set up in {:.1f} ms\n", SecondsSince(start) * 1e3);
+    return host;
+}
+
+void MetalDevice::Impl::freeCardPreviews()
+{
+    if (cardPreviewSetup.valid() &&
+        cardPreviewSetup.wait_for(std::chrono::seconds(0)) == std::future_status::ready && cardPreview)
+        cardPreview->Free();
+}
+
+bool MetalDevice::Impl::beginCardPreview(PreviewRequest const& request, std::string* error)
+{
+    if (!cardPreviewSetup.valid())
+        cardPreviewSetup = std::async(std::launch::async, [this] {
+            @autoreleasepool {
+                try {
+                    std::string source;
+                    if (!metal::CardPreviewSource(&source, &cardPreviewError)) return;
+                    if (id<MTLComputePipelineState> state = compilePreviewShader(std::move(source), &cardPreviewError))
+                        cardPreview = std::make_unique<metal::MetalCardPreview>(previewShaderDevice(state));
+                } catch (std::exception const& failure) {
+                    cardPreviewError = failure.what();
+                }
+            }
+        });
+    // Until both shaders are there, the previews go through host memory.
+    metal::MetalPreviewFilter* filter = gpuPreviewFilter(false);
+    if (cardPreviewSetup.wait_for(std::chrono::seconds(0)) != std::future_status::ready ||
+        previewFilterSetup.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        *error = "the device's preview shaders are still being compiled";
+        return false;
+    }
+    if (!cardPreview)
+        cardPreviewUnavailable = cardPreviewError.empty() ? "the device has no shader for it" : cardPreviewError;
+    else if (!(filter = gpuPreviewFilter(false)))
+        cardPreviewUnavailable = "the device has no preview filter";
+    if (!cardPreviewUnavailable.empty()) {
+        std::cerr << "PrismRT Metal: the previews go through host memory (" << cardPreviewUnavailable << ")\n";
+        *error = cardPreviewUnavailable;
+        return false;
+    }
+    return cardPreview->Reserve(request.previewWidth, request.previewHeight, request.width, request.height,
+                                request.card->filterPasses, *filter, error);
+}
+
+bool MetalDevice::Impl::finishCardPreview(PreviewRequest const& request, std::string* error)
+{
+    metal::CardPreviewInput input;
+    input.colour = buffers[kSlotOutput];
+    input.hits = buffers[kSlotAccumulation];
+    input.previewWidth = request.previewWidth;
+    input.previewHeight = request.previewHeight;
+    input.width = request.width;
+    input.height = request.height;
+    request.card->picture = cardPreview->Finish(input, *request.card, *gpuPreviewFilter(true), error);
+    if (request.card->picture) {
+        if (Verbose())
+            std::cerr << std::format("PrismRT Metal: preview {}x{} kept on the card, GPU {:.2f} ms\n",
+                                     request.previewWidth, request.previewHeight, cardPreview->LastGpuMilliseconds());
+        return true;
+    }
+    // It failed once: the previews go through host memory from now on.
+    cardPreviewUnavailable = *error;
+    freeCardPreviews();
+    return false;
 }
 
 std::shared_ptr<const gpu::MdlShaderCode> MetalDevice::Impl::layoutCode(std::vector<Material const*> const& materials,
@@ -2926,6 +3007,9 @@ bool MetalDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     // blurring render moved them (motion blur places the new scene again).
     const bool sameGeometry =
         previous && !primitiveStructures.empty() && !motion.bound && gpu::SameGeometry(*previous, *data);
+    // Other geometry needs the memory of the kept previews more. An edit of a light or a material takes
+    // little, and new memory for each of its previews would have to be checked by the viewport again.
+    if (!sameGeometry || !freeDeviceMemory()) freeCardPreviews();
     // What the instance structure was built from, compared below. Until it is
     // built or kept it is not this scene's: a preparation that fails leaves
     // it unmarked.
@@ -3249,6 +3333,10 @@ bool MetalDevice::Impl::run(GpuFrame const& work, uint32_t threads, double* gpuS
             return false;
         }
         if (gpuSeconds) *gpuSeconds += commands.GPUEndTime - commands.GPUStartTime;
+        // Metal gives these times on the timeline's clock, in seconds.
+        if (frame_timeline::Enabled())
+            frame_timeline::RecordCard(frame_timeline::Event::Trace, int64_t(commands.GPUStartTime * 1e9),
+                                       int64_t((commands.GPUEndTime - commands.GPUStartTime) * 1e9), 0);
     }
     return true;
 }
@@ -3416,18 +3504,38 @@ void MetalDevice::RenderPass(SceneManager& scene, PassRequest const& request)
         m_restartAccumulation.store(true);
 }
 
+bool MetalDevice::TrimPreviews(std::chrono::milliseconds unused)
+{
+    const std::unique_lock lock(m_renderMutex, std::try_to_lock);
+    if (!lock) return false;
+    // Nothing was allocated before the setup is done.
+    if (!m_impl->cardPreviewSetup.valid() ||
+        m_impl->cardPreviewSetup.wait_for(std::chrono::seconds(0)) != std::future_status::ready || !m_impl->cardPreview)
+        return true;
+    return m_impl->cardPreview->Trim(unused);
+}
+
+bool MetalDevice::KeepsPreviews() const { return m_impl->cardPreviewUnavailable.empty() && !Unusable(); }
+
 bool MetalDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)
 {
-    if (RendersOnCpu(scene)) return m_cpu->RenderPreview(scene, request);
+    // The CPU device keeps no preview: the caller asks again without one.
+    auto onCpu = [&] {
+        if (!request.card) return m_cpu->RenderPreview(scene, request);
+        request.card->reason = "the scene renders on the CPU";
+        request.card->refused = true;
+        return false;
+    };
+    if (RendersOnCpu(scene)) return onCpu();
     const bool lostBefore = m_impl->lost.load();
     bool rendered = false;
     try {
         rendered = GpuRenderDevice::RenderPreview(scene, request);
     } catch (...) {
         if (!LostDuringWork(scene, lostBefore)) throw;
-        return m_cpu->RenderPreview(scene, request);
+        return onCpu();
     }
-    if (LostDuringWork(scene, lostBefore)) return m_cpu->RenderPreview(scene, request);
+    if (LostDuringWork(scene, lostBefore)) return onCpu();
     return rendered;
 }
 
@@ -3538,6 +3646,15 @@ uint64_t MetalDevice::MaxBufferBytes() const { return uint64_t(m_impl->device.ma
 bool MetalDevice::Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error)
 {
     return m_impl->dispatch(frame, threads, gpuSeconds, error, [this] { return StopsDispatch(); });
+}
+
+bool MetalDevice::BeginCardPreview(PreviewRequest const& request, std::string* error)
+{
+    return m_impl->beginCardPreview(request, error);
+}
+bool MetalDevice::FinishCardPreview(PreviewRequest const& request, std::string* error)
+{
+    return m_impl->finishCardPreview(request, error);
 }
 
 bool MetalDevice::FilterPreview(PreviewFilterRequest const& request)

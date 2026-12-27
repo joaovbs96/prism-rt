@@ -7,6 +7,7 @@
 #include <pxr/base/gf/vec3i.h>
 #include <pxr/base/gf/vec4f.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -18,6 +19,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -260,10 +262,33 @@ void ImageRevisionOfRandomOperations()
         if (changes < 500) throw std::runtime_error("the random operations hardly changed the image");
     }
 }
+
+// A Map that waits for another thread's work on the buffer counts its wait.
+void MapWaitIsCounted()
+{
+    PrismRenderBuffer buffer(SdfPath("/waited"), nullptr);
+    buffer.Allocate(GfVec3i(2048, 2048, 1), HdFormatFloat32Vec4, false);
+    std::atomic<bool> stop{false};
+    auto clears = std::async(std::launch::async, [&] {
+        for (; !stop.load(); std::this_thread::yield()) buffer.Clear(VtValue(GfVec4f(1)));
+    });
+    bool counted = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!counted && std::chrono::steady_clock::now() < deadline) {
+        const uint64_t before = buffer.GetMapWaitNanoseconds();
+        buffer.Map();
+        buffer.Unmap();
+        counted = buffer.GetMapWaitNanoseconds() - before > 500'000;
+    }
+    stop.store(true);
+    clears.get();
+    if (!counted) throw std::runtime_error("the wait of a Map is not counted");
+}
 } // namespace
 
 int main() {
     try {
+        MapWaitIsCounted();
         PrismRenderBuffer buffer(SdfPath("/color"), nullptr);
         auto frame=std::make_shared<prism::hydra::PublishedFrame>();
         frame->generation=7;
