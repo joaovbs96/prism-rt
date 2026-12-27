@@ -18,7 +18,7 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 
 ### Execute and convergence
 
-- `Execute` captures the scene in short slices, so it returns quickly. A large scene needs several calls, and every edit needs at least one.
+- `Execute` captures the scene in short slices, so it returns quickly. A large scene needs several calls, and every edit needs at least one. A call with a new camera can wait up to 50 ms for its preview ([Interactive rendering](#interactive-rendering)).
 - `prism:device:backgroundPreparation` controls what continues between the calls:
 
 | Value | Between calls, once the host is quiet for 100 ms |
@@ -138,7 +138,8 @@ Small rounding differences send some paths elsewhere, so a large scene is not id
 ## Interactive rendering
 
 - After a camera move, the delegate shows a low-resolution preview, then starts the full render after `prism:preview:refinementDelayMs`. Preview samples are not part of the final image. A single edit of material values keeps the image on display and refines at once; material values edited faster than the refinement delay (a slider drag) preview and wait like camera moves.
-- Edits of lights alone wait while the camera moves.
+- An `Execute` that changes only the camera waits for the preview of that camera, so that the host draws it at once and not one frame later. It waits at most 50 ms, and only while previews take between 25 and 50 ms: shorter ones are on show soon enough without a wait, which would only cost pictures per second. The time is smoothed over the last previews, so that a view near a bound does not change its behaviour from frame to frame. It does not wait with previews off, during an edit (edits of lights alone, which wait for the camera to rest, do not count), after a change of size or outputs, or while paused. When the preview came in time, the colour, depth and id AOVs mapped after the call all show that camera. `PRISM_HYDRA_WAIT_FOR_PREVIEW=0` turns the wait off. The statistics `previewWaits`, `previewWaitTimeouts` and `previewWaitMilliseconds` count the waits and those that reached the limit, and give the last one's duration.
+- Edits of lights alone wait while the camera moves. The first scene does not wait for the camera to rest: its capture and its build finish under such edits, and the next build applies them.
 - During a pass, the colour AOV shows the pass's finished 32x32 tiles, in the viewport and to a host that reads it with `Map()`: each `Map()` gets the last completed pass with the tiles finished so far (one image the delegate keeps, into which only the newly finished tiles are copied, at most every 100 ms; `PRISM_HYDRA_INCREMENTAL_PRESENTATION=0` copies the whole image each time). The colour AOV is published before the other AOVs (`PRISM_HYDRA_COLOR_FIRST=0` keeps the binding order). Once a denoise of the accumulation is published, the colour shows the denoises instead ([Denoising](denoising.md#in-a-viewport)). Other AOVs, and a colour AOV in another format than `HdFormatFloat32Vec4` (the default), change only at the end of a pass. Converged images are the same either way.
 - If only geometric AOVs are bound, the delegate renders one pass through the pixel centres, without jitter, and no colour AOV.
 - Edits are applied to a second copy of the scene, which replaces the first when it is ready. Transform, visibility and material edits do not rebuild the geometry. A volume is placed when the scene is built, so an edit of it, of a prim above it, of its fields or of its material builds the scene again. [Adding and removing prims](#adding-and-removing-prims) below says which structural edits are applied the same way.

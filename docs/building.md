@@ -2,18 +2,18 @@
 
 How to build PrismRT from source on Windows, Linux and macOS. Most users can [install a package or the Python wheel](site/get-started/install.md) instead.
 
-Build the dependencies first: they take longer than PrismRT itself. With the dependencies in place, the build is:
+Build the dependencies first: they take longer than PrismRT itself. With the dependencies in place, the build on Windows is:
 
 ```powershell
-# Windows
 cmake --preset prism-hydra
 cmake --build --preset prism-hydra
 . .\prism_env.ps1
 build\RelWithDebInfo\PrismRT.exe --list-devices
 ```
 
+On Linux (on macOS, use the preset `prism-hydra-mac` and the folder `build-mac`):
+
 ```sh
-# Linux; on macOS use the preset prism-hydra-mac and the folder build-mac
 cmake --preset prism-hydra-linux
 cmake --build --preset prism-hydra-linux
 . ./prism_env.sh
@@ -113,12 +113,16 @@ tools/build_embree_macos.sh <work> <deps> <oneTBB>
 tools/build_image_deps_macos.sh <work> <deps>
 tools/ci/build_usd_stack_macos.sh --source-dir <work>/usd --prefix <deps> --tbb-root <oneTBB> \
     --ocio-root <image libraries> --python <python3.12>
-tools/ci/build_clang_macos.sh <work> <deps>   # clang 12.0.1 for the MDL SDK, built natively
+tools/ci/build_clang_macos.sh <work> <deps>
 tools/build_mdl_sdk.sh <work> <deps> <image libraries> <clang 12.0.x>
-tools/build_spirv_cross_macos.sh <work> <deps>   # for the Metal device: <deps>/spirv-cross-<version>
-# Optional:
+tools/build_spirv_cross_macos.sh <work> <deps>
+```
+
+`build_clang_macos.sh` builds clang 12.0.1 natively, for the MDL SDK. `build_spirv_cross_macos.sh` builds SPIRV-Cross for the Metal device into `<deps>/spirv-cross-<version>`. Optional, for the denoiser and for volumes:
+
+```sh
 tools/ci/build_oidn_macos.sh --work-dir <work> --prefix <deps>/oidn --tbb-root <oneTBB>
-tools/build_openvdb.sh <work> <deps> <oneTBB> <image libraries>   # for volumes
+tools/build_openvdb.sh <work> <deps> <oneTBB> <image libraries>
 ```
 
 `tools/ci/build_usd_stack_macos.sh --prefix <deps>` installs OpenSubdiv, MaterialX and OpenUSD into `<deps>/osd`, `<deps>/mtlx` and `<deps>/usd` (the Linux script does the same).

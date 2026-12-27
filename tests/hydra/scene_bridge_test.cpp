@@ -9,6 +9,7 @@
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/utils.h>
 #include "integration_fixture.h"
+#include "job_hold.h"
 #include "hydra/scene_bridge.h"
 #include "hydra/render_buffer.h"
 #include "hydra/native_tasks.h"
@@ -20,7 +21,6 @@
 
 #include <pxr/base/gf/frustum.h>
 #include <pxr/base/gf/rotation.h>
-#include <pxr/base/tf/diagnosticMgr.h>
 #include <pxr/imaging/hd/meshSchema.h>
 #include <pxr/imaging/hd/meshTopologySchema.h>
 #include <pxr/imaging/hd/sphereSchema.h>
@@ -44,12 +44,10 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <memory>
-#include <mutex>
 #include <thread>
 #include <utility>
 
@@ -60,6 +58,7 @@ int RunHostSettingsPrecedenceTests();
 int RunCoverageIntegrationTests();
 int RunBackdropLightBounceTests();
 int RunShadowCatcherEditTests();
+int RunFirstSceneEditTests();
 int RunTransparentBackgroundEditTests();
 int RunDefaultDomeTextureTests();
 int RunMultisampledPresentationTest();
@@ -90,6 +89,8 @@ int RunGpuBufferLimitTests();
 int RunStaleBufferTests();
 int RunHostStatsTests();
 int RunPreviewModeTests(prism::device::DevicePreference device);
+int RunPreviewWaitTests(prism::device::DevicePreference device);
+int RunPreviewWaitLostTests(prism::device::DevicePreference device);
 int RunPreviewPublicationTests();
 int RunMediaUnitsSettingTests();
 int RunGpuPresentationSettingTests();
@@ -129,52 +130,6 @@ private:
     VtVec3fArray _values;
     std::thread::id _owner;
     std::atomic<bool> *_wrongThread;
-};
-
-// Holds the spare job of a scene with a nurbsCurves and a later tetMesh prim:
-// each conversion warns once about either type, on its own thread, so the
-// second nurbsCurves warning is the spare job's.
-class SpareJobHold final : public TfDiagnosticMgr::Delegate
-{
-public:
-    SpareJobHold() { TfDiagnosticMgr::GetInstance().AddDelegate(this); }
-    ~SpareJobHold() override { TfDiagnosticMgr::GetInstance().RemoveDelegate(this); }
-    void IssueError(TfError const &) override {}
-    void IssueFatalError(TfCallContext const &, std::string const &) override {}
-    void IssueStatus(TfStatus const &) override {}
-    void IssueWarning(TfWarning const &warning) override
-    {
-        std::string const &text = warning.GetCommentary();
-        std::unique_lock lock(_mutex);
-        if (text.find("'tetMesh'") != std::string::npos) ++_laterWarnings;
-        if (text.find("'nurbsCurves'") == std::string::npos || ++_firstWarnings != 2) return;
-        _holding = true;
-        // Ends by itself only for a teardown that waits for the job.
-        _released.wait_for(lock, std::chrono::seconds(60), [&] { return !_holding; });
-        _holding = false;
-    }
-    bool Holding() const
-    {
-        std::lock_guard lock(_mutex);
-        return _holding;
-    }
-    // False when the job was not held any more.
-    bool Release()
-    {
-        std::lock_guard lock(_mutex);
-        _released.notify_all();
-        return std::exchange(_holding, false);
-    }
-    int LaterWarnings() const
-    {
-        std::lock_guard lock(_mutex);
-        return _laterWarnings;
-    }
-private:
-    mutable std::mutex _mutex;
-    std::condition_variable _released;
-    int _firstWarnings = 0, _laterWarnings = 0;
-    bool _holding = false;
 };
 
 HdContainerDataSourceHandle FixtureMeshData(
@@ -895,7 +850,7 @@ bool RunSpareBankChecks(HdRenderThread &thread,
         //   replayed on it.
         if (runs('C'))
         for (bool const spareFinished : {false, true}) {
-            SpareJobHold hold;
+            prism::hydra::test::JobHold hold(2); // the spare job's
             HdRetainedSceneIndexRefPtr scene = HdRetainedSceneIndex::New();
             AddConversionScene(scene);
             scene->AddPrims({
@@ -1183,7 +1138,7 @@ bool RunSpareBankChecks(HdRenderThread &thread,
         // The test holds the job of a large scene until the edit is marked.
         if (runs('H')) {
             constexpr int meshCount = 10000;
-            SpareJobHold hold;
+            prism::hydra::test::JobHold hold(2); // the spare job's
             HdRetainedSceneIndexRefPtr scene = HdRetainedSceneIndex::New();
             HdRetainedSceneIndex::AddedPrimEntries prims;
             prims.reserve(meshCount + 3);
@@ -1230,7 +1185,7 @@ bool RunSpareBankChecks(HdRenderThread &thread,
         // holds the job, through the teardown or until Shutdown cancelled it.
         if (runs('E'))
         for (bool const endsSoon : {false, true}) {
-            SpareJobHold hold;
+            prism::hydra::test::JobHold hold(2); // the spare job's
             HdRetainedSceneIndexRefPtr scene = HdRetainedSceneIndex::New();
             AddConversionScene(scene);
             scene->AddPrims({
@@ -1300,6 +1255,8 @@ int main(int argc, char **argv)
     if (argc == 2 && std::string(argv[1]) == "backdrop-light-bounce") return RunBackdropLightBounceTests();
     // `shadow-catcher-edit` runs only the checks of that primvar changed live (CPU device).
     if (argc == 2 && std::string(argv[1]) == "shadow-catcher-edit") return RunShadowCatcherEditTests();
+    // `first-scene-edits` runs only the checks of changes while the first scene is prepared (CPU device).
+    if (argc == 2 && std::string(argv[1]) == "first-scene-edits") return RunFirstSceneEditTests();
     // `transparent-background-edit` runs only the checks of that setting changed live (CPU device).
     if (argc == 2 && std::string(argv[1]) == "transparent-background-edit") return RunTransparentBackgroundEditTests();
     // `progressive` runs only the progressive display and cancellation checks (CPU device).
@@ -1354,6 +1311,15 @@ int main(int argc, char **argv)
     if (argc == 3 && std::string(argv[1]) == "preview-mode" &&
         prism::device::ParseDevicePreference(argv[2], &previewDevice))
         return RunPreviewModeTests(previewDevice);
+    // `preview-wait cpu|vulkan|metal` runs only the checks of Execute's wait
+    // for its camera's preview, `preview-wait-lost` those with a device that
+    // breaks down (PRISM_GPU_SIMULATE_DEVICE_LOST).
+    if (argc == 3 && std::string(argv[1]) == "preview-wait" &&
+        prism::device::ParseDevicePreference(argv[2], &previewDevice))
+        return RunPreviewWaitTests(previewDevice);
+    if (argc == 3 && std::string(argv[1]) == "preview-wait-lost" &&
+        prism::device::ParseDevicePreference(argv[2], &previewDevice))
+        return RunPreviewWaitLostTests(previewDevice);
     // `type-change [rounds]` runs only the prim type change checks (CPU device).
     if ((argc == 2 || argc == 3) && std::string(argv[1]) == "type-change")
         return RunTypeChangeTests(argc == 3 ? std::max(1, std::atoi(argv[2])) : 3);

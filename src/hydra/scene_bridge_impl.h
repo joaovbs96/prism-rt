@@ -4,6 +4,7 @@
 
 #include "hydra/bridge/shader_aovs.h"
 #include "hydra/bridge/snapshot.h"
+#include "hydra/preview_wait_policy.h"
 #include "hydra/scene_filters.h"
 #include "scene/bvh_build_memory.h"
 #include "core/exit_guard.h"
@@ -22,6 +23,7 @@
 #include "pxr/imaging/hd/xformSchema.h"
 #include "pxr/imaging/hdsi/velocityMotionResolvingSceneIndex.h"
 
+#include <algorithm>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -193,6 +195,30 @@ public:
     {
         progress.SetActive(prism::Phase::Loading, sceneDirty || captureActive ||
             (buildFuture.valid() && !buildIsSpare));
+    }
+
+    // Whether the requested generation could not be prepared and waits for a
+    // change or the host's Restart. Call with mutex held.
+    bool PreparationFailedLocked() const
+    {
+        return failedGeneration == requestedGeneration && !generationFailure.empty();
+    }
+
+    // Whether a scene, a build or a failed preparation holds the settings and
+    // render tags it started with: a change of those needs another build.
+    // Call with mutex held.
+    bool SceneBuiltLocked() const { return snapshot || buildFuture.valid() || PreparationFailedLocked(); }
+
+    // Whether edits newer than its generation make the running capture
+    // useless. The capture of the first scene goes on under edits of lights
+    // alone: the next one takes them. Call with mutex held.
+    bool CaptureSupersededLocked() const
+    {
+        if (captureGeneration == requestedGeneration) return false;
+        return snapshot || std::any_of(dirtyJournal.begin(), dirtyJournal.end(), [this](auto const &record) {
+            return record.generation > captureGeneration &&
+                record.kinds != static_cast<unsigned int>(SceneDirtyKind::Environment);
+        });
     }
 
     // The fallback notes warned about (render worker only).
@@ -499,7 +525,6 @@ public:
     bool staticPrimsComplete = false;
     bool captureFull = true;
     bool dirtyAllPaths = false;
-    TfTokenVector captureRenderTags;
     unsigned int captureDirtyKinds = 0;
     std::unordered_set<SdfPath, SdfPath::Hash> captureDirtyPaths;
     ArResolverContext captureResolverContext;
@@ -634,6 +659,20 @@ public:
     ArResolverContext hostResolverContext;
     uint64_t backgroundSteps = 0;
     uint64_t backgroundStarts = 0;
+
+    // SceneBridge::WaitForPreview: whether to wait, and for how long at most.
+    PreviewWaitPolicy previewWait;
+    std::condition_variable previewWake;
+    // Under `mutex`. The last host Prepare changed the camera only.
+    bool previewWaitDue = false;
+    // The camera whose first image is being timed (0: none), and since when.
+    uint64_t previewTimedCamera = 0;
+    std::chrono::steady_clock::time_point previewTimedStart{};
+    // The camera of the last render run that ended, with or without an image.
+    uint64_t endedCameraRevision = 0;
+    uint64_t previewWaits = 0;
+    uint64_t previewWaitTimeouts = 0;
+    double previewWaitMilliseconds = 0.0;
 
     // Holds the drive for a host call.
     class HostDrive : public RenderDrive::HostLock {

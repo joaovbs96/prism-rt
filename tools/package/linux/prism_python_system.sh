@@ -7,7 +7,7 @@
 # python3.12 on PATH. env_setup.sh clears inherited PRISM_* settings, so
 # PRISM_PYTHON is read first.
 _prism_python_choice="${PRISM_PYTHON:-}"
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/env_setup.sh"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/env_setup.sh"
 # The system Python's own packages (NumPy among them) may be in the user's
 # site-packages.
 unset PYTHONNOUSERSITE

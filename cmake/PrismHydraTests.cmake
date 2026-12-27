@@ -309,6 +309,13 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/edit_latency.cpp")
             ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/edit_path/cache_dome"
             TIMEOUT 600)
     endforeach()
+    # A light edited with every frame from the session's first one on: the scene still shows.
+    add_test(NAME prism_hydra_first_scene_light_edits_cpu
+        COMMAND prism_hydra_edit_latency "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/InOneWeekend.usda" /World/Camera
+            --size 160 90 --spp 4 --first-scene 20)
+    set_tests_properties(prism_hydra_first_scene_light_edits_cpu PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/edit_path/cache_first_scene"
+        TIMEOUT 600)
     # The same rotation burst on a GPU device: each lighting edit's preparation uploads only the lights
     # and the domes, and keeps the geometry, the other scene buffers, the dome's tables and the top level.
     foreach(_prism_dome_device vulkan metal)
@@ -352,7 +359,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.cpp")
     # copy against the preview read back from the card, and the finished picture against the one with
     # the setting off. Then the setting and the device change during a movement.
     if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND PRISM_ENABLE_VULKAN)
-        foreach(_case copies fault_colour fault_depth fault_stale fault_late memory switch preparing lost)
+        foreach(_case copies fault_colour fault_depth fault_stale fault_late memory switch preparing lost selection)
             add_test(NAME prism_hydra_card_presentation_${_case}_vulkan
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/card_presentation.py"
                     $<TARGET_FILE:prism_hydra_view_timeline> "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda"
@@ -646,7 +653,7 @@ set(_prism_host_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/host_con
 add_dependencies(prism_hydra_host_contract_test hdPrism)
 set(_prism_host_env ${_prism_test_environment} "PRISM_DISABLE_VULKAN=1")
 foreach(_mode alpha settings-before-index converge-without-execute repeated-execute
-        two-delegates create-destroy)
+        preview-wait two-delegates create-destroy)
     string(REPLACE "-" "_" _name "${_mode}")
     add_test(NAME prism_hydra_host_${_name}
         COMMAND prism_hydra_host_contract_test ${_mode} "${_prism_host_scene}")
@@ -738,7 +745,8 @@ add_test(NAME prism_hydra_host_scene_index_tasks_launcher
 set_tests_properties(prism_hydra_host_scene_index_tasks_launcher PROPERTIES ENVIRONMENT
     "${_prism_host_env};PRISM_HYDRA_NATIVE_TASKS=1")
 # Hydra's stock pick and selection tasks on the delegate's id AOVs, in a
-# classic host and on the scene-index path, prism:hydra:nativeTasks off and on.
+# classic host and on the scene-index path, prism:hydra:nativeTasks off and on,
+# where PrismRT's selection task draws the same highlight.
 foreach(_host classic scene-index)
     string(REPLACE "-" "_" _host_name "${_host}")
     add_test(NAME prism_hydra_host_pick_selection_${_host_name}
@@ -942,6 +950,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/hydra/coverage_integration_test.cpp
         tests/hydra/backdrop_light_bounce_test.cpp
         tests/hydra/shadow_catcher_edit_test.cpp
+        tests/hydra/first_scene_edit_test.cpp
         tests/hydra/transparent_background_edit_test.cpp
         tests/hydra/picking_integration_test.cpp
         tests/hydra/environment_cache_integration_test.cpp
@@ -957,6 +966,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/hydra/host_stats_test.cpp
         tests/hydra/preview_mode_test.cpp
         tests/hydra/preview_publication_test.cpp
+        tests/hydra/preview_wait_test.cpp
         tests/hydra/edit_previews_test.cpp
         tests/hydra/type_change_test.cpp
         tests/hydra/accumulation_integration_test.cpp
@@ -994,6 +1004,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     add_test(NAME prism_hydra_shadow_catcher_edit_test
         COMMAND prism_hydra_scene_bridge_test shadow-catcher-edit)
     set_tests_properties(prism_hydra_shadow_catcher_edit_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu")
+    # Lights, settings and render tags that change while the first scene is prepared.
+    add_test(NAME prism_hydra_first_scene_edit_test
+        COMMAND prism_hydra_scene_bridge_test first-scene-edits)
+    set_tests_properties(prism_hydra_first_scene_edit_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu")
     # The transparent background changed in a live view.
     add_test(NAME prism_hydra_transparent_background_edit_test
@@ -1186,6 +1201,27 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
             PASS_REGULAR_EXPRESSION "filtered on the host \\(simulated failure.*preview mode tests passed"
             LABELS gpu RESOURCE_LOCK gpu)
     endif()
+    # Execute's wait for the preview of its camera: what a host reads after it,
+    # its limit, and every way a preview can fail to come. Alone, as other
+    # tests delay the previews that it measures.
+    add_test(NAME prism_hydra_preview_wait_cpu
+        COMMAND prism_hydra_scene_bridge_test preview-wait cpu)
+    set_tests_properties(prism_hydra_preview_wait_cpu PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+    foreach(_wait_device IN ITEMS vulkan metal)
+        string(TOUPPER "${_wait_device}" _wait_option)
+        if(PRISM_ENABLE_${_wait_option})
+            add_test(NAME prism_hydra_preview_wait_${_wait_device}
+                COMMAND prism_hydra_scene_bridge_test preview-wait ${_wait_device})
+            set_tests_properties(prism_hydra_preview_wait_${_wait_device} PROPERTIES TIMEOUT 600
+                ENVIRONMENT "${_prism_test_environment}" LABELS gpu RESOURCE_LOCK gpu)
+            add_test(NAME prism_hydra_preview_wait_lost_${_wait_device}
+                COMMAND prism_hydra_scene_bridge_test preview-wait-lost ${_wait_device})
+            set_tests_properties(prism_hydra_preview_wait_lost_${_wait_device} PROPERTIES TIMEOUT 600
+                ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0;PRISM_GPU_SIMULATE_DEVICE_LOST=40"
+                LABELS gpu RESOURCE_LOCK gpu)
+        endif()
+    endforeach()
     # What previews publish: the id outputs are magnified when read, any
     # output a host reads holds each preview, a repeated preview keeps its
     # pixels, and every output matches a render without a preview once

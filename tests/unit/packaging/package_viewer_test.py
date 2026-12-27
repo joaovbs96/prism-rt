@@ -90,14 +90,22 @@ def test_launcher(base: Path, system: str) -> None:
           (ROOT / "tools/package" / system / package_viewer.LAUNCHER).read_text(encoding="utf-8"))
     write(package / "bin/prismrt-viewer", PROGRAM)
     settings = dict.fromkeys(("PRISM_PKG_DIR", "PRISM_BUILD_DIR", "PRISM_VIEWER_HOST"), "other")
-    result = subprocess.run([os.environ.get("PRISM_TEST_BASH", "bash"), (package / package_viewer.LAUNCHER).as_posix(),
-                             "a scene.usd", "--flag"], capture_output=True, text=True, env={**os.environ, **settings})
-    check(result.stdout == "<a scene.usd><--flag>\n", f"{system}: the launcher's arguments and settings: {result}")
+    launchers = [package / package_viewer.LAUNCHER]
+    for finder in (ROOT / "tools/package" / system).glob("*.command"):
+        write(package / finder.name, finder.read_text(encoding="utf-8"))
+        launchers.append(package / finder.name)
+    check(len(launchers) == (2 if system == "macos" else 1), f"{system}: the launchers {launchers}")
+    for launcher in launchers:
+        result = subprocess.run([os.environ.get("PRISM_TEST_BASH", "bash"), launcher.as_posix(), "a scene.usd", "--flag"],
+                                capture_output=True, text=True, env={**os.environ, **settings})
+        check(result.stdout == "<a scene.usd><--flag>\n", f"{launcher}: the arguments and settings: {result}")
 
 
 def test_package(base: Path) -> None:
     package = base / "a package"
-    write(package / package_viewer.LAUNCHER, f'#!/bin/bash\necho "PrismRT Viewer {VERSION} (preview)"\n')
+    for name in package_viewer.LAUNCHERS:
+        check(name in stops(package_viewer.check_viewer, package, VERSION), f"a package without {name} stops")
+        write(package / name, f'#!/bin/bash\necho "PrismRT Viewer {VERSION} (preview)"\n')
     write(package / "env_setup.sh", "export RENDERERS=PrismRT\n")
     host = '#!/bin/bash\n[ "$1" = --list-renderers ] && echo "$RENDERERS"\n'
     write(package / "bin" / package_viewer.HOST, host)

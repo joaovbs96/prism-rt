@@ -11,7 +11,7 @@ In a package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT
 ## Examples
 
 ```sh
-# Every RenderProduct of the scene's RenderSettings
+# Every RenderProduct in the RenderSettings of the scene
 PrismRT --scene scene.usda --output-dir renders
 
 # A glTF or OBJ scene from a given position
@@ -20,7 +20,7 @@ PrismRT --scene model.glb --camera-position 3,2,4 --camera-target 0,0.5,0 --outp
 # A scene on a studio backdrop, from a camera that frames it
 PrismRT --scene robot.glb --backdrop light --output robot.png
 
-# A material on the shaderball (in a package: bin/assets/materials/open_pbr_car_paint.mtlx)
+# A material on the shaderball
 PrismRT --material assets/materials/open_pbr_car_paint.mtlx --spp 64 --output paint.png
 
 # A repeatable render, for comparisons

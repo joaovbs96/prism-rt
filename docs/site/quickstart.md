@@ -6,11 +6,16 @@ Render a first image with a package, with Python, or from a source build.
 
 Download the package for your system from [Releases](https://github.com/joaovbs96/prism-rt/releases) and extract it. On Windows, extract it to a [short folder](get-started/install.md#keep-the-path-short). On macOS, first run `xattr -dr com.apple.quarantine prismrt-<version>`.
 
-In the `prismrt-<version>` folder:
+In the `prismrt-<version>` folder on Windows:
 
 ```powershell
-.\prism_render.bat          # Windows
-./prism_render.sh           # Linux, macOS
+.\prism_render.bat
+```
+
+On Linux and macOS:
+
+```sh
+./prism_render.sh
 ```
 
 This writes `cornell_box.png`. The first render is slower, because PrismRT compiles the materials and [caches](../caches.md) the result.
@@ -32,13 +37,19 @@ glTF and OBJ files work too. An OBJ file has no camera, so add one:
 ./prism_render.sh --scene model.obj --camera-position 0,1,3 --camera-target 0,0.5,0 --output out.png
 ```
 
-Open a scene in usdview, with PrismRT already selected:
+Open a scene in usdview, with PrismRT already selected (on Windows, `.\usdview.bat scene.usda`):
 
 ```sh
-./usdview.sh scene.usda     # .\usdview.bat on Windows
+./usdview.sh scene.usda
 ```
 
-See the [command line](cli.md) and [usdview and Hydra](../hydra.md).
+For a simpler window, open it in PrismRT Viewer, which is a preview (on Windows, `.\prism_viewer.bat scene.usda`):
+
+```sh
+./prism_viewer.sh scene.usda
+```
+
+See the [command line](cli.md), [usdview and Hydra](../hydra.md) and [PrismRT Viewer](../viewer.md).
 
 ## From pip
 
@@ -46,10 +57,26 @@ See the [command line](cli.md) and [usdview and Hydra](../hydra.md).
 pip install prismrt
 ```
 
+This script needs no files. It writes a red ball under a blue sky to `ball.png`:
+
 ```python
 import prismrt as prism
 
 renderer = prism.Renderer()
+scene = renderer.create_scene()
+scene.add_material(diffuse=(0.8, 0.2, 0.1), name="red")
+scene.add_spheres([[0, 0, 0]], [1.0], name="ball_shape")
+scene.add_instance("ball_shape", materials=["red"], name="ball")
+scene.add_environment(color=(0.25, 0.5, 0.75))
+scene.add_light("sphere", intensity=40, transform=prism.translate(3, -3, 4), name="lamp")
+scene.add_camera(prism.Camera.look_at((0, -5, 1), (0, 0, 0), up=(0, 0, 1), vertical_fov=40), name="main")
+result = prism.render(scene, "main", width=640, height=360, samples=64)
+prism.io.write("ball.png", result)
+```
+
+To render a USD file of your own, load it and name its camera:
+
+```python
 scene = renderer.create_scene()
 prism.usd.load(scene, "scene.usda")
 result = prism.render(scene, "/World/Camera", width=640, height=360, samples=64)
@@ -93,18 +120,28 @@ On macOS, the build folder is `build-mac`.
 
 ## Sample scenes
 
-The repository has these scenes in `assets/scenes`, and the packages in `bin/assets/scenes`. Each opens on its own and names its render camera and resolution in its render settings.
+The packages have these scenes in `bin/assets/scenes`, and the repository has them in `assets/scenes`. Each opens on its own and names its render camera and resolution in its render settings. In the folder of the package on Windows:
 
-| Scene | Shows | Render |
+```powershell
+.\prism_render.bat --scene bin\assets\scenes\BackdropToys.usda --camera /World/Camera --output toys.png
+```
+
+On Linux and macOS:
+
+```sh
+./prism_render.sh --scene bin/assets/scenes/BackdropToys.usda --camera /World/Camera --output toys.png
+```
+
+| Scene | Shows | Camera |
 | --- | --- | --- |
-| `CornellBox.usda` | The Cornell box | `PrismRT --scene CornellBox.usda --camera /World/Camera --output cornell.png` |
-| `InOneWeekend.usda` | A field of small spheres with glass, metal and matte ones | `PrismRT --scene InOneWeekend.usda --camera /World/Camera --output spheres.png` |
-| `QuadTest.usda` | Five green quads under a sky | `PrismRT --scene QuadTest.usda --camera /World/Camera --output quads.png` |
-| `BackdropToys.usda` | Three toys on the [studio backdrop](../backdrop.md) | `PrismRT --scene BackdropToys.usda --camera /World/Camera --output toys.png` |
-| `BackdropWalls.usda` | Coloured walls on the backdrop, and the light they bounce onto it | `PrismRT --scene BackdropWalls.usda --camera /World/Camera --output walls.png` |
-| `GlassMugOfBeads.usda` | A glass mug of gel beads: refraction and coloured absorption | `PrismRT --scene GlassMugOfBeads.usda --camera /World/Camera --output mug.png` |
-| `ShaderballCarPaint.usda` | A red car paint on the Standard Shader Ball | `PrismRT --scene ShaderballCarPaint.usda --camera /standard_shader_ball_scene/camera --output shaderball.png` |
-| `YarnSpiral.usda` | A ball of self-striping yarn seen into its centre: instanced hair curves and depth of field ([how it was made](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md)) | `PrismRT --scene YarnSpiral.usda --camera /World/Wide --output yarn.png` |
+| `CornellBox.usda` | The Cornell box | `/World/Camera` |
+| `InOneWeekend.usda` | A field of small spheres with glass, metal and matte ones | `/World/Camera` |
+| `QuadTest.usda` | Five green quads under a sky | `/World/Camera` |
+| `BackdropToys.usda` | Three toys on the [studio backdrop](../backdrop.md) | `/World/Camera` |
+| `BackdropWalls.usda` | Coloured walls on the backdrop, and the light they bounce onto it | `/World/Camera` |
+| `GlassMugOfBeads.usda` | A glass mug of gel beads: refraction and coloured absorption | `/World/Camera` |
+| `ShaderballCarPaint.usda` | A red car paint on the Standard Shader Ball | `/standard_shader_ball_scene/camera` |
+| `YarnSpiral.usda` | A ball of self-striping yarn seen into its centre: instanced hair curves and depth of field ([how it was made](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md)) | `/World/Wide` |
 
 The licences are in [assets/ATTRIBUTION.md](https://github.com/joaovbs96/prism-rt/blob/main/assets/ATTRIBUTION.md).
 

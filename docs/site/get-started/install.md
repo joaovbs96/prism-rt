@@ -1,10 +1,10 @@
 # Install
 
-Download a package for usdview and the command line, or install the Python wheel.
+Download a package with usdview, PrismRT Viewer and the command line, or install the Python wheel.
 
 | You want | Get |
 | --- | --- |
-| usdview and the command line | A package from [Releases](https://github.com/joaovbs96/prism-rt/releases) |
+| usdview, [PrismRT Viewer](../../viewer.md) (preview) and the command line | A package from [Releases](https://github.com/joaovbs96/prism-rt/releases) |
 | `import prismrt` in your own Python, or the `prismrt` command | `pip install prismrt` |
 | The C++ SDK | A package ([use it from a release package](../../sdk.md#use-it-from-a-release-package)) |
 | Your own changes | [A build from source](../../building.md) |
@@ -13,7 +13,9 @@ The packages install nothing and need no environment variables. They contain the
 
 ## Download
 
-{{ downloads }}
+The files of every version are on the [Releases page](https://github.com/joaovbs96/prism-rt/releases). A package is a download of about 250 to 400 MB.
+
+<!-- downloads -->
 
 ## Requirements
 
@@ -46,7 +48,7 @@ Other AMD GPUs, AMD on Linux and Intel GPUs are not tested yet. Results are welc
 
 To look at your own scenes, run `usdview.bat` or `prism_viewer.bat` ([PrismRT Viewer](#prismrt-viewer)).
 
-Windows can warn about the programs, because they are not signed. Select **More info**, then **Run anyway**.
+Windows can warn about the programs, because they are not signed. Select **More info**, then **Run anyway**. Windows 11's Smart App Control has no such button: where it is on, it blocks every program that is neither signed nor well known. Its setting is in the Windows Security app ([Microsoft's answers](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)).
 
 ### Keep the path short
 
@@ -67,8 +69,10 @@ The package has usdview, [PrismRT Viewer](#prismrt-viewer), the command line, an
 ```sh
 tar -xzf prismrt-<version>-linux-x86_64.tar.gz
 cd prismrt-<version>
-./prism_render.sh       # writes cornell_box.png
+./prism_render.sh
 ```
+
+The last command renders a sample scene to `cornell_box.png`.
 
 For the command line without usdview, or `prismrt` in a Python that you have, install the [Python wheel](#python-wheel): it also installs the `prismrt` command.
 
@@ -101,12 +105,12 @@ To find a missing library, run `ldd python/lib/python3.12/site-packages/PySide6/
 tar -xzf prismrt-<version>-macos-arm64.tar.gz
 xattr -dr com.apple.quarantine prismrt-<version>
 cd prismrt-<version>
-./prism_render.sh       # writes cornell_box.png
+./prism_render.sh
 ```
 
-The `xattr` command is necessary because the programs are not notarized.
+The `xattr` command is necessary because the programs are not notarized. The last command renders a sample scene to `cornell_box.png`.
 
-To look at your own scenes, run `./usdview.sh` or `./prism_viewer.sh` ([PrismRT Viewer](#prismrt-viewer)).
+To look at your own scenes, run `./usdview.sh` or `./prism_viewer.sh` ([PrismRT Viewer](#prismrt-viewer)). A double click on `PrismRT Viewer.command` in the Finder starts the viewer too; on a `.sh` file it opens an editor.
 
 Metal works without more software: the package compiles its shaders with SPIRV-Cross. Apple's [Metal shader converter](https://developer.apple.com/metal/shader-converter/) is used only by PrismRT built from source with its headers. See [Metal shader paths](../../metal_shader_paths.md).
 
@@ -122,7 +126,7 @@ Each release also has the four wheels of each platform in one zip, `prismrt-<ver
 
 ## PrismRT Viewer
 
-The packages have a small viewer for USD and MaterialX files, `prism_viewer`. It is a preview. It needs, also to render on the CPU:
+The packages have a small viewer for USD scenes and MaterialX materials, `prism_viewer`. It is a preview, and [its page](../../viewer.md) describes it. It needs, also to render on the CPU:
 
 - Windows: a graphics driver with OpenGL 4.5.
 - Linux: an X11 or Wayland session, `libxkbcommon`, and a graphics driver with Vulkan and with OpenGL 4.5 and EGL. The **Open** button needs a desktop portal (`xdg-desktop-portal`). Without one, name the file after the launcher.
@@ -130,7 +134,7 @@ The packages have a small viewer for USD and MaterialX files, `prism_viewer`. It
 
 ## Launchers
 
-The launchers are in the package's folder. They end in `.bat` on Windows and in `.sh` on Linux and macOS.
+The launchers are in the package's folder. They end in `.bat` on Windows and in `.sh` on Linux and macOS, where they also start through a link, such as one in a folder on your `PATH`. On macOS, `PrismRT Viewer.command` starts `prism_viewer.sh` with a double click.
 
 | Launcher | Use |
 | --- | --- |
@@ -144,7 +148,7 @@ The launchers are in the package's folder. They end in `.bat` on Windows and in 
 
 | Variable | Effect |
 | --- | --- |
-| `PRISM_DEVICE` | `auto`, `cpu`, `vulkan` or `metal` |
+| `PRISM_DEVICE` | `auto`, `cpu`, `vulkan` or `metal`. PrismRT Viewer knows only `cpu` and chooses by itself otherwise |
 | `PRISM_CACHE_DIR` | [Cache](../../caches.md) folder |
 | `PRISM_USDVIEW_COLOR_CORRECTION`, `PRISM_USDVIEW_OCIO_DISPLAY`, `PRISM_USDVIEW_OCIO_VIEW`, `PRISM_USDVIEW_DEFAULT_DOME_LIGHT` | Colour and default light of usdview at start. See [usdview](../../hydra.md#launcher-variables) |
 | `PRISM_HYDRA_SETTINGS` | `all` or `basic`: the settings the Hydra delegate lists to hosts. The usdview launchers set `basic`. See [usdview](../../hydra.md#launcher-variables) |

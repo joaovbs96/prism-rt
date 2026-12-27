@@ -55,13 +55,13 @@ Download a package from [Releases](https://github.com/joaovbs96/prism-rt/release
 In the `prismrt-<version>` folder:
 
 ```sh
-# Open a scene in usdview
 ./usdview.sh scene.usda
-# Render it from the command line
 ./prism_render.sh --scene scene.usda --camera /World/Camera --output out.png
 ```
 
-On Windows, use `usdview.bat` and `prism_render.bat`. Without arguments, both use a sample scene. The first render is slower, because PrismRT compiles the materials and [caches](https://joaovbs96.github.io/prism-rt/caches/) the result.
+The first command opens a scene in usdview, and the second renders it from the command line. On Windows, use `usdview.bat` and `prism_render.bat`. Without arguments, both use a sample scene. The first render is slower, because PrismRT compiles the materials and [caches](https://joaovbs96.github.io/prism-rt/caches/) the result.
+
+The packages also have [PrismRT Viewer](https://joaovbs96.github.io/prism-rt/viewer/), a small window for USD scenes and MaterialX materials, as a preview: `prism_viewer.sh`, or `prism_viewer.bat` on Windows.
 
 See [Install](https://joaovbs96.github.io/prism-rt/get-started/install/), the [Hydra render delegate](https://joaovbs96.github.io/prism-rt/hydra/) and the [command line](https://joaovbs96.github.io/prism-rt/cli/).
 

@@ -32,6 +32,7 @@ body:
       options:
         - Command line (PrismRT)
         - usdview or another Hydra host (hdPrism)
+        - PrismRT Viewer
         - C++ (prism library)
         - Python (prismrt)
     validations:
@@ -40,7 +41,7 @@ body:
     id: version
     attributes:
       label: PrismRT commit or release
-      placeholder: "The output of PrismRT --version, or a commit hash"
+      placeholder: "The output of PrismRT --version, Copy details of the viewer's About window, or a commit hash"
     validations:
       required: true
   - type: textarea
