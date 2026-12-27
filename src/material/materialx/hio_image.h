@@ -12,6 +12,7 @@
 #include <vector>
 
 #ifdef PRISM_USD_HAVE_HIO
+#include "texture/texture_service.h"
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imageio.h>
 #include <pxr/base/tf/stringUtils.h>
@@ -193,6 +194,7 @@ inline std::optional<HioDecodedImage> DecodeWithHio([[maybe_unused]] std::string
         }
         const size_t pixelBytes = HioGetDataSizeOfFormat(format);
         if (pixelBytes != type.size() * size_t(channels)) return std::nullopt;
+        prism::RequireImageFits(resolvedPath, OIIO::ImageSpec(width, height, 4, type));
         const size_t pixelCount = size_t(width) * size_t(height);
         // Hio's OpenEXR reader places each channel at the slot its name gives
         // (R, G, B, A; Y as red) even when fewer components are requested, so

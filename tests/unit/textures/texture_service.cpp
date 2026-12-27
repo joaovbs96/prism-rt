@@ -7,6 +7,7 @@
 #include <OpenImageIO/imagebuf.h>
 #include <OpenImageIO/imageio.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -754,6 +755,41 @@ int main()
             require(!copy.empty() && prism::gpu_texture::Read(copy, &header, nullptr, &error) &&
                         header.component == prism::gpu_texture::Component::Float16,
                     "the GPU copy of a decoded 8-bit texture is not half floats");
+        }
+
+        // Damaged headers that claim far more pixels than the file holds: the
+        // picture is refused before its size is allocated, and the message
+        // names the file. 1000000 x 1000000 floats fit in no machine.
+        {
+            auto refused = [&](std::filesystem::path const &file, std::string const &size) {
+                try {
+                    (void)service->prepare(file);
+                } catch (prism::ImageTooLarge const &error) {
+                    return std::string(error.what()).find(file.filename().string()) != std::string::npos &&
+                        error.reason.find(size + " pixels") != std::string::npos;
+                }
+                return false;
+            };
+            const auto hugeHdr = root / "claims_huge.hdr";
+            std::ofstream(hugeHdr, std::ios::binary)
+                << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1000000 +X 1000000\n" << std::string(64, '\x80');
+            require(refused(hugeHdr, "1000000 x 1000000"), "an HDR header with a wrong size was not refused");
+            const auto negativeHdr = root / "claims_negative.hdr";
+            std::ofstream(negativeHdr, std::ios::binary)
+                << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 32 +X -1\n" << std::string(64, '\x80');
+            require(refused(negativeHdr, "-1 x 32"), "an HDR header with a negative size was not refused");
+            // Only the display window is wrong: the data window is the file's.
+            std::vector<char> exr = original;
+            const std::string name("displayWindow\0box2i\0", 20);
+            const auto window = std::search(exr.begin(), exr.end(), name.begin(), name.end());
+            require(window != exr.end(), "the EXR fixture has no display window");
+            for (size_t i = 0; i < 2; ++i) // little-endian 999999, the last column and row
+                for (size_t b = 0; b < 4; ++b) window[ptrdiff_t(name.size() + 4 + 8 + i * 4 + b)] = char(999999 >> (8 * b));
+            const auto hugeExr = root / "claims_huge.exr";
+            std::ofstream(hugeExr, std::ios::binary).write(exr.data(), std::streamsize(exr.size()));
+            require(refused(hugeExr, "1000000 x 1000000"), "an EXR display window with a wrong size was not refused");
+            // What fits stays allowed, whatever the channels' type.
+            prism::RequireImageFits("large", OIIO::ImageSpec(8192, 4096, 3, OIIO::TypeDesc::UINT8));
         }
 
         for (auto &row : manyResults)

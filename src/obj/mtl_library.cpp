@@ -62,7 +62,13 @@ MaterialConversion MtlConverter::convert(tinyobj::material_t const& material, st
     options.statements = &statements;
     options.imageFile = [&](const std::string& map) -> std::string {
         const std::filesystem::path path = LocateMap(map, directories);
-        return path.empty() ? std::string() : publishMap(path);
+        if (path.empty()) return {};
+        try {
+            return publishMap(path);
+        } catch (prism::ImageTooLarge const& refused) {
+            std::cerr << "PrismRT OBJ: " << refused.what() << '\n';
+            return {};
+        }
     };
     auto headerOf = [&](const std::string& map) -> ImageHeader {
         const std::filesystem::path path = LocateMap(map, directories);
@@ -126,6 +132,9 @@ std::string MtlConverter::publishMap(std::filesystem::path const& path)
             return resource ? Utf8Generic(resource->path.filename()) : "";
         }
         OIIO::ImageBuf image(Utf8(path));
+        const OIIO::ImageSpec& claimed = image.spec();
+        if (image.has_error()) (void)image.geterror(); // no header; read() gives the error again
+        else prism::RequireImageFits(Utf8(path), claimed);
         if (!image.read(0, 0, true, OIIO::TypeDesc::UINT8))
             throw std::runtime_error("cannot read map " + Utf8(path) + ": " + image.geterror());
         std::filesystem::create_directories(m_cache);
