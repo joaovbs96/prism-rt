@@ -180,17 +180,19 @@ public:
             m_idleObjects = HgiObjectsMade(m_engine->GetHgi(), [&] { draw(m_options.idle); });
         }
         if (m_options.selected.empty()) return;
-        m_engine->SetRendererSetting(TfToken("prism:selection:outline"), VtValue(false));
         m_params.colorCorrectionMode = TfToken("disabled");
-        auto shown = [&](bool highlight) {
+        auto shown = [&](bool highlight, bool outline) {
             m_params.highlight = highlight;
+            m_engine->SetRendererSetting(TfToken("prism:selection:outline"), VtValue(outline));
             draw(1);
             return ShownPicture(*m_engine, m_options.width, m_options.height);
         };
-        const std::vector<float> plain = shown(false), highlighted = shown(true);
-        if (plain.empty() || highlighted.empty()) throw std::runtime_error("the viewport shows no float colour");
+        const std::vector<float> plain = shown(false, false), filled = shown(true, false), outlined = shown(true, true);
+        if (plain.empty() || filled.empty() || outlined.empty())
+            throw std::runtime_error("the viewport shows no float colour");
         m_highlight = CompareHighlight(*m_engine, m_stage->GetPseudoRoot(), m_params, m_frustum, m_options.width,
-                                       m_options.height, SdfPath(m_options.selected), plain, highlighted);
+                                       m_options.height, SdfPath(m_options.selected), plain, filled);
+        m_highlight.wrong += WrongOutlinePixels(plain, filled, outlined, m_options.width, m_options.height, 2);
     }
 
     void WritePicture()
@@ -217,14 +219,14 @@ public:
                     Statistic(stats, "presentationCardPreviews").c_str(),
                     Statistic(stats, "presentationCardCopies").c_str(),
                     Statistic(stats, "presentationFallbackReason").c_str());
-        std::printf("schedule %lld %g %g %lld %d %d %d\n", static_cast<long long>(m_start), m_options.move,
-                    m_options.rest, static_cast<long long>(m_options.InputsPerMovement()), m_options.repeats,
-                    m_options.width, m_options.height);
         if (m_options.idle)
             std::printf("idle %d draws, %llu objects\n", m_options.idle,
                         static_cast<unsigned long long>(m_idleObjects));
         if (m_options.present && !m_options.selected.empty())
             std::printf("highlight %d pixels, %d wrong\n", m_highlight.selected, m_highlight.wrong);
+        std::printf("schedule %lld %g %g %lld %d %d %d\n", static_cast<long long>(m_start), m_options.move,
+                    m_options.rest, static_cast<long long>(m_options.InputsPerMovement()), m_options.repeats,
+                    m_options.width, m_options.height);
         std::fflush(stdout);
     }
 

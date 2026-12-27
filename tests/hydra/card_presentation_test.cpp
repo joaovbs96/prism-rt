@@ -162,21 +162,26 @@ public:
     int CompareHighlights(SdfPathVector const& prims)
     {
         const TfToken outline("prism:selection:outline");
-        Set(outline, VtValue(false));
         Select({});
         Finish();
         const std::vector<float> plain = Shown();
         int selected = 0;
         for (SdfPath const& prim : prims) {
             Select({prim});
+            Set(outline, VtValue(false));
             Draw();
+            const std::vector<float> filled = Shown();
             const HighlightedPixels pixels = CompareHighlight(*m_engine, m_stage->GetPseudoRoot(), m_params, m_frustum,
-                                                              m_width, m_height, prim, plain, Shown());
-            std::cout << prim << ": " << pixels.selected << " pixels, " << pixels.wrong << " wrong" << std::endl;
+                                                              m_width, m_height, prim, plain, filled);
+            Set(outline, VtValue(true));
+            Draw();
+            const int outlined = WrongOutlinePixels(plain, filled, Shown(), m_width, m_height, 2);
+            std::cout << prim << ": " << pixels.selected << " pixels, " << pixels.wrong << " wrong, " << outlined
+                      << " wrong with the outline" << std::endl;
             Require(pixels.wrong == 0, "the highlight of " + prim.GetString() + " is not where clicks select it");
+            Require(outlined == 0, "the outline of " + prim.GetString() + " is not around it");
             selected += pixels.selected;
         }
-        Set(outline, VtValue(true));
         Select({});
         return selected;
     }
