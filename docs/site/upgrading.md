@@ -11,6 +11,7 @@ What can behave differently after you move from 1.0 to 1.1, and how to get the o
 | Compare images against 1.0 renders | [Images that change](#images-that-change) |
 | Build against the C++ SDK | [C++ SDK](#c-sdk) |
 | Run the command line with hidden domes | [Command line](#command-line) |
+| Download the Linux command-line package | [Linux command-line package](#linux-command-line-package) |
 | Build from source, or load hdPrism in your own application | [Versions](#versions) |
 
 ## Hydra hosts
@@ -48,6 +49,13 @@ def RenderSettings "Final" {
 ## Command line
 
 With `--dome-camera-visibility false`, `--output` now writes an alpha channel. A format without alpha keeps the image over black, with a warning.
+
+## Linux command-line package
+
+A release no longer has `prismrt-<version>-linux-x86_64-cli.tar.gz`. Use one of these instead:
+
+- `pip install prismrt`: its `prismrt` command is the same command line ([The `prismrt` command](../python.md#the-prismrt-command)).
+- `prismrt-<version>-linux-x86_64.tar.gz`: `prism_render.sh` runs the command line, also on a machine without OpenGL, X11 or a Vulkan loader.
 
 ## Package launchers
 
