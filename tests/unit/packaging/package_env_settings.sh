@@ -93,7 +93,7 @@ for platform in macos linux; do
     mkdir -p "$here/bin" "$here/python/bin" "$package/links $platform"
     here=$(cd "$here" && pwd -P)
     cp "$source_dir/tools/package/$platform/"*.sh "$here"
-    for program in bin/PrismRT bin/prismrt-viewer python/bin/python3; do
+    for program in bin/PrismRT python/bin/python3; do
         printf '#!/bin/bash\necho "$0"\n' > "$here/$program"
         chmod +x "$here/$program"
     done
