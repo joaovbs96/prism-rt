@@ -211,8 +211,9 @@ if sys.argv[1] == "prism_render":
     shutil.copy(here / "good.png", words[words.index("--output") + 1])
     print("Rendering on cpu device: CPU")
 elif sys.argv[1] == "usdview":
-    case, out = json.loads((here / "case.json").read_text()), Path(json.loads(os.environ["PICTURE_CHECK_REQUEST"])["out"])
-    (out / "facts.json").write_text(json.dumps(case["facts"]))
+    case, request = json.loads((here / "case.json").read_text()), json.loads(os.environ["PICTURE_CHECK_REQUEST"])
+    out = Path(request["out"])
+    (out / "facts.json").write_text(json.dumps({**case["facts"], "no_driver": request["no_driver"]}))
     if case["picture"]:
         shutil.copy(here / case["picture"], out / "picture.png")
         shutil.copy(here / case["picture"], out / "window.png")
@@ -307,6 +308,14 @@ def test_usdview(folder: Path, package: Path) -> None:
         found = checker.results[-1]
         lines = [line for line in found["details"] if "its mean colour is" in line]
         check(found["result"] == result and len(lines) == (2 if result == "failed" else 0), f"{name} must be {result} for its brightness: {found}")
+    ask = pictures.only_own_opengl
+    for answer in (True, False):
+        pictures.only_own_opengl = lambda answer=answer: answer
+        (package / "case.json").write_text(json.dumps({"facts": right, "picture": "good.png", "line": "", "code": 0}), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            checker.case(f"driver-{answer}", lambda work: checker.usdview(work, env, pictures.PICTURE, pictures.STORM, "cpu", None), [])
+        check(checker.results[-1].get("no_driver") is answer, f"usdview must be told {answer}: {checker.results[-1]}")
+    pictures.only_own_opengl = ask
     black = {"facts": {**prism, "opengl": no_card["opengl"]}, "picture": "black.png", "line": "", "code": 0}
     (package / "case.json").write_text(json.dumps(black), encoding="utf-8")
     with contextlib.redirect_stdout(io.StringIO()):
@@ -328,7 +337,7 @@ def test_no_driver(folder: Path) -> None:
             return self
 
     class Context(Anything):
-        create = makeCurrent = isValid = lambda *_: True
+        create = makeCurrent = isValid = lambda *_: bool(version)
         isOpenGLES = lambda _: False
         glGetString = lambda _, name: version
 
@@ -341,15 +350,29 @@ def test_no_driver(folder: Path) -> None:
     sys.modules["pxr.Usdviewq.qt"] = types.SimpleNamespace(QtCore=types.SimpleNamespace(QTimer=Anything), QtGui=gui)
     sys.modules["pxr.Usdviewq"] = types.SimpleNamespace(Launcher=Launcher)
     sys.modules["pxr"] = types.SimpleNamespace(Usdviewq=sys.modules["pxr.Usdviewq"])
-    launch = Launcher.LaunchProcess
-    for version in ("1.1.0, GDI Generic", "4.6.0"):
+    launch, found = Launcher.LaunchProcess, []
+    for version, no_driver in (("1.1.0, GDI Generic", True), ("4.6.0", True), ("", True), ("", False)):
         Launcher.LaunchProcess = launch
-        pictures.inside_usdview({"program": str(program), "out": str(folder), "renderer": pictures.STORM, "limit": 1, "desktop": False})
+        pictures.inside_usdview({"program": str(program), "out": str(folder), "renderer": pictures.STORM, "limit": 1, "desktop": False,
+                                 "no_driver": no_driver})
+        found.append(json.loads((folder / "facts.json").read_text(encoding="utf-8"))["opengl"])
     sys.argv[0], sys.path[0] = saved[:2]
     for name in ("pxr", "pxr.Usdviewq", "pxr.Usdviewq.qt"):
         del sys.modules[name]
-    check(started == [True, False], f"usdview quits after its start only without a driver: {started}")
-    check("4.6.0" in json.loads((folder / "facts.json").read_text(encoding="utf-8"))["opengl"], "the context is kept in the facts")
+    check(started == [True, False, True, False], f"usdview quits after its start only without a driver: {started}")
+    check("4.6.0" in found[1] and found[2:] == [pictures.NO_DRIVER, "none"], f"the facts name the OpenGL: {found}")
+
+    # Windows' own formats alone mean that there is no driver; without an answer, the machine is not the reason.
+    own, driver = 0x60, 0x20  # PFD_SUPPORT_OPENGL, with and without PFD_GENERIC_FORMAT
+    real, pictures.pixel_formats = (pictures.WINDOWS, pictures.pixel_formats), lambda: formats
+    for windows, formats, expected in ((True, [own, 0, own], True), (True, [own, driver], False), (True, [0x40], False), (True, [], False),
+                                       (False, [own], False)):
+        pictures.WINDOWS = windows
+        says = pictures.only_own_opengl()
+        check(says == expected, f"the formats {formats} (Windows: {windows}) mean {expected}, not {says}")
+    pictures.WINDOWS, pictures.pixel_formats = real
+    if pictures.WINDOWS:
+        check(any(flags & own == own for flags in pictures.pixel_formats()), "Windows lists its own formats with OpenGL")
 
 
 def test_package(folder: Path, package: Path) -> None:
