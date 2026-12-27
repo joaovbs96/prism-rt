@@ -410,7 +410,8 @@ def test_programs(base: Path) -> None:
         "bin/hydra_viewport_host": "echo parent process exited",
         "dxc/dxc": 'test "$1" = --version',
         "env_setup.sh": "export SET_UP=converged",
-        "python/bin/python3": 'test "$1 $4" = "-B /World/Camera" && test -f "$2" && test -f "$3" && echo "Warning: $SET_UP"'}
+        "python/bin/python3": 'test "$1" = -B && test -f "$3" || exit 9; grep -q ComputeAllDependencies "$2" && exit 0; '
+                              'test "$4" = /World/Camera && echo "Warning: $SET_UP"'}
     for file, text in programs.items():
         write(folder / file, f"#!/bin/bash\n{text}\n")
     os.environ["PRISM_CHECK_TEST"] = "warning: a setting of this user"
@@ -420,6 +421,7 @@ def test_programs(base: Path) -> None:
         "another version": ("bin/prismrt-viewer", "1.2.3", "1.2.4", "1.2.4"),
         "a sample that does not open": ("bin/prismrt-viewer", "test -f", "test CornellBox.usda != ${2##*/} -a -f", "CornellBox"),
         "another file that does not open": ("bin/prismrt-viewer", "test -f", "test textured.mtl != ${2##*/} -a -f", "textured.mtl"),
+        "a sample that names a missing file": ("python/bin/python3", "exit 0", "echo sky.exr not found; exit 1", "sky.exr"),
         "a sample with a warning": ("bin/prismrt-viewer", 'echo "$2', 'echo "Warning: $2', "Warning:"),
         "a host that outlives the viewer": ("bin/hydra_viewport_host", "parent process", "", "parent process"),
         "a compiler that does not start": ("dxc/dxc", "--version", "--help", "dxc"),

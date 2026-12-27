@@ -448,6 +448,16 @@ def run(command: list | str, environment: dict[str, str], expected: str = "") ->
     return said
 
 
+# OpenUSD finds every file that the samples name.
+SAMPLES_CHECK = """
+import sys
+from pxr import UsdUtils
+for sample in sys.argv[1:]:
+    layers, _, absent = UsdUtils.ComputeAllDependencies(sample)
+    assert layers and not absent, f"{sample}: {absent} not found"
+"""
+
+
 def check_programs(folder: Path, system: System) -> None:
     """Starts everything that the viewer starts, on the CPU and without a window: it opens every sample and a file of
     each type, and its renderer draws a picture through Hydra."""
@@ -473,15 +483,18 @@ def check_programs(folder: Path, system: System) -> None:
             raise SystemExit(f"the package's own scenes give warnings:\n{said}")
         for scene in others:
             run([start, "--check", scene], environment)
-        script = home / "hydra_check.py"
-        script.write_text(HYDRA_CHECK, encoding="utf-8")
-        python = [tree / system.python, "-B", script, assets / "scenes/ShaderballCarPaint.usda", "/World/Camera"]
-        if system is WINDOWS:
-            python = " ".join(f'"{part}"' for part in python)
-            command = f'cmd /d /s /c "call "{tree / "env_setup.bat"}" && {python}"'
-        else:
-            command = ["/bin/bash", "-c", '. "$1/env_setup.sh" && exec "${@:2}"', "bash", tree, *python]
-        run(command, environment, "converged")
+        scripts = ((SAMPLES_CHECK, samples, ""),
+                   (HYDRA_CHECK, [assets / "scenes/ShaderballCarPaint.usda", "/World/Camera"], "converged"))
+        for text, words, expected in scripts:
+            script = home / "check.py"
+            script.write_text(text, encoding="utf-8")
+            python = [tree / system.python, "-B", script, *words]
+            if system is WINDOWS:
+                python = " ".join(f'"{part}"' for part in python)
+                command = f'cmd /d /s /c "call "{tree / "env_setup.bat"}" && {python}"'
+            else:
+                command = ["/bin/bash", "-c", '. "$1/env_setup.sh" && exec "${@:2}"', "bash", tree, *python]
+            run(command, environment, expected)
     if files_of(folder) != before:
         raise SystemExit("the checks changed the package: " + ", ".join(sorted({*files_of(folder)} ^ {*before})))
 
