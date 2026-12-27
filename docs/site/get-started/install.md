@@ -13,6 +13,8 @@ The packages install nothing and need no environment variables. They contain the
 
 ## Download
 
+The files of every version are on the [Releases page](https://github.com/joaovbs96/prism-rt/releases). A package is a download of about 250 to 400 MB.
+
 <!-- downloads -->
 
 ## Requirements
@@ -46,7 +48,7 @@ Other AMD GPUs, AMD on Linux and Intel GPUs are not tested yet. Results are welc
 
 To look at your own scenes, run `usdview.bat` or `prism_viewer.bat` ([PrismRT Viewer](#prismrt-viewer)).
 
-Windows can warn about the programs, because they are not signed. Select **More info**, then **Run anyway**.
+Windows can warn about the programs, because they are not signed. Select **More info**, then **Run anyway**. Windows 11's Smart App Control has no such button: where it is on, it blocks every program that is neither signed nor well known. Its setting is in the Windows Security app ([Microsoft's answers](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)).
 
 ### Keep the path short
 
