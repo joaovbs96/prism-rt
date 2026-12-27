@@ -698,6 +698,7 @@ jobs:
             roots=$(python3 -I tools/bundle_env.py "$WHEEL_BUNDLE")
             while IFS= read -r root; do export "${root?}"; done <<< "$roots"
           fi
+          python3 -I tools/ci/retry.py -- "$USD/venv/bin/python" -I tools/build_wheel.py --build-dir build-wheel --fetch-default-dome
           PRISM_OPENUSD_ROOT=$USD_WHEEL PRISM_USD_ROOT=$USD_WHEEL \
           PRISM_USD_PBRT_ROOT=$(echo "$PLUGINS-wheel"/usd-pbrt-*) \
           PRISM_USD_MITSUBA_ROOT=$(echo "$PLUGINS-wheel"/usd-mitsuba-*) \

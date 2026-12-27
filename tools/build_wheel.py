@@ -592,12 +592,18 @@ def copy_resources(package: Path, with_usd: bool) -> None:
         copy(ROOT / "resources/material_preview.usda", package / "resources/material_preview.usda")
 
 
-def copy_default_dome_texture(usd_lib: Path, package: Path) -> None:
-    """USD's default dome texture into the wheel's usd/lib."""
-    source = usd_lib / DEFAULT_DOME_TEXTURE
-    destination = package / "usd/lib" / DEFAULT_DOME_TEXTURE
-    if source.is_file():
-        copy(source, destination)
+def fetched_default_dome(build: Path) -> Path:
+    """Where --fetch-default-dome keeps the texture for the wheel build in this build tree."""
+    return build / "python_wheel" / Path(DEFAULT_DOME_TEXTURE).name
+
+
+def is_default_dome(path: Path) -> bool:
+    return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == DEFAULT_DOME_SHA256
+
+
+def fetch_default_dome(destination: Path) -> None:
+    """Downloads USD's default dome texture, unless it is already there."""
+    if is_default_dome(destination):
         return
     url = DEFAULT_DOME_URL.format(tag=json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))["openusd"]["tag"])
     try:
@@ -609,6 +615,15 @@ def copy_default_dome_texture(usd_lib: Path, package: Path) -> None:
         raise SystemExit(f"{url}: not the expected file (SHA-256)")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(data)
+
+
+def copy_default_dome_texture(usd_lib: Path, package: Path, build: Path) -> None:
+    """USD's default dome texture into the wheel's usd/lib: the USD build's, else the downloaded one."""
+    source = usd_lib / DEFAULT_DOME_TEXTURE
+    if not source.is_file():
+        source = fetched_default_dome(build)
+        fetch_default_dome(source)
+    copy(source, package / "usd/lib" / DEFAULT_DOME_TEXTURE)
 
 
 def read_version() -> str:
@@ -1252,7 +1267,13 @@ def main() -> int:
     parser.add_argument("--allow-build-paths", action="store_true",
                         help="build from a tree configured with PRISM_EMBED_BUILD_PATHS on (a development build); "
                              "the wheel then names the build machine's DXC path and is for local tests only")
+    parser.add_argument("--fetch-default-dome", action="store_true",
+                        help="only download USD's default dome texture into the build directory, which need not be "
+                             "configured yet: a wheel build with a USD without GPU imaging then needs no network")
     args = parser.parse_args()
+    if args.fetch_default_dome:
+        fetch_default_dome(fetched_default_dome(args.build_dir.resolve()))
+        return 0
     if not args.allow_build_paths:
         check_no_embedded_build_paths(args.build_dir.resolve(), "wheel")
     if sys.platform == "darwin":
@@ -1391,7 +1412,7 @@ def main() -> int:
     #    lib/usd and plugin/usd relative to usd_plug.dll).
     if with_usd:
         copy_tree(usd_lib / "usd", package / "usd/lib/usd", skip_dirs=USD_UNUSED_RESOURCES)
-        copy_default_dome_texture(usd_lib, package)
+        copy_default_dome_texture(usd_lib, package, build)
         if plugins.is_dir():
             if (plugins / "plugInfo.json").is_file():
                 copy(plugins / "plugInfo.json", package / "usd/plugin/usd/plugInfo.json")
