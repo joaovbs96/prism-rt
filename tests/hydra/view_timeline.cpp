@@ -1,6 +1,8 @@
 // A Hydra host that moves the camera at a fixed input rate, rests, and records the frame timeline
 // (docs/hydra_internals.md). An input counts from the time it is due, so a late host shows in it.
 #include "core/frame_timeline.h"
+#include "hgi_objects.h"
+#include "viewport_highlight.h"
 
 #include <OpenImageIO/imageio.h>
 
@@ -54,8 +56,8 @@ namespace {
 constexpr double kNanoseconds = 1e9;
 
 struct Options {
-    std::string scene, camera, output;
-    int width = 1280, height = 720, spp = 4096, repeats = 3;
+    std::string scene, camera, output, selected;
+    int width = 1280, height = 720, spp = 4096, repeats = 3, idle = 0;
     double move = 8.0, rest = 8.0, rate = 60.0, warmup = 5.0, degrees = 15.0;
     bool present = false, converge = false, early = false;
     std::vector<std::pair<std::string, std::string>> settings;
@@ -96,12 +98,12 @@ public:
         m_target = eye + axis * std::max(reach, 1e-3);
         // Near and far planes about the scene, as a viewer sets them: a camera's own may be so far
         // apart that every depth is 1.
-        GfFrustum frustum = view.GetFrustum();
+        m_frustum = view.GetFrustum();
         if (!scene.IsEmpty()) {
             const double distance = (scene.GetMidpoint() - eye).GetLength(), size = scene.GetSize().GetLength();
-            frustum.SetNearFar(GfRange1d(std::max(distance - size, 1e-3 * (distance + size)), distance + size));
+            m_frustum.SetNearFar(GfRange1d(std::max(distance - size, 1e-3 * (distance + size)), distance + size));
         }
-        m_projection = frustum.ComputeProjectionMatrix();
+        m_projection = m_frustum.ComputeProjectionMatrix();
 
         UsdImagingGLEngine::Parameters parameters;
         parameters.gpuEnabled = options.present;
@@ -132,7 +134,10 @@ public:
         const int64_t now = timeline::Now();
         if (!m_start) {
             if (!m_ready) m_ready = FirstSampleShown() ? now : 0;
-            if (m_ready && now - m_ready >= int64_t(m_options.warmup * kNanoseconds)) m_start = now;
+            if (m_ready && now - m_ready >= int64_t(m_options.warmup * kNanoseconds)) {
+                m_start = now;
+                Select();
+            }
         }
         if (m_start && now >= Movement(m_options.repeats) && (!m_options.converge || m_engine->IsConverged()))
             return false;
@@ -164,6 +169,32 @@ public:
     }
     void Shown() { timeline::Mark(timeline::Event::Shown, uint64_t(m_applied), {}); }
 
+    // Looks at the last picture, which the viewport still shows.
+    void Check()
+    {
+        auto draw = [&](int count) {
+            for (int i = 0; i < count; ++i) m_engine->Render(m_stage->GetPseudoRoot(), m_params);
+        };
+        if (m_options.idle) {
+            draw(3);
+            m_idleObjects = HgiObjectsMade(m_engine->GetHgi(), [&] { draw(m_options.idle); });
+        }
+        if (m_options.selected.empty()) return;
+        m_params.colorCorrectionMode = TfToken("disabled");
+        auto shown = [&](bool highlight, bool outline) {
+            m_params.highlight = highlight;
+            m_engine->SetRendererSetting(TfToken("prism:selection:outline"), VtValue(outline));
+            draw(1);
+            return ShownPicture(*m_engine, m_options.width, m_options.height);
+        };
+        const std::vector<float> plain = shown(false, false), filled = shown(true, false), outlined = shown(true, true);
+        if (plain.empty() || filled.empty() || outlined.empty())
+            throw std::runtime_error("the viewport shows no float colour");
+        m_highlight = CompareHighlight(*m_engine, m_stage->GetPseudoRoot(), m_params, m_frustum, m_options.width,
+                                       m_options.height, SdfPath(m_options.selected), plain, filled);
+        m_highlight.wrong += WrongOutlinePixels(plain, filled, outlined, m_options.width, m_options.height, 2);
+    }
+
     void WritePicture()
     {
         CopyPicture();
@@ -188,6 +219,11 @@ public:
                     Statistic(stats, "presentationCardPreviews").c_str(),
                     Statistic(stats, "presentationCardCopies").c_str(),
                     Statistic(stats, "presentationFallbackReason").c_str());
+        if (m_options.idle)
+            std::printf("idle %d draws, %llu objects\n", m_options.idle,
+                        static_cast<unsigned long long>(m_idleObjects));
+        if (m_options.present && !m_options.selected.empty())
+            std::printf("highlight %d pixels, %d wrong\n", m_highlight.selected, m_highlight.wrong);
         std::printf("schedule %lld %g %g %lld %d %d %d\n", static_cast<long long>(m_start), m_options.move,
                     m_options.rest, static_cast<long long>(m_options.InputsPerMovement()), m_options.repeats,
                     m_options.width, m_options.height);
@@ -210,6 +246,14 @@ private:
         int64_t due = m_recorded;
         while (due < last && InputTime(due) <= now) ++due;
         return due;
+    }
+    // Once the scene is shown: the engine drops a selection of prims that it does not have yet.
+    void Select()
+    {
+        if (m_options.selected.empty()) return;
+        m_engine->SetSelectionColor(GfVec4f(1, 1, 0, 0.5f));
+        m_engine->SetSelected({SdfPath(m_options.selected)});
+        m_params.highlight = true;
     }
     // The view turned by `degrees` about the target.
     void SetView(double degrees)
@@ -251,12 +295,15 @@ private:
     UsdStageRefPtr m_stage;
     std::unique_ptr<UsdImagingGLEngine> m_engine;
     UsdImagingGLRenderParams m_params;
+    GfFrustum m_frustum;
     GfMatrix4d m_transform, m_projection;
     GfVec3d m_up, m_target;
     std::vector<float> m_picture;
     int64_t m_ready = 0, m_start = 0;
     int64_t m_recorded = 0, m_applied = 0; // inputs
     size_t m_changed = 0;
+    uint64_t m_idleObjects = 0;
+    HighlightedPixels m_highlight;
     std::string m_device;
 };
 
@@ -348,7 +395,9 @@ public:
         m_clock->Begin();
         m_drawn = m_host->Draw();
         m_clock->End();
-        if (!m_drawn) ExitApp();
+        if (m_drawn) return;
+        m_host->Check();
+        ExitApp();
     }
     void OnUninitializeGL() override
     {
@@ -377,6 +426,7 @@ void DrawWithoutWindow(Options const& options)
         next = std::max(next + step, std::chrono::steady_clock::now() - step);
         std::this_thread::sleep_until(next);
     }
+    if (options.present) host.Check();
     host.WritePicture();
     host.PrintSchedule();
 }
@@ -388,9 +438,12 @@ int main(int argc, char** argv)
     if (argc < 3) {
         std::cerr << "usage: prism_hydra_view_timeline <scene> <camera> [--size W H] [--spp N] [--move S] [--rest S] "
                      "[--repeats N] [--rate HZ] [--warmup S] [--degrees A] [--present] [--converge] [--early] "
-                     "[--output FILE] [--setting NAME VALUE]... [--during INPUT NAME VALUE]...\n"
-                     "--early: moves although the graphics card still prepares; --during: a setting that changes "
-                     "with that input of the movement\n";
+                     "[--output FILE] [--select PRIM] [--idle N] [--setting NAME VALUE]... "
+                     "[--during INPUT NAME VALUE]...\n"
+                     "--early: moves although the graphics card still prepares; --select: with --present, compares the "
+                     "prim's highlight with what clicks select; --idle: with --present, draws the last picture N times "
+                     "more and counts the Hgi objects made; --during: a setting that changes with that input of the "
+                     "movement\n";
         return 2;
     }
     try {
@@ -417,6 +470,8 @@ int main(int argc, char** argv)
             else if (option == "--converge") options.converge = true;
             else if (option == "--early") options.early = true;
             else if (option == "--output") options.output = next();
+            else if (option == "--select") options.selected = next();
+            else if (option == "--idle") options.idle = std::stoi(next());
             else if (option == "--setting") {
                 std::string name = next();
                 options.settings.emplace_back(name, next());
@@ -426,6 +481,7 @@ int main(int argc, char** argv)
                 options.changes.push_back({input, name, next()});
             } else throw std::runtime_error("unknown option " + option);
         }
+        if (options.idle && !options.present) throw std::runtime_error("--idle needs --present");
 #if defined(PRISM_TIMELINE_WINDOW)
         if (options.present) {
 #if defined(_WIN32)

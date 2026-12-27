@@ -2,7 +2,8 @@
 where the host opens an X11 window).
 
 usage: card_presentation.py <prism_hydra_view_timeline> <scene> <camera> <prism_compare_images> <scratch folder>
-                            <copies|fault_colour|fault_depth|fault_stale|fault_late|memory|switch|preparing|lost>
+                            <copies|fault_colour|fault_depth|fault_stale|fault_late|memory|switch|preparing|lost|
+                             selection>
 """
 import os
 import pathlib
@@ -37,7 +38,7 @@ class Run:
         env = {**os.environ, "PRISM_HYDRA_NATIVE_TASKS": "1", "PRISM_TEST_PRESENTATION": "1", **variables}
         done = subprocess.run(
             [host, scene, camera, "--present", "--size", "640", "360", "--spp", "16", "--move", "2", "--rest", "1.5",
-             "--repeats", "1", "--warmup", "0.5", "--converge", "--output", str(self.picture),
+             "--repeats", "1", "--warmup", "0.5", "--converge", "--idle", "30", "--output", str(self.picture),
              "--setting", "prism:device:type", device, "--setting", "prism:sampling:adaptiveThreshold", "0.0",
              "--setting", "prism:denoise:enabled", "false", "--setting", SETTING, "true" if on else "false", *options],
             capture_output=True, text=True, timeout=400, env=env)
@@ -50,6 +51,8 @@ class Run:
         self.device = next(line[7:] for line in lines if line.startswith("device "))
         words = next(line for line in lines if line.startswith("presentation ")).split(" ", 4)
         self.path, self.previews, self.copies, self.reason = words[1], int(words[2]), int(words[3]), words[4]
+        idle = next(line for line in lines if line.startswith("idle "))
+        check(idle.endswith(", 0 objects"), f"{name}: draws of the finished picture make no Hgi objects ({idle})")
         # The stages of the movement, each with the differences of its copies.
         self.stages = [("start", [])]
         for line in done.stderr.splitlines():
@@ -113,6 +116,12 @@ elif case == "preparing":
     check(len(devices) > 1 and devices[0].startswith("device cpu") and "vulkan" in devices[-1],
           f"the device changes during the movement {devices}")
     check(run.compared > 0 and run.path == "gpu", "the previews stay on the card once the card renders")
+    run.warned(0)
+elif case == "selection":
+    run = Run("on", "--select", "/World/Geometry/Object_6")
+    pixels = re.search(r"^highlight (\d+) pixels, (\d+) wrong$", run.log, re.MULTILINE)
+    check(pixels and int(pixels[1]) > 100 and pixels[2] == "0",
+          f"the highlight is where clicks select the prim, the outline around it ({pixels and pixels[0]})")
     run.warned(0)
 elif case == "lost":
     run = Run("on", device="auto", PRISM_GPU_SIMULATE_DEVICE_LOST="60")

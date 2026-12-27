@@ -359,7 +359,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.cpp")
     # copy against the preview read back from the card, and the finished picture against the one with
     # the setting off. Then the setting and the device change during a movement.
     if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND PRISM_ENABLE_VULKAN)
-        foreach(_case copies fault_colour fault_depth fault_stale fault_late memory switch preparing lost)
+        foreach(_case copies fault_colour fault_depth fault_stale fault_late memory switch preparing lost selection)
             add_test(NAME prism_hydra_card_presentation_${_case}_vulkan
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/card_presentation.py"
                     $<TARGET_FILE:prism_hydra_view_timeline> "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda"
@@ -745,7 +745,8 @@ add_test(NAME prism_hydra_host_scene_index_tasks_launcher
 set_tests_properties(prism_hydra_host_scene_index_tasks_launcher PROPERTIES ENVIRONMENT
     "${_prism_host_env};PRISM_HYDRA_NATIVE_TASKS=1")
 # Hydra's stock pick and selection tasks on the delegate's id AOVs, in a
-# classic host and on the scene-index path, prism:hydra:nativeTasks off and on.
+# classic host and on the scene-index path, prism:hydra:nativeTasks off and on,
+# where PrismRT's selection task draws the same highlight.
 foreach(_host classic scene-index)
     string(REPLACE "-" "_" _host_name "${_host}")
     add_test(NAME prism_hydra_host_pick_selection_${_host_name}
