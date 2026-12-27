@@ -1,7 +1,7 @@
 #pragma once
 
 // An Hgi without a graphics card, for tests of what Hydra tasks give a viewport: it draws nothing, takes
-// every shader and keeps the pixels that are uploaded.
+// every shader and keeps the pixels that are uploaded and the constants of the draws.
 
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hgi/blitCmds.h>
@@ -31,6 +31,8 @@ class RecordingHgi final : public Hgi {
 public:
     // The pixels that each texture got last, by its debug name.
     std::map<std::string, std::vector<uint8_t>> uploads;
+    // The constants of the last draw with each pipeline, by its debug name.
+    std::map<std::string, std::vector<uint8_t>> draws;
 
     bool IsBackendSupported() const override { return true; }
     TfToken const &GetAPIName() const override { return _name; }
@@ -40,7 +42,7 @@ public:
     void EndFrame() override {}
     void GarbageCollect() override {}
     HgiGraphicsCmdsUniquePtr CreateGraphicsCmds(HgiGraphicsCmdsDesc const &) override
-    { return std::make_unique<Drawing>(); }
+    { return std::make_unique<Drawing>(this); }
     HgiBlitCmdsUniquePtr CreateBlitCmds() override { return std::make_unique<Copying>(this); }
     HgiComputeCmdsUniquePtr CreateComputeCmds(HgiComputeCmdsDesc const &) override { return nullptr; }
     HgiSamplerHandle CreateSampler(HgiSamplerDesc const &desc) override { return {new Sampler(desc), GetUniqueId()}; }
@@ -118,21 +120,28 @@ private:
         explicit GraphicsPipeline(HgiGraphicsPipelineDesc const &desc) : HgiGraphicsPipeline(desc) {}
     };
     struct Drawing final : HgiGraphicsCmds {
+        explicit Drawing(RecordingHgi *hgi) : _hgi(hgi) {}
         void PushDebugGroup(char const *, GfVec4f const &) override {}
         void PopDebugGroup() override {}
         void InsertDebugMarker(char const *, GfVec4f const &) override {}
         void SetViewport(GfVec4i const &) override {}
         void SetScissor(GfVec4i const &) override {}
-        void BindPipeline(HgiGraphicsPipelineHandle) override {}
+        void BindPipeline(HgiGraphicsPipelineHandle pipeline) override
+        { _pipeline = pipeline->GetDescriptor().debugName; }
         void BindResources(HgiResourceBindingsHandle) override {}
-        void SetConstantValues(HgiGraphicsPipelineHandle, HgiShaderStage, uint32_t, uint32_t, void const *) override {}
+        void SetConstantValues(HgiGraphicsPipelineHandle, HgiShaderStage, uint32_t, uint32_t bytes,
+                               void const *values) override
+        { _constants.assign(static_cast<uint8_t const *>(values), static_cast<uint8_t const *>(values) + bytes); }
         void BindVertexBuffers(HgiVertexBufferBindingVector const &) override {}
-        void Draw(uint32_t, uint32_t, uint32_t, uint32_t) override {}
+        void Draw(uint32_t, uint32_t, uint32_t, uint32_t) override { _hgi->draws[_pipeline] = _constants; }
         void DrawIndirect(HgiBufferHandle const &, uint32_t, uint32_t, uint32_t) override {}
         void DrawIndexed(HgiBufferHandle const &, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) override {}
         void DrawIndexedIndirect(HgiBufferHandle const &, HgiBufferHandle const &, uint32_t, uint32_t, uint32_t,
                                  std::vector<uint32_t> const &, uint32_t) override {}
         void InsertMemoryBarrier(HgiMemoryBarrier) override {}
+        RecordingHgi *_hgi;
+        std::string _pipeline;
+        std::vector<uint8_t> _constants;
     };
     struct Copying final : HgiBlitCmds {
         explicit Copying(RecordingHgi *hgi) : _hgi(hgi) {}

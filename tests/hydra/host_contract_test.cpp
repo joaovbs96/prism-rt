@@ -3106,9 +3106,12 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             secondInstance("point instance of curves", strand, strandRprim, SdfPath("/World/Tufts")),
         };
         Require(!cardRprim.IsEmpty() && !strandRprim.IsEmpty(), label + ": no rprim for a point instancer's prototype");
-        // The colours that PrismRT's own task uploads; their alpha is what stays of the picture.
+        // The colours that PrismRT's own task uploads, whose alpha is what stays of the picture, and the
+        // constants that it draws them with: the size of a pixel, an outline of 2 pixels.
+        struct { float pixel[2]; int outline, radius; } const constants = {{1.0f / size, 1.0f / size}, 1, 2};
         auto requireOwnHighlight = [&](Case const &c, std::string const &where) {
             hgi.uploads.clear();
+            hgi.draws.clear();
             control->SetTaskContextData(HdxTokens->selectionState, VtValue(HdxSelectionTrackerSharedPtr(tracker)));
             control->SetTaskContextData(HdAovTokens->color, VtValue(picture));
             control->Execute(selectionPaths);
@@ -3123,6 +3126,10 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             }
             std::cout << "pick-selection: " << what << "colours " << wrong << " pixels wrong\n";
             Require(wrong == 0, what + "highlights the wrong pixels");
+            const std::vector<uint8_t> &drawnWith = hgi.draws["Prism selection"];
+            Require(drawnWith.size() == sizeof(constants) &&
+                        std::memcmp(drawnWith.data(), &constants, sizeof(constants)) == 0,
+                    what + "does not draw them as an outline");
         };
         for (Case const &c : cases) {
             c.select();
@@ -3154,7 +3161,7 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             if (native && !classic) requireOwnHighlight(c, "");
         }
         // As in usdview: the engine selects the whole prim, and PrismRT's plugin prismUsdview sends the
-        // instances. Last, as this setting is for good.
+        // instances. Last, as this setting cannot be unset.
         for (Case const &c : cases) {
             if (!native || classic) break;
             selectUsd(c.path);
