@@ -72,12 +72,12 @@ The **Camera** list has the scene's cameras and a free camera. Dragging in a sce
 
 **Resolution**, in the Render settings menu, is the size that is rendered and that **Save image** writes. The picture is scaled to fit the window, never cropped or stretched; where its shape differs, dark borders fill the rest, in both themes. Clicks and drags on the borders do nothing.
 
-- **Fill window** renders the window's size and shape. The camera's whole frame stays in view, and more of the scene shows at the sides or above and below.
-- **Fit window**, the default, renders the shape of the camera's aperture as large as the window allows, so the borders show where its view ends. With the free camera it is the same as **Fill window**.
+- **Fill window**, the default, renders the window's size and shape. The camera's whole frame stays in view, and more of the scene shows at the sides or above and below.
+- **Fit window** renders the shape of the camera's aperture as large as the window allows, so the borders show where its view ends. With the free camera it is the same as **Fill window**.
 - **From file** is the `resolution` of the file's `RenderSettings`, where it has one.
 - A usual size from 1280 x 720 to 3840 x 2160, or **Custom** with a typed width and height. A size has at most 7680 x 4320 pixels in total and 8192 a side: a typed value over it is reduced to what fits, and a larger resolution in a file is listed as not available.
 
-A large size takes more memory and more time, and the preview while moving can be slower. When a size cannot be allocated, the viewer says so and stays at the last one. Each file opens with **Fit window**, or with the size of `--render-size`.
+A large size takes more memory and more time, and the preview while moving can be slower. When a size cannot be allocated, the viewer says so and stays at the last one. Each file opens with **Fill window**, or with the size of `--render-size`.
 
 ## The window
 
@@ -87,7 +87,7 @@ A large size takes more memory and more time, and the preview while moving can b
 | **AOV** list | Shows another output, such as normals or depth ([AOVs](#aovs)) |
 | Sun button | The **Dome light** window: intensity, exposure, rotation, texture (`.exr`, `.hdr`, `.png`, `.jpg`, `.tif`, `.tx`). If the scene has none, you can add one |
 | **CPU** / **GPU** | Chooses the render device |
-| **Save image** | Saves the frame on screen as an 8-bit PNG at render resolution |
+| **Save image** | Saves the picture as an 8-bit PNG at render resolution, without the selection outline. `color` keeps the alpha of a [transparent background](hydra_settings.md#transparent-background) |
 | Sliders button | The **Render settings** menu |
 | Terminal button, bottom right | The **Log** window, with **Copy all** |
 | Info button | The **About** window: versions, links and licences |
@@ -171,4 +171,4 @@ The info button or `F1` opens the **About** window. It shows the version of the 
 - The viewer is a preview. The packages include it, the wheels do not.
 - It renders one view of one file. It does not edit or save scenes.
 - There is no timeline: you see the stage's start time.
-- **Save image** writes 8-bit PNG only. For EXR, AOVs and animation, use the [command line](site/cli.md).
+- **Save image** offers only 8-bit PNG. For EXR, AOVs and animation, use the [command line](site/cli.md).
