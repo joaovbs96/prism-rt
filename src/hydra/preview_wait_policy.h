@@ -2,6 +2,7 @@
 // Whether an Execute with a new camera waits for that camera's preview
 // (SceneBridge::WaitForPreview), decided from how long previews take.
 
+#include <algorithm>
 #include <chrono>
 
 namespace prism::hydra {
@@ -18,10 +19,14 @@ public:
     // How far inside the bounds the time must come before waits begin. They
     // end at the bounds themselves.
     static constexpr Milliseconds kGap{3.0};
+    // The longest time that is kept, so that after one far longer preview a few
+    // quick ones bring the waits back.
+    static constexpr Milliseconds kLongest{60.0};
 
     // A preview took `time` from the start of its render to its publication.
     void Measured(Milliseconds time)
     {
+        time = std::min(time, kLongest);
         // A time over the limit counts at once: waiting for it is in vain.
         _time = !_known || time > kLimit ? time : _time + (time - _time) * kWeight;
         _known = true;
