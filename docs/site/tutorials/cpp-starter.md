@@ -4,23 +4,36 @@ This tutorial builds a program that renders a scene, edits a material and render
 
 ## Build and run
 
-You need a C++20 compiler, CMake 3.24 (to build PrismRT; the example itself needs 3.20) and an install of PrismRT made from a [build](../../building.md). The release packages do not contain the headers.
+You need a C++20 compiler, CMake 3.20, and PrismRT from a [release package](../get-started/install.md) or from your own [build](../../building.md). The packages do not contain the example's code: clone the [repository](https://github.com/joaovbs96/prism-rt) and run the commands in its folder. `<prefix>` is the full path of the extracted package, or of the folder where you install your build.
+
+For your own build, install it first:
 
 ```
 cmake --install <build> --config RelWithDebInfo --prefix <prefix>
+```
+
+Build the example:
+
+```
 cmake -S examples/cpp/hello_render -B build-hello -DCMAKE_PREFIX_PATH=<prefix>
 cmake --build build-hello --config RelWithDebInfo
 ```
 
-Set the environment from the install, then run the program:
+Set the environment and run the program. These blocks are for your own build; the lines for a release package follow them. On Windows, in PowerShell:
 
-```
-. <prefix>\bin\prism_env.ps1                          # Windows
+```powershell
+. <prefix>\bin\prism_env.ps1
 build-hello\RelWithDebInfo\hello_render.exe out cpu
-
-. <prefix>/bin/prism_env.sh                           # macOS, Linux
-build-hello/hello_render out cpu                       # macOS, Linux
 ```
+
+On macOS and Linux:
+
+```sh
+. <prefix>/bin/prism_env.sh
+build-hello/hello_render out cpu
+```
+
+With a release package, the first line is `. <prefix>/env_setup.sh` on macOS and Linux. On Windows, open a Command Prompt and run `<prefix>\env_setup.bat`, then the program.
 
 It writes `out_1.ppm` with a red ball and `out_2.ppm` with a green ball. The second argument is `cpu`, `vulkan`, `metal` or `auto`.
 
@@ -115,7 +128,7 @@ The commit updates only the material. The session then starts a new image.
 
 ## Write images
 
-`session.aov()` returns linear float pixels, and the example writes them as PPM with a plain sRGB curve, so they look different from the images of the command line and Python, which use the Un-tone-mapped view. To write PNG or EXR files, use the `io` component and `prism::io::Write`, as in [this program](../../sdk.md#a-complete-program).
+`session.aov()` returns linear float pixels, and the example writes them as PPM with a plain sRGB curve, so they look different from the images of the command line and Python, which use the Un-tone-mapped view. To write PNG or EXR files, use the `io` component and `prism::io::Write`, as in [this program](../../sdk.md#a-complete-program). The release packages do not carry this component: it needs your own build.
 
 ## Load a USD file
 
@@ -141,7 +154,7 @@ build-hello/hello_usd scene.usda /World/Camera out.ppm    # build-hello\RelWithD
   <figcaption markdown="span">`hello_usd assets/scenes/CornellBox.usda /World/Camera out.ppm`, with `samples = 1024`; the example uses 64.</figcaption>
 </figure>
 
-Use the OpenUSD build that PrismRT was built with. The dependency prefixes are those of MaterialX, the image libraries, Embree, oneTBB and OpenSubdiv. Python 3.12 with its development files is also necessary.
+Use the OpenUSD build that PrismRT was built with or, with a release package, an OpenUSD install of the same version ([C++ SDK](../../sdk.md#use-it-from-a-release-package)). The dependency prefixes are those of MaterialX, the image libraries, Embree, oneTBB and OpenSubdiv. Python 3.12 with its development files is also necessary.
 
 ## Next
 
