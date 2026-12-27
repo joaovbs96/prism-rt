@@ -722,6 +722,14 @@ jobs:
             --retry-failed
           if ($LASTEXITCODE) { throw "ctest failed" }
 
+      - name: Test the folders outside ASCII
+        if: ${{ !inputs.full-tests }}
+        run: |
+          . ./prism_env.ps1
+          $env:PRISM_DISABLE_VULKAN = "1"
+          ctest --test-dir build -C RelWithDebInfo -R "^prism_python_non_ascii_folder$" --output-on-failure --timeout 900
+          if ($LASTEXITCODE) { throw "ctest failed" }
+
       # The wheels from a second build against the OpenUSD without Python
       # (and the scene plugins built against it): the Python package, prism
       # and prism_usd only, no Hydra delegate. tools/build_wheel.py fails if a
@@ -786,6 +794,21 @@ jobs:
           python tests/python/wheel_install_test.py --wheel-dir "$env:OUT\wheels" --build-dir build `
             --compare build\hydra\plugin\prism_compare_images.exe --work-dir "$env:OUT\wheel-test"
           if ($LASTEXITCODE) { throw "wheel install test failed" }
+
+      # What OpenUSD's shader registry finds in the folder of the test above.
+      - name: MaterialX libraries of the installed wheels
+        if: failure()
+        run: |
+          $python = Get-ChildItem "$env:OUT\wheel-test" -Recurse -Filter python.exe |
+            Where-Object { $_.Directory.Name -eq "Scripts" } | Select-Object -First 1
+          if (-not $python) { "no environment to look at"; exit 0 }
+          Get-ChildItem $python.Directory.Parent.FullName -Recurse -Directory -Filter libraries | ForEach-Object {
+            "$($_.FullName): $((Get-ChildItem $_.FullName -Recurse -File).Count) files" }
+          $env:TF_DEBUG = "SDR_PARSING SDR_DISCOVERY"
+          $code = "import prismrt as p, prismrt.usd; s = p.Renderer(disable_vulkan=True).create_scene(); " +
+            "p.usd.load(s, 'assets/scenes/CornellBox.usda'); s.commit(); print([d.message for d in s.diagnostics()])"
+          & $python.FullName -I -c $code 2>&1 | Select-Object -Last 120
+          exit 0
 
       # PrismRT Viewer and its Hydra host, against this build and its OpenUSD.
       - name: Build PrismRT Viewer
