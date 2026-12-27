@@ -113,8 +113,8 @@ BAD_LINES = re.compile("|".join((
     r"Traceback \(most recent call last\)",
     r"\[shot\].* FAILED|\[step\] failed",
 )), re.IGNORECASE)
-# Windows' own OpenGL 1.1, which draws when no graphics driver is installed: the programs must start and end there,
-# and the viewer must say what is missing.
+# Windows' own OpenGL 1.1, all that there is when no graphics driver is installed: the programs must start and end
+# there, and the viewer must say what is missing.
 NO_DRIVER = "GDI Generic"
 NO_CARD = "Apple Software Renderer"  # a virtual Mac: OpenUSD's own renderer draws nothing there, PrismRT on the CPU does
 BLACK = "the picture is black"
@@ -341,6 +341,8 @@ def inside_usdview(request: dict) -> None:
         surface.create()
         made = context.create() and context.makeCurrent(surface)
         keep(qt=QtGui.QGuiApplication.platformName(), **opengl(context if made else None))
+        if not made and request["no_driver"]:  # Qt refuses OpenGL 1.1 and names no reason
+            keep(opengl=NO_DRIVER)
         context.doneCurrent()
 
     def steps(controller):
@@ -418,6 +420,27 @@ class NoPicture(Exception):
 
 class StillRunning(Exception):
     """A program that did not end; nothing else starts after it."""
+
+
+def pixel_formats() -> list[int]:
+    """The flags (dwFlags) of the pixel formats that Windows has for the screen."""
+    import ctypes
+    from ctypes import wintypes
+    user, gdi = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+    user.GetDC.argtypes, user.GetDC.restype = (wintypes.HWND,), wintypes.HDC
+    user.ReleaseDC.argtypes = wintypes.HWND, wintypes.HDC
+    gdi.DescribePixelFormat.argtypes = wintypes.HDC, ctypes.c_int, wintypes.UINT, ctypes.c_char_p
+    screen, found, flags = user.GetDC(None), ctypes.create_string_buffer(40), []  # a PIXELFORMATDESCRIPTOR
+    while len(flags) < gdi.DescribePixelFormat(screen, len(flags) + 1, len(found), found):
+        flags.append(int.from_bytes(found.raw[4:8], "little"))
+    user.ReleaseDC(None, screen)
+    return flags
+
+
+def only_own_opengl() -> bool:
+    """True when Windows has no OpenGL but its own: every format with OpenGL (PFD_SUPPORT_OPENGL) has PFD_GENERIC_FORMAT."""
+    with_opengl = [flags for flags in pixel_formats() if flags & 0x20] if WINDOWS else []
+    return bool(with_opengl) and all(flags & 0x40 for flags in with_opengl)
 
 
 def clean_environment(out: Path, extra: dict) -> dict:
@@ -549,7 +572,8 @@ class Check:
             (folder / "other.ocio").write_text(OTHER_OCIO, encoding="utf-8")
             settings = {name: value.replace("{folder}", folder.as_posix()) for name, value in settings.items()}
             env = {**env, **settings}
-        request = {"program": str(program), "out": str(folder), "renderer": renderer, "limit": 0.8 * self.limit, "desktop": bool(desktop)}
+        request = {"program": str(program), "out": str(folder), "renderer": renderer, "limit": 0.8 * self.limit, "desktop": bool(desktop),
+                   "no_driver": only_own_opengl()}
         env = {**env, "PRISM_DEVICE": device, "PICTURE_CHECK_REQUEST": json.dumps(request), "PICTURE_CHECK_PACKAGE": str(self.package),
                "PICTURE_CHECK_SCRIPT": str(Path(__file__).resolve())}
         code, output = run([str(copy)], env, folder, self.limit, lambda: take_desktop(folder, desktop, env))
