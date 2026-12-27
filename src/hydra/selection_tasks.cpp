@@ -416,7 +416,7 @@ public:
             encode(PinFrame());
         }
         auto find = [&](SdfPath const& path) {
-            return dynamic_cast<HdRenderBuffer*>(index->GetBprim(HdPrimTypeTokens->renderBuffer, path));
+            return dynamic_cast<PrismRenderBuffer*>(index->GetBprim(HdPrimTypeTokens->renderBuffer, path));
         };
         primId = find(params.primIdBufferPath);
         instanceId = find(params.instanceIdBufferPath);
@@ -497,23 +497,19 @@ private:
     }
     // Fills `pixels` from the id buffers; false when they cannot be read.
     bool ColourPixels(size_t count) {
-        struct Ids {
-            HdRenderBuffer* buffer;
-            int const* values = nullptr;
-            explicit Ids(HdRenderBuffer* buffer) : buffer(buffer) {
-                if (!buffer) return;
-                buffer->Resolve();
-                values = static_cast<int const*>(buffer->Map());
-            }
-            ~Ids() { if (buffer) buffer->Unmap(); }
-            bool Holds(size_t count) const {
-                return values && size_t(buffer->GetWidth()) * buffer->GetHeight() == count;
-            }
-            int operator[](size_t pixel) const { return values ? values[pixel] : -1; }
+        // Capture has the renderer's own prim ids, which the tracker encodes; Map gives the render index's.
+        using View = PrismRenderBuffer::ReadView;
+        auto capture = [](PrismRenderBuffer const* buffer) { return buffer ? buffer->Capture() : View{}; };
+        const View prims = capture(primId), instances = capture(instanceId), elements = capture(elementId);
+        auto holds = [count](View const& view) {
+            return view.pixels && view.format == HdFormatInt32 && view.pixels->size() == count * sizeof(int);
         };
-        const Ids prims(primId), instances(instanceId), elements(elementId);
-        if (count == 0 || !prims.Holds(count) || (instanceId && !instances.Holds(count)) ||
-            (elementId && !elements.Holds(count))) return false;
+        if (count == 0 || !holds(prims) || (instanceId && !holds(instances)) ||
+            (elementId && !holds(elements))) return false;
+        auto ids = [](View const& view) {
+            return view.pixels ? reinterpret_cast<int const*>(view.pixels->data()) : nullptr;
+        };
+        int const *const prim = ids(prims), *const instance = ids(instances), *const element = ids(elements);
         // The colour of each combination of the two modes, selected and located.
         std::array<Pixel, 4> colours;
         for (size_t modes = 0; modes < colours.size(); ++modes) {
@@ -530,9 +526,11 @@ private:
         pixels.resize(count);
         int const* const encoded = offsets.cdata();
         for (size_t i = 0; i < count; ++i) {
-            const int prim = prims[i], instance = instances[i], element = elements[i];
-            pixels[i] = colours[size_t(IsHighlighted(encoded, 0, prim, instance, element)) |
-                                size_t(IsHighlighted(encoded, 1, prim, instance, element)) << 1];
+            auto isIn = [&](int mode) {
+                return size_t(IsHighlighted(encoded, mode, prim[i], instance ? instance[i] : -1,
+                                            element ? element[i] : -1));
+            };
+            pixels[i] = colours[isIn(0) | isIn(1) << 1];
         }
         return true;
     }
@@ -542,9 +540,7 @@ private:
     HdSceneDelegate* sceneDelegate;
     uint64_t selectionRevision = std::numeric_limits<uint64_t>::max();
     HdxColorizeSelectionTaskParams params;
-    HdRenderBuffer *primId = nullptr;
-    HdRenderBuffer *instanceId = nullptr;
-    HdRenderBuffer *elementId = nullptr;
+    PrismRenderBuffer *primId = nullptr, *instanceId = nullptr, *elementId = nullptr;
     // What the tracker encoded for this draw, and whether it highlights anything.
     VtIntArray offsets;
     bool highlighted = false;

@@ -63,6 +63,7 @@
 #include <prism/renderer.h>
 
 #include "hydra/implicit_mesh_scene_index.h"
+#include "recording_hgi.h"
 
 #include <pxr/pxr.h>
 #include <pxr/base/gf/camera.h>
@@ -2735,10 +2736,11 @@ std::vector<int> MapInts(HdRenderBuffer *buffer, char const *name)
 // curves, of nested native instances and of point instances (of a mesh and of
 // curves) resolve to their USD paths and instances; selecting a mesh, curves, a
 // native instance, a nested instance proxy, a point instancer and one point
-// instance highlights exactly their pixels, as the tracker encodes them; the
-// stock task as shipped highlights the whole prims among them (see
-// kStockColorizeInstanceType). Last, clicks at whole pixel positions,
-// which lie on pixel edges, each hit the wall behind them.
+// instance highlights exactly their pixels, as the tracker encodes them and
+// as PrismRT's own task draws them; the stock task as shipped highlights the
+// whole prims among them (see kStockColorizeInstanceType). Last, clicks at
+// whole pixel positions, which lie on pixel edges, each hit the wall behind
+// them.
 void PickSelection(std::string const &scene, std::string const &hostKind)
 {
     const bool classic = hostKind == "classic";
@@ -2766,10 +2768,11 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
     std::unique_ptr<HdxTaskController> controller;
     HdEngine engine;
     // Scene-index path.
+    RecordingHgi hgi;
     HdPluginRendererUniqueHandle renderer;
     HdLegacyRenderControlInterface *control = nullptr;
     HdxTaskControllerSceneIndexRefPtr tasks;
-    SdfPathVector renderPaths, pickPaths;
+    SdfPathVector renderPaths, pickPaths, selectionPaths;
     const SdfPath probePath("/HostProbe/index");
 
     if (classic) {
@@ -2804,7 +2807,10 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         Require(bool(plugin), "HdPrismRendererPlugin did not load (PXR_PLUGINPATH_NAME?)");
         renderer = plugin->CreateRenderer(merged, HdRendererCreateArgsSchema(
             HdRendererCreateArgsSchema::Builder()
-                .SetGpuEnabled(HdRetainedTypedSampledDataSource<bool>::New(false)).Build()));
+                .SetGpuEnabled(HdRetainedTypedSampledDataSource<bool>::New(true))
+                .SetDrivers(HdRetainedContainerDataSource::New(HdRendererCreateArgsSchemaTokens->hgi,
+                    HdRetainedTypedSampledDataSource<Hgi *>::New(&hgi)))
+                .Build()));
         Require(bool(renderer), "CreateRenderer failed");
         control = renderer->GetLegacyRenderControl();
         Require(control, "The renderer has no legacy render control");
@@ -2871,15 +2877,19 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         tasks->SetRenderViewport(GfVec4d(0, 0, size, size));
         tasks->SetCameraPath(cameraPath);
         tasks->SetEnablePresentation(false);
+        tasks->SetEnableSelection(true);
+        tasks->SetSelectionColor(GfVec4f(1, 1, 0, 0.5f));
         for (SdfPath const &path : tasks->GetRenderingTaskPaths()) {
             const std::string name = path.GetName();
+            if (name.find("colorizeSelection") != std::string::npos) selectionPaths.push_back(path);
             if (name.find("aovInput") == std::string::npos && name.find("colorize") == std::string::npos &&
                 name.find("colorCorrection") == std::string::npos && name.find("present") == std::string::npos &&
                 name.find("visualize") == std::string::npos && name.find("boundingBox") == std::string::npos)
                 renderPaths.push_back(path);
         }
         pickPaths = tasks->GetPickingTaskPaths();
-        Require(!renderPaths.empty() && !pickPaths.empty(), "The task controller has no render or pick tasks");
+        Require(!renderPaths.empty() && !pickPaths.empty() && selectionPaths.size() == 1,
+                "The task controller has no render, pick or selection task");
         renderOnce = [&] {
             scenes.stageSceneIndex->ApplyPendingUpdates();
             control->Execute(renderPaths);
@@ -2951,6 +2961,11 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
     };
     auto stat = [&](char const *name) { return StatInt(stats(), name); };
 
+    HgiTextureDesc pictureDescription;
+    pictureDescription.usage = HgiTextureUsageBitsColorTarget;
+    pictureDescription.format = HgiFormatFloat32Vec4;
+    pictureDescription.dimensions = GfVec3i(size, size, 1);
+    HgiTextureHandle picture = hgi.CreateTexture(pictureDescription);
     std::map<bool, std::vector<std::tuple<SdfPath, int, SdfPath>>> picked;
     std::map<bool, std::set<std::tuple<SdfPath, int, SdfPath>>> enclosed;
     for (bool native : {false, true}) {
@@ -3111,6 +3126,25 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             if (c.wholePrims)
                 Require(shippedWrong == 0, label + ": select " + c.name +
                         ": the stock task's highlight differs from the selection");
+            if (!native || classic) continue;
+            // The colours that PrismRT's own task uploads; their alpha is what stays of the picture.
+            hgi.uploads.clear();
+            control->SetTaskContextData(HdxTokens->selectionState, VtValue(HdxSelectionTrackerSharedPtr(tracker)));
+            control->SetTaskContextData(HdAovTokens->color, VtValue(picture));
+            control->Execute(selectionPaths);
+            const std::vector<uint8_t> &drawn = hgi.uploads["Prism selection"];
+            Require(drawn.size() == prim.size() * 4, label + ": select " + c.name +
+                    ": PrismRT's selection task uploads " + std::to_string(drawn.size()) + " bytes");
+            size_t drawnWrong = 0;
+            for (size_t i = 0; i < prim.size(); ++i) {
+                const std::array<uint8_t, 4> colour = c.expected(i) ? std::array<uint8_t, 4>{127, 127, 0, 127}
+                                                                    : std::array<uint8_t, 4>{0, 0, 0, 255};
+                drawnWrong += !std::equal(colour.begin(), colour.end(), &drawn[4 * i]);
+            }
+            std::cout << "pick-selection: " << label << ": select " << c.name
+                      << ": PrismRT's selection task colours " << drawnWrong << " pixels wrong\n";
+            Require(drawnWrong == 0, label + ": select " + c.name +
+                    ": PrismRT's selection task highlights the wrong pixels");
         }
         scenes.selectionSceneIndex->ClearSelection();
     }
@@ -3181,6 +3215,7 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
     controller.reset();
     ownIndex.reset();
     delegate = HdPluginRenderDelegateUniqueHandle();
+    hgi.DestroyTexture(&picture);
 }
 
 int main(int argc, char **argv){
