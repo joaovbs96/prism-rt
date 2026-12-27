@@ -6,6 +6,12 @@ It is a **preview**: controls and features can change in later releases.
 
 It renders with PrismRT's Hydra delegate, in a separate process. If that process stops, the viewer stays open and says why.
 
+## Get it
+
+The viewer is in the PrismRT package of each system, with usdview and the command line. There is no installer: [download the package](site/get-started/install.md#download), extract it and start the viewer from its folder.
+
+<!-- downloads -->
+
 ## Start it
 
 In the folder of the package, run `prism_viewer.bat` on Windows, or `./prism_viewer.sh` on Linux and macOS. You can pass a file, and on Windows also drop one on the launcher:
@@ -85,7 +91,7 @@ A large size takes more memory and more time, and the preview while moving can b
 | --- | --- |
 | **Material** or **Camera** list | Chooses the material of a `.mtlx` file, or the camera |
 | **AOV** list | Shows another output, such as normals or depth ([AOVs](#aovs)) |
-| Sun button | The **Dome light** window: intensity, exposure, rotation, texture (`.exr`, `.hdr`, `.png`, `.jpg`, `.tif`, `.tx`). If the scene has none, you can add one |
+| Sun button | The **Dome light** window: intensity, exposure, rotation, texture (`.exr`, `.hdr`, `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.tx`). If the scene has none, you can add one |
 | **CPU** / **GPU** | Chooses the render device |
 | **Save image** | Saves the picture as an 8-bit PNG at render resolution, without the selection outline. `color` keeps the alpha of a [transparent background](hydra_settings.md#transparent-background) |
 | Sliders button | The **Render settings** menu |
@@ -151,6 +157,8 @@ The viewer does not save settings: each start uses the defaults.
 | `--window WxH` | Window size |
 | `--log-dir <folder>` | Where the log files go. Default: a folder for each run, removed at exit unless there was an error, in `%TEMP%\prismrt-viewer` on Windows and `~/.local/state/prismrt-viewer` elsewhere |
 | `--help`, `--version` | |
+
+`--help` also lists the options for development and tests.
 
 ## When something goes wrong
 
