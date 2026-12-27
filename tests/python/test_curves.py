@@ -198,6 +198,37 @@ def test_loaded_curves_match_added_curves(renderer, output_dir):
     assert np.array_equal(images[0], images[1])
 
 
+# Two placements of curves whose counts do not match their points.
+REJECTED_CURVES = """
+def PointInstancer "Field"
+{
+    rel prototypes = </Field/Strand>
+    int[] protoIndices = [0, 0]
+    point3f[] positions = [(-1, 0, 0), (1, 0, 0)]
+    def BasisCurves "Strand"
+    {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [3]
+        point3f[] points = [(0, -1, 0), (0, 1, 0)]
+    }
+}
+"""
+
+
+def test_rejected_curves_are_skipped_at_every_placement(renderer, output_dir):
+    usd = pytest.importorskip("prismrt.usd")
+    images = []
+    for name, text in (("curves_valid", USD_CURVES), ("curves_rejected", USD_CURVES + REJECTED_CURVES)):
+        path = Path(output_dir) / f"{name}.usda"
+        path.write_text(text)
+        scene = renderer.create_scene()
+        usd.load(scene, path)
+        scene.commit()
+        images.append(np.asarray(cpu_session(renderer, scene, camera="/World/Camera", width=48, height=48, samples=4,
+                                             seed=3).render().aovs["color"]))
+    assert np.array_equal(images[0], images[1])
+
+
 # Example scripts of earlier releases that place meshes and spheres, run as they
 # are (small renders where they take sizes).
 EXAMPLES = [
