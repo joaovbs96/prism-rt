@@ -1,6 +1,8 @@
 // Previews that stay on the graphics card (prism:hydra:gpuPresentation) in viewports that draw with the
 // platform's Hgi, without a window. Each preview copied on the card is compared with what Map returns
 // for it (PRISM_TEST_PRESENTATION=1), the finished pictures with those of a host that keeps none.
+#include "hgi_objects.h"
+
 #include <pxr/base/gf/frustum.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/range1d.h>
@@ -113,6 +115,15 @@ public:
         m_params.highlight = !paths.empty();
     }
     void Draw() { m_engine->Render(m_stage->GetPseudoRoot(), m_params); }
+    // The Hgi objects that this many draws of a finished picture make.
+    uint64_t ObjectsMade(int draws)
+    {
+        auto draw = [&](int count) {
+            for (int i = 0; i < count; ++i) Draw();
+        };
+        draw(3);
+        return HgiObjectsMade(m_engine->GetHgi(), [&] { draw(draws); });
+    }
     // Draws the next view of the move.
     void Move()
     {
@@ -293,8 +304,17 @@ int main(int argc, char** argv)
         }
         same(finished, view->Finish());
 
-        begin("a selection");
         Require(!meshes.empty(), "nothing to select");
+        begin("a view at rest");
+        for (SdfPathVector const& selected : {SdfPathVector(), meshes}) {
+            view->Select(selected);
+            const uint64_t made = view->ObjectsMade(20);
+            Require(made == 0, "20 draws with " + std::to_string(selected.size()) + " prims selected make " +
+                                   std::to_string(made) + " Hgi objects");
+        }
+        view->Select({});
+
+        begin("a selection");
         for (int round = 0; round < 2; ++round) {
             view->Select(meshes);
             for (int i = 0; i < 10; ++i) view->Move();

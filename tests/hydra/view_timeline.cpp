@@ -1,6 +1,7 @@
 // A Hydra host that moves the camera at a fixed input rate, rests, and records the frame timeline
 // (docs/hydra_internals.md). An input counts from the time it is due, so a late host shows in it.
 #include "core/frame_timeline.h"
+#include "hgi_objects.h"
 
 #include <OpenImageIO/imageio.h>
 
@@ -54,8 +55,8 @@ namespace {
 constexpr double kNanoseconds = 1e9;
 
 struct Options {
-    std::string scene, camera, output;
-    int width = 1280, height = 720, spp = 4096, repeats = 3;
+    std::string scene, camera, output, selected;
+    int width = 1280, height = 720, spp = 4096, repeats = 3, idle = 0;
     double move = 8.0, rest = 8.0, rate = 60.0, warmup = 5.0, degrees = 15.0;
     bool present = false, converge = false, early = false;
     std::vector<std::pair<std::string, std::string>> settings;
@@ -123,6 +124,11 @@ public:
         m_params.enableSceneMaterials = true;
         m_params.enableSceneLights = true;
         m_params.colorCorrectionMode = TfToken("sRGB");
+        if (!options.selected.empty()) {
+            m_engine->SetSelectionColor(GfVec4f(1, 1, 0, 0.5f));
+            m_engine->SetSelected({SdfPath(options.selected)});
+            m_params.highlight = true;
+        }
         SetView(0.0);
     }
 
@@ -164,6 +170,16 @@ public:
     }
     void Shown() { timeline::Mark(timeline::Event::Shown, uint64_t(m_applied), {}); }
 
+    // Draws the last picture again and counts the Hgi objects that this makes.
+    void DrawIdle()
+    {
+        auto draw = [&](int count) {
+            for (int i = 0; i < count; ++i) m_engine->Render(m_stage->GetPseudoRoot(), m_params);
+        };
+        draw(3);
+        m_idleObjects = HgiObjectsMade(m_engine->GetHgi(), [&] { draw(m_options.idle); });
+    }
+
     void WritePicture()
     {
         CopyPicture();
@@ -191,6 +207,9 @@ public:
         std::printf("schedule %lld %g %g %lld %d %d %d\n", static_cast<long long>(m_start), m_options.move,
                     m_options.rest, static_cast<long long>(m_options.InputsPerMovement()), m_options.repeats,
                     m_options.width, m_options.height);
+        if (m_options.idle)
+            std::printf("idle %d draws, %llu objects\n", m_options.idle,
+                        static_cast<unsigned long long>(m_idleObjects));
         std::fflush(stdout);
     }
 
@@ -257,6 +276,7 @@ private:
     int64_t m_ready = 0, m_start = 0;
     int64_t m_recorded = 0, m_applied = 0; // inputs
     size_t m_changed = 0;
+    uint64_t m_idleObjects = 0;
     std::string m_device;
 };
 
@@ -348,7 +368,9 @@ public:
         m_clock->Begin();
         m_drawn = m_host->Draw();
         m_clock->End();
-        if (!m_drawn) ExitApp();
+        if (m_drawn) return;
+        if (m_options.idle) m_host->DrawIdle();
+        ExitApp();
     }
     void OnUninitializeGL() override
     {
@@ -388,9 +410,11 @@ int main(int argc, char** argv)
     if (argc < 3) {
         std::cerr << "usage: prism_hydra_view_timeline <scene> <camera> [--size W H] [--spp N] [--move S] [--rest S] "
                      "[--repeats N] [--rate HZ] [--warmup S] [--degrees A] [--present] [--converge] [--early] "
-                     "[--output FILE] [--setting NAME VALUE]... [--during INPUT NAME VALUE]...\n"
-                     "--early: moves although the graphics card still prepares; --during: a setting that changes "
-                     "with that input of the movement\n";
+                     "[--output FILE] [--select PRIM] [--idle N] [--setting NAME VALUE]... "
+                     "[--during INPUT NAME VALUE]...\n"
+                     "--early: moves although the graphics card still prepares; --idle: with --present, draws the last "
+                     "picture N times more and counts the Hgi objects made; --during: a setting that changes with that "
+                     "input of the movement\n";
         return 2;
     }
     try {
@@ -417,6 +441,8 @@ int main(int argc, char** argv)
             else if (option == "--converge") options.converge = true;
             else if (option == "--early") options.early = true;
             else if (option == "--output") options.output = next();
+            else if (option == "--select") options.selected = next();
+            else if (option == "--idle") options.idle = std::stoi(next());
             else if (option == "--setting") {
                 std::string name = next();
                 options.settings.emplace_back(name, next());
