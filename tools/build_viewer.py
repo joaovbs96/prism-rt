@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Builds PrismRT Viewer and its Hydra host for the packages, against a
+"""Builds PrismRT Viewer and its Hydra host for the viewer's package, against a
 finished PrismRT build.
 
     python tools/build_viewer.py --prism-build <build folder> --root <deps root>
         [--viewer-source <checkout>] [--host-source <checkout>] [--work-dir <dir>]
 
-The package scripts (tools/package_*) copy the prefix it installs, which
-PRISM_VIEWER_ROOT names; the layout is the same on every platform, but only
-Linux has the desktop entry and its icon:
+tools/package_viewer.py makes the package from the prefix it installs, which
+PRISM_VIEWER_ROOT names. The layout is the same on every platform, but Windows
+has no share/icons, and only Linux has share/applications:
 
     <root>/prism-viewer-<viewer commit prefix>-<host commit prefix>
         bin/                          prismrt-viewer and hydra_viewport_host
@@ -38,9 +38,9 @@ from build_wheel import check_no_local_paths
 SUFFIX = ".exe" if sys.platform == "win32" else ""
 VIEWER, HOST = "prismrt-viewer" + SUFFIX, "hydra_viewport_host" + SUFFIX
 LICENSES = "share/licenses/prism-viewer"
-# Linux: the desktop entry and its icon, by their folder in the prefix and in the package.
-DESKTOP_FILES = (("share/applications/prismrt-viewer.desktop", "share/icons/prismrt-viewer.png")
-                 if sys.platform == "linux" else ())
+# The picture of the desktop entry on Linux and of the app on macOS.
+ICON, DESKTOP_ENTRY = "share/icons/prismrt-viewer.png", "share/applications/prismrt-viewer.desktop"
+DESKTOP_FILES = {"linux": (DESKTOP_ENTRY, ICON), "darwin": (ICON,)}.get(sys.platform, ())
 # macOS: the linker's debug map names the folders of the object files, which no prefix map changes.
 NO_DEBUG_MAP = "-Wl,-S"
 # The packages of the PrismRT build whose headers the host compiles.
@@ -104,7 +104,8 @@ def build_viewer(source: Path, host: Path, rust: str, args) -> Path:
     names = {**{folder: folder.name for folder in rust_folders()}, source: "viewer", host: "viewer-host", tree: "build"}
     flags = [f"--remap-path-prefix={folder}={name}" for folder, name in names.items()]
     if sys.platform == "win32":
-        flags += ["-C", "link-arg=/PDBALTPATH:%_PDB%"]
+        # With the C runtime inside, the program starts on any PC, and without the libraries of its package.
+        flags += ["-C", "link-arg=/PDBALTPATH:%_PDB%", "-C", "target-feature=+crt-static"]
     elif sys.platform == "darwin":
         flags += ["-C", f"link-arg={NO_DEBUG_MAP}"]
     environment = dict(os.environ, PRISM_VERSION=version, CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags))
