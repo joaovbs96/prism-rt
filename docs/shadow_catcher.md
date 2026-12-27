@@ -15,7 +15,7 @@ def Mesh "Floor"
 or takes it from the command line, without a change to the file:
 
 ```
-PrismRT --scene car.usda --shadow-catcher /World/Floor --dome-camera-visibility false --output car.exr
+PrismRT --scene car.usda --camera /World/Camera --shadow-catcher /World/Floor --dome-camera-visibility false --output car.exr
 ```
 
 <div class="pr-gallery" markdown>
