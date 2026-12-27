@@ -78,6 +78,7 @@ def Xform "World"
     def DistantLight "Sun"
     {
         float inputs:intensity = 2
+        bool inputs:normalize = true
         float3 xformOp:rotateXYZ = (-30, 40, 0)
         uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
     }
@@ -172,7 +173,7 @@ In C++, fill a `CurvesDesc` and call `Scene::addCurves` ([C++ SDK](sdk.md#geomet
 ## Limits
 
 - Curves are tubes. Ribbons (authored `normals`) also render as tubes, with a warning.
-- Hermite curves and `NurbsCurves` are skipped, with a warning.
+- `HermiteCurves` and `NurbsCurves` prims do not render.
 - Curves are thin: a ray never enters them, so a glass or subsurface material has no inside.
 - `GeomSubset` bindings on curves are not read.
 - Time-sampled `points` give no motion blur. Instance transforms do.
