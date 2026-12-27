@@ -34,12 +34,13 @@ In C++ and Python, ask for the device before you load the scene. The GPU then co
 
 ```python
 import prismrt as prism
-import prismrt.usd
 
 r = prism.Renderer()
 r.prepare_device("auto")          # returns at once
-loaded = prismrt.usd.load("scene.usda", renderer=r)
-session = r.create_session(loaded.scene, device="auto", camera=loaded.default_camera)
+scene = r.create_scene()
+prism.usd.load(scene, "scene.usda")
+scene.commit()
+session = r.create_session(scene, device="auto", camera="/World/Camera")
 prism.io.write("out.png", session.render(), r)
 ```
 
