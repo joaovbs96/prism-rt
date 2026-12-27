@@ -73,6 +73,10 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#ifdef __linux__
+#include <dlfcn.h>
+#endif
+
 namespace prism::device {
 
 namespace {
@@ -328,6 +332,20 @@ VulkanDevice::Impl::~Impl()
     vkDestroyInstance(instance, nullptr);
 }
 
+// Keeps NVIDIA's Linux driver library loaded until the process ends. The
+// Vulkan loader closes a driver with the last instance, and each time NVIDIA's
+// is opened again it uses up more of glibc's static TLS block: after a number
+// of devices one after the other (some twenty) it no longer loads, and another
+// driver takes its place. RTLD_NOLOAD: a library that is not open yet stays
+// out of the process.
+static void KeepDriverLoaded()
+{
+#ifdef __linux__
+    for (const char* name : {"libGLX_nvidia.so.0", "libEGL_nvidia.so.0"})   // as driver manifests name it
+        if (void* library = dlopen(name, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE)) dlclose(library);
+#endif
+}
+
 bool VulkanDevice::Impl::initialize(std::string* reason)
 {
     auto fail = [&](std::string text) {
@@ -357,6 +375,7 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
         if (VkResult r = vkCreateInstance(&instanceInfo, nullptr, &instance); r != VK_SUCCESS)
             return fail(std::string("no Vulkan instance (") + ResultText(r) + ")");
     }
+    KeepDriverLoaded();
 
     uint32_t deviceCount = 0;
     vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr);
