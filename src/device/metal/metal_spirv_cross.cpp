@@ -143,6 +143,24 @@ void InlinePreciseHelpers(std::string* msl)
     out.append(*msl, start);
     *msl = std::move(out);
 }
+
+// Metal's source compiler may fuse a multiply and an add into one FMA
+// (llvm.fmuladd) even in its safe math mode; DXIL, which the shader
+// converter path compiles, keeps them apart, as the CPU integrator's
+// code does. The fused rounding differs, and manifold walks (MNEE)
+// amplify it into different paths, so the kernel keeps them apart too.
+// Explicit fma() calls (HLSL mad) are unaffected.
+void KeepOperationsApart(std::string* msl)
+{
+    if (KeepContraction()) return;
+    msl->insert(0, "#pragma clang fp contract(off)\n");
+    // SPIRV-Cross writes `precise` (NoContraction) arithmetic through
+    // helpers kept out of line ([[clang::optnone]]) so that nothing
+    // contracts them; with contraction off for the whole source they
+    // can be inlined with the same results, and their arguments no
+    // longer pass through the kernel's private memory.
+    InlinePreciseHelpers(msl);
+}
 } // namespace
 
 std::string SpirvToMslSignature()
@@ -199,21 +217,26 @@ bool SpirvToMsl(std::vector<uint32_t> const& spirv, std::string* msl, std::strin
         // Metal rejects while that pointer is const.
         ReplaceAll(msl, "\n    const device type_StructuredBuffer_uint* g_volumes ",
                    "\n    device type_StructuredBuffer_uint* g_volumes ");
-        // Metal's source compiler may fuse a multiply and an add into one FMA
-        // (llvm.fmuladd) even in its safe math mode; DXIL, which the shader
-        // converter path compiles, keeps them apart, as the CPU integrator's
-        // code does. The fused rounding differs, and manifold walks (MNEE)
-        // amplify it into different paths, so the kernel keeps them apart too.
-        // Explicit fma() calls (HLSL mad) are unaffected.
-        if (!KeepContraction()) {
-            msl->insert(0, "#pragma clang fp contract(off)\n");
-            // SPIRV-Cross writes `precise` (NoContraction) arithmetic through
-            // helpers kept out of line ([[clang::optnone]]) so that nothing
-            // contracts them; with contraction off for the whole source they
-            // can be inlined with the same results, and their arguments no
-            // longer pass through the kernel's private memory.
-            InlinePreciseHelpers(msl);
-        }
+        KeepOperationsApart(msl);
+        return true;
+    } catch (std::exception const& e) {
+        if (error) *error = std::format("SPIRV-Cross failed: {}", e.what());
+        return false;
+    }
+}
+
+bool SpirvBuffersToMsl(std::vector<uint32_t> const& spirv, uint32_t buffers, std::string* msl, std::string* error)
+{
+    try {
+        spirv_cross::CompilerMSL compiler(spirv);
+        spirv_cross::CompilerMSL::Options options;
+        options.platform = spirv_cross::CompilerMSL::Options::macOS;
+        options.set_msl_version(3, 1);
+        compiler.set_msl_options(options);
+        for (uint32_t binding = 0; binding < buffers; ++binding)
+            compiler.add_msl_resource_binding(Binding(spirv_cross::SPIRType::Void, binding, binding, 1));
+        *msl = compiler.compile();
+        KeepOperationsApart(msl);
         return true;
     } catch (std::exception const& e) {
         if (error) *error = std::format("SPIRV-Cross failed: {}", e.what());

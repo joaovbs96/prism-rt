@@ -1,16 +1,22 @@
-// The approximate preview's filter on the Vulkan device
-// (RenderDevice::FilterPreview) gives the host filter's values
-// (FilterApproximatePreview) bit for bit: synthetic colours and guides
-// (fireflies, non-finite and negative values, zeros of both signs, subnormal
-// values, pixels without a surface) at several sizes. Exit code 77: no Vulkan
-// device.
+// The approximate preview's filter on a GPU device (RenderDevice::FilterPreview)
+// gives the host filter's values (FilterApproximatePreview) bit for bit:
+// synthetic colours and guides (fireflies, non-finite and negative values,
+// zeros of both signs, subnormal values, pixels without a surface) at several
+// sizes. The first argument names the device: vulkan (default) or metal. With
+// `damaged-cache <folder>` the caches are in a folder of the shader path below
+// that one, emptied first. A first filter fills it, its shader files are cut
+// short, and the filter must run on the device and write them again.
+// Exit code 77: no such device.
 
 #include "device/device.h"
+#include "device/gpu/hlsl_compiler.h"
 #include "session/progressive_target.h"
 
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -86,15 +92,67 @@ Inputs MakeInputs(unsigned w, unsigned h, uint64_t seed)
     return in;
 }
 
+struct CachedFile {
+    std::filesystem::path path;
+    uintmax_t bytes;
+};
+
+// Cuts the cached shader files of `device` short; which, and their size before.
+std::vector<CachedFile> DamageCache(std::string const &device)
+{
+    std::vector<CachedFile> damaged;
+    for (auto const &entry : std::filesystem::directory_iterator(gpu::ShaderCacheDirectory(device))) {
+        const auto extension = entry.path().extension();
+        if (extension != ".metal" && extension != ".metallib" && extension != ".spv") continue;
+        damaged.push_back({entry.path(), entry.file_size()});
+        std::filesystem::resize_file(entry.path(), damaged.back().bytes / 2);
+    }
+    return damaged;
+}
+
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    const bool metal = argc > 1 && std::string(argv[1]) == "metal";
+    const char *name = metal ? "Metal" : "Vulkan";
+    std::vector<CachedFile> damaged;
+    const bool damage = argc > 3 && std::string(argv[2]) == "damaged-cache";
+    if (damage) {
+        const char *value = std::getenv("PRISM_METAL_SHADER_PATH");
+        const std::string shaderPath = value ? value : "";
+        const bool known = shaderPath == "converter" || shaderPath == "spirv-cross";
+        const std::string folder = (std::filesystem::path(argv[3]) / (known ? shaderPath : "default")).string();
+#ifdef _WIN32
+        _putenv_s("PRISM_CACHE_DIR", folder.c_str());
+#else
+        setenv("PRISM_CACHE_DIR", folder.c_str(), 1);
+#endif
+        std::filesystem::remove_all(gpu::ShaderCacheDirectory(metal ? "metal" : "vulkan"));
+    }
     std::string note;
-    const auto device = CreateDevice(DevicePreference::Vulkan, prism::RendererOptions::FromEnvironment().devices, &note);
-    if (!device || device->Info().kind != DeviceKind::Vulkan) {
-        std::cout << "No Vulkan device (" << note << "): skipped\n";
+    auto device = CreateDevice(metal ? DevicePreference::Metal : DevicePreference::Vulkan,
+                               prism::RendererOptions::FromEnvironment().devices, &note);
+    if (!device || device->Info().kind != (metal ? DeviceKind::Metal : DeviceKind::Vulkan)) {
+        std::cout << "No " << name << " device (" << note << "): skipped\n";
         return 77;
+    }
+    if (damage) {
+        // One filter fills the cache; a new device then reads the damaged files.
+        std::vector<float> colour(4, 1.0f);
+        const ApproximateGuidePixel guide;
+        PreviewFilterRequest request;
+        request.colour = colour.data();
+        request.guides = &guide;
+        request.width = request.height = 1;
+        request.passes = prism::session::kApproximatePasses;
+        if (device->FilterPreview(request)) damaged = DamageCache(metal ? "metal" : "vulkan");
+        if (damaged.empty()) {
+            std::cerr << "FAIL: no cached shader to damage\n";
+            return 1;
+        }
+        device = CreateDevice(metal ? DevicePreference::Metal : DevicePreference::Vulkan,
+                              prism::RendererOptions::FromEnvironment().devices, &note);
     }
     struct Size {
         unsigned w, h;
@@ -114,7 +172,7 @@ int main()
         request.height = size.h;
         request.passes = prism::session::kApproximatePasses;
         if (!device->FilterPreview(request)) {
-            std::cerr << "FAIL: the Vulkan device did not filter\n";
+            std::cerr << "FAIL: the " << name << " device did not filter\n";
             return 1;
         }
         size_t mismatches = 0, first = 0;
@@ -129,10 +187,15 @@ int main()
             ++failures;
             std::cerr << "FAIL: " << size.w << 'x' << size.h << ": " << mismatches << " values differ (max " << worst
                       << "; first at pixel " << first / 4 << " channel " << first % 4 << ": host " << host[first]
-                      << ", Vulkan " << gpu[first] << ")\n";
+                      << ", " << name << ' ' << gpu[first] << ")\n";
         }
     }
+    for (CachedFile const &file : damaged)
+        if (std::filesystem::file_size(file.path) != file.bytes) {
+            ++failures;
+            std::cerr << "FAIL: a damaged shader file was not written again\n";
+        }
     if (failures) return 1;
-    std::cout << "The Vulkan preview filter matches the host filter bit for bit\n";
+    std::cout << "The " << name << " preview filter matches the host filter bit for bit\n";
     return 0;
 }
