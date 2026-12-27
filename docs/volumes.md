@@ -21,7 +21,7 @@ Each `field:<name>` relationship of the `Volume` names a field. `filePath` names
 
 Without a material, only the `density` field renders. The extinction is the density per scene unit (per metre with auto [media units](site/media_units.md)). The volume scatters all of it (albedo 1), equally in every direction.
 
-A small scene. Save it as `cloud.usda` beside your `cloud.vdb`. The [OpenVDB site](https://www.openvdb.org/download/) has sample files; take a cloud, smoke or fire, not a level set:
+The [OpenVDB site](https://www.openvdb.org/download/) has sample files. Take a cloud, smoke or fire, not a level set, and name it `cloud.vdb`. Save this small scene beside it as `cloud.usda`:
 
 ```usda
 #usda 1.0
