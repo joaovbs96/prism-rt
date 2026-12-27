@@ -348,6 +348,34 @@ def check_scene_plugins(python: Path, render: Path) -> None:
                                  f"{run.stdout}{run.stderr}")
 
 
+# Hydra without a window or an OpenGL context: OpenUSD lists the PrismRT delegate, which renders a camera (the second
+# argument) of a stage (the first) on the CPU until it converges.
+HYDRA_CHECK = """
+import sys, time
+from pxr import Gf, Sdf, Usd, UsdImagingGL
+plugins = UsdImagingGL.Engine.GetRendererPlugins()
+assert "HdPrismRendererPlugin" in plugins, plugins
+parameters = UsdImagingGL.Engine.Parameters()
+parameters.gpuEnabled = False
+parameters.rendererPluginId = "HdPrismRendererPlugin"
+engine = UsdImagingGL.Engine(parameters)
+assert engine.GetCurrentRendererId() == "HdPrismRendererPlugin", engine.GetCurrentRendererId()
+stage = Usd.Stage.Open(sys.argv[1])
+engine.SetCameraPath(Sdf.Path(sys.argv[2]))
+engine.SetRenderViewport(Gf.Vec4d(0, 0, 32, 32))
+engine.SetRendererSetting("prism:sampling:samples", 2)
+params = UsdImagingGL.RenderParams()
+deadline = time.monotonic() + 240
+while True:
+    engine.Render(stage.GetPseudoRoot(), params)
+    if engine.IsConverged():
+        break
+    assert time.monotonic() < deadline, "the delegate did not converge"
+    time.sleep(0.05)
+print("delegate", engine.GetRendererDisplayName("HdPrismRendererPlugin"), "converged")
+"""
+
+
 # A small file for each format of the glTF and OBJ plugins (tools/build_usd_fileformats.py), with
 # textures: the .glb holds its own, the .obj names files.
 FILE_FORMAT_FIXTURES = ("tests/gltf/embedded.glb", "tests/obj/textured.obj")

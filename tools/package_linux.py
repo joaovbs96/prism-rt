@@ -57,8 +57,8 @@ import tempfile
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "ci")]
-from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, SCENE_PLUGIN_FIXTURES, SHADER_PACK,  # noqa: E402
-                         LicenseFolder, check_file_formats, check_no_embedded_build_paths, check_no_local_paths,
+from build_wheel import (EMBREE_LICENSE_FOLDERS, HYDRA_CHECK, ONETBB_LICENSE_FOLDERS, SCENE_PLUGIN_FIXTURES,  # noqa: E402
+                         SHADER_PACK, LicenseFolder, check_file_formats, check_no_embedded_build_paths, check_no_local_paths,
                          check_scene_plugins, dependency_bundle, embree_root, installed_license,
                          nanobind_licenses, oidn_licenses, onetbb_root, openvdb_licenses, python_entries,
                          python_license, remove_bytecode,
@@ -356,37 +356,14 @@ def check_scene_plugins_no_pxr(python: Path, render: Path) -> None:
 
 # The usdview check of the package with usdview, on Qt's offscreen platform (no
 # display needed): usdview's modules and the Qt modules it imports load, a
-# QApplication starts, OpenUSD lists the PrismRT delegate, and the delegate
-# renders the Cornell box through UsdImagingGL on the CPU without a GL context
-# until it converges.
+# QApplication starts, and the PrismRT delegate renders the Cornell box
+# (build_wheel.HYDRA_CHECK).
 USDVIEW_CHECK = """
-import sys, time
-from pxr import Gf, Sdf, Usd, UsdImagingGL
 import pxr.Usdviewq.appController
 from PySide6 import QtCore, QtGui, QtOpenGL, QtOpenGLWidgets, QtWidgets
 app = QtWidgets.QApplication(["usdview-check", "-platform", "offscreen"])
 print("Qt", QtCore.qVersion(), "platform", app.platformName())
-plugins = UsdImagingGL.Engine.GetRendererPlugins()
-assert "HdPrismRendererPlugin" in plugins, plugins
-parameters = UsdImagingGL.Engine.Parameters()
-parameters.gpuEnabled = False
-parameters.rendererPluginId = "HdPrismRendererPlugin"
-engine = UsdImagingGL.Engine(parameters)
-assert engine.GetCurrentRendererId() == "HdPrismRendererPlugin", engine.GetCurrentRendererId()
-stage = Usd.Stage.Open(sys.argv[1])
-engine.SetCameraPath(Sdf.Path(sys.argv[2]))
-engine.SetRenderViewport(Gf.Vec4d(0, 0, 32, 32))
-engine.SetRendererSetting("prism:sampling:samples", 2)
-params = UsdImagingGL.RenderParams()
-deadline = time.monotonic() + 240
-while True:
-    engine.Render(stage.GetPseudoRoot(), params)
-    if engine.IsConverged():
-        break
-    assert time.monotonic() < deadline, "the delegate did not converge"
-    time.sleep(0.05)
-print("delegate", engine.GetRendererDisplayName("HdPrismRendererPlugin"), "converged")
-"""
+""" + HYDRA_CHECK
 
 
 def check_usdview(package: Path) -> None:
