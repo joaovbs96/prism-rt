@@ -801,12 +801,14 @@ jobs:
           "PACKAGE_FOLDER=prismrt-$version" >> $env:GITHUB_ENV
           "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
 
-      # PrismRT Viewer's own package, from the finished folder of the other one.
+      # PrismRT Viewer's own package, from the finished folder of the other one: a zip and a setup program, which the
+      # runner image's Inno Setup makes.
       - name: Package PrismRT Viewer
         run: |
           python -I tools/package_viewer.py --package "$env:OUT\package\$env:PACKAGE_FOLDER" --package-version $env:PACKAGE_VERSION
           if ($LASTEXITCODE) { throw "packaging the viewer failed" }
           "VIEWER_ZIP=$env:OUT\package\prismrt-viewer-$env:PACKAGE_VERSION-windows-x86_64.zip" >> $env:GITHUB_ENV
+          "VIEWER_SETUP=$env:OUT\package\prismrt-viewer-$env:PACKAGE_VERSION-windows-x86_64-setup.exe" >> $env:GITHUB_ENV
           "VIEWER_FOLDER=$env:RUNNER_TEMP\viewer test é\prismrt-viewer-$env:PACKAGE_VERSION" >> $env:GITHUB_ENV
 
       - name: Smoke-test the package from a clean environment
@@ -845,6 +847,13 @@ jobs:
           python -I tools/package_viewer.py --check $env:VIEWER_FOLDER
           if ($LASTEXITCODE) { throw "the viewer's package is not complete" }
 
+      # Installs, updates and removes it, without its windows.
+      - name: Test the viewer's setup program
+        timeout-minutes: 40
+        run: |
+          ./tools/ci/test_viewer_setup.ps1 -Setup $env:VIEWER_SETUP -Version $env:PACKAGE_VERSION `
+            -Folder "$env:RUNNER_TEMP\viewer installed é\PrismRT Viewer"
+
       # The package's SDK: a C++ program that finds it with find_package(Prism CONFIG) on the extracted
       # folder alone and renders on the CPU.
       - name: Build a program against the package's SDK
@@ -882,8 +891,9 @@ jobs:
           path: |
             ${{ env.ZIP }}
             ${{ env.VIEWER_ZIP }}
+            ${{ env.VIEWER_SETUP }}
           retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
-          compression-level: 0 # the zips are already compressed
+          compression-level: 0 # the packages are already compressed
           if-no-files-found: error
       - name: Attest the provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -891,6 +901,7 @@ jobs:
           subject-path: |
             ${{ env.ZIP }}
             ${{ env.VIEWER_ZIP }}
+            ${{ env.VIEWER_SETUP }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
