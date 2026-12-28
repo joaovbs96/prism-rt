@@ -189,7 +189,7 @@ jobs:
           names=$(gh api --paginate "repos/$GH_REPO/actions/runs/$run/artifacts?per_page=100" \
             --jq '.artifacts[] | select(.expired == false) | .name')
           missing=
-          for name in package-windows package-linux-usdview package-macos wheels-windows wheels-linux wheels-macos; do
+          for name in package-windows package-linux package-macos wheels-windows wheels-linux wheels-macos; do
             grep -qx "$name" <<< "$names" || missing="$missing $name"
           done
           [ -z "$missing" ] || { echo "::error::run $run lacks these artifacts, missing or expired:$missing. Run ci.yml again for the commit, or use rebuild: true."; exit 1; }
