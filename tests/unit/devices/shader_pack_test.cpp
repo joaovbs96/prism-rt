@@ -13,7 +13,6 @@
 #include "scene/volume_grid.h"
 #endif
 
-#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
@@ -109,6 +108,9 @@ void CheckFile(fs::path const& scratch)
     const ShaderPack old(scratch / "old.pack");
     check(old.size() == 0 && old.problem().find("version 1") != std::string::npos,
           "a file of the first version is no pack, and problem() names it: " + old.problem());
+    other[15] = char(0xD5);
+    WriteAll(scratch / "other.pack", other);
+    check(ShaderPack(scratch / "other.pack").problem() == "it is damaged", "a damaged version is not printed");
     WriteAll(scratch / "text.pack", Bytes("no shader pack at all"));
     check(!ShaderPack(scratch / "text.pack").problem().empty(), "another file is no pack");
     check(!ShaderPack(scratch / "missing.pack").error().empty(), "a missing file is no pack");
@@ -127,8 +129,7 @@ struct Head {
     }
     explicit Head(fs::path const& pack) : file(ReadAll(pack))
     {
-        const size_t digest = 16;
-        start = digest + 4 + number<uint32_t>(digest) + 4;
+        start = 16 + 8 + 4; // the magic, the digest, the head's size
         bytes = number<uint32_t>(start - 4);
     }
     size_t frames() const { return start + 4 + number<uint32_t>(start); }
@@ -149,8 +150,9 @@ struct Head {
         std::vector<char> changed = file;
         std::memcpy(changed.data() + at, &value, sizeof(value));
         if (digest) {
-            const std::string text = SourceDigest(std::string(changed.data() + start, bytes));
-            std::copy(text.begin(), text.end(), changed.begin() + 20);
+            uint64_t sum = 1469598103934665603ull;
+            for (size_t i = start; i < start + bytes; ++i) sum = (sum ^ (unsigned char)changed[i]) * 1099511628211ull;
+            std::memcpy(changed.data() + 16, &sum, sizeof(sum));
         }
         return changed;
     }
@@ -227,6 +229,7 @@ void CheckGroups(fs::path const& scratch)
     const size_t entry = head.entry(2);
     const uint32_t frameBytes = head.number<uint32_t>(head.frame(0) + 12);
     refused(head.with(entry, head.number<uint32_t>(head.frames())), "a frame number past the last");
+    refused(head.with(entry, ~uint32_t(0)), "a frame number far past the last");
     refused(head.with(entry + 4, frameBytes + 1), "a position past the frame");
     refused(head.with(entry + 4, frameBytes - 1), "a shader that ends after its frame");
     refused(head.with(entry + 8, ~uint32_t(0)), "a shader size past the frame");
@@ -235,6 +238,7 @@ void CheckGroups(fs::path const& scratch)
     refused(head.with(head.frame(1) + 8, ~uint32_t(0)), "a frame that ends after the file");
     refused(head.with(head.frame(1) + 12, ~uint32_t(0)), "a frame too large to unpack");
     refused(head.with(head.frames(), ~uint32_t(0)), "too many frames");
+    refused(head.with(head.frame(head.number<uint32_t>(head.frames())), ~uint32_t(0)), "too many shaders");
     refused(head.with(head.start, ~uint32_t(0)), "a note without an end");
     // Whole numbers, but not the ones that were written.
     refused(head.with(entry + 4, head.number<uint32_t>(entry + 4) + 4, false), "a changed position");
@@ -371,21 +375,22 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
     std::cout << std::format("{} raygen variants, {} shaders\n", vk::PackedRaygens().size(), sources.size());
     std::set<std::string> keys;
     std::vector<ShaderPackEntry> entries;
-    std::map<size_t, size_t> groups;
+    // A group: the raygen shaders of one name without the reorder mode ("raygen <mode> ..."), or one other shader.
+    std::map<size_t, std::string> groups;
+    std::set<std::string> kinds;
     for (auto const& shader : sources) {
         const std::string key = HlslPackKey(shader.source, HlslTarget::Spirv, shader.stage);
         check(keys.insert(key).second, shader.name + " is in the list once");
         entries.push_back({key, Bytes(shader.name), shader.group});
-        ++groups[shader.group];
+        std::string kind = shader.name;
+        if (kind.starts_with("raygen ")) {
+            const size_t rest = kind.find(' ', 7);
+            kind = "raygen" + (rest == std::string::npos ? std::string() : kind.substr(rest));
+        }
+        kinds.insert(kind);
+        check(groups.try_emplace(shader.group, kind).first->second == kind, shader.name + " is in a group of its kind");
     }
-    // The raygen shaders in their three reorder modes, any other shader by itself.
-    size_t raygens = 0, others = 0;
-    for (auto const& shader : sources) {
-        const bool raygen = shader.name.starts_with("raygen ");
-        ++(raygen ? raygens : others);
-        check(groups[shader.group] == (raygen ? 3u : 1u), shader.name + " is in a group of its kind");
-    }
-    check(groups.size() == raygens / 3 + others, "every raygen shader has a group");
+    check(groups.size() == kinds.size() && groups.size() < sources.size(), "a kind has one group");
 
     // Common scenes' predictions are in the list.
     const HlslStage library{vk::kMaterialCallProfile, ""};
