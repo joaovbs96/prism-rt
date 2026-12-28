@@ -141,6 +141,7 @@ std::string MtlConverter::publishMap(std::filesystem::path const& path)
         const std::filesystem::path staging = m_cache /
             Utf8Path(Utf8(path.filename()) + ".transcode-" + std::to_string(std::hash<std::string>{}(Utf8(path))) + "-" +
              std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".png");
+        prism::cache::MarkUsed(staging); // no trim removes it before it is read
         if (!image.write(Utf8(staging), OIIO::TypeDesc::UINT8, "png"))
             throw std::runtime_error("cannot transcode map " + Utf8(path) + ": " + image.geterror());
         std::ifstream in(staging, std::ios::binary);

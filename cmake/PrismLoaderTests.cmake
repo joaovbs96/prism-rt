@@ -184,6 +184,10 @@ if(PRISM_BUILD_HYDRA)
                 $<TARGET_FILE:prism_compare_images> "${CMAKE_CURRENT_SOURCE_DIR}")
         set_tests_properties(prism_non_ascii_scenes_test prism_non_ascii_caches_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
+        # Its second process reads entries of the first, which a trim for the
+        # free-space floor may remove: the floor is out of reach.
+        set_property(TEST prism_non_ascii_caches_test APPEND PROPERTY
+            ENVIRONMENT "PRISM_CACHE_MIN_FREE_GB=0.001")
     endif()
 
     # Without the MaterialX libraries no material compiles: each one warns and

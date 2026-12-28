@@ -33,8 +33,10 @@ set_tests_properties(prism_generated_mdl_fresh_process_test PROPERTIES
 add_test(NAME prism_generated_mdl_albedo_key_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/materials/generated_mdl_albedo_key.py"
         $<TARGET_FILE:prism_material_generation_cache_test>)
+# Its processes read entries of ended ones, which a trim for the free-space
+# floor may remove: the floor is out of reach.
 set_tests_properties(prism_generated_mdl_albedo_key_test PROPERTIES
-    ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_MIN_FREE_GB=0.001" SKIP_RETURN_CODE 77)
 add_test(NAME prism_generated_mdl_concurrent_process_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/materials/generated_mdl_concurrent_process.py"
         $<TARGET_FILE:prism_generated_mdl_cache_test>)
@@ -498,6 +500,12 @@ set_tests_properties(prism_cache_disk_guard_test PROPERTIES PASS_REGULAR_EXPRESS
 # They bound the time a write and a lock wait take: alone, so that other
 # tests do not slow them.
 set_tests_properties(prism_cache_store_test prism_cache_disk_guard_test PROPERTIES RUN_SERIAL TRUE)
+# Below the floor, no trim removes the files of a shader compile that runs.
+add_executable(prism_cache_compile_eviction_test tests/unit/cache/cache_compile_eviction.cpp)
+target_link_libraries(prism_cache_compile_eviction_test PRIVATE PrismRT::core OpenImageIO::OpenImageIO)
+add_test(NAME prism_cache_compile_eviction_test COMMAND prism_cache_compile_eviction_test)
+set_tests_properties(prism_cache_compile_eviction_test PROPERTIES
+    PASS_REGULAR_EXPRESSION "cache compile eviction: ok" FAIL_REGULAR_EXPRESSION "FAILED:")
 
 # The policy's settings in every front end: the environment variables, the
 # defaults, the names in the render settings table and in the documentation
