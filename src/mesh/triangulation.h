@@ -46,9 +46,9 @@ inline size_t TriangulatePolygon(const Point* points, size_t count,
     for (size_t i=1;i+1<count;++i) area+=cross(0,int(i),int(i+1));
     if (std::abs(area)<=epsilon) return 0;
     const double winding=area>0?1.0:-1.0;
-    int small[8];
+    int fixed[8]; // not "small": a macro in a Windows header
     std::vector<int> large;
-    int* remaining=small;
+    int* remaining=fixed;
     if (count>8) { large.resize(count); remaining=large.data(); }
     std::iota(remaining,remaining+count,0);
     size_t size=count, written=0;

@@ -20,6 +20,7 @@
 #include "hydra/preview_wait_policy.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -35,8 +36,11 @@ using Clock = std::chrono::steady_clock;
 // The limit of a wait, and what a busy machine may add to it.
 const double kLimitMs = PreviewWaitPolicy::Milliseconds(PreviewWaitPolicy::kLimit).count(), kSlackMs = 400.0;
 // Preview sizes and what the test's delay (10 ms per 1000 pixels) makes of
-// them: under the lower bound, waited for, far over the limit.
-constexpr int kShort = 16, kWaited = 54, kSlow = 256;
+// them: under the lower bound, far over the limit.
+constexpr int kShort = 16, kSlow = 256;
+// The size of previews that are waited for; ChooseWaitedSize fits it to the
+// machine.
+int waitedSize = 54;
 
 void SetVariable(const char *name, const char *value)
 {
@@ -93,7 +97,7 @@ struct Viewport {
         settings.adaptiveThreshold = 0;
         settings.adaptivePreview = false;
         settings.previewMode = RenderSettings::PreviewMode::Approximate;
-        settings.previewMaxDimension = kWaited;
+        settings.previewMaxDimension = waitedSize;
         settings.refinementDelayMs = 2000;
         // No CPU pictures while a GPU compiles its kernels.
         settings.gpuPreparationPreview = false;
@@ -152,6 +156,14 @@ struct Viewport {
         Require(it != stats.end() && it->second.IsHolding<double>(), "no previewWaitMilliseconds statistic");
         return it->second.UncheckedGet<double>();
     }
+    // How long the last preview took.
+    double LastPreview() const
+    {
+        auto const stats = bridge->GetStats();
+        auto const it = stats.find("previewMilliseconds");
+        Require(it != stats.end() && it->second.IsHolding<double>(), "no previewMilliseconds statistic");
+        return it->second.UncheckedGet<double>();
+    }
     bool Prepared() const
     {
         auto const stats = bridge->GetStats();
@@ -184,7 +196,7 @@ struct Viewport {
     // Previews between the bounds, measured: the next camera change waits.
     void Quick(int spare)
     {
-        Set([](RenderSettings &s) { s.previewMaxDimension = kWaited; });
+        Set([](RenderSettings &s) { s.previewMaxDimension = waitedSize; });
         Settle();
         for (int i = 0; i < 6; ++i) {
             Look(spare + i);
@@ -192,6 +204,40 @@ struct Viewport {
         }
     }
 };
+
+double Median(std::vector<double> times)
+{
+    std::sort(times.begin(), times.end());
+    return times[times.size() / 2];
+}
+
+// A preview takes the test's delay and what the machine needs besides, which on
+// a slow one can exceed the limit. Moves the size until the time is well
+// between the bounds; the policy also counts the start of the run.
+void ChooseWaitedSize(prism::device::DevicePreference device)
+{
+    using Ms = PreviewWaitPolicy::Milliseconds;
+    const double low = Ms(PreviewWaitPolicy::kLowerBound + PreviewWaitPolicy::kGap).count() + 1.0;
+    const double high = Ms(PreviewWaitPolicy::kLimit - 3 * PreviewWaitPolicy::kGap).count();
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        Viewport view(device);
+        view.Settle();
+        std::vector<double> times;
+        for (int i = 1; i <= 9; ++i) {
+            view.Look(i);
+            view.Settle();
+            times.push_back(view.LastPreview());
+        }
+        const double median = Median(times);
+        auto const [shortest, longest] = std::minmax_element(times.begin(), times.end());
+        std::cout << "preview-wait: previews of " << waitedSize << " pixels take " << median << " ms (" << *shortest
+                  << " to " << *longest << ")\n";
+        if (median >= low && median <= high) return;
+        // The delay is 10 ms per 1000 pixels.
+        const double pixels = double(waitedSize) * waitedSize + ((low + high) / 2 - median) * 100.0;
+        waitedSize = std::clamp(int(std::sqrt(std::max(pixels, 0.0))), 24, 96);
+    }
+}
 
 // Quick previews, `setup`, then one Execute of a new camera that waited. A
 // busy machine can take longer than the limit for a quick preview, and the
@@ -362,17 +408,27 @@ void NoWaits(prism::device::DevicePreference device)
     view.Set([](RenderSettings &s) { s.previewMaxDimension = kShort; });
     view.Settle();
     int64_t waited = 1;
+    double typical = 0.0;
     for (int round = 0; round < 10 && waited > 0; ++round) {
         const int64_t waits = view.Count("previewWaits");
+        std::vector<double> times;
         for (int i = 0; i < kCameras; ++i) {
             view.Look(i);
             view.Execute();
             // The next one is measured alone.
             view.Settle();
+            times.push_back(view.LastPreview());
         }
         waited = view.Count("previewWaits") - waits;
+        typical = Median(times);
     }
-    Require(waited == 0, "an Execute waits for previews under the lower bound");
+    // On a slow machine even these are not well under the bound; Policy()
+    // checks it.
+    if (waited != 0 && typical >= (PreviewWaitPolicy::kLowerBound - PreviewWaitPolicy::kGap).count())
+        std::cout << "preview-wait: previews of " << kShort << " pixels take " << typical
+                  << " ms, not well under the lower bound: not checked\n";
+    else
+        Require(waited == 0, "an Execute waits for previews under the lower bound");
     view.Quick(1);
     none("an Execute waits during an edit", [&] {
         view.scene->AddPrims({{SdfPath("/Back"), HdPrimTypeTokens->mesh, Plane(-0.8f)}});
@@ -548,6 +604,7 @@ int RunPreviewWaitTests(prism::device::DevicePreference device)
         SetVariable("PRISM_TEST_PREVIEW_DELAY_MS", "0,0,10000");
         SetWaiting(true);
         Policy();
+        ChooseWaitedSize(device);
         PicturesOfTheirCamera(device);
         AfterTheFirstScene(device);
         ConvergedPictures(device);
