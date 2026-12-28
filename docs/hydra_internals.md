@@ -74,8 +74,8 @@ What to change:
 | The program | Change |
 | --- | --- |
 | `UsdImagingGLEngine` | Nothing |
-| A render index of its own, with `HdxTaskController` and Hydra's tasks | Give the render index the Hgi as a driver |
-| It draws the picture itself | The driver as well, and ask for the textures before it maps, as `Show` does below |
+| A render index of its own, with `HdxTaskController` and Hydra's tasks | Nothing, if the render index has the Hgi among its drivers. Hydra's own tasks need it there too |
+| It draws the picture itself | Give the render index its Hgi as a driver, and ask for the textures before it maps, as `Show` does below |
 
 The program finds hdPrism through `PXR_PLUGINPATH_NAME`, as [Hydra render delegate](hydra.md) describes.
 
@@ -92,7 +92,7 @@ The program finds hdPrism through `PXR_PLUGINPATH_NAME`, as [Hydra render delega
 
 **Order of the calls.** Resolve both buffers, then call `GetResource` of the colour, then of the depth, in the drawing context, at every draw. Both textures are valid until the next `GetResource` of the colour. An empty answer of the colour means that this picture is in host memory: map both buffers then. The depth gives a texture only right after the colour gave one.
 
-**What the textures hold.** The values that `Map()` gives: the colour premultiplied and linear, in the output space, without the viewport's background, as `HgiFormatFloat32Vec4`; the depth from 0 to 1 as `HgiFormatFloat32`, a depth texture. The first row is the bottom one. Both have the size of the render buffers and one mip level.
+**What the textures hold.** The values that `Map()` gives: the colour premultiplied and linear, in the space of `prism:color:outputSpace` (the working space by default), without the viewport's background, as `HgiFormatFloat32Vec4`; the depth from 0 to 1 as `HgiFormatFloat32`, a depth texture. `Map()` can also give a depth below 0, for a surface in front of the near plane; the texture holds 0 there. The first row is the bottom one. Both have the size of the render buffers and one mip level. `HgiTexture::GetRawResource()` is the OpenGL name of a texture.
 
 **What the program may do with them.** They are copies for the program: it can read them and draw over them, as Hydra's tasks do. It may not
 
@@ -102,7 +102,7 @@ The program finds hdPrism through `PXR_PLUGINPATH_NAME`, as [Hydra render delega
 
 **Reading the pixels as well.** `Map()` works at any time. The ids and the depth cost no copy from the card, because their values come to host memory with each preview. The colour does: each read waits for the card. A program that reads most previews is better served by host memory, so they go that way until it stops (`presentationFallbackReason` is then `the host reads the previews`).
 
-A pick or a selection between two draws needs nothing special: the ids and the depth that it maps are those of the picture on show. Hydra's own selection highlight still uploads the ids to the viewport at each draw, whichever way the picture takes.
+A pick or a selection between two draws needs nothing special: the ids and the depth that it maps are those of the picture on show. Hydra's own selection highlight still uploads the ids to the viewport at each draw, whichever way the picture takes. While something is selected, OpenUSD also keeps a small OpenGL object of that highlight at each draw, so the memory grows slowly. PrismRT's own tasks (`prism:hydra:nativeTasks`) do not.
 
 **A program with `UsdImagingGLEngine`** draws as with any renderer. The engine makes an Hgi and gives it to the render index:
 
@@ -112,7 +112,7 @@ parameters.rendererPluginId = TfToken("HdPrismRendererPlugin");
 m_engine = std::make_unique<UsdImagingGLEngine>(parameters);
 ```
 
-**A program with a render index of its own**, for example with `HdxTaskController`, fills it as for any delegate and gives it the Hgi that its tasks draw with. Without the driver the previews go through host memory:
+**A program with a render index of its own**, for example with `HdxTaskController`, gives it the Hgi that its tasks draw with. Without the driver the previews go through host memory:
 
 ```cpp
 // The driver has to live as long as the render index, and the Hgi longer.
@@ -122,7 +122,30 @@ m_delegate = HdRendererPluginRegistry::GetInstance().CreateRenderDelegate(TfToke
 m_index.reset(HdRenderIndex::New(m_delegate.Get(), {&m_driver}));
 ```
 
-**A program that draws itself** runs only the render task, which `HdxTaskController::GetRenderingTasks()` gives when the controller is made with `gpuEnabled` false, and asks the buffers. Its render index has the driver as above. `Upload` maps a buffer, copies the pixels into a texture of the program and unmaps it; `Present` draws the two textures. Both stand for what such a program has already:
+Its members for that are these, beside its scene and the `HdEngine` that executes the tasks. They are destroyed in the opposite order, so the Hgi goes last:
+
+```cpp
+#include <pxr/imaging/hd/driver.h>
+#include <pxr/imaging/hd/pluginRenderDelegateUniqueHandle.h>
+#include <pxr/imaging/hd/renderBuffer.h>
+#include <pxr/imaging/hd/renderIndex.h>
+#include <pxr/imaging/hd/rendererPluginRegistry.h>
+#include <pxr/imaging/hdx/taskController.h>
+#include <pxr/imaging/hgi/hgi.h>
+#include <pxr/imaging/hgi/tokens.h>
+
+HgiUniquePtr m_hgi;
+HdDriver m_driver;
+HdPluginRenderDelegateUniqueHandle m_delegate;
+std::unique_ptr<HdRenderIndex> m_index;
+std::unique_ptr<HdxTaskController> m_controller;
+TfToken m_output = HdAovTokens->color;
+HgiTextureHandle m_uploadedColour, m_uploadedDepth; // the program destroys them with m_hgi
+```
+
+The scene comes in as with any delegate. For a USD stage that is OpenUSD's `UsdImagingSceneIndex` (or the older `UsdImagingCreateSceneIndices`): `HdRenderIndex::InsertSceneIndex` takes it, `SetStage` and `SetTime` give it the stage, and `ApplyPendingUpdates` brings edits before each draw.
+
+**A program that draws itself** runs only the render task, which `HdxTaskController::GetRenderingTasks()` gives when the controller is made with `gpuEnabled` false, and asks the buffers. Its render index has the driver as above. `Upload` maps a buffer, copies the pixels into a texture of the program and unmaps it; `Present` draws the two textures. Both stand for what such a program has already. `HdxTaskController::IsConverged` says when the render is finished; execute and show once more then, because it may have ended after the buffers were read. A controller made with `gpuEnabled` true has more tasks and says so only if all of them run, so a program that runs only its render task asks that one (`HdxRenderTask::IsConverged`):
 
 ```cpp
 // After each Execute, on the thread and in the OpenGL context that draw.
