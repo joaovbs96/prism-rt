@@ -151,10 +151,19 @@ Type=Application
 Name=PrismRT Viewer
 Exec=prismrt-viewer %f
 Icon=prismrt-viewer
-MimeType=model/vnd.usda;
+MimeType=application/vnd.usd;model/vnd.usda;application/vnd.usdc;model/vnd.usdz+zip;application/x-materialx+xml;model/mtl;
+"""
+TYPES = """<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+<mime-type type="application/vnd.usd"><glob pattern="*.usd"/></mime-type>
+<mime-type type="model/vnd.usda"><glob pattern="*.usda"/></mime-type>
+<mime-type type="application/vnd.usdc"><glob pattern="*.usdc"/></mime-type>
+<mime-type type="model/vnd.usdz+zip"><glob pattern="*.usdz"/></mime-type>
+<mime-type type="application/x-materialx+xml"><glob pattern="*.mtlx"/></mime-type>
+</mime-info>
 """
 PICTURE = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", 256, 256) + b"the picture"
-TEXTS = {"VERSION.txt": f"abcdef1\nversion {VERSION}\n", viewer.DESKTOP_ENTRY: ENTRY, viewer.ICON: PICTURE}
+TEXTS = {"VERSION.txt": f"abcdef1\nversion {VERSION}\n", viewer.DESKTOP_ENTRY: ENTRY, viewer.FILE_TYPES: TYPES,
+         viewer.ICON: PICTURE}
 
 
 def check(condition: bool, what: str) -> None:
@@ -220,7 +229,8 @@ def make_package(folder: Path, system) -> None:
 
 def make_prefix(folder: Path, system) -> None:
     for file in (f"bin/prismrt-viewer{system.exe}", f"bin/hydra_viewport_host{system.exe}",
-                 *(f"{viewer.LICENSES}/{name}" for name in viewer.VIEWER_LICENSES), viewer.DESKTOP_ENTRY, viewer.ICON):
+                 *(f"{viewer.LICENSES}/{name}" for name in viewer.VIEWER_LICENSES), viewer.DESKTOP_ENTRY, viewer.FILE_TYPES,
+                 viewer.ICON):
         write(folder / file, TEXTS.get(file, file))
 
 
@@ -258,7 +268,8 @@ def test_package(base: Path, system) -> Path:
     top = {"windows": "", "linux": "", "macos": "PrismRT Viewer.app/Contents/Resources/"}[system.name]
     own = {"windows": ["PrismRT Viewer.exe", "bin/hydra_viewport_host.exe", "bin/prism_paths.txt"],
            "linux": ["prism_viewer.sh", "add_to_menu.sh", "bin/prismrt-viewer", "bin/hydra_viewport_host",
-                     "share/applications/prismrt-viewer.desktop", "share/icons/prismrt-viewer.png"],
+                     "share/applications/prismrt-viewer.desktop", "share/mime/packages/prismrt-viewer.xml",
+                     "share/icons/prismrt-viewer.png"],
            "macos": ["PrismRT Viewer.app/Contents/MacOS/prismrt-viewer", f"{top}bin/hydra_viewport_host"]}[system.name]
     own += [f"{top}licenses/PrismRT-Viewer-{name}" for name in (
         "LICENSE.txt", "NOTICE.txt", "Rust-COPYRIGHT-library.html", "host-LICENSE.txt", "host-NOTICE.txt",
@@ -316,6 +327,12 @@ def test_package(base: Path, system) -> Path:
             check(problems() == [f"{links[0]}: a link to {target}"], f"{system.name}: a link to {target}: {problems()}")
         link.unlink()
         link.symlink_to("python3")
+    if system is viewer.LINUX:
+        for file, old, new in ((viewer.DESKTOP_ENTRY, "model/vnd.usda;", ""), (viewer.FILE_TYPES, "*.usdz", "*.usdy")):
+            text = (folder / file).read_text(encoding="utf-8")
+            write(folder / file, text.replace(old, new))
+            check(len(problems()) == 1 and "file types" in problems()[0], f"other file types in {file}: {problems()}")
+            write(folder / file, text)
     if POSIX and system is viewer.LINUX:
         (folder / "prism_viewer.sh").chmod(0o644)
         check(problems() == ["prism_viewer.sh: cannot be run"], f"a launcher that cannot be run: {problems()}")
@@ -353,6 +370,14 @@ def test_app(folder: Path) -> None:
     check(info["CFBundleIdentifier"] == "io.github.joaovbs96.prismrt-viewer", "the app's identifier")
     check(all(info[f"NS{place}UsageDescription"] for place in ("DesktopFolder", "DocumentsFolder", "DownloadsFolder")),
           "the app says why it reads the user's folders")
+    documents = info["CFBundleDocumentTypes"]
+    check({(kind["CFBundleTypeRole"], kind["LSHandlerRank"]) for kind in documents} == {("Viewer", "Alternate")},
+          "the app is no file's default program")
+    check([kind for document in documents for kind in document["LSItemContentTypes"]] ==
+          [*viewer.MACOS_TYPES.values()], "the app's file types")
+    imported = info["UTImportedTypeDeclarations"][0]
+    check((imported["UTTypeIdentifier"], imported["UTTypeTagSpecification"]["public.filename-extension"]) ==
+          (viewer.MACOS_TYPES[".mtlx"], ["mtlx"]), "the app's own declaration of MaterialX")
     icns = (app / f"Contents/Resources/{info['CFBundleIconFile']}.icns").read_bytes()
     check(icns == (ROOT / "tools/package/viewer/artwork/prismrt-viewer.icns").read_bytes(), "the app's icon")
 
@@ -463,6 +488,12 @@ def test_setup(base: Path) -> None:
     for line in re.findall(r'^Root: .*Classes\\\{#Types.*$', text, re.MULTILINE):
         check("ValueType" not in line or 'OpenWithProgids"; ValueType: string; ValueName: "{#FileClass}"; ValueData: ""' in line,
               f"setup.iss changes a file type: {line}")
+    # With content_problems, which compares Linux's: the same endings on every system.
+    endings = re.search(r"^#dim Types\[(\d+)\] \{(.*)\}$", text, re.MULTILINE)
+    check(sorted(re.findall(r'"([^"]+)"', endings[2])) == sorted(viewer.MACOS_TYPES) and
+          int(endings[1]) == len(viewer.MACOS_TYPES) and f"Number < {endings[1]};" in text, f"setup.iss: {endings[0]}")
+    check(all(ending in re.search(r"^OpenWith=(.*)$", text, re.MULTILINE)[1] for ending in viewer.MACOS_TYPES),
+          "setup.iss: the text of Open with")
     limit = re.search(r"fewer than (\d+) characters", (ROOT / "tools/package/viewer/windows/README.txt").read_text())[1]
     check(f"Length(Folder) < {limit};" in text and f"fewer than {limit} characters" in text, "the longest path of the folder")
     artwork = ROOT / "tools/package/viewer/artwork"
@@ -584,10 +615,11 @@ def test_scripts(base: Path) -> None:
 
     menu, places = folder / "add_to_menu.sh", {home / ".local/share": {}, data: {"XDG_DATA_HOME": str(data)}}
     for place, variables in places.items():
-        entry = place / "applications/prismrt-viewer.desktop"
+        entry, types = place / "applications/prismrt-viewer.desktop", place / "mime/packages/prismrt-viewer.xml"
         for time in ("first", "second"):
             result = run(menu, **variables)
             check(result.returncode == 0 and entry.is_file(), f"add_to_menu.sh, the {time} time: {result}")
+        check(types.read_text(encoding="utf-8") == TYPES, "the definitions of the file types")
         lines = entry.read_text(encoding="utf-8").splitlines()
         check([line for line in lines if not line.startswith(("Exec=", "Icon="))] ==
               [line for line in ENTRY.splitlines() if not line.startswith(("Exec=", "Icon="))], f"the entry: {lines}")
@@ -600,7 +632,8 @@ def test_scripts(base: Path) -> None:
         other = write(place / "applications/other.desktop") or place / "applications/other.desktop"
         for time in ("first", "second"):
             result = run(menu, "--remove", **variables)
-            check(result.returncode == 0 and not entry.exists() and other.exists(), f"--remove, the {time} time: {result}")
+            check(result.returncode == 0 and not entry.exists() and not types.exists() and other.exists(),
+                  f"--remove, the {time} time: {result}")
     check(run(menu, "--help").returncode == 2, "an unknown option is an error")
     (folder / viewer.DESKTOP_ENTRY).unlink()
     result = run(menu)

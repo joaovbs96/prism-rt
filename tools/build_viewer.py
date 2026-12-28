@@ -40,9 +40,11 @@ from build_wheel import check_no_local_paths
 SUFFIX = ".exe" if sys.platform == "win32" else ""
 VIEWER, HOST = "prismrt-viewer" + SUFFIX, "hydra_viewport_host" + SUFFIX
 LICENSES = "share/licenses/prism-viewer"
-# The picture of the desktop entry on Linux and of the app on macOS.
+# The picture of the desktop entry on Linux, and the entry.
 ICON, DESKTOP_ENTRY = "share/icons/prismrt-viewer.png", "share/applications/prismrt-viewer.desktop"
-DESKTOP_FILES = {"linux": (DESKTOP_ENTRY, ICON), "darwin": (ICON,)}.get(sys.platform, ())
+# The definitions of the desktop entry's file types.
+FILE_TYPES = "share/mime/packages/prismrt-viewer.xml"
+DESKTOP_FILES = (DESKTOP_ENTRY, FILE_TYPES, ICON) if sys.platform == "linux" else ()
 # macOS: the linker's debug map names the folders of the object files, which no prefix map changes.
 NO_DEBUG_MAP = "-Wl,-S"
 # The packages of the PrismRT build whose headers the host compiles.

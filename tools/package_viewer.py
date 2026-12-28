@@ -47,11 +47,12 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
+from xml.etree import ElementTree
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "ci")]
 import disk_image  # noqa: E402
 import package_version  # noqa: E402
-from build_viewer import DESKTOP_ENTRY, ICON, LICENSES  # noqa: E402
+from build_viewer import DESKTOP_ENTRY, FILE_TYPES, ICON, LICENSES  # noqa: E402
 from build_wheel import (FILE_FORMAT_FIXTURES, HYDRA_CHECK, LIBRARY_LICENSES, MSVC_RUNTIME,  # noqa: E402
                          SCENE_PLUGIN_FIXTURES, VULKAN_LOADER, check_no_local_paths, libraries_without_licence,
                          library_name, pe_imports, system_directory, write_path_marker)
@@ -64,6 +65,11 @@ SETUP_SCRIPT = TEMPLATES / "setup.iss"
 SETUP = "windows-x86_64-setup.exe"  # the end of its name
 # The oldest macOS that the app starts on, as PrismRT's own libraries (CMakeLists.txt).
 MINIMUM_MACOS = "14.0"
+# The files that the viewer offers to open, with the identifiers that macOS has for them. The setup program
+# (setup.iss) and the viewer's definitions for Linux (FILE_TYPES) name the same endings.
+USD = "com.pixar.universal-scene-description"
+MACOS_TYPES = {".usd": USD, ".usda": f"{USD}-utf8", ".usdc": f"{USD}-binary", ".usdz": f"{USD}-mobile",
+               ".mtlx": "io.aswf.materialx"}
 
 
 class System(NamedTuple):
@@ -263,7 +269,7 @@ def own_files(system: System, prefix: Path = Path()) -> dict[str, Path]:
              str(tree / f"bin/hydra_viewport_host{system.exe}"): prefix / f"bin/hydra_viewport_host{system.exe}"}
     files.update({str(tree / "licenses" / name): prefix / LICENSES / name for name in VIEWER_LICENSES})
     if system is LINUX:
-        files.update({name: prefix / name for name in (DESKTOP_ENTRY, ICON)})
+        files.update({name: prefix / name for name in (DESKTOP_ENTRY, FILE_TYPES, ICON)})
     if system is not MACOS:  # the disk image's window has the text
         files.update({template.name: template for template in (TEMPLATES / system.name).iterdir()})
     return files
@@ -356,6 +362,12 @@ def write_app(app: Path, version: str) -> None:
         plistlib.dump({
             "CFBundleDevelopmentRegion": "en",
             "CFBundleDisplayName": "PrismRT Viewer",
+            # Alternate: the program that opens such a file by default stays the same.
+            "CFBundleDocumentTypes": [
+                {"CFBundleTypeName": name, "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
+                 "LSItemContentTypes": types}
+                for name, types in (("USD scene", [kind for kind in MACOS_TYPES.values() if kind.startswith(USD)]),
+                                    ("MaterialX document", [MACOS_TYPES[".mtlx"]]))],
             "CFBundleExecutable": "prismrt-viewer",
             "CFBundleIconFile": "prismrt-viewer",
             "CFBundleIdentifier": "io.github.joaovbs96.prismrt-viewer",
@@ -369,6 +381,12 @@ def write_app(app: Path, version: str) -> None:
             "NSHighResolutionCapable": True,
             **{f"NS{place}UsageDescription": reason for place in (
                 "DesktopFolder", "DocumentsFolder", "DownloadsFolder", "NetworkVolumes", "RemovableVolumes")},
+            # For a macOS that does not know MaterialX; its own declaration goes first.
+            "UTImportedTypeDeclarations": [{
+                "UTTypeIdentifier": MACOS_TYPES[".mtlx"],
+                "UTTypeDescription": "MaterialX document",
+                "UTTypeConformsTo": ["public.3d-content", "public.data", "public.xml"],
+                "UTTypeTagSpecification": {"public.filename-extension": ["mtlx"]}}],
         }, file)
 
 
@@ -381,6 +399,15 @@ def absent_plugin_libraries(info: Path) -> list[str]:
     return [library.name for library in libraries if not library.is_file()]
 
 
+def linux_endings(folder: Path) -> set[str]:
+    """The endings of the files that the desktop entry opens and that the package defines."""
+    entry = (folder / DESKTOP_ENTRY).read_text(encoding="utf-8")
+    opened = set(re.search(r"^MimeType=(.*)$", entry, re.MULTILINE)[1].split(";"))
+    space = "{http://www.freedesktop.org/standards/shared-mime-info}"
+    return {glob.get("pattern").removeprefix("*") for kind in ElementTree.parse(folder / FILE_TYPES).iter(f"{space}mime-type")
+            if kind.get("type") in opened for glob in kind.iter(f"{space}glob")}
+
+
 def content_problems(folder: Path, system: System) -> list[str]:
     """What a package's folder lacks, without starting any of it."""
     tree = folder / system.tree
@@ -390,6 +417,10 @@ def content_problems(folder: Path, system: System) -> list[str]:
     problems += [f"{place}: not found" for place in own if not (folder / place).is_file()]
     problems += [f"{place}: cannot be run" for place in {*own, system.start}
                  if place.endswith(".sh") and (folder / place).is_file() and not os.access(folder / place, os.X_OK)]
+    if system is LINUX and all((folder / file).is_file() for file in (DESKTOP_ENTRY, FILE_TYPES)):
+        endings = linux_endings(folder)
+        if endings != {*MACOS_TYPES}:
+            problems.append(f"{DESKTOP_ENTRY} and {FILE_TYPES}: file types {sorted(endings)}, expected {sorted(MACOS_TYPES)}")
     problems += libraries_without_licence(without_python(files))
     parts = licence_parts(files, system)
     problems += [f"licenses/{start}*: not found" for sign, start, _ in PART_LICENSES
