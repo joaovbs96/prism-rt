@@ -931,6 +931,25 @@ jobs:
           python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package with driver" `
             --out "$env:OUT\pictures-driver" --limit 600 @noViewer
           if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
+      # OpenUSD's own tasks draw the previews: without a graphics card they go through host memory, with a reason.
+      - name: Check moving previews with the software driver
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          $env:FAST_PATH_NO_PAUSE = "1"
+          & cmd.exe /d /c "tests\windows_trial\fast_path.bat" "$env:RUNNER_TEMP\package with driver" --unattended `
+            --expect host --slow 4 --minutes 2 --out "$env:OUT\pictures-moving"
+          if ($LASTEXITCODE) { throw "a check of the moving previews failed ($LASTEXITCODE)" }
+      - name: Collect the facts about the computer
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\windows_trial\collect.ps1 -Root "$env:RUNNER_TEMP"
+          $made = Get-ChildItem ([Environment]::GetFolderPath("DesktopDirectory")) -Directory -Filter "PrismRT-test-*"
+          if (-not $made) { throw "collect.ps1 made no folder" }
+          Copy-Item $made.FullName "$env:OUT\pictures-collected" -Recurse
       - name: Check the pictures on the software Vulkan device
         if: ${{ !cancelled() }}
         continue-on-error: true
