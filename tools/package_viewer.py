@@ -109,6 +109,11 @@ RULES = (
     ("-", "*"),
     # The viewer converts .mtl files with the command line and shows the scenes as samples.
     ("+", "bin/PrismRT{exe}"),
+    # The samples' credits, also those that a sample's README repeats.
+    ("+", "bin/assets/ATTRIBUTION.md"),
+    # What only explains a sample.
+    ("-", "bin/assets/scenes/YarnSpiral/README.md"),
+    ("-", "bin/assets/scenes/YarnSpiral/*.jpg"),
     ("+", "bin/assets/**"),
     ("+", PRISM_LIBRARY),
     # Open Image Denoise loads it by name.

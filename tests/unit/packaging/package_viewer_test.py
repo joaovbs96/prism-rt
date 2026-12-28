@@ -40,9 +40,14 @@ FILES = """
 - usdview{sh}
 - prism_render{sh}
 + bin/PrismRT{exe}
++ bin/assets/ATTRIBUTION.md
 + bin/assets/scenes/CornellBox.usda
 ? bin/assets/scenes/ShaderballCarPaint.usda
+? bin/assets/scenes/YarnSpiral.usda
 ? bin/assets/scenes/YarnSpiral/fibres.usdc
+- bin/assets/scenes/YarnSpiral/README.md
+- bin/assets/scenes/YarnSpiral/closeup.jpg
+- bin/assets/scenes/YarnSpiral/wide.jpg
 ? bin/assets/materials/paint.mtlx
 + {lib}/<prism>
 ? {lib}/<OpenColorIO_2_6>
