@@ -20,6 +20,7 @@
 
 #include <prism/gltf.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <string_view>
 #include <format>
@@ -197,8 +198,9 @@ int main(int argc, char** argv)
     gRenderer = std::make_unique<prism::Renderer>(prism::test::TestRendererOptions());
     auto const& gSignal = gRenderer->context()->varyingEmitters();
 
-    // A subscriber hears each note (and the outlook and material notes).
-    int heard = 0;
+    // A subscriber hears each note (and the outlook and material notes), from
+    // several compile threads at once.
+    std::atomic<int> heard{0};
     const int token = gSignal->Subscribe([&] { ++heard; });
 
     uint64_t notes = 0;
