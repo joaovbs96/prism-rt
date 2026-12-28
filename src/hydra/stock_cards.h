@@ -13,6 +13,7 @@
 namespace prism::hydra {
 
 class CardPresentation;
+class DepthCopier;
 class ScreenPass;
 class StockOutput;
 
@@ -36,12 +37,13 @@ public:
     void Sweep();
     // Null when a shader does not compile.
     ScreenPass *Colours();
-    ScreenPass *Depths();
+    DepthCopier *Depths();
 
 private:
     pxr::Hgi *_hgi = nullptr;
     std::shared_ptr<CardPresentation> _presentation;
-    std::unique_ptr<ScreenPass> _colours, _depths;
+    std::unique_ptr<ScreenPass> _colours;
+    std::unique_ptr<DepthCopier> _depths;
     std::mutex _mutex; // a host may remove buffers on another thread than the one that draws
     std::vector<pxr::HgiTextureHandle> _left;
 };

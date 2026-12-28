@@ -19,8 +19,20 @@ class ScreenPass;
 
 // Draws a colour over the background that its constant (vec4) gives; alpha 0 leaves every value as it is.
 std::unique_ptr<ScreenPass> MakeCompositor(pxr::Hgi *hgi);
-// Draws a depth texture into another one.
-std::unique_ptr<ScreenPass> MakeDepthCopier(pxr::Hgi *hgi);
+// Copies a depth texture into another one of its size, for later tasks to draw into: a draw, or on
+// HgiMetal a copy that keeps every bit.
+class DepthCopier final {
+public:
+    explicit DepthCopier(pxr::Hgi *hgi);
+    ~DepthCopier();
+    // False when the shader does not compile.
+    bool IsValid() const;
+    bool Copy(pxr::HgiTextureHandle const &from, pxr::HgiTextureHandle const &to);
+
+private:
+    pxr::Hgi *_hgi;
+    std::unique_ptr<ScreenPass> _pass; // null on HgiMetal
+};
 
 pxr::HgiTextureHandle MakeViewportTexture(pxr::Hgi *hgi, unsigned width, unsigned height, pxr::HgiFormat format,
                                           pxr::HgiTextureUsageBits usage, void const *pixels = nullptr,

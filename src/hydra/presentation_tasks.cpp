@@ -79,7 +79,7 @@ public:
                               depthBuffer->GetFormat()==HdFormatFloat32));
         if (optimized && !compositor) {
             compositor=prism::hydra::MakeCompositor(_GetHgi());
-            depthCopier=prism::hydra::MakeDepthCopier(_GetHgi());
+            depthCopier=std::make_unique<prism::hydra::DepthCopier>(_GetHgi());
         }
         optimized=optimized && compositor->IsValid() && depthCopier->IsValid();
         if (optimized) _GetHgi()->StartFrame();
@@ -201,8 +201,7 @@ private:
         EnsureTarget(workingDepth,width,height,HgiFormatFloat32,HgiTextureUsageBitsDepthTarget);
         EnsureTarget(depthIntermediate,width,height,HgiFormatFloat32,HgiTextureUsageBitsDepthTarget);
         // Later tasks may draw into the depth too, and the picture may be shown again.
-        const GfVec4f one(1.0f);
-        depthCopier->Draw(depthTexture,workingDepth,one.data(),false);
+        if (!depthCopier->Copy(depthTexture,workingDepth)) return;
         (*ctx)[HdAovTokens->depth]=VtValue(workingDepth);
         (*ctx)[HdxAovTokens->depthIntermediate]=VtValue(depthIntermediate);
     }
@@ -374,7 +373,7 @@ private:
     bool optimized=false;
     std::shared_ptr<prism::hydra::TaskContext> context;
     std::unique_ptr<ScreenPass> compositor;
-    std::unique_ptr<ScreenPass> depthCopier;
+    std::unique_ptr<prism::hydra::DepthCopier> depthCopier;
     // Copies previews on the card into sourceTexture and depthTexture; ExecuteCached makes it forget them.
     prism::hydra::CardTextures cards;
     // The colour's and the depth's frames when a draw last found them apart.

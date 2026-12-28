@@ -3,6 +3,7 @@
 #include "card_presentation.h"
 #include "core/frame_timeline.h"
 #include "device/card_picture.h"
+#include "metal_depth.h"
 #include "screen_pass.h"
 
 #include <pxr/base/gf/vec4f.h>
@@ -36,14 +37,27 @@ std::unique_ptr<ScreenPass> MakeCompositor(Hgi *hgi)
     return std::make_unique<ScreenPass>(hgi, "Prism presentation", std::move(fragment), uint32_t(sizeof(GfVec4f)));
 }
 
-std::unique_ptr<ScreenPass> MakeDepthCopier(Hgi *hgi)
+DepthCopier::DepthCopier(Hgi *hgi) : _hgi(hgi)
 {
+    if (FillsMetalDepth(hgi)) return;
     HgiShaderFunctionDesc fragment;
     HgiShaderFunctionAddTexture(&fragment, "source", 0);
     HgiShaderFunctionAddConstantParam(&fragment, "scale", "vec4");
     fragment.shaderCode = "void main() { gl_FragDepth=HgiGet_source(uvOut).r*scale.x; }";
-    return std::make_unique<ScreenPass>(hgi, "Prism depth", std::move(fragment), uint32_t(sizeof(GfVec4f)),
-                                        HgiAttachmentDesc(), ScreenPass::Output::kDepth);
+    _pass = std::make_unique<ScreenPass>(hgi, "Prism depth", std::move(fragment), uint32_t(sizeof(GfVec4f)),
+                                         HgiAttachmentDesc(), ScreenPass::Output::kDepth);
+}
+
+DepthCopier::~DepthCopier() = default;
+
+bool DepthCopier::IsValid() const { return !_pass || _pass->IsValid(); }
+
+bool DepthCopier::Copy(HgiTextureHandle const &from, HgiTextureHandle const &to)
+{
+    if (!_pass) return CopyMetalDepth(_hgi, from, to);
+    const GfVec4f one(1.0f);
+    _pass->Draw(from, to, one.data(), false);
+    return true;
 }
 
 HgiTextureHandle MakeViewportTexture(Hgi *hgi, unsigned width, unsigned height, HgiFormat format,
