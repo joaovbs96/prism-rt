@@ -80,7 +80,7 @@ D <driver tag>            this session uses the pipeline caches of this driver
 
 A device notes its driver tag when it is created; the tag is written with the first entry the process lists in that store.
 
-Code must list an entry with `cache::Use` before it opens or writes it. Temporary files are named `<name>.<session id>.<n>.tmp`. Files in use under another name, such as the source and the output of a shader compile, are listed like entries.
+Code must list an entry with `cache::Use` before it opens or writes it. `cache::TemporaryPath` names a temporary file `<name>.<session id>.<n>.tmp`: it stays while its session runs. Some writers use `<name>.<process id>.<n>.tmp`, which stays while that process runs. A trim takes a number in that place for a process id, so no other number may stand there. Other `.tmp` files stay for a day. Files in use under any other name, such as the source and the output of a shader compile, are listed like entries.
 
 ## Usage index
 
