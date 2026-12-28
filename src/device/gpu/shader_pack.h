@@ -13,11 +13,11 @@
 #include "core/internal_export.h"
 #include "device/gpu/hlsl_compiler.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 namespace prism::device::gpu {
@@ -31,17 +31,24 @@ PRISM_INTERNAL_API std::filesystem::path KeptShaderFile(std::filesystem::path co
                                                         HlslStage const& stage,
                                                         std::string const& compiler = PackCompiler());
 
-// `entries`: keys and SPIR-V; `note` names the compiler (PackCompiler).
+struct ShaderPackEntry {
+    std::string key;
+    std::vector<char> bytes; // SPIR-V
+    // Entries of one group are compressed together: much smaller for shaders that are nearly the same.
+    size_t group = 0;
+};
+
+// `note` names the compiler (PackCompiler). The same entries give the same file.
 PRISM_INTERNAL_API bool WriteShaderPack(std::filesystem::path const& file, std::string const& note,
-                                        std::vector<std::pair<std::string, std::vector<char>>> const& entries,
-                                        std::string* error);
+                                        std::vector<ShaderPackEntry> const& entries, std::string* error);
 
 class PRISM_INTERNAL_API ShaderPack {
 public:
     // An unreadable or damaged file gives an empty pack and an error().
     explicit ShaderPack(std::filesystem::path file);
 
-    // False: no such entry, or a damaged one (`damaged`). Safe from several threads.
+    // False: no such entry, or a damaged one (`damaged`). Safe from several threads. Unpacks the entry's
+    // whole group and keeps nothing: a device takes one shader of a group.
     bool find(std::string const& key, std::vector<char>* bytes, bool* damaged = nullptr) const;
 
     size_t size() const { return m_entries.size(); }
@@ -49,16 +56,22 @@ public:
     std::string const& error() const { return m_error; }
     // Why a device leaves the file alone: its error(), or another compiler. Empty: it is used.
     std::string problem() const;
-    // Reads every entry: none is damaged.
+    // Reads every group: none is damaged.
     bool intact() const;
 
 private:
-    struct Entry {
+    struct Frame { // a group, compressed
         uint64_t offset = 0;
         uint32_t packedBytes = 0, bytes = 0;
     };
+    struct Entry { // a part of a frame
+        uint32_t frame = 0, position = 0, bytes = 0;
+    };
+    bool readHead(std::string const& text, uint64_t start, uint64_t fileBytes);
+    bool unpack(Frame const& frame, std::vector<char>* bytes) const;
     std::filesystem::path m_file;
     std::string m_note, m_error;
+    std::vector<Frame> m_frames;
     std::unordered_map<std::string, Entry> m_entries;
 };
 

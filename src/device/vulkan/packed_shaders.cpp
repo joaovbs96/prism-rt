@@ -7,8 +7,10 @@
 #include "scene/volume_grid.h"
 
 #include <format>
+#include <map>
 #include <optional>
 #include <set>
+#include <tuple>
 
 namespace prism::device::vulkan {
 
@@ -129,10 +131,13 @@ std::vector<RaygenVariant> PackedRaygens()
 bool PackedSources(std::vector<PackedSource>* sources, std::string* error)
 {
     std::set<std::string> seen;
-    auto add = [&](std::string name, std::string source, gpu::HlslStage stage) {
+    auto add = [&](std::string name, std::string source, gpu::HlslStage stage, size_t group) {
         if (seen.insert(gpu::HlslPackKey(source, gpu::HlslTarget::Spirv, stage)).second)
-            sources->push_back({std::move(name), std::move(source), std::move(stage)});
+            sources->push_back({std::move(name), std::move(source), std::move(stage), group});
     };
+    // A variant without its reorder mode.
+    std::map<std::tuple<bool, bool, bool, uint32_t>, size_t> groups;
+    size_t others = 0;
     std::string source;
     for (RaygenVariant const& v : PackedRaygens()) {
         if (!RaygenSource(v.reorder, kReorderByProgramMinPrograms, v.varyingEmitters, &source, error, v.lightAovs,
@@ -140,16 +145,18 @@ bool PackedSources(std::vector<PackedSource>* sources, std::string* error)
             return false;
         add(std::format("raygen {}{}{}{} {:x}", ReorderModeName(v.reorder), v.nestedDielectrics ? " nested" : "",
                         v.varyingEmitters ? " emitters" : "", v.lightAovs ? " light AOVs" : "", v.kernelFeatures),
-            source, gpu::HlslStage{kMaterialCallProfile, ""});
+            source, gpu::HlslStage{kMaterialCallProfile, ""},
+            groups.try_emplace({v.nestedDielectrics, v.varyingEmitters, v.lightAovs, v.kernelFeatures}, groups.size())
+                .first->second);
     }
 #if PRISM_HAS_VK_OIDN
     if (!DenoiserPassSource(&source, error)) return false;
-    add("denoiser", source, {});
+    add("denoiser", source, {}, groups.size() + others++);
 #endif
     if (!PreviewFilterSource(&source, error)) return false;
-    add("preview filter", source, {});
+    add("preview filter", source, {}, groups.size() + others++);
     if (!CardPreviewSource(&source, error)) return false;
-    if (!source.empty()) add("preview kept on the card", source, {});
+    if (!source.empty()) add("preview kept on the card", source, {}, groups.size() + others++);
     return true;
 }
 
