@@ -22,8 +22,8 @@ class StockCards final : public std::enable_shared_from_this<StockCards> {
 public:
     StockCards();
     ~StockCards();
-    // The host's Hgi, from the render index's drivers; null without one.
-    void SetHgi(pxr::Hgi *hgi) { _hgi = hgi; }
+    // The host's Hgi, from the render index's drivers; null without one. The first one stays.
+    void SetHgi(pxr::Hgi *hgi);
     pxr::Hgi *GetHgi() const { return _hgi; }
     void SetPresentation(std::shared_ptr<CardPresentation> presentation) { _presentation = std::move(presentation); }
     std::shared_ptr<CardPresentation> const &GetPresentation() const { return _presentation; }

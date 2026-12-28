@@ -848,6 +848,7 @@ bool VulkanCardPreview::Reserve(unsigned previewWidth, unsigned previewHeight, u
         return false;
     }
     const VkDeviceSize kept = VkDeviceSize(previewWidth) * previewHeight * kKeptBytes;
+    const VkDeviceSize geometry = VkDeviceSize(previewWidth) * previewHeight * kKeptGeometry;
     try {
         // A copy to the host that nobody asked for again.
         if (std::unique_lock reads(i.readMutex, std::try_to_lock); reads && i.reading) (void)i.readDone(0);
@@ -868,7 +869,7 @@ bool VulkanCardPreview::Reserve(unsigned previewWidth, unsigned previewHeight, u
         };
         take();
         if (!i.reserved && i.slots.size() < MaxSlots(width, height) &&
-            (!i.d.fits || i.d.fits(VkDeviceSize(width) * height * 20 + kept))) {
+            (!i.d.fits || i.d.fits(VkDeviceSize(width) * height * 20 + kept + geometry))) {
             i.reserved = i.createSlot(width, height);
             i.slots.push_back(i.reserved);
         }
@@ -886,7 +887,7 @@ bool VulkanCardPreview::Reserve(unsigned previewWidth, unsigned previewHeight, u
             i.destroyBuffer(i.reserved->kept);
             i.createBuffer(kept, Impl::Kind::Local, &i.reserved->kept);
         }
-        i.reservedGeometry = i.takeGeometry(VkDeviceSize(previewWidth) * previewHeight * kKeptGeometry, width, height);
+        i.reservedGeometry = i.takeGeometry(geometry, width, height);
         const auto filterLock = filter.Lock();
         if (filter.Reserve(previewWidth, previewHeight, error)) return true;
     } catch (std::exception const& e) {
