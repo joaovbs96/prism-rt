@@ -364,7 +364,15 @@ void ConvergedPictures(prism::device::DevicePreference device)
     }
     view.Set([](RenderSettings &s) { s.previewEnabled = true; });
     view.Settle();
-    for (int round = 0; round < 3; ++round)
+    // Previews of uneven times can keep the waits off: more rounds then, each
+    // after quick previews, whose own waits do not count.
+    int64_t waited = 0;
+    for (int round = 0; round < 3 || (round < 13 && waited == 0); ++round) {
+        if (round >= 3) {
+            view.Set([](RenderSettings &s) { s.refinementDelayMs = 2000; });
+            view.Quick(4);
+        }
+        const int64_t waits = view.Count("previewWaits");
         for (int i = 0; i < 4; ++i) {
             view.Look(i);
             Require(view.Converged() == expected[i], "a converged picture differs from the one without a preview");
@@ -376,7 +384,9 @@ void ConvergedPictures(prism::device::DevicePreference device)
             if (view.bridge->IsConverged() && view.color.IsConverged())
                 Require(view.Read() == expected[(i + 1) % 4], "a picture of an earlier camera is converged");
         }
-    Require(view.Count("previewWaits") > 0, "no camera change waited");
+        waited += view.Count("previewWaits") - waits;
+    }
+    Require(waited > 0, "no camera change waited");
 }
 
 void NoWaits(prism::device::DevicePreference device)

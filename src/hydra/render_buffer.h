@@ -14,7 +14,13 @@
 #include <memory>
 #include <vector>
 
-namespace prism::hydra { struct PublishedFrame; class CardPresentation; class RenderDrive; }
+namespace prism::hydra {
+struct PublishedFrame;
+struct CardPublication;
+class CardPresentation;
+class RenderDrive;
+class StockOutput;
+}
 namespace prism::device { class CardPicture; struct CardPixels; }
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -27,8 +33,11 @@ public:
     // drive: the delegate's (render_drive.h), held while the buffer stops the
     // render thread and reallocates, and told of every change of what Map
     // returns; may be null.
+    // stock: gives a host's own Hydra tasks this buffer's previews as textures
+    // (stock_output.h); may be null.
     PrismRenderBuffer(SdfPath const &id, HdRenderThread *renderThread,
-                      std::shared_ptr<prism::hydra::RenderDrive> drive = nullptr);
+                      std::shared_ptr<prism::hydra::RenderDrive> drive = nullptr,
+                      std::shared_ptr<prism::hydra::StockOutput> stock = nullptr);
     ~PrismRenderBuffer() override;
 
     bool Allocate(GfVec3i const &dimensions, HdFormat format,
@@ -50,6 +59,10 @@ public:
     void Unmap() override;
     bool IsMapped() const override { return _mappers.load() != 0; }
     void Resolve() override;
+    // A texture while the publication is a preview on the graphics card, for a host that asks as
+    // HdxAovInputTask does; empty otherwise (docs/hydra_internals.md, "For a program with its own
+    // viewport").
+    VtValue GetResource(bool multiSampled) const override;
     bool IsConverged() const override { return _converged.load(); }
 
     void Clear(VtValue const &value);
@@ -153,20 +166,26 @@ public:
     // colour's RGBA, magnified bilinearly; else one per pixel) or integers.
     using CardValues = std::function<void(prism::device::CardPixels const &, std::vector<float> *,
                                           std::vector<int> *)>;
-    // Publishes such a preview deferred: the first reader copies it from the card, into the
-    // pixels an immediate publication would hold. `presentation` hears of mappers.
-    void PublishCard(std::shared_ptr<prism::device::CardPicture> picture, CardValues values,
-                     std::shared_ptr<prism::hydra::CardPresentation> presentation, Frame frame);
-private:
-    struct DeferredPreview;
-public:
+    enum class CardRole { Colour, Depth, Id };
+    // What this buffer is in the previews from the card, before the first output of one is
+    // published: a host may ask for the colour and the depth in between.
+    void JoinCard(prism::hydra::CardPublication const &publication);
+    // Publishes such a preview deferred: the first reader takes it from the card, into the pixels
+    // an immediate publication would hold. `publication` lists this buffer.
+    void PublishCard(std::shared_ptr<prism::device::CardPicture> picture,
+                     std::shared_ptr<const prism::hydra::CardPublication> publication);
+    // Map returns other bytes than before though nothing was published: the viewport shows another
+    // preview now.
+    void NoteImageChange() const;
+    // What answers GetResource; null without a host that could ask.
+    std::shared_ptr<prism::hydra::StockOutput> const &GetStockOutput() const { return _stock; }
     // The publication; its picture while it lies on the card and nothing has read or pinned it.
     struct CardView {
         std::shared_ptr<prism::device::CardPicture> picture;
         Frame frame;
         prism::frame_timeline::Labels labels;
         GfVec4f background{0.0f};
-        std::shared_ptr<const DeferredPreview> preview{};
+        std::shared_ptr<const prism::hydra::CardPublication> publication{};
     };
     CardView CaptureCard() const;
     // What Map would have given for `view`, whatever was published since; empty when the card
@@ -219,6 +238,7 @@ protected:
     void _Deallocate() override;
 
 private:
+    struct DeferredPreview;
     void _Write(unsigned int x, unsigned int y, const float *value,
                 size_t components, bool accumulate, bool convert = true);
     // Encodes one pixel of `n` floats into `dst` (missing components: 0,
@@ -241,6 +261,18 @@ private:
     // First mapper: pins the publication (Map, Pin). Called with _mutex held
     // by `lock` (_ResolveDeferred).
     void _PinPublished(std::unique_lock<std::recursive_mutex> &lock);
+    // The preview that a host's own tasks show, where this buffer's values of it are what the host
+    // means: they are the depth or the ids, and the buffer's own publication is a preview of the
+    // same move, next to the shown one. Null: the publication itself. Called with _mutex held.
+    std::shared_ptr<const prism::hydra::CardPublication> _ShownPreview() const;
+    // Pins that preview's pixels for the first mapper; false when they cannot be had. Called with
+    // _mutex held.
+    bool _PinShown(std::shared_ptr<const prism::hydra::CardPublication> const &shown);
+    // Before a first Map: tells the presentation of a host that reads previews. Called with _mutex held.
+    void _NoteHostRead() const;
+    // Forgets the preview from the card that was published last: another publication took its
+    // place. Called with _mutex held.
+    void _DropCardPublication();
     // What Map hands out for the pinned publication (see Map).
     std::shared_ptr<const std::vector<uint8_t>> _MappedView() const;
     // The snapshot's base pixels with its tiles copied in; cached per snapshot.
@@ -263,7 +295,7 @@ private:
     // Publishes a preview deferred (PublishPreviewFloat, PublishCard).
     void _PublishDeferred(DeferredPreview preview, Frame frame);
     // Fills `pixels` (the buffer's size) with what `preview` left on the card.
-    void _EncodeCard(DeferredPreview const &preview, prism::device::CardPixels const &read, uint8_t *pixels) const;
+    void _EncodeCard(CardValues const &values, prism::device::CardPixels const &read, uint8_t *pixels) const;
     // Magnifies a deferred preview into the published pixels. Every reader
     // of _pixels calls it first, with _mutex held once by `lock`. One on the
     // card is read and magnified with `lock` let go: others may publish or
@@ -308,8 +340,7 @@ private:
         unsigned int width = 0, height = 0;
         // On the card instead, with nothing encoded yet (PublishCard).
         std::shared_ptr<prism::device::CardPicture> card;
-        CardValues values;
-        std::shared_ptr<prism::hydra::CardPresentation> presentation;
+        std::shared_ptr<const prism::hydra::CardPublication> publication;
         // The frame (without its scene) and the labels of what _pixels still holds.
         Frame replaced;
         prism::frame_timeline::Labels replacedLabels;
@@ -377,6 +408,23 @@ private:
     mutable uint64_t _materializedPass = 0;
     mutable std::vector<bool> _materializedApplied;
     mutable std::atomic<uint64_t> _presentationCopyBytes{0};
+    // The last preview from the card while it, read or not, is the publication; the outputs' colour
+    // then says which one its viewport shows. What this buffer was in it stays.
+    std::shared_ptr<const prism::hydra::CardPublication> _cardPublication;
+    std::weak_ptr<prism::hydra::StockOutput> _colourStock;
+    std::shared_ptr<prism::hydra::CardPresentation> _presentation;
+    CardRole _cardRole = CardRole::Colour;
+    // A host's read of this output waits for the card: it is the colour, or the device gives the
+    // ids and the depth no other way.
+    bool _readsCard = true;
+    // The publication is a preview, from the card or not.
+    std::atomic<bool> _isPreview{false};
+    // GetResource gave nothing: the next Map is the asking task's own upload.
+    mutable bool _ownMap = false;
+    // The pixels of _ShownPreview, and of which publication they are.
+    std::shared_ptr<std::vector<uint8_t>> _shownPixels;
+    std::weak_ptr<const prism::hydra::CardPublication> _shownSource;
+    std::shared_ptr<prism::hydra::StockOutput> _stock;
     std::shared_ptr<PrismRprimIds> _primIds;
     mutable std::weak_ptr<const std::vector<uint8_t>> _translatedSource;
     mutable std::weak_ptr<const std::vector<int>> _translatedTable;

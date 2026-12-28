@@ -19,6 +19,7 @@ struct RenderSettings;
 struct SelectionSettings;
 struct TaskContext;
 class RenderDrive;
+class StockCards;
 }
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -33,6 +34,8 @@ public:
     PrismTaskDelegate();
     ~PrismTaskDelegate() override;
 
+    // Keeps the host's Hgi, for the previews that stay on the graphics card.
+    void SetDrivers(HdDriverVector const &drivers) override;
     void SetTerminalSceneIndex(
         HdSceneIndexBaseRefPtr const &terminalSceneIndex) override;
     void Update() override;
@@ -117,6 +120,8 @@ private:
     HdRenderThread *_thread = nullptr;
     std::shared_ptr<prism::hydra::RenderDrive> _drive;
     std::shared_ptr<prism::hydra::TaskContext> _taskContext;
+    // The textures that the render buffers give a host's own tasks.
+    std::shared_ptr<prism::hydra::StockCards> _stockCards;
     std::shared_ptr<prism::hydra::SelectionSettings> _selectionSettings;
     PrismTransportFilter *_transport = nullptr;
     // The delegate's rprims in the render index (index_rprims.h).

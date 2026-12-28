@@ -2,6 +2,7 @@
 
 #include "render_buffer.h"
 #include "scene_bridge.h"
+#include "stock_output.h"
 #include "pass_camera.h"
 #include "output/aov.h"
 #include "core/frame_timeline.h"
@@ -41,6 +42,7 @@ void PrismRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
             buffer->SetPrimIdTranslation(prism::output::AovKindFromName(
                 binding.aovName.GetString()) == prism::output::AovKind::PrimId
                 ? _rprimIds : nullptr);
+            if (auto const &stock = buffer->GetStockOutput()) stock->Release();
         }
         if (binding.renderBuffer)
             dimensions.emplace_back(binding.renderBuffer->GetWidth(),

@@ -9,35 +9,30 @@
 #include "hydra/vulkan_to_gl.h"
 #include "session/progressive_target.h"
 #include "../scene_api_test_util.h"
+#include "../../gl_context.h"
 
 #include <pxr/imaging/garch/glApi.h>
 #include <pxr/imaging/hgi/hgi.h>
 #include <pxr/imaging/hgi/tokens.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <exception>
+#include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
-
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#define EGL_NO_X11
-#include <EGL/egl.h>
-#include <EGL/eglext.h>
-
-#include <cstring>
-#include <filesystem>
-#include <iterator>
-#endif
 
 namespace {
 
@@ -185,6 +180,12 @@ void ComparePixels(Previews& previews)
         check(card->hits == host.hits, name + "the hits are those of the host's way");
         check(std::set<float>(host.depth.begin(), host.depth.end()).size() > 100, name + "the depth varies");
         check(picture->Read(&error) == card, name + "a second read copies nothing");
+        const auto held = picture->Geometry();
+        const auto geometry = held ? held->Read() : nullptr;
+        check(geometry && geometry->width == card->width && geometry->height == card->height &&
+                  geometry->colour.empty() && geometry->depth == card->depth && geometry->hits == card->hits,
+              name + "the depth and the hits are there without a read");
+        check(held && held->Read() == geometry, name + "a second look at the hits copies nothing");
     }
     // At the view's size the finished picture is the preview, in the output space.
     previews.previewWidth = previews.width;
@@ -252,6 +253,85 @@ void CheckMemory(Previews& previews)
     check(!device.TrimPreviews(0ms), "a held picture's memory stays after the others went");
 }
 
+struct Kept {
+    std::shared_ptr<const CardGeometry> geometry;
+    std::shared_ptr<const CardPixels> expected;
+    bool Same() const
+    {
+        const auto pixels = geometry ? geometry->Read() : nullptr;
+        return pixels && expected && pixels->width == expected->width && pixels->depth == expected->depth &&
+            pixels->hits == expected->hits;
+    }
+};
+// A preview's hits and depth, not looked at yet, and what they have to be.
+Kept KeepGeometry(Previews& previews)
+{
+    previews.Move();
+    std::string error;
+    const Picture picture = previews.Card(false, &error);
+    if (!picture) throw std::runtime_error("no preview on the card: " + error);
+    return {picture->Geometry(), picture->Read(&error)};
+}
+
+// Whoever keeps the hits and the depth of previews keeps no picture from being made.
+void CheckGeometry(Previews previews)
+{
+    std::vector<Kept> kept;
+    for (int i = 0; i < 6; ++i) kept.push_back(KeepGeometry(previews));
+    // Another size of the preview, and of the view.
+    previews.previewWidth = 160;
+    previews.previewHeight = 100;
+    kept.push_back(KeepGeometry(previews));
+    previews.width = 640;
+    previews.height = 400;
+    kept.push_back(KeepGeometry(previews));
+    check(!previews.device.TrimPreviews(0ms), "hits that nobody has read yet stay");
+    bool same = true, differ = true;
+    for (size_t i = 0; i < kept.size(); ++i) {
+        same = same && kept[i].Same();
+        differ = differ && (i == 0 || kept[i].expected->depth != kept[i - 1].expected->depth);
+    }
+    check(same && differ, "each preview's hits and depth are its own, however many followed");
+    check(previews.device.TrimPreviews(0ms), "hits that were read keep no memory of the device");
+    check(kept.front().Same(), "they stay the same after that");
+    // Read on other threads while the card writes the next previews: into memory that nobody reads.
+    std::mutex mutex;
+    std::deque<Kept> queue;
+    std::atomic<int> right{0}, wrong{0};
+    std::atomic<bool> done{false};
+    std::vector<std::thread> readers;
+    for (int i = 0; i < 3; ++i)
+        readers.emplace_back([&] {
+            for (;;) {
+                const bool last = done.load();
+                Kept next;
+                {
+                    std::lock_guard lock(mutex);
+                    if (!queue.empty()) {
+                        next = std::move(queue.front());
+                        queue.pop_front();
+                    }
+                }
+                if (next.geometry) ++(next.Same() ? right : wrong);
+                else if (last) return;
+                else std::this_thread::yield();
+            }
+        });
+    try {
+        for (int i = 0; i < 100; ++i) {
+            Kept next = KeepGeometry(previews);
+            std::lock_guard lock(mutex);
+            queue.push_back(std::move(next));
+        }
+    } catch (std::exception const& error) {
+        check(false, error.what());
+    }
+    done.store(true);
+    for (std::thread& reader : readers) reader.join();
+    check(right == 100 && wrong == 0, "previews that follow leave the hits alone while another thread reads them: " +
+                                          std::to_string(wrong) + " differ");
+}
+
 void CheckLimits(Previews& previews)
 {
     // A large view takes two pictures.
@@ -275,110 +355,13 @@ void CheckLimits(Previews& previews)
     check(previews.device.KeepsPreviews(), "the device keeps previews to the end");
 }
 
-#if defined(_WIN32)
-// An OpenGL context of its own.
-class GlContext {
-public:
-    explicit GlContext(CardPicture::Memory const&)
-    {
-        m_window = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 16, 16, nullptr, nullptr, nullptr, nullptr);
-        m_dc = GetDC(m_window);
-        PIXELFORMATDESCRIPTOR format = {sizeof(PIXELFORMATDESCRIPTOR), 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL,
-                                        PFD_TYPE_RGBA, 32};
-        SetPixelFormat(m_dc, ChoosePixelFormat(m_dc, &format), &format);
-        m_context = wglCreateContext(m_dc);
-        Current(true);
-        if (!m_context) throw std::runtime_error("no OpenGL context");
-    }
-    ~GlContext()
-    {
-        Current(false);
-        wglDeleteContext(m_context);
-        ReleaseDC(m_window, m_dc);
-        DestroyWindow(m_window);
-    }
-    void Current(bool on) { wglMakeCurrent(on ? m_dc : nullptr, on ? m_context : nullptr); }
-
-private:
-    HWND m_window = nullptr;
-    HDC m_dc = nullptr;
-    HGLRC m_context = nullptr;
-};
-#else
-// An OpenGL context of its own, without a surface, on the graphics card of `picture`.
-class GlContext {
-public:
-    explicit GlContext(CardPicture::Memory const& picture)
-    {
-        const auto queryDevices = Function<PFNEGLQUERYDEVICESEXTPROC>("eglQueryDevicesEXT");
-        const auto platformDisplay = Function<PFNEGLGETPLATFORMDISPLAYEXTPROC>("eglGetPlatformDisplayEXT");
-        EGLDeviceEXT devices[16] = {};
-        EGLint count = 0;
-        if (!queryDevices || !platformDisplay || !queryDevices(16, devices, &count)) count = 0;
-        for (EGLint i = 0; i < count; ++i) {
-            if (Start(platformDisplay(EGL_PLATFORM_DEVICE_EXT, devices[i], nullptr)) && RunsOn(picture)) return;
-            End();
-        }
-        throw Skip("no EGL device is the graphics card of the Vulkan device");
-    }
-    ~GlContext() { End(); }
-    GlContext(GlContext const&) = delete;
-    void Current(bool on)
-    {
-        eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, on ? m_context : EGL_NO_CONTEXT);
-    }
-
-private:
-    template <typename T>
-    static T Function(const char* name) { return reinterpret_cast<T>(eglGetProcAddress(name)); }
-
-    bool Start(EGLDisplay display)
-    {
-        if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) return false;
-        m_display = display;
-        const EGLint wanted[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
-        const EGLint version[] = {EGL_CONTEXT_MAJOR_VERSION, 4, EGL_CONTEXT_MINOR_VERSION, 5,
-                                  EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT, EGL_NONE};
-        EGLConfig config = nullptr;
-        EGLint count = 0;
-        if (!eglChooseConfig(display, wanted, &config, 1, &count) || count != 1 || !eglBindAPI(EGL_OPENGL_API)) return false;
-        m_context = eglCreateContext(display, config, EGL_NO_CONTEXT, version);
-        return m_context && eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, m_context);
-    }
-    static bool RunsOn(CardPicture::Memory const& picture)
-    {
-        const auto integers = Function<void (*)(GLenum, GLint*)>("glGetIntegerv");
-        const auto uuid = Function<void (*)(GLenum, GLuint, GLubyte*)>("glGetUnsignedBytei_vEXT");
-        constexpr GLenum kCount = 0x9596, kDevice = 0x9597; // GL_NUM_DEVICE_UUIDS_EXT, GL_DEVICE_UUID_EXT
-        GLint count = 0;
-        if (integers && uuid) integers(kCount, &count);
-        for (GLint i = 0; i < count; ++i) {
-            GLubyte device[16] = {};
-            uuid(kDevice, GLuint(i), device);
-            if (std::memcmp(device, picture.deviceId, sizeof(device)) == 0) return true;
-        }
-        return false;
-    }
-    void End()
-    {
-        if (m_display == EGL_NO_DISPLAY) return;
-        Current(false);
-        if (m_context) eglDestroyContext(m_display, m_context);
-        eglTerminate(m_display);
-        m_context = EGL_NO_CONTEXT;
-        m_display = EGL_NO_DISPLAY;
-    }
-
-    EGLDisplay m_display = EGL_NO_DISPLAY;
-    EGLContext m_context = EGL_NO_CONTEXT;
-};
-#endif
-
 // Such a context with OpenUSD's functions for it.
 class Context {
 public:
-    explicit Context(CardPicture::Memory const& picture) : m_gl(picture)
+    explicit Context(CardPicture::Memory const& picture)
+        : m_gl([&](unsigned char const* device) { return std::memcmp(device, picture.deviceId, sizeof(picture.deviceId)) == 0; })
     {
+        if (!m_gl.Current(true)) throw Skip("no EGL device is the graphics card of the Vulkan device");
         if (!GarchGLApiLoad()) throw std::runtime_error("no OpenGL functions");
         m_hgi = pxr::Hgi::CreateNamedHgi(pxr::HgiTokens->OpenGL);
     }
@@ -632,6 +615,11 @@ void CheckLost(Previews& previews)
     }
     check(!previews.device.KeepsPreviews() && copied > 0, "the device is lost after " + std::to_string(copied) + " copies");
     check(held && !held->Read(&error) && !error.empty(), "a lost device gives no pixels");
+    const auto geometry = held ? held->Geometry() : nullptr;
+    const auto pixels = geometry ? geometry->Read() : nullptr;
+    check(pixels && pixels->depth.size() == size_t(previews.previewWidth) * previews.previewHeight &&
+              std::set<float>(pixels->depth.begin(), pixels->depth.end()).size() > 100,
+          "a lost device leaves the hits and the depth of its last picture");
     check(previews.device.TrimPreviews(0ms), "a lost device has nothing to give back");
     check(!previews.Host().colour.empty(), "the previews go on through host memory");
     held.reset();
@@ -675,7 +663,10 @@ int main(int argc, char** argv)
             device->RequireDevice();
             ComparePixels(previews);
             CheckMemory(previews);
+            CheckGeometry(previews);
             CheckLimits(previews);
+            const Kept read = KeepGeometry(previews), unread = KeepGeometry(previews);
+            check(read.Same(), "the hits and the depth are read before the device ends");
             const Picture kept = previews.Card();
             device.reset();
             // The device ends on a thread of its own.
@@ -683,6 +674,10 @@ int main(int argc, char** argv)
             SharedHandle memory, semaphore;
             check(kept && !kept->Read(&error) && !kept->TakeSignal() && !kept->ExportHandles(&memory, &semaphore, &error),
                   "a picture outlives its device");
+            check(read.Same() && unread.Same(), "hits and depth outlive their device, read before or not");
+            const auto geometry = kept ? kept->Geometry()->Read() : nullptr;
+            check(geometry && geometry->depth.size() == size_t(previews.previewWidth) * previews.previewHeight,
+                  "a picture that outlives its device still gives them");
         }
     } catch (Skip const& skip) {
         std::cout << "skipped: " << skip.what() << '\n';

@@ -19,8 +19,8 @@ void ScreenPass::AddQuad(Quads *quads, float x0, float y0, float x1, float y1, f
 }
 
 ScreenPass::ScreenPass(Hgi *hgi, std::string name, HgiShaderFunctionDesc fragment, uint32_t constantBytes,
-                       HgiAttachmentDesc const &blending)
-    : _hgi(hgi), _name(std::move(name))
+                       HgiAttachmentDesc const &blending, Output output)
+    : _hgi(hgi), _name(std::move(name)), _depth(output == Output::kDepth)
 {
     HgiShaderFunctionDesc vertex;
     vertex.debugName = _name + " vertex";
@@ -33,7 +33,8 @@ ScreenPass::ScreenPass(Hgi *hgi, std::string name, HgiShaderFunctionDesc fragmen
     fragment.debugName = _name + " fragment";
     fragment.shaderStage = HgiShaderStageFragment;
     HgiShaderFunctionAddStageInput(&fragment, "uvOut", "vec2");
-    HgiShaderFunctionAddStageOutput(&fragment, "hd_FragColor", "vec4", "color");
+    if (_depth) HgiShaderFunctionAddStageOutput(&fragment, "gl_FragDepth", "float", "depth(any)");
+    else HgiShaderFunctionAddStageOutput(&fragment, "hd_FragColor", "vec4", "color");
     HgiShaderProgramDesc program;
     program.debugName = _name;
     program.shaderFunctions = {_hgi->CreateShaderFunction(vertex), _hgi->CreateShaderFunction(fragment)};
@@ -67,15 +68,19 @@ ScreenPass::ScreenPass(Hgi *hgi, std::string name, HgiShaderFunctionDesc fragmen
     _description.debugName = _name;
     _description.primitiveType = HgiPrimitiveTypeTriangleList;
     _description.vertexBuffers = {vertices};
-    _description.depthState.depthTestEnabled = false;
-    _description.depthState.depthWriteEnabled = false;
+    // OpenGL writes depth only where it tests it.
+    _description.depthState.depthTestEnabled = _depth;
+    _description.depthState.depthWriteEnabled = _depth;
+    _description.depthState.depthCompareFn = HgiCompareFunctionAlways;
     _description.depthState.stencilTestEnabled = false;
     _description.multiSampleState.alphaToCoverageEnable = false;
     _description.rasterizationState.cullMode = HgiCullModeNone;
     _description.shaderConstantsDesc.byteSize = constantBytes;
     _description.shaderConstantsDesc.stageUsage = HgiShaderStageFragment;
-    _description.colorAttachmentDescs = {blending};
-    _description.colorAttachmentDescs[0].storeOp = HgiAttachmentStoreOpStore;
+    HgiAttachmentDesc attachment = blending;
+    attachment.storeOp = HgiAttachmentStoreOpStore;
+    if (_depth) _description.depthAttachmentDesc = attachment;
+    else _description.colorAttachmentDescs = {attachment};
 
     HgiSamplerDesc sampler;
     sampler.debugName = _name;
@@ -126,7 +131,7 @@ HgiBufferHandle ScreenPass::MakeBuffer(Quads const &quads)
 HgiGraphicsPipelineHandle const &ScreenPass::Pipeline(HgiTextureHandle const &target, bool keep)
 {
     HgiTextureDesc const &texture = target->GetDescriptor();
-    HgiAttachmentDesc &attachment = _description.colorAttachmentDescs[0];
+    HgiAttachmentDesc &attachment = _depth ? _description.depthAttachmentDesc : _description.colorAttachmentDescs[0];
     HgiMultiSampleState &samples = _description.multiSampleState;
     if (attachment.format != texture.format || attachment.usage != texture.usage ||
         samples.sampleCount != texture.sampleCount) {
@@ -170,7 +175,9 @@ void ScreenPass::Submit(HgiTextureHandle const &source, HgiTextureHandle const &
     }
     HgiGraphicsCmdsDesc description;
     description.colorAttachmentDescs = pipeline->GetDescriptor().colorAttachmentDescs;
-    description.colorTextures = {target};
+    description.depthAttachmentDesc = pipeline->GetDescriptor().depthAttachmentDesc;
+    if (_depth) description.depthTexture = target;
+    else description.colorTextures = {target};
     GfVec3i const &size = target->GetDescriptor().dimensions;
     HgiGraphicsCmdsUniquePtr commands = _hgi->CreateGraphicsCmds(description);
     commands->PushDebugGroup(_name.c_str());
