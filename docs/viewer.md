@@ -17,7 +17,7 @@ It renders on the GPU if it can, else on the CPU ([Requirements](site/get-starte
 ### Windows
 
 1. Right-click the zip and choose **Extract All**. The viewer cannot start from inside the zip.
-2. In the new folder `prismrt-viewer-<version>`, double-click **PrismRT Viewer**.
+2. Open the new folder, then the folder `prismrt-viewer-<version>` in it, and double-click **PrismRT Viewer**.
 
 Windows can say that it protected your PC, because the program is not signed: select **More info**, then **Run anyway**. Windows 11's Smart App Control has no such button. Where it is on, it blocks the viewer. Its setting is in the Windows Security app ([Microsoft's answers](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)).
 
@@ -42,7 +42,7 @@ The viewer needs x86_64 with glibc 2.28 or later, an X11 or Wayland session, `li
 1. Double-click the zip, unless your browser has already extracted it.
 2. In the new folder, double-click **PrismRT Viewer**. You can move it to Applications first, or to any other folder.
 
-macOS does not open it the first time, because Apple has not checked the app (it is not notarized). Click **Done** in the message. Then open **System Settings > Privacy & Security**, scroll down to **Security** and click **Open Anyway**. The button is there for about an hour ([Apple's instructions](https://support.apple.com/en-us/102445)). In a terminal, this line does the same for a viewer in Applications:
+macOS does not open it the first time, because Apple has not checked the app (it is not notarized). Click **Done** in the message. Then open **System Settings > Privacy & Security**, scroll down to **Security** and click **Open Anyway**. The button is there for about an hour ([Apple's instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)). macOS asks once more: click **Open** or **Open Anyway**, and enter your password if it asks for it. In a terminal, this line does the same for a viewer in Applications:
 
 ```sh
 xattr -dr com.apple.quarantine "/Applications/PrismRT Viewer.app"

@@ -14,6 +14,8 @@ is not notarized). Allow it once:
 1. Double-click PrismRT Viewer, and click Done in the message.
 2. Open System Settings > Privacy & Security, scroll down to Security, and click
    Open Anyway. The button is there for about an hour.
+3. macOS asks once more: click Open or Open Anyway, and enter your password if
+   it asks for it.
 
 To open a file, drop it on the window or use the Open button. The window also
 offers sample scenes. The first picture of a scene takes longer, because its

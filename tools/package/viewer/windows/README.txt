@@ -8,7 +8,8 @@ Start it
 --------
 1. Extract the whole zip first: right-click it and choose Extract All. The
    viewer cannot start from inside the zip.
-2. In the new folder prismrt-viewer-<version>, double-click PrismRT Viewer.exe.
+2. Open the new folder, then the folder prismrt-viewer-<version> in it, and
+   double-click PrismRT Viewer.exe.
 
 Windows can say that it protected your PC, because the program is not signed:
 click More info, then Run anyway. Windows 11's Smart App Control has no such
