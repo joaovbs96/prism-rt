@@ -1,7 +1,5 @@
-// Previews that stay on the graphics card (prism:hydra:gpuPresentation) in programs that keep Hydra's own
-// tasks (prism:hydra:nativeTasks off): UsdImagingGLEngine, a render index with HdxTaskController, and a
-// program that draws itself and asks the render buffers for their textures. They draw with HgiGL, without a
-// display. docs/hydra_internals.md shows parts of the three hosts.
+// Previews that stay on the graphics card in three programs that keep Hydra's own tasks: UsdImagingGLEngine,
+// HdxTaskController, and one that draws itself. docs/hydra_internals.md shows parts of them.
 // prism_hydra_stock_presentation_test <part> <scene> <camera> <cache folder>
 #include "../gl_context.h"
 #include "hgi_objects.h"
@@ -23,6 +21,7 @@
 #include <pxr/imaging/hd/rendererPluginRegistry.h>
 #include <pxr/imaging/hd/selection.h>
 #include <pxr/imaging/hd/tokens.h>
+#include <pxr/imaging/hdx/aovInputTask.h>
 #include <pxr/imaging/hdx/colorCorrectionTask.h>
 #include <pxr/imaging/hdx/pickTask.h>
 #include <pxr/imaging/hdx/renderTask.h>
@@ -163,6 +162,8 @@ class Host {
 public:
     virtual ~Host() = default;
     virtual void Draw() = 0;
+    // The same, with a stop when the picture is chosen and nothing is drawn over it yet.
+    virtual void Draw(std::function<void()> const&) { throw std::runtime_error("this program does not stop in a draw"); }
     virtual void SetView(GfMatrix4d const& view, GfMatrix4d const& projection) = 0;
     virtual void SetSize(int width, int height) = 0;
     virtual void SetOutput(TfToken const& name) = 0;
@@ -283,6 +284,19 @@ public:
         if (m_draws == Draws::Itself) Show();
         else MapAll();
         m_hgi->EndFrame();
+    }
+    void Draw(std::function<void()> const& chosen) override
+    {
+        m_stage->ApplyPendingUpdates();
+        const HdTaskSharedPtrVector tasks = m_controller->GetRenderingTasks();
+        auto const input = std::find_if(tasks.begin(), tasks.end(), [](HdTaskSharedPtr const& task) {
+            return std::dynamic_pointer_cast<HdxAovInputTask>(task) != nullptr;
+        });
+        Require(input != tasks.end(), "no task takes the picture");
+        HdTaskSharedPtrVector first(tasks.begin(), input + 1), rest(input + 1, tasks.end());
+        m_engine.Execute(m_index.get(), &first);
+        chosen();
+        m_engine.Execute(m_index.get(), &rest);
     }
     void SetView(GfMatrix4d const& view, GfMatrix4d const& projection) override
     {
@@ -454,6 +468,7 @@ public:
     Host* operator->() { return m_host.get(); }
     void Set(TfToken const& name, bool value)
     {
+        if (name == kPresentation) m_onCard = value;
         m_host->Set(name, VtValue(value && !(g_featureOff && name == kPresentation)));
     }
     void Resize(int width, int height)
@@ -466,6 +481,21 @@ public:
     {
         m_view = (GfMatrix4d().SetRotate(GfRotation(GfVec3d::YAxis(), degrees)) * m_scene.camera).GetInverse();
         m_host->SetView(m_view, m_scene.frustum.ComputeProjectionMatrix());
+    }
+    // Draws another view before its preview is there, and waits for that at the end of the draw or, with
+    // `inside`, in its middle. False when the draw had the preview, or none came.
+    bool DrawBehind(double degrees, bool inside)
+    {
+        const int64_t copies = Copies(), previews = Number("presentationCardPreviews");
+        auto wait = [&] {
+            const auto limit = Clock::now() + 1s;
+            while (Number("presentationCardPreviews") == previews && Clock::now() < limit)
+                std::this_thread::sleep_for(1ms);
+        };
+        Turn(degrees);
+        if (inside) m_host->Draw(wait);
+        else m_host->Draw(), wait();
+        return Copies() == copies && Number("presentationCardPreviews") > previews;
     }
     // Draws the next view of the move.
     void Move()
@@ -488,6 +518,23 @@ public:
     int64_t Textures() const { return Number("presentationTextures"); }
     int64_t Copies() const { return Number("presentationCardCopies"); }
     int64_t Reads() const { return Number("presentationCardReads"); }
+    // The empty answers because the card had not finished an earlier copy: the host reads such a preview.
+    int64_t Busy() const
+    {
+        const VtDictionary stats = m_host->Stats();
+        auto const answers = stats.find("presentationNoTextures");
+        if (answers == stats.end() || !answers->second.IsHolding<VtDictionary>()) return 0;
+        VtDictionary const& reasons = answers->second.UncheckedGet<VtDictionary>();
+        auto const found = reasons.find("the card is busy");
+        return found == reasons.end() ? 0 : std::atoll(TfStringify(found->second).c_str());
+    }
+    // The last preview stayed on the card, or could not because the card was late with the ones before.
+    bool OnCard(bool* late = nullptr) const
+    {
+        const bool host = Text("presentationPath") != "gpu";
+        if (late) *late = host;
+        return !host || Text("presentationFallbackReason") == "every picture is still in use";
+    }
     std::string Path() const
     {
         return m_kind + ": " + Text("presentationPath") + " (" + Text("presentationFallbackReason") + "), " +
@@ -511,26 +558,32 @@ public:
             Move();
         }
     }
-    // As many draws in a move, none of which may leave the card. The first ones find the program's host reads
-    // of before.
+    // As many draws in a move, which may leave the card only a few times, when it is late. The first ones
+    // find the program's host reads of before.
     void StayOnCard(int draws, std::string const& what, std::function<void()> const& eachDraw = {})
     {
         MoveOnCard(3);
-        const int64_t reads = Reads(), copies = Copies();
+        const int64_t reads = Reads(), copies = Copies(), busy = Busy();
+        const int few = 2 + draws / 5;
+        int waited = 0;
         for (int i = 0; i < draws; ++i) {
             Move();
             if (eachDraw) eachDraw();
-            Require(Text("presentationPath") == "gpu", what + ": a preview left the card: " + Path());
+            bool late = false;
+            Require(OnCard(&late), what + ": a preview left the card: " + Path());
+            waited += late;
             std::this_thread::sleep_for(4ms);
         }
-        Require(Reads() == reads, what + ": previews were read back: " + Path());
+        Require(waited <= few && Busy() - busy <= few, what + ": the card is late too often: " + Path());
+        Require(Reads() - reads <= Busy() - busy, what + ": previews were read back: " + Path());
         Require(Copies() >= copies + draws / 8, what + ": few previews were shown: " + Path());
     }
-    // Draws one view until its preview is on show; the render waits longer than that, until Finish or two
-    // seconds later.
-    Picture Rest(double degrees, TfToken const& texture = HdAovTokens->color)
+    // Draws one view until its preview is on show, from the card with the setting on; the render waits as
+    // long as it can be told to, or until Finish.
+    static constexpr auto kRest = 2000ms;
+    Picture Rest(double degrees, TfToken const& texture = HdAovTokens->color, bool colour = true)
     {
-        m_host->Set(TfToken("prism:preview:refinementDelayMs"), VtValue(2000));
+        m_host->Set(TfToken("prism:preview:refinementDelayMs"), VtValue(int(kRest.count())));
         // A preview, also when this view is on show already.
         Turn(degrees + 1);
         m_host->Draw();
@@ -543,6 +596,8 @@ public:
         }
         // It may have come after the last draw.
         m_host->Draw();
+        if (m_onCard && colour)
+            Require(Text("presentationPath") == "gpu", "no preview on the card at rest: " + Path());
         return ReadTexture(m_host->GetHgi(), m_host->Texture(texture));
     }
     Picture Shown(TfToken const& texture = HdAovTokens->color)
@@ -580,6 +635,7 @@ private:
     std::unique_ptr<Host> m_host;
     GfMatrix4d m_view{1.0};
     int m_width = 0, m_height = 0, m_step = 0;
+    bool m_onCard = false;
 };
 
 using Hosts = std::vector<std::string>;
@@ -641,21 +697,90 @@ void ShownAgain(Scene const& scene, std::string const& kind)
         const Picture first = card.Rest(3.0);
         const Picture depth = card.Shown(HdAovTokens->depth);
         const int64_t given = card.Textures(), copies = card.Copies();
-        for (int i = 0; i < 100; ++i) {
+        // Until the render may go on: a slow machine draws fewer.
+        const auto end = Clock::now() + View::kRest / 2;
+        int draws = 0;
+        for (; draws < 100 && Clock::now() < end; ++draws) {
             DrawOver(card->GetHgi(), card->Texture(HdAovTokens->color), card->Texture(HdAovTokens->depth));
-            if (i == 0) {
+            if (draws == 0) {
                 Require(card.Shown().values[0] == 3 && card.Shown(HdAovTokens->depth).values[0] == 0.25f,
                         "nothing was drawn over the textures");
             }
             card->Draw();
         }
         Require(card.Copies() == copies, "an unchanged picture was copied again");
-        Require(native ? card.Number("nativeTaskRuns") > 100 && given == 0 : card.Textures() == given + 100, "a picture shown again has no texture: " + card.Path());
+        Require(draws >= 5, "too few draws in a second: " + std::to_string(draws));
+        Require(native ? card.Number("nativeTaskRuns") > draws && given == 0 : card.Textures() == given + draws,
+                "a picture shown again has no texture: " + card.Path());
         Require(Largest(card.Shown(), first) == 0, "a picture shown again changes");
         Require(Largest(card.Shown(HdAovTokens->depth), depth) == 0, "the depth of a picture shown again changes");
         Same(first, host.Rest(3.0), selected ? "a preview with a highlight" : "a preview");
         Same(depth, host.Shown(HdAovTokens->depth), "its depth");
     }
+}
+
+// The prims under some pixels of the view that is drawn.
+SdfPathVector Picks(View& view)
+{
+    SdfPathVector prims;
+    for (int y = 30; y < view.Height(); y += 60)
+        for (int x = 30; x < view.Width(); x += 60) prims.push_back(view.PickAt(x, y));
+    return prims;
+}
+
+// A pick when the render thread is one preview ahead of the viewport finds what the viewport shows.
+void PickBehind(View& card, View& host)
+{
+    (void)host.Rest(2.0);
+    const SdfPathVector shown = Picks(host);
+    (void)host.Rest(12.0);
+    Require(Picks(host) != shown, "the picks of the two views do not differ");
+    for (int attempt = 0; attempt < 50; ++attempt) {
+        (void)card.Rest(2.0);
+        const auto start = Clock::now();
+        if (!card.DrawBehind(12.0, false)) continue;
+        const SdfPathVector picked = Picks(card);
+        if (Clock::now() - start > View::kRest * 3 / 4) continue; // passes may have taken its place
+        Require(picked == shown, "a pick finds a preview that is not on show yet");
+        std::cout << "a pick behind the render thread, at attempt " << attempt + 1 << '\n';
+        return;
+    }
+    throw std::runtime_error("no preview came after a draw: " + card.Path());
+}
+
+// The highlight in a move lies on the prim as the picture on show has it, not as a newer preview has.
+void HighlightInAMove(View& card, View& host, std::string const& kind, SdfPath const& prim)
+{
+    card->Select({prim});
+    host->Select({prim});
+    const Picture before = host.Rest(2.0), after = host.Rest(12.0);
+    Require(Different(before, after) > 1000, "the two views do not differ");
+    if (kind == "controller") {
+        for (int attempt = 0; attempt < 50; ++attempt) {
+            (void)card.Rest(2.0);
+            if (!card.DrawBehind(12.0, true)) continue;
+            Same(card.Shown(), before, "the highlight with a newer preview there");
+            std::cout << "a highlight behind the render thread, at attempt " << attempt + 1 << '\n';
+            return;
+        }
+        throw std::runtime_error("no preview came in the middle of a draw: " + card.Path());
+    }
+    // The engine's draws cannot be stopped: whichever view it shows, all of it is of that view.
+    (void)card.Rest(2.0);
+    int shown[2] = {};
+    for (int i = 0; i < 200; ++i) {
+        card.Turn(i % 4 < 2 ? 12.0 : 2.0);
+        card->Draw();
+        const Picture picture = card.Shown();
+        if (Largest(picture, before) <= kLargest) ++shown[0];
+        else if (Largest(picture, after) <= kLargest) ++shown[1];
+        else {
+            const bool first = Different(picture, before) < Different(picture, after);
+            Same(picture, first ? before : after, "a highlight in a move");
+        }
+    }
+    Require(shown[0] > 10 && shown[1] > 10, "a view was not shown in the move");
+    std::cout << "highlights in a move: " << shown[0] << " of one view, " << shown[1] << " of the other\n";
 }
 
 // Hydra's own selection and picks while the view moves: on the card, without a read, and the same.
@@ -668,9 +793,9 @@ void Selection(Scene const& scene, std::string const& kind)
     for (int round = 0; round < 4; ++round) {
         card.MoveOnCard(2);
         card->Select({prims[size_t(round) % prims.size()]});
-        const int64_t reads = card.Reads();
+        const int64_t reads = card.Reads(), busy = card.Busy();
         card.Move();
-        Require(card.Reads() == reads && card.Text("presentationPath") == "gpu",
+        Require(card.Reads() - reads <= card.Busy() - busy && card.OnCard(),
                 "a new selection reads a preview: " + card.Path());
         card->Select({});
     }
@@ -687,7 +812,7 @@ void Selection(Scene const& scene, std::string const& kind)
         highlighted += Different(expected, plain);
         // Right after a move, not only at rest.
         card.Move();
-        Require(card.Text("presentationPath") == "gpu", "the highlight left the card: " + card.Path());
+        Require(card.OnCard(), "the highlight left the card: " + card.Path());
     }
     std::cout << highlighted << " highlighted pixels\n";
     // As many as the prims have, without those behind others.
@@ -716,6 +841,8 @@ void Selection(Scene const& scene, std::string const& kind)
         }
     Require(card.Reads() == reads, "picks at rest read a preview");
     Require(prim > 50 && wrong == 0, std::to_string(wrong) + " picks select another prim, " + std::to_string(prim) + " any");
+    PickBehind(card, host);
+    HighlightInAMove(card, host, kind, prims.front());
     std::cout << card.Path() << '\n';
 }
 
@@ -729,7 +856,8 @@ void Outputs(Scene const& scene, std::string const& kind)
         card->SetOutput(output);
         host->SetOutput(output);
         for (int i = 0; i < 5; ++i) card.Move(), host.Move();
-        const Picture shown = card.Rest(2.0), expected = host.Rest(2.0);
+        const Picture shown = card.Rest(2.0, HdAovTokens->color, output == HdAovTokens->color);
+        const Picture expected = host.Rest(2.0);
         Require(shown.width == expected.width && !shown.values.empty() == !expected.values.empty(),
                 std::string("the output ") + name + " has another texture");
         if (!expected.values.empty()) Same(shown, expected, std::string("the output ") + name);
@@ -889,6 +1017,7 @@ void Lost(Scene const& scene)
     Require(!card.Finish().values.empty(), "no picture without the device");
 }
 
+// Negative where it is not measured.
 double ResidentMiB()
 {
 #if defined(__linux__)
@@ -900,23 +1029,23 @@ double ResidentMiB()
     }
     return double(resident) * double(sysconf(_SC_PAGESIZE)) / (1 << 20);
 #else
-    return 0;
+    return -1;
 #endif
 }
 
-// The card's free memory, of drivers that tell.
+// The card's free memory; negative of drivers that do not tell.
 int FreeCardMiB()
 {
-    GLint kilobytes = 0;
+    GLint kilobytes = -1024;
     glGetIntegerv(0x9049 /* GL_GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX */, &kilobytes);
-    while (glGetError() != GL_NO_ERROR) kilobytes = 0;
+    while (glGetError() != GL_NO_ERROR) kilobytes = -1024;
     return kilobytes / 1024;
 }
 
 // Some thousand draws with a selection and picks, and moves that stop: the memory and the Hgi objects,
 // against the same through host memory.
 struct Used {
-    double host = 0; // MiB, how much more than before
+    double host = 0; // MiB, the least of the second half of the rounds above the least of the first
     int card = 0;
     uint64_t objects = 0; // the most in 400 draws
 };
@@ -930,11 +1059,10 @@ Used Work(View& view, SdfPath const& selected)
     view->Select({selected});
     Require(Different(view.Rest(2.0), plain) > 1000, "nothing was highlighted");
     Used used;
-    double resident = 0;
+    double least[2] = {INFINITY, INFINITY};
     int free = 0;
     for (int round = 0; round < kWarmUp + kRounds; ++round) {
         if (round == kWarmUp) {
-            resident = ResidentMiB();
             free = FreeCardMiB();
         }
         for (int i = 0; i < 20; ++i) view.Move();
@@ -949,11 +1077,17 @@ Used Work(View& view, SdfPath const& selected)
         for (int i = 0; i < 12; ++i) view->Draw();
         if (round < kWarmUp) continue;
         used.objects = std::max(used.objects, objects);
-        used.host = ResidentMiB() - resident;
+        // Storage that comes and goes between two rounds is no growth.
+        const double resident = ResidentMiB();
+        double& half = least[round - kWarmUp >= kRounds / 2];
+        half = std::min(half, resident);
         used.card = free - FreeCardMiB();
-        std::cout << "  " << (round - kWarmUp + 1) * 400 << " draws: " << used.host << " MiB, on the card " << used.card
-                  << " MiB, " << objects << " Hgi objects\n";
+        std::cout << "  " << (round - kWarmUp + 1) * 400 << " draws: resident "
+                  << (resident < 0 ? "not measured" : std::to_string(resident) + " MiB") << ", more on the card "
+                  << (free < 0 ? "not measured" : std::to_string(used.card) + " MiB") << ", " << objects
+                  << " Hgi objects\n";
     }
+    used.host = least[1] - least[0];
     return used;
 }
 
@@ -973,8 +1107,11 @@ void Memory(Scene const& scene, std::string const& kind)
         host = Work(view, scene.prims.front());
         std::cout << view.Path() << std::endl;
     }
-    Require(card.host < std::max(host.host, 0.0) + 64 && card.card < 64, "the memory grows");
+    Require(card.host < std::max(host.host, 0.0) + 32 && card.card < 32,
+            "the memory grows by " + std::to_string(card.host) + " MiB, through host memory by " +
+                std::to_string(host.host) + ", on the card by " + std::to_string(card.card));
     Require(card.objects <= host.objects + 40, "each draw makes Hgi objects");
+    if (ResidentMiB() < 0) throw Skip("the host memory is not measured on this system; the rest passed");
 }
 
 Scene Load(std::string const& file, std::string const& camera)
