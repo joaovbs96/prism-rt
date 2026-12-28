@@ -70,6 +70,8 @@
 #include <unistd.h>
 #elif defined(__APPLE__)
 #include <mach/mach.h>
+#elif defined(_WIN32)
+#include <psapi.h>
 #endif
 
 PXR_NAMESPACE_USING_DIRECTIVE
@@ -1155,6 +1157,15 @@ void Faults(Scene const& scene, std::string const& kind)
     }
 }
 
+// Windows chooses the card of a context: another try would give the same one.
+void SkipOtherCard([[maybe_unused]] View const& view)
+{
+#if defined(_WIN32)
+    if (view.Text("presentationFallbackReason").find("graphics device") != std::string::npos)
+        throw Skip("OpenGL runs on another graphics card than the render: " + view.Path());
+#endif
+}
+
 // The device is lost in the middle of a move (PRISM_GPU_SIMULATE_DEVICE_LOST).
 void Lost(Scene const& scene)
 {
@@ -1163,6 +1174,7 @@ void Lost(Scene const& scene)
     while (card.Text("prismDevice").find("GPU device lost") == std::string::npos) {
         Require(Clock::now() < limit, "the device was not lost: " + card.Path());
         card.Move();
+        SkipOtherCard(card);
     }
     Require(card.Textures() > 0, "the device was lost before the first texture: " + card.Path());
     for (int i = 0; i < 20; ++i) card.Move();
@@ -1189,6 +1201,12 @@ double ResidentMiB()
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
     if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return -1;
     return double(info.phys_footprint) / (1 << 20);
+#elif defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = sizeof(counters);
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
+                              sizeof(counters))) return -1;
+    return double(counters.PrivateUsage) / (1 << 20);
 #else
     return -1;
 #endif
@@ -1275,9 +1293,14 @@ void Memory(Scene const& scene, std::string const& kind)
         host = Work(view, scene.prims.front());
         std::cout << view.Path() << std::endl;
     }
-    // The two halves are some 1,700 draws apart. On macOS the drivers' own storage counts, which comes and goes: by
-    // more than 8 MiB in some runs without growth over eight times as many draws.
-    Require(card.host < std::max(host.host, 0.0) + (kMetal ? 32 : 8) && card.card < 8,
+#if defined(__linux__)
+    constexpr double kOwnStorage = 8;
+#else
+    constexpr double kOwnStorage = 32;
+#endif
+    // The two halves are some 1,700 draws apart. Outside of Linux the drivers' own storage counts, which comes
+    // and goes: on macOS by more than 8 MiB in some runs without growth over eight times as many draws.
+    Require(card.host < std::max(host.host, 0.0) + kOwnStorage && card.card < 8,
             "the memory grows by " + std::to_string(card.host) + " MiB, through host memory by " +
                 std::to_string(host.host) + ", on the card by " + std::to_string(card.card));
     Require(card.objects <= host.objects + 40, "each draw makes Hgi objects");
@@ -1404,6 +1427,7 @@ int main(int argc, char** argv)
                     Require(Clock::now() < limit, "no preview on the card: " + probe.Path());
                     probe.Move();
                 }
+                if (probe.Copies() == 0) SkipOtherCard(probe);
                 if (probe.Copies() == 0) continue;
             }
             Run(part, scene, context);

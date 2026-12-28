@@ -387,7 +387,7 @@ set(_prism_stock_parts pictures:engine pictures:controller pictures:own again:en
     changes:controller others off faults:engine faults:own lost memory:engine memory:controller)
 if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND PRISM_ENABLE_VULKAN AND TARGET hgiGL)
     if(WIN32)
-        set(_prism_stock_hgi opengl32 user32 gdi32)
+        set(_prism_stock_hgi opengl32 user32 gdi32 psapi)
     else()
         find_package(OpenGL COMPONENTS EGL OpenGL)
         if(TARGET OpenGL::EGL)
