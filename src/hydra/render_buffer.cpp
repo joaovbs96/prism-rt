@@ -3,6 +3,7 @@
 #include "render_drive.h"
 #include "index_rprims.h"
 #include "scene_bridge.h"
+#include "stock_output.h"
 
 #include "device/card_picture.h"
 #include "renderer/logger.h"
@@ -31,8 +32,9 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 PrismRenderBuffer::PrismRenderBuffer(SdfPath const &id,
                                      HdRenderThread *renderThread,
-                                     std::shared_ptr<prism::hydra::RenderDrive> drive)
-    : HdRenderBuffer(id), _renderThread(renderThread), _drive(std::move(drive)) {}
+                                     std::shared_ptr<prism::hydra::RenderDrive> drive,
+                                     std::shared_ptr<prism::hydra::StockOutput> stock)
+    : HdRenderBuffer(id), _stock(std::move(stock)), _renderThread(renderThread), _drive(std::move(drive)) {}
 PrismRenderBuffer::~PrismRenderBuffer()
 {
     prism::hydra::RenderDrive::HostLock drive(_drive.get());
@@ -71,6 +73,10 @@ bool PrismRenderBuffer::Allocate(GfVec3i const &d, HdFormat format, bool ms)
         static_cast<size_t>(_width) * _height * HdDataSizeOfFormat(_format), 0);
     _deferred.reset();
     _frame.reset();
+    _DropCardPublication();
+    if (_stock) _stock->shown.Show(nullptr);
+    _isPreview.store(false);
+    _ownMap = false;
     _ClearRefinement();
     _denoisedPixels.reset(); _denoisedFrame.reset();
     _presentationSource.reset();
@@ -98,6 +104,10 @@ void PrismRenderBuffer::_Deallocate()
     _pixels.reset();
     _deferred.reset();
     _frame.reset();
+    _DropCardPublication();
+    if (_stock) _stock->shown.Show(nullptr);
+    _isPreview.store(false);
+    _ownMap = false;
     _ClearRefinement();
     _denoisedPixels.reset(); _denoisedFrame.reset();
     _presentationSource.reset();
@@ -142,6 +152,21 @@ void PrismRenderBuffer::_PinPublished(std::unique_lock<std::recursive_mutex> &lo
     }
 }
 
+void PrismRenderBuffer::_DropCardPublication()
+{
+    _cardPublication.reset();
+}
+
+// The ids of a preview from the card cost no read of the card, nor does the depth. What a host reads
+// of finished pictures says nothing about its previews.
+void PrismRenderBuffer::_NoteHostRead() const
+{
+    if (!_presentation || _cardRole == CardRole::Id) return;
+    const bool read = _presentation->Stock() ? _cardRole == CardRole::Colour && _isPreview.load()
+                                             : _deferred && _deferred->card;
+    if (read) _presentation->HostRead();
+}
+
 void PrismRenderBuffer::Pin()
 {
     auto lock = _LockForMap();
@@ -151,7 +176,7 @@ void PrismRenderBuffer::Pin()
 void *PrismRenderBuffer::Map()
 {
     auto lock = _LockForMap();
-    if (_mappers.load() == 0 && _deferred && _deferred->presentation) _deferred->presentation->HostRead();
+    if (_mappers.load() == 0 && !std::exchange(_ownMap, false)) _NoteHostRead();
     _PinPublished(lock);
     // Built once per pinned publication, so nested mappers share the pixels.
     // PrismRT's own tasks only pin (Pin), so the viewport does not pay for
@@ -509,7 +534,38 @@ PrismRenderBuffer::ReadView PrismRenderBuffer::CapturePresentation() const
     return view;
 }
 
-void PrismRenderBuffer::Resolve() {}
+void PrismRenderBuffer::Resolve()
+{
+    std::shared_ptr<prism::hydra::StockOutput> colour;
+    {
+        std::lock_guard lock(_mutex);
+        if (_cardRole == CardRole::Depth) colour = _colourStock.lock();
+    }
+    if (colour) colour->shown.DepthResolved();
+}
+
+void PrismRenderBuffer::NoteImageChange() const
+{
+    if (_drive) _drive->NoteImageChange();
+}
+
+VtValue PrismRenderBuffer::GetResource(bool) const
+{
+    std::shared_ptr<prism::hydra::StockOutput> stock;
+    bool depth = false;
+    {
+        std::lock_guard lock(_mutex);
+        // Pinned by PrismRT's own task, which shows it.
+        if (_mappers.load()) return {};
+        depth = _cardRole == CardRole::Depth;
+        stock = depth ? _colourStock.lock() : _format == HdFormatFloat32Vec4 ? _stock : nullptr;
+    }
+    VtValue resource;
+    if (stock) resource = depth ? stock->Depth(*this) : stock->Colour(*this);
+    std::lock_guard lock(_mutex);
+    _ownMap = resource.IsEmpty();
+    return resource;
+}
 
 void PrismRenderBuffer::ResetSamples()
 {
@@ -592,6 +648,7 @@ void PrismRenderBuffer::PublishPreviewFloat(
         values.size() < static_cast<size_t>(previewWidth) * previewHeight *
                             components) return;
     if (_width == 0 || _height == 0 || _format == HdFormatInvalid) return;
+    _isPreview.store(true);
     const size_t stride = HdDataSizeOfFormat(_format);
     if (deferred && !smooth) {
         // Encoded as the block magnification encodes it; magnified at a read.
@@ -809,11 +866,14 @@ void PrismRenderBuffer::_ExpandInto(uint8_t *pixels, unsigned int previewWidth, 
     });
 }
 
-void PrismRenderBuffer::PublishCard(std::shared_ptr<prism::device::CardPicture> picture, CardValues values,
-                                    std::shared_ptr<prism::hydra::CardPresentation> presentation, Frame frame)
+void PrismRenderBuffer::PublishCard(std::shared_ptr<prism::device::CardPicture> picture,
+                                    std::shared_ptr<const prism::hydra::CardPublication> publication)
 {
     if (_width == 0 || _height == 0 || _format == HdFormatInvalid) return;
-    _PublishDeferred({{}, 0, 0, std::move(picture), std::move(values), std::move(presentation)}, std::move(frame));
+    if (!TF_VERIFY(publication->Of(this))) return;
+    _isPreview.store(true);
+    Frame frame = publication->frame;
+    _PublishDeferred({{}, 0, 0, std::move(picture), std::move(publication)}, std::move(frame));
 }
 
 PrismRenderBuffer::CardView PrismRenderBuffer::CaptureCard() const
@@ -821,15 +881,26 @@ PrismRenderBuffer::CardView PrismRenderBuffer::CaptureCard() const
     std::lock_guard lock(_mutex);
     const GfVec4f background = _hasPresentationClearColor ? _presentationClearColor : GfVec4f(0.0f);
     if (_mappers.load()) return {{}, _mappedFrame, _labels, background};
-    return {_deferred ? _deferred->card : nullptr, _frame, _labels, background, _deferred};
+    return {_deferred ? _deferred->card : nullptr, _frame, _labels, background,
+            _deferred ? _deferred->publication : nullptr};
 }
 
 std::vector<uint8_t> PrismRenderBuffer::ReadCard(CardView const &view) const
 {
-    auto const read = view.picture && view.preview ? view.picture->Read(nullptr) : nullptr;
+    auto const read = view.picture && view.publication ? view.picture->Read(nullptr) : nullptr;
     if (!read) return {};
     std::vector<uint8_t> pixels(size_t(_width) * _height * HdDataSizeOfFormat(_format));
-    _EncodeCard(*view.preview, *read, pixels.data());
+    _EncodeCard(view.publication->Of(this)->values, *read, pixels.data());
+    return pixels;
+}
+
+std::vector<uint8_t> PrismRenderBuffer::ReadGeometry(prism::hydra::CardPublication const &publication) const
+{
+    auto const *output = publication.Of(this);
+    auto const geometry = output && publication.geometry ? publication.geometry->Read() : nullptr;
+    if (!geometry) return {};
+    std::vector<uint8_t> pixels(size_t(_width) * _height * HdDataSizeOfFormat(_format));
+    _EncodeCard(output->values, *geometry, pixels.data());
     return pixels;
 }
 
@@ -849,6 +920,12 @@ void PrismRenderBuffer::_PublishDeferred(DeferredPreview preview, Frame frame)
             preview.replaced = _WithoutScene(_PixelsFrame());
             preview.replacedLabels = _PixelsLabels();
         }
+        if (preview.card) {
+            _cardPublication = preview.publication;
+            _cardRole = _cardPublication->Of(this)->role;
+            _colourStock = _cardPublication->colour;
+            _presentation = _cardPublication->presentation;
+        } else _DropCardPublication();
         _deferred = std::make_shared<DeferredPreview>(std::move(preview));
         _frame = std::move(frame);
         previousPresentation = std::move(_presentationSnapshot);
@@ -858,12 +935,12 @@ void PrismRenderBuffer::_PublishDeferred(DeferredPreview preview, Frame frame)
     }
 }
 
-void PrismRenderBuffer::_EncodeCard(DeferredPreview const &preview, prism::device::CardPixels const &read,
+void PrismRenderBuffer::_EncodeCard(CardValues const &values, prism::device::CardPixels const &read,
                                     uint8_t *pixels) const
 {
     std::vector<float> floats;
     std::vector<int> ints;
-    preview.values(read, &floats, &ints);
+    values(read, &floats, &ints);
     const size_t count = static_cast<size_t>(read.width) * read.height;
     const size_t components = floats.size() / count;
     if (components > 1 && (read.width != _width || read.height != _height)) {
@@ -923,7 +1000,14 @@ void PrismRenderBuffer::_ResolveDeferred(std::unique_lock<std::recursive_mutex> 
         const auto labels = _labels;
         if (!keep) lock.unlock();
         std::string error;
-        auto const read = preview->card->Read(&error);
+        auto const &output = *preview->publication->Of(this);
+        // Only the colour has to come from the card.
+        auto const &geometry = preview->publication->geometry;
+        auto read = output.role == CardRole::Colour || !geometry ? nullptr : geometry->Read();
+        if (!read) {
+            read = preview->card->Read(&error);
+            preview->publication->presentation->read.fetch_add(1, std::memory_order_relaxed);
+        }
         if (!keep) lock.lock();
         if (!read) {
             prism::logging::Current().warnOnce("hydra", "card-preview",
@@ -933,7 +1017,7 @@ void PrismRenderBuffer::_ResolveDeferred(std::unique_lock<std::recursive_mutex> 
         if (_deferred != preview) continue;
         auto pixels = _TakeStorage();
         if (!keep) lock.unlock();
-        tbb::this_task_arena::isolate([&] { _EncodeCard(*preview, *read, pixels->data()); });
+        tbb::this_task_arena::isolate([&] { _EncodeCard(output.values, *read, pixels->data()); });
         if (!keep) lock.lock();
         if (_deferred == preview) return finish(std::move(pixels));
         if (!_deferred) return;
@@ -970,6 +1054,7 @@ bool PrismRenderBuffer::_RepublishUnchanged(unsigned int previewWidth, unsigned 
                 const bool wasDenoised = HasDenoisedPresentation(_frame);
                 auto const previousPicking = _frame ? _frame->picking : nullptr;
                 _frame = std::move(frame);
+                _DropCardPublication();
                 previousPresentation = std::move(_presentationSnapshot);
                 _ClearRefinement();
                 _unchangedPreviews.fetch_add(1, std::memory_order_relaxed);
@@ -1120,6 +1205,8 @@ void PrismRenderBuffer::Clear(VtValue const &value)
     _deferred.reset();
     _pixels = std::make_shared<std::vector<uint8_t>>(_workingPixels);
     _frame.reset();
+    _DropCardPublication();
+    _isPreview.store(false);
     _ClearRefinement();
     _denoisedPixels.reset(); _denoisedFrame.reset();
     _hasPublished = true;
@@ -1236,6 +1323,8 @@ void PrismRenderBuffer::PublishCleared(VtValue const &value)
         previous = std::exchange(_pixels, std::make_shared<std::vector<uint8_t>>(_workingPixels));
         _deferred.reset();
         _frame.reset();
+        _DropCardPublication();
+        _isPreview.store(false);
         _ClearRefinement();
         _denoisedPixels.reset(); _denoisedFrame.reset();
         _hasPublished = true;
@@ -1246,6 +1335,7 @@ void PrismRenderBuffer::PublishCleared(VtValue const &value)
 void PrismRenderBuffer::Publish(Frame frame)
 {
     const auto start = std::chrono::steady_clock::now();
+    _isPreview.store(false);
     _PublishWorking(std::move(frame));
     _publishNanoseconds.fetch_add(static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1268,6 +1358,7 @@ void PrismRenderBuffer::_PublishWorking(Frame frame)
         // A deferred preview nobody read is replaced unmagnified.
         _deferred.reset();
         _frame = std::move(frame);
+        _DropCardPublication();
         // Releasing a pass can free thousands of tile allocations. Retire
         // those outside the publication lock so a host Map never waits for
         // tile destruction while trying to display the completed image.

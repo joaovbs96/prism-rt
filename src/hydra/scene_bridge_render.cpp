@@ -2,6 +2,7 @@
 // bound render buffers, progress and the statistics (GetStats).
 #include "scene_bridge_impl.h"
 #include "card_presentation.h"
+#include "stock_output.h"
 #include "camera/camera_ray_diagnostics.h"
 #include "camera/camera_rays.h"
 #include "core/frame_timeline.h"
@@ -473,6 +474,11 @@ void SceneBridge::Render()
         bool PrepareCardPreview(prism::device::CardPreview &preview) override
         {
             // Other outputs and formats go through host memory.
+            auto refuse = [&](size_t output, char const *what) {
+                if (impl.cardPresentation && impl.cardPresentation->Usable())
+                    refusal = std::string(what) + bindings[output].aovName.GetString() + " needs host memory";
+                return false;
+            };
             bool color = false;
             for (size_t i = 0; i < bindings.size(); ++i) {
                 PrismRenderBuffer const *buffer = buffers[i];
@@ -481,8 +487,10 @@ void SceneBridge::Render()
                 const HdFormat format = kind == AovKind::Color ? HdFormatFloat32Vec4
                     : kind == AovKind::Depth ? HdFormatFloat32
                     : DeferPreview(i) ? HdFormatInt32 : HdFormatInvalid;
-                if (format == HdFormatInvalid || buffer->GetFormat() != format ||
-                    buffer->GetWidth() != width || buffer->GetHeight() != height) return false;
+                if (format == HdFormatInvalid) return refuse(i, "the output ");
+                if (buffer->GetFormat() != format) return refuse(i, "the format of the output ");
+                if (buffer->GetWidth() != width || buffer->GetHeight() != height)
+                    return refuse(i, "the size of the output ");
                 color = color || kind == AovKind::Color;
             }
             if (!color || !impl.cardPresentation || !impl.cardPresentation->NextPreview()) return false;
@@ -502,20 +510,30 @@ void SceneBridge::Render()
         void PublishCardPreview(std::shared_ptr<prism::device::CardPicture> const &picture, Frame const &frame) override
         {
             using Pixels = prism::device::CardPixels;
+            using Role = PrismRenderBuffer::CardRole;
+            auto publication = std::make_shared<CardPublication>();
+            publication->serial = impl.cardPresentation->NextSerial();
+            publication->frame = Published(frame);
+            publication->geometry = picture->Geometry();
+            publication->presentation = impl.cardPresentation;
             for (size_t i : prism::session::PublicationOrder(bindings.size(),
                      [&](size_t output) { return _AovKind(bindings[output].aovName); })) {
                 if (!buffers[i]) continue;
                 const AovKind kind = _AovKind(bindings[i].aovName);
                 PrismRenderBuffer::CardValues values;
-                if (kind == AovKind::Color)
+                Role role = Role::Id;
+                if (kind == AovKind::Color) {
+                    role = Role::Colour;
+                    publication->colour = buffers[i]->GetStockOutput();
                     values = [](Pixels const &pixels, std::vector<float> *floats, std::vector<int> *) {
                         *floats = pixels.colour;
                     };
-                else if (kind == AovKind::Depth)
+                } else if (kind == AovKind::Depth) {
+                    role = Role::Depth;
                     values = [](Pixels const &pixels, std::vector<float> *floats, std::vector<int> *) {
                         *floats = pixels.depth;
                     };
-                else
+                } else {
                     values = [kind, camera = camera, snapshot = snapshot](Pixels const &pixels, std::vector<float> *,
                                                                           std::vector<int> *ints) {
                         RTCRayHit miss{};
@@ -528,8 +546,11 @@ void SceneBridge::Render()
                             _ResolvePrimaryAov(kind, hit, camera, snapshot.get(), nullptr, &(*ints)[pixel]);
                         });
                     };
-                buffers[i]->PublishCard(picture, std::move(values), impl.cardPresentation, Published(frame));
+                }
+                publication->outputs.push_back({buffers[i], role, std::move(values)});
             }
+            for (CardPublication::Output const &output : publication->outputs)
+                output.buffer->PublishCard(picture, publication);
             impl.cardPresentation->NotePreview(true);
         }
         void PublishDenoised(size_t output, std::vector<float> const &rgba, unsigned width, unsigned height,

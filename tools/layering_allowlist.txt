@@ -44,6 +44,7 @@ src/hydra/presentation_tasks.cpp -> src/device/card_picture.h  # hydra must not 
 src/hydra/render_buffer.cpp -> src/device/card_picture.h  # hydra must not include device
 src/hydra/scene_bridge.h -> src/device/device.h  # hydra must not include device
 src/hydra/scene_bridge_impl.h -> src/material/mdl/context.h  # hydra must not include mdl
+src/hydra/stock_cards.cpp -> src/device/card_picture.h  # hydra must not include device
 src/hydra/task_delegate.cpp -> src/device/device.h  # hydra must not include device
 src/hydra/task_delegate.cpp -> src/device/device_teardown.h  # hydra must not include device
 src/hydra/vulkan_to_gl.cpp -> src/device/card_picture.h  # hydra must not include device

@@ -9,6 +9,7 @@
 #include "scene_bridge.h"
 #include "selection_settings.h"
 #include "native_tasks.h"
+#include "stock_cards.h"
 #include "transport_filter.h"
 #include "device/device.h"
 #include "device/device_teardown.h"
@@ -21,6 +22,7 @@
 
 #include "pxr/imaging/hd/aov.h"
 #include "pxr/imaging/hd/camera.h"
+#include "pxr/imaging/hd/driver.h"
 #include "pxr/imaging/hd/instancer.h"
 #include "pxr/imaging/hd/instancedBySchema.h"
 #include "pxr/imaging/hd/instancerTopologySchema.h"
@@ -36,6 +38,8 @@
 #include "pxr/imaging/hd/sceneGlobalsSchema.h"
 #include "pxr/imaging/hd/utils.h"
 #include "pxr/imaging/hd/selectionsSchema.h"
+#include "pxr/imaging/hgi/hgi.h"
+#include "pxr/imaging/hgi/tokens.h"
 #include "pxr/base/tf/diagnostic.h"
 #include "pxr/usd/sdf/assetPath.h"
 
@@ -82,6 +86,7 @@ PrismTaskDelegate::PrismTaskDelegate()
       _thread(_renderThread.get()),
       _drive(std::make_shared<prism::hydra::RenderDrive>()),
       _taskContext(std::make_shared<prism::hydra::TaskContext>()),
+      _stockCards(std::make_shared<prism::hydra::StockCards>()),
       _selectionSettings(_taskContext->selectionSettings),
       _rprimIds(std::make_shared<PrismRprimIds>(_drive)),
       _resources(std::make_shared<PrismResourceRegistry>())
@@ -89,6 +94,14 @@ PrismTaskDelegate::PrismTaskDelegate()
     static_cast<PrismResourceRegistry &>(*_resources).SetReload([this](std::string const &path) {
         if (_bridge) _bridge->ReloadResource(path);
     });
+    _stockCards->SetPresentation(_taskContext->cardPresentation);
+}
+
+void PrismTaskDelegate::SetDrivers(HdDriverVector const &drivers)
+{
+    for (HdDriver const *driver : drivers)
+        if (driver && driver->name == HgiTokens->renderDriver && driver->driver.IsHolding<Hgi *>())
+            _stockCards->SetHgi(driver->driver.UncheckedGet<Hgi *>());
 }
 
 PrismTaskDelegate::~PrismTaskDelegate()
@@ -123,6 +136,7 @@ void PrismTaskDelegate::SetTerminalSceneIndex(
         _taskContext = _transport->GetTaskContext();
         _sourceSceneIndex = _transport->GetSourceSceneIndex();
         _selectionSettings = _taskContext->selectionSettings;
+        _stockCards->SetPresentation(_taskContext->cardPresentation);
     } else if (terminalSceneIndex) {
         // A host that builds its own HdRenderIndex for the delegate
         // (HdRenderIndex::New, as Hydra 1 hosts do) bypasses the plugin's
@@ -215,10 +229,10 @@ HdSprim *PrismTaskDelegate::CreateFallbackSprim(TfToken const &type)
 { return type == HdPrimTypeTokens->camera ? new HdCamera(SdfPath::EmptyPath()) : nullptr; }
 void PrismTaskDelegate::DestroySprim(HdSprim *p) { delete p; }
 HdBprim *PrismTaskDelegate::CreateBprim(TfToken const &type, SdfPath const &id)
-{ return type == HdPrimTypeTokens->renderBuffer ? new PrismRenderBuffer(id, _thread, _drive) : nullptr; }
+{ return type == HdPrimTypeTokens->renderBuffer ? new PrismRenderBuffer(id, _thread, _drive, _stockCards->MakeOutput()) : nullptr; }
 HdBprim *PrismTaskDelegate::CreateFallbackBprim(TfToken const &type)
 { return type == HdPrimTypeTokens->renderBuffer
-    ? new PrismRenderBuffer(SdfPath::EmptyPath(), _thread, _drive) : nullptr; }
+    ? new PrismRenderBuffer(SdfPath::EmptyPath(), _thread, _drive, _stockCards->MakeOutput()) : nullptr; }
 void PrismTaskDelegate::DestroyBprim(HdBprim *p)
 {
     if (_bridge)
@@ -334,6 +348,17 @@ VtDictionary PrismTaskDelegate::GetRenderStats() const
     result["presentationFallbackReason"] = VtValue(presentation.Fallback());
     result["presentationCardPreviews"] = VtValue(static_cast<int64_t>(presentation.published.load()));
     result["presentationCardCopies"] = VtValue(static_cast<int64_t>(presentation.drawn.load()));
+    // Outputs of such previews whose readers waited for a copy to host memory.
+    result["presentationCardReads"] = VtValue(static_cast<int64_t>(presentation.read.load()));
+    // A host's own tasks, or a program that asks the colour buffer for its texture
+    // (HdRenderBuffer::GetResource): the textures given, the working copies drawn for them, and the
+    // draws that got none, by reason.
+    result["presentationTextures"] = VtValue(static_cast<int64_t>(presentation.StockAnswers()));
+    result["presentationTextureDraws"] = VtValue(static_cast<int64_t>(presentation.stockDraws.load()));
+    VtDictionary refused;
+    for (auto const &[reason, count] : presentation.StockEmptyAnswers())
+        refused[reason] = VtValue(static_cast<int64_t>(count));
+    result["presentationNoTextures"] = VtValue(refused);
     // The switched tasks (prism:hydra:nativeTasks): executions of Prism's own
     // and of the host's stock tasks.
     result["nativeTaskRuns"] = VtValue(static_cast<int64_t>(
