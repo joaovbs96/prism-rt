@@ -250,7 +250,8 @@ try writeIcns(out.appendingPathComponent("prismrt-viewer.icns"))
 try writeIco([16, 20, 24, 32, 40, 48, 64, 256], out.appendingPathComponent("prismrt-viewer.ico"))
 write([(background(1), 1), (background(2), 2)], out.appendingPathComponent("background.tiff"), "public.tiff")
 // The sizes of Inno Setup's picture areas (WizardImageFile and WizardSmallImageFile in its help).
-for (width, height) in [(202, 386), (269, 515), (336, 643), (403, 772), (430, 824), (498, 953), (534, 1022)] {
+// The side pictures are large, so they have only four of the seven: Setup stretches the nearest one.
+for (width, height) in [(202, 386), (336, 643), (430, 824), (534, 1022)] {
     write([(panel(CGFloat(width), CGFloat(height)), 1)], out.appendingPathComponent("wizard-\(width).png"), "public.png")
 }
 for size in [58, 77, 97, 116, 124, 143, 159] {

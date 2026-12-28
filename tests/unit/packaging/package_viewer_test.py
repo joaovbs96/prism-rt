@@ -497,8 +497,8 @@ def test_setup(base: Path) -> None:
     limit = re.search(r"fewer than (\d+) characters", (ROOT / "tools/package/viewer/windows/README.txt").read_text())[1]
     check(f"Length(Folder) < {limit};" in text and f"fewer than {limit} characters" in text, "the longest path of the folder")
     artwork = ROOT / "tools/package/viewer/artwork"
-    # The help of Inno Setup 6.7 for WizardImageFile and WizardSmallImageFile, 100% to 250%.
-    sizes = {"wizard": [(202, 386), (269, 515), (336, 643), (403, 772), (430, 824), (498, 953), (534, 1022)],
+    # The help of Inno Setup 6.7 for WizardImageFile (four of its sizes) and WizardSmallImageFile, 100% to 250%.
+    sizes = {"wizard": [(202, 386), (336, 643), (430, 824), (534, 1022)],
              "small": [(size, size) for size in (58, 77, 97, 116, 124, 143, 159)]}
     for name, expected in sizes.items():
         check(settings["WizardImageFile" if name == "wizard" else "WizardSmallImageFile"] == f"artwork\\{name}-*.png", name)
