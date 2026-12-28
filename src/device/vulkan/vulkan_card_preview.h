@@ -59,7 +59,7 @@ public:
     // Gives back the memory that no picture uses, unless a picture was made within `unused`; true
     // when none is left. `freed`: whether some was.
     bool Trim(std::chrono::milliseconds unused, bool* freed = nullptr);
-    // Ends all work: pictures still held give no pixels.
+    // Ends all work: pictures still held give no pixels but their hits and depth.
     void Close();
     // The device goes (idle, or `hung`: its objects are left). Closes too.
     void Shutdown(bool hung);
