@@ -7,6 +7,7 @@
 #include "device/gpu/hlsl_compiler.h"
 #include "device/vulkan/vulkan_material_calls.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -25,6 +26,8 @@ PRISM_INTERNAL_API std::vector<RaygenVariant> PackedRaygens();
 struct PackedSource {
     std::string name, source;
     gpu::HlslStage stage;
+    // The raygen shaders that differ only in their reorder mode share a group; any other shader has its own.
+    size_t group = 0;
 };
 // Every shader of the pack, each source once, assembled as the device does.
 PRISM_INTERNAL_API bool PackedSources(std::vector<PackedSource>* sources, std::string* error);
