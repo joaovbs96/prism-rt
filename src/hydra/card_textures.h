@@ -49,12 +49,10 @@ public:
     CardTextures(CardTextures const &) = delete;
     CardTextures &operator=(CardTextures const &) = delete;
 
-    // Makes the importer. A failure ends the previews on the card (CardPresentation::Fail).
-    bool Prepare(pxr::Hgi *hgi, std::shared_ptr<CardPresentation> const &presentation);
-    // The same for a host's own tasks. Without a context, in another one or with another graphics API,
-    // the viewport takes no previews for now: false with `notNow`, and nothing has failed.
-    bool PrepareStock(pxr::Hgi *hgi, std::shared_ptr<CardPresentation> const &presentation, std::string *reason,
-                      bool *notNow);
+    // Makes the importer. A failure ends the previews on the card (CardPresentation::Fail). With `reason`,
+    // for a host's own tasks, it is none that the thread has no or another graphics context, or `hgi` is
+    // another API's: the viewport takes no previews for now.
+    bool Prepare(pxr::Hgi *hgi, std::shared_ptr<CardPresentation> const &presentation, std::string *reason = nullptr);
 
     enum class Shown {
         New,  // the textures hold the picture since now
