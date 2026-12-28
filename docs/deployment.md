@@ -10,14 +10,14 @@ How to make the packages of PrismRT and PrismRT Viewer, change a dependency vers
 | Linux, for glibc 2.28 and later | `tools/build_wheels_manylinux.sh --package --pbrt-source ... <folder>` ([below](#manylinux-container)) |
 | [PrismRT Viewer](#prismrt-viewer), on each system | `python3 tools/package_viewer.py --package <folder of the PrismRT package>` |
 
-Each script makes one archive from a finished build, named `prismrt-<version>-<os>-<arch>`: `prismrt-<version>-windows-x86_64.zip`, `prismrt-<version>-linux-x86_64.tar.gz` and `prismrt-<version>-macos-arm64.tar.gz`. The archive's top-level folder is `prismrt-<version>` on every platform, which keeps Windows paths short. The viewer's archives have `prismrt-viewer` in place of `prismrt`, and the one for macOS is a zip with the app. `<version>` is the version of `CMakeLists.txt` for a release build, and `<version>-dev-g<commit>` for any other (`tools/ci/package_version.py`). A local build is a release build when the tag `v<version>` points at the commit. In CI, the workflow passes the version (`-PackageVersion`, `--package-version`, or `--ref` for `tools/build_wheels_manylinux.sh`): builds of `main` and of the tag `v<version>` are release builds, because a release publishes the packages of `main`'s run.
+Each script makes one archive from a finished build, named `prismrt-<version>-<os>-<arch>`: `prismrt-<version>-windows-x86_64.zip`, `prismrt-<version>-linux-x86_64.tar.gz` and `prismrt-<version>-macos-arm64.tar.gz`. The archive's top-level folder is `prismrt-<version>` on every platform, which keeps Windows paths short. The viewer's packages have `prismrt-viewer` in place of `prismrt`: an archive for Linux, a zip and a setup program (`prismrt-viewer-<version>-windows-x86_64-setup.exe`) for Windows, and a disk image (`prismrt-viewer-<version>-macos-arm64.dmg`) for macOS. `<version>` is the version of `CMakeLists.txt` for a release build, and `<version>-dev-g<commit>` for any other (`tools/ci/package_version.py`). A local build is a release build when the tag `v<version>` points at the commit. In CI, the workflow passes the version (`-PackageVersion`, `--package-version`, or `--ref` for `tools/build_wheels_manylinux.sh`): builds of `main` and of the tag `v<version>` are release builds, because a release publishes the packages of `main`'s run.
 
 ## Redistributing PrismRT
 
 - PrismRT has the Apache 2.0 licence. Keep the `licenses` folder, `THIRD_PARTY_NOTICES.md` and `README.txt` of the package.
 - Qt and PySide6, in the PrismRT package, have the LGPL 3.0 licence. Their files are unmodified and can be replaced.
 - Apple's Metal shader converter cannot be redistributed. The release packages are built without it and render on Metal with SPIRV-Cross. See [Metal shader paths](metal_shader_paths.md).
-- The macOS programs have an ad hoc signature and are not notarized. The Windows programs are not signed.
+- The macOS programs have an ad hoc signature and are not notarized. The Windows programs and the setup program are not signed.
 - The packages can be moved to another folder. On Windows, the path must be [short](#path-length).
 - Set `PRISM_CACHE=off` if a deployment must not write to the user's [cache](caches.md).
 
@@ -144,7 +144,17 @@ The commands are the same on every system (`python` on Windows).
 - `RULES` in `package_viewer.py` lists the files that the viewer's package takes from PrismRT's. The script stops at a file that no rule names, and it adds the licences that go with the files.
 - Before it writes the archive, the script checks the folder: every library is found inside it, every library has its licence, every sample scene opens without a warning, and one of them renders with its materials, on the CPU and without a window. On macOS, it also checks the signature of the app.
 
-To check an archive, extract it to a folder with a space in its name and run the same checks there. `<folder>` is `prismrt-viewer-<version>`, or on macOS the folder with the app:
+**Windows.** The script makes the zip and the setup program from the same folder. It needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or later; `--skip-archive` makes only the folder. `tools/package/viewer/setup.iss` is its script. The setup program installs for one user, without an administrator, and removes an installed version with that version's own uninstaller first. Never change its `Id`: Windows knows the installed viewer by it. `tools/ci/test_viewer_setup.ps1` installs, updates and removes the viewer without a window. Run it only on a PC that has no viewer installed.
+
+**macOS.** `tools/disk_image.py` makes the disk image with `hdiutil`. It writes the look of the window (`.DS_Store`: size, background, places of the icons) itself, so it opens no Finder window.
+
+**Pictures.** The icon, the background of the disk image and the pictures of the setup program are in `tools/package/viewer/artwork`. After a change of the logo (`assets/logo/PrismRT_logo.svg`) or of the website's colours, make them again on a Mac and look at them:
+
+```sh
+swift tools/package/viewer/artwork/make_artwork.swift
+```
+
+To check a package, extract or install it to a folder with a space in its name and run the same checks there. `<folder>` is `prismrt-viewer-<version>` or the folder of the installed viewer, and on macOS the folder with the app:
 
 ```sh
 python3 tools/package_viewer.py --check <folder>
@@ -246,7 +256,7 @@ The release looks for a successful `ci.yml` run for the push of exactly the tag'
 
 Before publishing, `tools/ci/verify_attestations.sh` runs `gh attestation verify` on every file: it must be attested by the platform workflow that built it (`windows.yml`, `linux.yml` or `macos.yml`; a reusable workflow signs as itself, not as `ci.yml`), on that commit and on `main`.
 
-`tools/ci/release_assets.py` makes the release's ten assets. The six packages, of PrismRT and of PrismRT Viewer, are attached as `main`'s run built them, already named by the version. The four wheels of each platform go into one zip, `prismrt-<version>-python-<os>-<arch>.zip` (`windows-x86_64`, `linux-x86_64`, `macos-arm64`), whose top-level folder is `prismrt-<version>`; the wheels keep their own names, as on PyPI. `prismrt-<version>-SHA256SUMS.txt` lists the SHA-256 of every other asset (`sha256sum -c`). The checks make the same assets, so a rehearsal catches a misnamed package. A published release is never changed: a later run on its tag goes on only when the published checksum file is the same.
+`tools/ci/release_assets.py` makes the release's eleven assets. The seven packages, three of PrismRT and four of PrismRT Viewer, are attached as `main`'s run built them, already named by the version. The four wheels of each platform go into one zip, `prismrt-<version>-python-<os>-<arch>.zip` (`windows-x86_64`, `linux-x86_64`, `macos-arm64`), whose top-level folder is `prismrt-<version>`; the wheels keep their own names, as on PyPI. `prismrt-<version>-SHA256SUMS.txt` lists the SHA-256 of every other asset (`sha256sum -c`). The checks make the same assets, so a rehearsal catches a misnamed package. A published release is never changed: a later run on its tag goes on only when the published checksum file is the same.
 
 Two other inputs cover the cases without a usable `main` run. `rebuild` builds everything on the tag and runs no tests. `from-run` publishes the files of an earlier `rebuild` run on the same tag (kept for 14 days). `check-sha`, `rebuild` and `from-run` exclude each other.
 

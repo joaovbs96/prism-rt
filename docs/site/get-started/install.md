@@ -12,7 +12,7 @@ Download PrismRT or PrismRT Viewer, or install the Python wheel.
 
 This page is about the PrismRT package and the wheel. [PrismRT Viewer](../../viewer.md#get-it) has its own page, with the steps for each system.
 
-The packages install nothing and need no environment variables. They contain the dependency versions listed in [Supported versions](../supported-versions.md).
+The PrismRT packages install nothing and need no environment variables. They contain the dependency versions listed in [Supported versions](../supported-versions.md).
 
 ## Download
 

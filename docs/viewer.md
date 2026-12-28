@@ -8,7 +8,7 @@ It renders with PrismRT's Hydra delegate, in a separate process. If that process
 
 ## Get it
 
-PrismRT Viewer is a download of its own, with everything it needs. There is no installer: extract it and start it.
+PrismRT Viewer is a download of its own, with everything it needs: a setup program for Windows, a disk image for macOS and an archive for Linux.
 
 <!-- viewer downloads -->
 
@@ -16,14 +16,19 @@ It renders on the GPU if it can, else on the CPU ([Requirements](site/get-starte
 
 ### Windows
 
-1. Right-click the zip and choose **Extract All**. The viewer cannot start from inside the zip.
-2. Open the new folder, then the folder `prismrt-viewer-<version>` in it, and double-click **PrismRT Viewer**.
+1. Double-click `prismrt-viewer-<version>-windows-x86_64-setup.exe` and follow its pages. It installs for your user account and needs no administrator.
+2. Start **PrismRT Viewer** from the Start menu.
 
-Windows can say that it protected your PC, because the program is not signed: select **More info**, then **Run anyway**. Windows 11's Smart App Control has no such button. Where it is on, it blocks the viewer. Its setting is in the Windows Security app ([Microsoft's answers](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)).
+Windows can say that it protected your PC, because the setup program is not signed: select **More info**, then **Run anyway**. Windows 11's Smart App Control has no such button. Where it is on, it blocks the setup program and the viewer. Its setting is in the Windows Security app ([Microsoft's answers](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)).
 
-The viewer needs Windows 11 (Windows 10 should work) and a graphics driver with OpenGL 4.5, also to render on the CPU.
+The setup program asks two things:
 
-For the desktop, make a shortcut to the program and leave the program in its folder.
+- **Open with** adds the viewer to the programs that Windows offers for `.usda`, `.usdc`, `.usd`, `.usdz` and `.mtlx` files. A type that already opens with another program keeps it.
+- A **desktop shortcut**, which is off at first.
+
+The viewer needs Windows 11 (Windows 10 should work) on an Intel or AMD processor, and a graphics driver with OpenGL 4.5, also to render on the CPU.
+
+**Without installing:** the zip has the same files. Right-click it and choose **Extract All**: the viewer cannot start from inside the zip. Open the new folder, then the folder `prismrt-viewer-<version>` in it, and double-click **PrismRT Viewer**. For the desktop, make a shortcut to the program and leave the program in its folder.
 
 ### Linux
 
@@ -39,8 +44,9 @@ The viewer needs x86_64 with glibc 2.28 or later, an X11 or Wayland session, `li
 
 ### macOS
 
-1. Double-click the zip, unless your browser has already extracted it.
-2. In the new folder, double-click **PrismRT Viewer**. You can move it to Applications first, or to any other folder.
+1. Double-click `prismrt-viewer-<version>-macos-arm64.dmg`. A window opens.
+2. Drag **PrismRT Viewer** onto **Applications** in this window.
+3. Eject the disk image, and start **PrismRT Viewer** from Applications.
 
 macOS does not open it the first time, because Apple has not checked the app (it is not notarized). Click **Done** in the message. Then open **System Settings > Privacy & Security**, scroll down to **Security** and click **Open Anyway**. The button is there for about an hour ([Apple's instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)). macOS asks once more: click **Open** or **Open Anyway**, and enter your password if it asks for it. In a terminal, this line does the same for a viewer in Applications:
 
@@ -54,7 +60,7 @@ The viewer needs macOS 14 or later on Apple silicon.
 
 ## Open files
 
-Use **Open**, or drop a file on the window. On Windows, you can also drop it on the program in its folder. The arrow beside **Open** has a menu:
+Use **Open**, or drop a file on the window. On Windows, you can also right-click a file and choose **Open with**, or drop it on the program in its folder. The arrow beside **Open** has a menu:
 
 - **Open file** (`Ctrl+O`, `Cmd+O` on macOS)
 - **Reload file** (`Ctrl+R`, `Cmd+R` on macOS) reads the file from disk again, with its own settings and start camera.
@@ -179,7 +185,7 @@ The viewer does not save settings: each start uses the defaults.
 
 ## Command-line options
 
-In a terminal, in the folder of the viewer:
+In a terminal, in the folder of the viewer. The Windows setup program installs to `%LOCALAPPDATA%\Programs\PrismRT Viewer`, unless you choose another folder. On macOS, the folder is Applications:
 
 | System | Command |
 | --- | --- |
@@ -202,7 +208,7 @@ In a terminal, in the folder of the viewer:
 
 ## When something goes wrong
 
-- **"The viewer's other files are not here."** The program was started from inside the zip, or moved out of its folder. Extract the whole zip again.
+- **"The viewer's other files are not here."** The program was started from inside the zip, or moved out of its folder. Extract the whole zip again, or run the setup program again.
 - **Windows cannot extract the zip, or a scene does not open.** The path of the folder is too long. Use a folder whose path has fewer than 160 characters.
 - **The render process stops three times in a row.** The window shows the last error lines and offers to try again. The full text is in the Log window and in `host.log`.
 - **Nothing happens for two minutes.** The viewer reports it but waits: a large scene or a shader compile can take that long. **Restart** opens the file again.
@@ -211,9 +217,13 @@ In a terminal, in the folder of the viewer:
 
 ## Update or remove it
 
-For a new version, download it and delete the old one. Windows and macOS can refuse the first start again. On Linux, run `./add_to_menu.sh` in the new folder.
+For a new version, download it. Windows and macOS can refuse the first start again.
 
-To remove the viewer, delete its folder, or move the app to the Trash. On Linux, first run `./add_to_menu.sh --remove` in the folder. The [cache](caches.md#location) and the folder with the logs of failed runs stay on the disk: `%TEMP%\prismrt-viewer` on Windows, and `~/.local/state/prismrt-viewer` elsewhere (on Linux in `$XDG_STATE_HOME`, if it is set). You can delete both at any time.
+- **Windows:** close the viewer and run the new setup program. It removes the installed version first and keeps your choices. If you use the zip, delete the old folder.
+- **macOS:** drag the new app onto Applications and choose **Replace**.
+- **Linux:** extract the new archive, run `./add_to_menu.sh` in the new folder, and delete the old one.
+
+To remove the viewer on Windows, open **Settings > Apps > Installed apps** and uninstall **PrismRT Viewer**. This removes only the files that were installed. If you use the zip, delete the folder. On macOS, move the app to the Trash. On Linux, run `./add_to_menu.sh --remove` in the folder, then delete it. The [cache](caches.md#location) and the folder with the logs of failed runs stay on the disk: `%TEMP%\prismrt-viewer` on Windows, and `~/.local/state/prismrt-viewer` elsewhere (on Linux in `$XDG_STATE_HOME`, if it is set). You can delete both at any time.
 
 ## About and licences
 

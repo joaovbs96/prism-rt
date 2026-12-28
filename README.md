@@ -50,7 +50,7 @@ This renders a MaterialX material on a shader ball. The wheel does not include [
 
 ## Try it in PrismRT Viewer
 
-[PrismRT Viewer](https://joaovbs96.github.io/prism-rt/viewer/#get-it) is a small window for USD scenes and MaterialX materials, as a preview. It is a download of its own for Windows, Linux and macOS: extract it and start it.
+[PrismRT Viewer](https://joaovbs96.github.io/prism-rt/viewer/#get-it) is a small window for USD scenes and MaterialX materials, as a preview. It is a download of its own: a setup program for Windows, a disk image for macOS and an archive for Linux.
 
 ## Try it in usdview
 
