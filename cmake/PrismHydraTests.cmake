@@ -119,7 +119,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
         set_tests_properties(prism_hydra_cutout_medium_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_cutout_medium)
     endif()
-    # The approximate preview (a short path trace, filtered) under a constant
+    # The filtered preview (a short path trace, filtered) under a constant
     # dome against the path-traced render of the same run: a rough metal
     # sphere, a diffuse one, and a coloured diffuse one on a black ground
     # (shadows from below); the RMSE allows the filter's residual noise. The
@@ -133,26 +133,26 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
         list(GET _case 0 _name)
         list(GET _case 1 _rmse)
         list(GET _case 2 _mean)
-        set(_fixture "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/approximate_${_name}_dome.usda")
+        set(_fixture "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/filtered_${_name}_dome.usda")
         if(NOT EXISTS "${_fixture}")
             continue()
         endif()
-        add_test(NAME prism_hydra_approximate_${_name}_dome_render
+        add_test(NAME prism_hydra_filtered_${_name}_dome_render
             COMMAND prism_hydra_render "${_fixture}"
-                "/World/Camera" "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome.exr" 64 64 512
+                "/World/Camera" "${CMAKE_BINARY_DIR}/hydra/filtered_${_name}_dome.exr" 64 64 512
                 --enable-interactive true --progressive-textures --preview-sequence 1 --preview-min-scale 1
-                --preview-capture "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome_preview.exr"
+                --preview-capture "${CMAKE_BINARY_DIR}/hydra/filtered_${_name}_dome_preview.exr"
                 --default-dome false ${_prism_fixed_sampling})
-        add_test(NAME prism_hydra_approximate_${_name}_dome_test
+        add_test(NAME prism_hydra_filtered_${_name}_dome_test
             COMMAND prism_compare_images
-                "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome.exr"
-                "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome_preview.exr"
+                "${CMAKE_BINARY_DIR}/hydra/filtered_${_name}_dome.exr"
+                "${CMAKE_BINARY_DIR}/hydra/filtered_${_name}_dome_preview.exr"
                 --tolerance ${_rmse} --mean-tolerance ${_mean} --crop 16 16 48 48)
-        set_tests_properties(prism_hydra_approximate_${_name}_dome_render PROPERTIES
+        set_tests_properties(prism_hydra_filtered_${_name}_dome_render PROPERTIES
             ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu"
-            FIXTURES_SETUP prism_approximate_${_name}_dome)
-        set_tests_properties(prism_hydra_approximate_${_name}_dome_test PROPERTIES
-            ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_approximate_${_name}_dome)
+            FIXTURES_SETUP prism_filtered_${_name}_dome)
+        set_tests_properties(prism_hydra_filtered_${_name}_dome_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_filtered_${_name}_dome)
     endforeach()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/animated.usda")
         add_test(NAME prism_hydra_animation_exercise
@@ -1244,7 +1244,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     set_tests_properties(prism_hydra_coverage_cpu PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
     # The previews of interactive hosts (prism:preview:mode): the default
-    # approximate one (full size, the same image for every seed, nothing left
+    # filtered one (full size, the same image for every seed, nothing left
     # in the accumulation; on a GPU against the CPU) and the direct one (size,
     # agreement with a direct-light render, the accumulation after it,
     # holdSamples and denoising).

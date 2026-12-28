@@ -1,4 +1,4 @@
-// The previews of interactive hosts (prism:preview:mode). The approximate
+// The previews of interactive hosts (prism:preview:mode). The filtered
 // one is the default of an interactive host; it is reported (previewMode),
 // full size, the same image for every seed, and leaves no trace in the
 // accumulation after it. The direct one:
@@ -12,12 +12,12 @@
 // - prism:preview:holdSamples keeps it on display for the first passes, for
 //   prism:preview:holdMs (none with 0);
 // - prism:preview:denoise denoises it.
-// A view of geometric outputs only previews too in approximate mode, on
+// A view of geometric outputs only previews too in filtered mode, on
 // every device: at the preview's reduced size, from the primary rays alone
 // (no colour work), each preview pixel filling its block, before the
 // full-resolution geometric pass.
 // `preview-mode cpu|vulkan|metal`; with a GPU device the averaged direct
-// preview and the approximate one are also compared with the CPU's.
+// preview and the filtered one are also compared with the CPU's.
 #include "integration_fixture.h"
 
 #include "device/denoiser.h"
@@ -115,10 +115,10 @@ void Setup(Fixture &fixture, prism::device::DevicePreference device)
     settings.mnee = prism::MneeMode::Off;
     settings.previewMaxDimension = 0;
     settings.adaptivePreview = false;
-    // An interactive host's default is the approximate preview
-    // (ApproximatePreviewChecks); these checks are of the direct one.
-    Require(settings.previewMode == RenderSettings::PreviewMode::Approximate,
-            "the approximate preview is not the default");
+    // An interactive host's default is the filtered preview
+    // (FilteredPreviewChecks); these checks are of the direct one.
+    Require(settings.previewMode == RenderSettings::PreviewMode::Filtered,
+            "the filtered preview is not the default");
     settings.previewMode = RenderSettings::PreviewMode::Direct;
     fixture.bridge->SetSettings(settings);
     fixture.scene->AddPrims({{SdfPath("/Plane"), HdPrimTypeTokens->mesh, Plane()},
@@ -274,28 +274,28 @@ std::vector<float> DirectPreviewChecks(Fixture &fixture, bool gpu)
     return averaged;
 }
 
-// The approximate preview: full resolution, reported as mode 2, stable when
+// The filtered preview: full resolution, reported as mode 2, stable when
 // the camera comes back (its history is reprojected), whatever the seed, and
 // no trace of it in the accumulation after it. Returns its image.
-std::vector<float> ApproximatePreviewChecks(Fixture &fixture)
+std::vector<float> FilteredPreviewChecks(Fixture &fixture)
 {
     auto settings = fixture.bridge->GetSettings();
-    settings.previewMode = RenderSettings::PreviewMode::Approximate;
+    settings.previewMode = RenderSettings::PreviewMode::Filtered;
     settings.refinementDelayMs = 100;
     fixture.bridge->SetSettings(settings);
     Move(fixture, -2.7);
     const std::vector<float> first = PreviewImage(fixture);
     auto stats = fixture.bridge->GetStats();
-    Require(Stat(stats, "previewMode") == 2, "the preview was not approximate");
+    Require(Stat(stats, "previewMode") == 2, "the preview was not filtered");
     Require(Stat(stats, "previewWidth") == Fixture::Size && Stat(stats, "previewHeight") == Fixture::Size,
-            "the approximate preview is not full resolution");
+            "the filtered preview is not full resolution");
     settings = fixture.bridge->GetSettings();
     settings.seed = 77;
     fixture.bridge->SetSettings(settings);
     Move(fixture, -2.6);
     Move(fixture, -2.7);
     const std::vector<float> second = PreviewImage(fixture);
-    Require(first.size() == second.size(), "the approximate preview changed size");
+    Require(first.size() == second.size(), "the filtered preview changed size");
     double difference = 0.0, level = 0.0;
     for (size_t i = 0; i < first.size(); i += 4)
         for (int c = 0; c < 3; ++c) {
@@ -304,12 +304,12 @@ std::vector<float> ApproximatePreviewChecks(Fixture &fixture)
         }
     difference = std::sqrt(difference / double(first.size() / 4 * 3));
     level /= double(first.size() / 4 * 3);
-    std::cout << "preview-mode: approximate preview back at the same view: rms " << difference << " of mean "
+    std::cout << "preview-mode: filtered preview back at the same view: rms " << difference << " of mean "
               << level << '\n';
-    Require(difference < 0.05 * level, "the approximate preview is not stable at the same view");
+    Require(difference < 0.05 * level, "the filtered preview is not stable at the same view");
     double sum = 0.0;
     for (size_t i = 0; i < first.size(); i += 4) sum += first[i] + first[i + 1] + first[i + 2];
-    Require(sum > 0.0, "the approximate preview is black");
+    Require(sum > 0.0, "the filtered preview is black");
     settings.seed = 0;
     settings.refinementDelayMs = 0;
     fixture.bridge->SetSettings(settings);
@@ -326,17 +326,17 @@ std::vector<float> ApproximatePreviewChecks(Fixture &fixture)
     fixture.bridge->SetSettings(settings);
     Require(withPreview.size() == withoutPreview.size() &&
                 std::memcmp(withPreview.data(), withoutPreview.data(), withPreview.size() * sizeof(float)) == 0,
-            "an approximate preview changed the accumulation after it");
+            "a filtered preview changed the accumulation after it");
     return first;
 }
 
-// The approximate preview of a view that binds only the prim ids.
+// The filtered preview of a view that binds only the prim ids.
 void GeometricPreviewChecks(Fixture &fixture)
 {
     auto const bindings = fixture.bindings;
     fixture.bindings.erase(fixture.bindings.begin());
     auto settings = fixture.bridge->GetSettings();
-    settings.previewMode = RenderSettings::PreviewMode::Approximate;
+    settings.previewMode = RenderSettings::PreviewMode::Filtered;
     settings.previewMaxDimension = 16;
     settings.refinementDelayMs = 2000;
     fixture.bridge->SetSettings(settings);
@@ -349,7 +349,7 @@ void GeometricPreviewChecks(Fixture &fixture)
     const int64_t geometricPixels = Stat(stats, "geometricOnlyPixels");
     fixture.thread.StartRender();
     Wait([&] { return Stat(fixture.bridge->GetStats(), "previewPublishes") > publishes; },
-         "a geometric-only view published no approximate preview");
+         "a geometric-only view published no filtered preview");
     const auto preview = Read<int>(fixture.prim);
     fixture.thread.StopRender();
     stats = fixture.bridge->GetStats();
@@ -397,12 +397,12 @@ void GeometricPreviewChecks(Fixture &fixture)
 int RunPreviewModeTests(prism::device::DevicePreference device)
 {
     try {
-        std::vector<float> averaged, approximate;
+        std::vector<float> averaged, filtered;
         {
             Fixture fixture;
             Setup(fixture, device);
             averaged = DirectPreviewChecks(fixture, device != prism::device::DevicePreference::Cpu);
-            approximate = ApproximatePreviewChecks(fixture);
+            filtered = FilteredPreviewChecks(fixture);
             GeometricPreviewChecks(fixture);
         }
         if (device != prism::device::DevicePreference::Cpu) {
@@ -414,11 +414,11 @@ int RunPreviewModeTests(prism::device::DevicePreference device)
             std::cout << "preview-mode: GPU vs CPU averaged direct preview: mean " << parity.mean << ", rms "
                       << parity.rms << '\n';
             Require(parity.mean < 0.02 && parity.rms < 0.15, "the GPU's direct preview differs from the CPU's");
-            // Deterministic on both: the approximate previews agree closely.
-            const Difference same = Compare(approximate, ApproximatePreviewChecks(fixture));
-            std::cout << "preview-mode: GPU vs CPU approximate preview: mean " << same.mean << ", rms " << same.rms
+            // Deterministic on both: the filtered previews agree closely.
+            const Difference same = Compare(filtered, FilteredPreviewChecks(fixture));
+            std::cout << "preview-mode: GPU vs CPU filtered preview: mean " << same.mean << ", rms " << same.rms
                       << '\n';
-            Require(same.mean < 0.005 && same.rms < 0.02, "the GPU's approximate preview differs from the CPU's");
+            Require(same.mean < 0.005 && same.rms < 0.02, "the GPU's filtered preview differs from the CPU's");
         }
     } catch (std::exception const &error) {
         std::cerr << "FAILED: " << error.what() << '\n';

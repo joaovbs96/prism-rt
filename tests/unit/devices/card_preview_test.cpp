@@ -94,7 +94,7 @@ CardPreview Finish(bool transform)
     how.transform = transform;
     const float matrix[9] = {0.5f, 0.25f, 0.25f, 0.0f, 1.0f, 0.0f, 0.125f, 0.0f, 0.875f};
     std::copy_n(matrix, 9, how.matrix);
-    how.filterPasses = prism::session::kApproximatePasses;
+    how.filterPasses = prism::session::kPreviewFilterPasses;
     return how;
 }
 
@@ -115,7 +115,7 @@ struct Previews {
         request.previewWidth = previewWidth;
         request.previewHeight = previewHeight;
         request.shading.pixelCenters = true;
-        request.approximate = request.tracePrimary = true;
+        request.filtered = request.tracePrimary = true;
         return request;
     }
     Picture Card(bool transform = false, std::string* reason = nullptr)
@@ -137,7 +137,7 @@ struct Previews {
         pixels.colour.resize(4 * count);
         pixels.depth.assign(count, 1.0f);
         pixels.hits.assign(2 * count, ~0u);
-        std::vector<prism::session::ApproximateGuidePixel> guides(count);
+        std::vector<prism::session::PreviewGuidePixel> guides(count);
         PreviewRequest request = Request();
         request.writePixel = [&](unsigned x, unsigned y, Color3 const& color, float coverage, RayHit const* hit) {
             const size_t i = size_t(previewHeight - 1 - y) * previewWidth + x;
@@ -153,8 +153,8 @@ struct Previews {
             pixels.hits[2 * i + 1] = uint32_t(hit->primid);
         };
         if (!device.RenderPreview(scene, request)) throw std::runtime_error("the preview through host memory failed");
-        prism::session::ApproximateFilterScratch scratch;
-        prism::session::FilterApproximatePreview(pixels.colour.data(), guides.data(), previewWidth, previewHeight, scratch);
+        prism::session::PreviewFilterScratch scratch;
+        prism::session::FilterPreviewOnHost(pixels.colour.data(), guides.data(), previewWidth, previewHeight, scratch);
         return pixels;
     }
 };

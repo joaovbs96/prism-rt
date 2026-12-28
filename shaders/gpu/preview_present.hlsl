@@ -1,4 +1,4 @@
-// Before and after the filter of an approximate preview that stays on the device, one pixel per
+// Before and after the filter of a filtered preview that stays on the device, one pixel per
 // thread. The platform's file (vulkan/ or metal/preview_present.hlsl) comes before this one: it
 // declares `params` and the images' accesses below as macros, so that each platform's code is
 // what a file of its own would give.

@@ -820,7 +820,7 @@ struct VulkanDevice::Impl {
     // when one failed.
     bool drainChunks(std::string* error);
 
-    // The approximate preview's filter (vulkan_preview_filter.h): its
+    // The filtered preview's filter (vulkan_preview_filter.h): its
     // feature (64-bit integers) is enabled with the device when the GPU has
     // it (previewFilterUnavailable empty); created at its first use.
     std::string previewFilterUnavailable;

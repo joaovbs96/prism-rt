@@ -389,13 +389,13 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     });
     // A direct-light preview was shown before this accumulation's first pass
     // (the pass loop shows that pass whole and honours previewHoldSamples).
-    bool directPreviewShown = false;
+    bool filteredPreviewShown = false;
     // A view of geometric outputs only (no colour, no light AOV) previews
-    // too in approximate mode: that preview traces the primary rays alone
+    // too in filtered mode: that preview traces the primary rays alone
     // (PreviewRequest::traceColor; on the host for every device) at the
     // preview's reduced size, before the full-resolution geometric pass.
     const bool geometricPreview = !hasColor && hasGeometric &&
-                                  settings.previewMode == PreviewMode::Approximate && !previewingGpu;
+                                  settings.previewMode == PreviewMode::Filtered && !previewingGpu;
     if (firstSample == 0 && (hasColor || geometricPreview) && settings.previewEnabled &&
         !settings.textureStreamingPrepass && !target.SkipPreview()) {
         // The preview runs on the render thread. The front end captured its
@@ -415,13 +415,13 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             : !gpuPreview ? (previewingGpu && settings.adaptivePreview ? 256 : 96)
             : settings.adaptivePreview ? std::max(fullDimension, 16) : 512;
         int previewMaxDimension = maxDimension;
-        // A direct-light or approximate preview is sized between
+        // A direct-light or filtered preview is sized between
         // previewMinScale of the view and the full view, or
         // previewMaxDimension when set. The CPU preview that covers a GPU's
-        // preparation is approximate too (the first image of a viewport that
+        // preparation is filtered too (the first image of a viewport that
         // opens a scene), while a direct one stays path traced.
-        const bool approximate = settings.previewMode == PreviewMode::Approximate;
-        const bool direct = (settings.previewMode == PreviewMode::Direct && !previewingGpu) || approximate;
+        const bool filtered = settings.previewMode == PreviewMode::Filtered;
+        const bool direct = (settings.previewMode == PreviewMode::Direct && !previewingGpu) || filtered;
         if (direct) {
             const int directMax = settings.previewMaxDimension > 0
                 ? std::clamp(settings.previewMaxDimension, 16, std::max(fullDimension, 16))
@@ -431,8 +431,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             // A geometric-only preview traces on the host whatever the
             // device: it is sized as the CPU device's.
             previewMaxDimension = settings.adaptivePreview
-                ? AdaptiveDirectPreviewDimension(geometricPreview ? m_geometricPreviewMeasurement
-                                                                  : m_directPreviewMeasurement,
+                ? AdaptiveFilteredPreviewDimension(geometricPreview ? m_geometricPreviewMeasurement
+                                                                  : m_filteredPreviewMeasurement,
                                                  settings.previewTargetMs, directMax, directFloor,
                                                  gpuPreview && !geometricPreview)
                 : directMax;
@@ -443,12 +443,12 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         if (previewLightAovs && !lightAovsReady()) return Outcome::Stopped;
         PreviewOptions previewOptions;
         previewOptions.direct = direct;
-        previewOptions.approximate = approximate;
+        previewOptions.filtered = filtered;
         // Denoising needs the guides' kernel: until it is built the preview
-        // stays raw rather than wait for it. An approximate preview has no
+        // stays raw rather than wait for it. A filtered preview has no
         // noise to remove.
         previewOptions.denoise =
-            direct && !approximate && settings.previewDenoise && !activeDevice->LightAovsPending();
+            direct && !filtered && settings.previewDenoise && !activeDevice->LightAovsPending();
         if (!m_previewScratch) m_previewScratch = std::make_unique<PreviewScratch>();
         auto const previewStart = std::chrono::steady_clock::now();
         const frame_timeline::PictureScope previewPicture;
@@ -476,21 +476,21 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             m_stats.previewBoundAovCount = preview.boundAovCount;
             m_stats.previewWidth = preview.width;
             m_stats.previewHeight = preview.height;
-            m_stats.previewDirect = direct && !approximate;
-            m_stats.previewMode = approximate ? 2 : direct ? 1 : 0;
+            m_stats.previewDirect = direct && !filtered;
+            m_stats.previewMode = filtered ? 2 : direct ? 1 : 0;
             m_stats.previewDenoised = preview.denoised;
             m_stats.previewDenoiseMilliseconds = preview.denoiseMilliseconds;
             if (preview.published) {
                 m_stats.previewCostMilliseconds = preview.traceMilliseconds + preview.publicationMilliseconds;
                 (geometricPreview ? m_geometricPreviewMeasurement
-                 : direct         ? m_directPreviewMeasurement
+                 : direct         ? m_filteredPreviewMeasurement
                                   : m_previewMeasurement) =
                     {true, gpuPreview && !geometricPreview, preview.traceMilliseconds, preview.publicationMilliseconds, preview.width,
                      preview.height};
                 if (direct && m_stats.previewCostMilliseconds > double(settings.previewTargetMs))
                     ++m_stats.previewOverTarget;
                 firstPreview = m_stats.previewPublishes++ == 0;
-                directPreviewShown = direct;
+                filteredPreviewShown = direct;
             }
         }
         if (preview.published) {
@@ -831,7 +831,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                                  : settings.previewHoldSamples > 0 ? 500 : 0;
     const auto handoverDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(holdMilliseconds);
     auto handoverOpen = [&] {
-        return directPreviewShown && std::chrono::steady_clock::now() < handoverDeadline;
+        return filteredPreviewShown && std::chrono::steady_clock::now() < handoverDeadline;
     };
     auto holdPublication = [&](int sample) {
         return sample + 1 < std::min(settings.previewHoldSamples, sampleCount) && handoverOpen();

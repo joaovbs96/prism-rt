@@ -307,7 +307,7 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
         }
         // The preview filter, as metal::PreviewFilterSource assembles it.
         std::string entry;
-        bool ok = LoadShaderSource("gpu/approximate_filter.hlsl", &source) &&
+        bool ok = LoadShaderSource("gpu/preview_filter_common.hlsl", &source) &&
                   LoadShaderSource("gpu/metal/preview_filter.hlsl", &entry);
         v.add(std::format("{}-preview-filter", path), ok, source + "\n" + entry, "a shader source is missing", target);
         // The previews kept on the card, as metal::CardPreviewSource assembles them.

@@ -1114,13 +1114,13 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     // Direct light only (PreviewRequest::directOnly): the kernel reads the
     // depth limit and the MNEE switch from the frame, so the same kernel
     // traces it.
-    // The approximate preview (PreviewRequest::approximate) the same way: a
+    // The filtered preview (PreviewRequest::filtered) the same way: a
     // short path trace that the session filters.
     if (request.directOnly) {
         frame.settings.x = std::min(frame.settings.x, 2u);
         frame.settings.z &= ~uint32_t(kFrameMnee);
-    } else if (request.approximate) {
-        frame.settings.x = std::min(frame.settings.x, uint32_t(kApproximateDepth));
+    } else if (request.filtered) {
+        frame.settings.x = std::min(frame.settings.x, uint32_t(kFilteredPreviewDepth));
         frame.settings.z &= ~uint32_t(kFrameMnee);
     }
     frame.settings.w = request.seed;

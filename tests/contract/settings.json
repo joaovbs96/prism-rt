@@ -599,7 +599,7 @@
   },
   "prism:preview:mode": {
    "type": "string",
-   "default": "approximate",
+   "default": "filtered",
    "probe": null,
    "cli_effects": {}
   },

@@ -64,7 +64,7 @@ std::vector<size_t> PublicationOrder(size_t count, KindOf kindOf)
 }
 
 // How the preview while the camera moves is shaded (ProgressiveSettings).
-enum class PreviewMode { PathTraced, Direct, Approximate };
+enum class PreviewMode { PathTraced, Direct, Filtered };
 
 // The settings of one accumulation (the delegate's render settings).
 struct ProgressiveSettings {
@@ -95,11 +95,11 @@ struct ProgressiveSettings {
     int previewMaxDimension = 0;
     // The preview's shading (prism:preview:mode). Direct: one sample per
     // pixel of direct light only (device::PreviewRequest::directOnly).
-    // Approximate: deterministic and noise-free (PreviewRequest::approximate).
+    // Filtered: deterministic and noise-free (PreviewRequest::filtered).
     // Both are sized to previewTargetMs between previewMinScale of the view's
     // long edge and the full view (previewMaxDimension, when set, caps them);
-    // the CPU preview that covers a GPU's preparation is approximate in
-    // approximate mode and path traced in direct mode.
+    // the CPU preview that covers a GPU's preparation is filtered in
+    // filtered mode and path traced in direct mode.
     PreviewMode previewMode = PreviewMode::PathTraced;
     float previewMinScale = 0.5f;
     // Direct previews only: denoise with the albedo and normal guides (fast
@@ -200,7 +200,7 @@ public:
                                      bool smooth) = 0;
     virtual void PublishPreviewInt(size_t output, unsigned previewWidth, unsigned previewHeight,
                                    std::vector<int> const &values, size_t components, Frame const &frame) = 0;
-    // Whether every bound output of the next approximate preview may come from a picture that
+    // Whether every bound output of the next filtered preview may come from a picture that
     // stays on the device; fills how the device finishes it.
     virtual bool PrepareCardPreview(device::CardPreview &) { return false; }
     // The device refused to keep that preview, which now goes through host memory.
@@ -258,42 +258,41 @@ struct PreviewMeasurement {
 // `maxDimension`.
 PRISM_INTERNAL_API int AdaptivePreviewDimension(PreviewMeasurement const &last, int targetMilliseconds,
                                                 int maxDimension, int viewDimension, bool gpu);
-// The same for a direct-light or approximate preview: between
+// The same for a direct-light or filtered preview: between
 // `floorDimension` (the view's long edge times previewMinScale) and
 // `maxDimension` (the view's), starting on a GPU at the full size up to
-// kFirstGpuDirectPreview (one dispatch of unmeasured cost) and on the CPU at
+// kFirstGpuFilteredPreview (one dispatch of unmeasured cost) and on the CPU at
 // the floor.
-constexpr int kFirstGpuDirectPreview = 1024;
-PRISM_INTERNAL_API int AdaptiveDirectPreviewDimension(PreviewMeasurement const &last, int targetMilliseconds,
-                                                      int maxDimension, int floorDimension, bool gpu);
-// The approximate preview's guides of one pixel: the primary hit's distance
+constexpr int kFirstGpuFilteredPreview = 1024;
+PRISM_INTERNAL_API int AdaptiveFilteredPreviewDimension(PreviewMeasurement const &last, int targetMilliseconds,
+                                                        int maxDimension, int floorDimension, bool gpu);
+// The filtered preview's guides of one pixel: the primary hit's distance
 // along its ray and shading normal (zero: none).
-struct ApproximateGuidePixel {
+struct PreviewGuidePixel {
     float normal[3] = {0.0f, 0.0f, 0.0f};
     float distance = 0.0f;
 };
 // A pixel's guide as the filter reads it: a unit normal (zero: none, then
 // `none` is 1), ready for the per-tap weights.
-struct ApproximateFilterGuide {
+struct PreviewFilterGuide {
     float normal[3] = {0.0f, 0.0f, 0.0f};
     float distance = 0.0f;
     uint32_t none = 1;
 };
-struct ApproximateFilterScratch {
+struct PreviewFilterScratch {
     std::vector<float> value, work;
-    std::vector<ApproximateFilterGuide> guides;
+    std::vector<PreviewFilterGuide> guides;
 };
-// A-trous passes of the approximate preview's filter.
-constexpr int kApproximatePasses = 5;
-// The approximate preview's filter: an edge-aware a-trous wavelet filter (5x5
+// A-trous passes of the filtered preview's filter.
+constexpr int kPreviewFilterPasses = 5;
+// The filtered preview's filter: an edge-aware a-trous wavelet filter (5x5
 // B3 kernel at growing steps) over one sample per pixel, in place on `colour`
 // (RGBA, the coverage kept). The weights come from the guides (normal and
 // distance) and from the luminance difference against the local noise, so
 // silhouettes, creases and shadow boundaries stay sharp.
-PRISM_INTERNAL_API void FilterApproximatePreview(float *colour, ApproximateGuidePixel const *guides,
-                                                 unsigned width, unsigned height,
-                                                 ApproximateFilterScratch &scratch);
-
+PRISM_INTERNAL_API void FilterPreviewOnHost(float *colour, PreviewGuidePixel const *guides,
+                                            unsigned width, unsigned height,
+                                            PreviewFilterScratch &scratch);
 
 // Statistics under the engine's mutex (the delegate reports them).
 struct ProgressiveStats {
@@ -312,7 +311,7 @@ struct ProgressiveStats {
     uint64_t previewBoundAovCount = 0;
     unsigned previewWidth = 0, previewHeight = 0;
     // The last preview's mode (PreviewMode: 0 path traced, 1 direct, 2
-    // approximate); it was direct light only (PreviewMode::Direct), and
+    // filtered); it was direct light only (PreviewMode::Direct), and
     // denoised (previewDenoise) taking previewDenoiseMilliseconds.
     int previewMode = 0;
     bool previewDirect = false;

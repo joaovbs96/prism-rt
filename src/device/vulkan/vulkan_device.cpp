@@ -2072,7 +2072,7 @@ vulkan::VulkanPreviewFilter* VulkanDevice::Impl::gpuPreviewFilter()
             previewFilter = vulkan::VulkanPreviewFilter::Create(host, &previewFilterUnavailable);
         }
         if (!previewFilter)
-            std::cerr << "PrismRT Vulkan: the approximate preview is filtered on the host ("
+            std::cerr << "PrismRT Vulkan: the preview is filtered on the host ("
                       << previewFilterUnavailable << ")\n";
     }
     return previewFilter.get();

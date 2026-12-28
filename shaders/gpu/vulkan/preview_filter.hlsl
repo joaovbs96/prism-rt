@@ -1,5 +1,5 @@
-// The approximate preview's filter on Vulkan (src/device/vulkan/
-// vulkan_preview_filter.cpp), after shaders/gpu/approximate_filter.hlsl:
+// The filtered preview's filter on Vulkan (src/device/vulkan/
+// vulkan_preview_filter.cpp), after shaders/gpu/preview_filter_common.hlsl:
 // buffers by device address, one pixel per thread.
 
 struct Params {

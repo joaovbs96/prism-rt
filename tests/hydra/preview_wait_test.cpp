@@ -97,7 +97,7 @@ struct Viewport {
         settings.maxDepth = 3;
         settings.adaptiveThreshold = 0;
         settings.adaptivePreview = false;
-        settings.previewMode = RenderSettings::PreviewMode::Approximate;
+        settings.previewMode = RenderSettings::PreviewMode::Filtered;
         settings.previewMaxDimension = waitedSize;
         settings.refinementDelayMs = 2000;
         // No CPU pictures while a GPU compiles its kernels.

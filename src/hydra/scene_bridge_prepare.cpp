@@ -1526,11 +1526,11 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     }
     if (cameraChanged) {
         // As the progressive loop decides: a view of geometric outputs only
-        // has just the approximate preview, and renders that wait for their
+        // has just the filtered preview, and renders that wait for their
         // textures have none.
         const bool previews = _impl->settings.previewEnabled && _impl->settings.enableInteractive &&
             !_impl->settings.textureStreamingPrepass &&
-            (_impl->settings.previewMode == RenderSettings::PreviewMode::Approximate ||
+            (_impl->settings.previewMode == RenderSettings::PreviewMode::Filtered ||
              std::any_of(_impl->bindings.begin(), _impl->bindings.end(), [](HdRenderPassAovBinding const &binding) {
                  return binding.renderBuffer && _TracedAov(_AovKind(binding.aovName)); }));
         _impl->previewTimedCamera = previews ? _impl->cameraRevision : 0;

@@ -1,4 +1,4 @@
-// The approximate preview's filter on the Metal device (metal_preview_filter.h).
+// The filtered preview's filter on the Metal device (metal_preview_filter.h).
 
 #import <Metal/Metal.h>
 
@@ -122,7 +122,7 @@ double CompletePreviewCommands(PreviewFilterDevice const& device, id<MTLCommandB
 bool PreviewFilterSource(std::string* source, std::string* error)
 {
     std::string entry;
-    if (!gpu::LoadShaderSource("gpu/approximate_filter.hlsl", source) ||
+    if (!gpu::LoadShaderSource("gpu/preview_filter_common.hlsl", source) ||
         !gpu::LoadShaderSource("gpu/metal/preview_filter.hlsl", &entry)) {
         *error = "the preview filter's shader source is missing";
         return false;

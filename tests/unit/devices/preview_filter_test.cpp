@@ -1,5 +1,5 @@
-// The approximate preview's filter on a GPU device (RenderDevice::FilterPreview)
-// gives the host filter's values (FilterApproximatePreview) bit for bit:
+// The filtered preview's filter on a GPU device (RenderDevice::FilterPreview)
+// gives the host filter's values (FilterPreviewOnHost) bit for bit:
 // synthetic colours and guides (fireflies, non-finite and negative values,
 // zeros of both signs, subnormal values, pixels without a surface) at several
 // sizes. The first argument names the device: vulkan (default) or metal. With
@@ -23,8 +23,8 @@
 #include <vector>
 
 using namespace prism::device;
-using prism::session::ApproximateFilterScratch;
-using prism::session::ApproximateGuidePixel;
+using prism::session::PreviewFilterScratch;
+using prism::session::PreviewGuidePixel;
 
 namespace {
 
@@ -42,7 +42,7 @@ struct Random {
 
 struct Inputs {
     std::vector<float> colour;
-    std::vector<ApproximateGuidePixel> guides;
+    std::vector<PreviewGuidePixel> guides;
 };
 
 // Three objects at different depths and orientations over a background with
@@ -57,7 +57,7 @@ Inputs MakeInputs(unsigned w, unsigned h, uint64_t seed)
         for (unsigned x = 0; x < w; ++x) {
             const size_t i = size_t(y) * w + x;
             float *c = in.colour.data() + i * 4;
-            ApproximateGuidePixel &g = in.guides[i];
+            PreviewGuidePixel &g = in.guides[i];
             const float u = (float(x) + 0.5f) / float(w), v = (float(y) + 0.5f) / float(h);
             const unsigned object = u < 0.3f ? 0u : (v < 0.5f ? 1u : (u + v < 1.4f ? 2u : 3u));
             const float base = 0.2f + 0.6f * float(object % 3) / 2.0f;
@@ -140,12 +140,12 @@ int main(int argc, char **argv)
     if (damage) {
         // One filter fills the cache; a new device then reads the damaged files.
         std::vector<float> colour(4, 1.0f);
-        const ApproximateGuidePixel guide;
+        const PreviewGuidePixel guide;
         PreviewFilterRequest request;
         request.colour = colour.data();
         request.guides = &guide;
         request.width = request.height = 1;
-        request.passes = prism::session::kApproximatePasses;
+        request.passes = prism::session::kPreviewFilterPasses;
         if (device->FilterPreview(request)) damaged = DamageCache(metal ? "metal" : "vulkan");
         if (damaged.empty()) {
             std::cerr << "FAIL: no cached shader to damage\n";
@@ -163,14 +163,14 @@ int main(int argc, char **argv)
     for (Size const size : sizes) {
         const Inputs in = MakeInputs(size.w, size.h, seed++);
         std::vector<float> host = in.colour, gpu = in.colour;
-        ApproximateFilterScratch scratch;
-        prism::session::FilterApproximatePreview(host.data(), in.guides.data(), size.w, size.h, scratch);
+        PreviewFilterScratch scratch;
+        prism::session::FilterPreviewOnHost(host.data(), in.guides.data(), size.w, size.h, scratch);
         PreviewFilterRequest request;
         request.colour = gpu.data();
         request.guides = in.guides.data();
         request.width = size.w;
         request.height = size.h;
-        request.passes = prism::session::kApproximatePasses;
+        request.passes = prism::session::kPreviewFilterPasses;
         if (!device->FilterPreview(request)) {
             std::cerr << "FAIL: the " << name << " device did not filter\n";
             return 1;

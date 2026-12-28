@@ -242,9 +242,9 @@ struct PreviewRequest {
     // strategies of that vertex are kept with their MIS weights; manifold
     // NEE and the caustic pass are off.
     bool directOnly = false;
-    // The approximate preview: a short path trace that the session filters
-    // (FilterApproximatePreview).
-    bool approximate = false;
+    // The filtered preview: a short path trace that the session filters
+    // (FilterPreviewOnHost).
+    bool filtered = false;
     bool tracePrimary = false;
     // False: no path is traced (a view of geometric outputs only); writePixel
     // gets black with no coverage and, with tracePrimary, the primary hit.
@@ -261,17 +261,17 @@ struct PreviewRequest {
     std::function<void(unsigned px, unsigned py, Color3 const& through)> writeThrough;
     float* backgroundLight = nullptr;
     std::atomic<uint64_t>* colorPixels = nullptr;
-    // An approximate preview that stays on the device (RenderDevice::KeepsPreviews): it is
+    // A filtered preview that stays on the device (RenderDevice::KeepsPreviews): it is
     // filtered and finished there, and writePixel is not called.
     CardPreview* card = nullptr;
     // Receives the time spent tracing, without scene preparation.
     double* traceMilliseconds = nullptr;
 };
 
-// The approximate preview's filter (session FilterApproximatePreview) on a
+// The filtered preview's filter (session FilterPreviewOnHost) on a
 // device: the same values bit for bit. `colour` (RGBA float, rows top-down)
 // is filtered in place, its coverage kept; `guides` holds the session's
-// ApproximateGuidePixel per pixel (4 four-byte words: the normal and the
+// PreviewGuidePixel per pixel (4 four-byte words: the normal and the
 // distance), already sanitised.
 struct PreviewFilterRequest {
     float* colour = nullptr;
@@ -426,7 +426,7 @@ public:
     // vk_oidn's and the Metal device OIDN's Metal device when they can run
     // (host images are copied to the GPU), else this default.
     virtual std::shared_ptr<Denoiser> CreateDenoiser(std::string* error = nullptr);
-    // Filters the approximate preview on the device (PreviewFilterRequest);
+    // Filters the filtered preview on the device (PreviewFilterRequest);
     // false when it has no such filter or it fails, and the host filters.
     virtual bool FilterPreview(PreviewFilterRequest const& request) { (void)request; return false; }
 

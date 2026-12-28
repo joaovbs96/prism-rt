@@ -225,7 +225,7 @@ add_test(NAME prism_hair_program_loops_test COMMAND prism_hair_program_loops_tes
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/curves_hair.usda")
 set_tests_properties(prism_hair_program_loops_test PROPERTIES TIMEOUT 300
     ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/shader_compile/hair_loops")
-# The approximate preview's filter on each GPU device against the host's,
+# The filtered preview's filter on each GPU device against the host's,
 # bit for bit (exit code 77: no such device).
 if(PRISM_ENABLE_VULKAN OR PRISM_ENABLE_METAL)
     add_executable(prism_preview_filter_test tests/unit/devices/preview_filter_test.cpp)
