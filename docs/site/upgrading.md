@@ -22,8 +22,8 @@ What can behave differently after you move from 1.0 to 1.1, and how to get the o
 | Hosts that run the stock pick and selection tasks can now pick meshes, spheres and curves, and their instances. The `primId` AOV holds the render index's prim ids | No switch. Read ids as Hydra defines them |
 | usdview keeps its saved colour correction mode and **Enable Default Dome Light** toggle. The launchers (`run_usdview`, `usdview.bat`, `usdview.sh`) still start with OpenColorIO and the dome on | For a `usdview` started another way, set `PRISM_USDVIEW_COLOR_CORRECTION=openColorIO` and `PRISM_USDVIEW_DEFAULT_DOME_LIGHT=on` |
 | usdview's default dome lights every scene, also one with emissive geometry or its own lights | Turn off **Lights > Enable Default Dome Light** |
-| The preview while the camera moves is `approximate` | Set `prism:preview:mode` to `pathTraced` |
-| The full render starts 30 ms after a camera move, and its tiles show as they finish | Set `prism:preview:refinementDelayMs` to 100. For approximate and direct previews, `prism:preview:holdMs` 500 replaces them whole after at most half a second |
+| The preview while the camera moves is `filtered` | Set `prism:preview:mode` to `pathTraced` |
+| The full render starts 30 ms after a camera move, and its tiles show as they finish | Set `prism:preview:refinementDelayMs` to 100. For filtered previews, `prism:preview:holdMs` 500 replaces them whole after at most half a second |
 | On Windows, the host thread that runs the render pass is one step above normal priority while an interactive render refines | Set `prism:hydra:hostThreadPriority` to `normal` |
 | The render keeps its working storage between camera moves | Set `prism:hydra:keepPassScratch` to false |
 | A host that reads the `color` AOV sees finished tiles during a pass | No switch. Final images are the same |
