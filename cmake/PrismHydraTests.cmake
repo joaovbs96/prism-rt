@@ -432,6 +432,19 @@ if(PRISM_ENABLE_METAL AND TARGET hgiMetal)
     set_tests_properties(prism_hydra_card_presentation_metal PROPERTIES TIMEOUT 900
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_HYDRA_NATIVE_TASKS=1;PRISM_TEST_PRESENTATION=1"
         LABELS gpu RESOURCE_LOCK gpu)
+    # Depth uploads into HgiMetal's textures: the delegate's own must be exact, OpenUSD's are reported.
+    set(_prism_metal_depth_sources tests/hydra/metal_depth_test.mm src/hydra/metal_depth.mm)
+    set_source_files_properties(${_prism_metal_depth_sources} PROPERTIES
+        LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+    add_executable(prism_hydra_metal_depth_test ${_prism_metal_depth_sources})
+    target_compile_definitions(prism_hydra_metal_depth_test PRIVATE PRISM_HAS_HGI_METAL=1)
+    target_include_directories(prism_hydra_metal_depth_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_metal_depth_test PRIVATE
+        hgiMetal hgi ${PXR_LIBRARIES} "-framework Metal" "-framework Foundation")
+    add_test(NAME prism_hydra_metal_depth COMMAND prism_hydra_metal_depth_test)
+    set_tests_properties(prism_hydra_metal_depth PROPERTIES TIMEOUT 120
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77)
 endif()
 # Materials follow incremental edits of an open session (value edit, texture connected and disconnected,
 # topology): the image equals a fresh engine's after each edit. On Vulkan a structural edit plans a new
