@@ -337,6 +337,17 @@ ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkO
             continue;
         }
         if (checkOnly) {
+            // Points that all coincide leave nothing to trace, whatever the basis and wrap. Cubic
+            // curves are compared in single precision, as HasLength does.
+            const Vec p = control.front().p;
+            if (std::none_of(control.begin(), control.end(), [&](ControlPoint const& cp) {
+                    return linear ? Length(cp.p - p) > 0.0
+                                  : float(cp.p.x) != float(p.x) || float(cp.p.y) != float(p.y) ||
+                                        float(cp.p.z) != float(p.z);
+                })) {
+                drop("has no length");
+                continue;
+            }
             ++out.curves;
             return out;
         }

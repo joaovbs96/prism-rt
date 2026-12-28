@@ -20,6 +20,7 @@
 
 #include <iostream>
 #include <string>
+#include <tuple>
 
 namespace {
 
@@ -111,12 +112,15 @@ void LoadOptions()
         check(result.renderablePlacements() == 1, "the sphere loads either way");
     }
     // Curves that are refused are no placements: the reason names them.
-    for (auto const& [counts, reason] : {std::pair{pxr::VtIntArray{3}, "invalid vertex count (3)"},
-                                         std::pair{pxr::VtIntArray{4}, "add up to 4"}}) {
+    const pxr::VtVec3fArray apart{{0, 0, 0}, {1, 0, 0}, {2, 0, 0}}, coincident(4, pxr::GfVec3f(1, 2, 3));
+    for (auto const& [counts, points, reason] :
+         {std::tuple{pxr::VtIntArray{3}, apart, "invalid vertex count (3)"},
+          std::tuple{pxr::VtIntArray{4}, apart, "add up to 4"},
+          std::tuple{pxr::VtIntArray{4}, coincident, "has no length"}}) {
         auto curvesStage = pxr::UsdStage::CreateInMemory();
         auto curves = pxr::UsdGeomBasisCurves::Define(curvesStage, pxr::SdfPath("/Refused"));
         curves.GetCurveVertexCountsAttr().Set(counts);
-        curves.GetPointsAttr().Set(pxr::VtVec3fArray{{0, 0, 0}, {1, 0, 0}, {2, 0, 0}});
+        curves.GetPointsAttr().Set(points);
         prism::Scene scene = renderer.createScene();
         prism_test::ScopedCerrCapture capture;
         const prism::usd::LoadResult result = prism::usd::Load(scene, curvesStage);
