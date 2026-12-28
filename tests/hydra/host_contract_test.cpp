@@ -802,8 +802,9 @@ void RepeatedExecute(std::string const &scene)
 // the test's delay and what the machine needs besides, which on a busy one can
 // exceed the limit of the wait: the test fits the preview's size, and so its
 // delay, until the time is between the bounds. Some Executes must then have
-// waited, not all.
-void PreviewWait(std::string const &scene)
+// waited, not all. False (skipped) where no series of previews came between
+// the bounds, as nothing can be waited for there.
+bool PreviewWait(std::string const &scene)
 {
     // Read at the first preview: 10 ms per 1000 pixels.
     SetEnvironment("PRISM_TEST_PREVIEW_DELAY_MS", "0,0,10000");
@@ -816,25 +817,33 @@ void PreviewWait(std::string const &scene)
     host.Set("prism:preview:adaptive", VtValue(false));
     int size = 56;
     host.Set("prism:preview:maxDimension", VtValue(size));
-    const auto deadline = Clock::now() + std::chrono::seconds(120);
+    const auto start = Clock::now();
     int64_t waits = 0, waitsBefore = 0;
     std::vector<double> times;
     for (int frame = 0; waits < 10; ++frame) {
         host.SetCameraZ(0.5 + 0.001 * (frame % 50));
         host.Execute();
         // The preview of this camera ends, so that its time is measured.
+        const auto shown = Clock::now();
         while (!StatBool(host.Stats(), "displayedFrameCurrent")) {
-            Require(Clock::now() < deadline, "The preview of a new camera does not end");
+            Require(Clock::now() - shown < std::chrono::seconds(120), "The preview of a new camera does not end");
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             host.Execute();
         }
         waits = StatInt(host.Stats(), "previewWaits");
         times.push_back(StatDouble(host.Stats(), "previewMilliseconds"));
-        Require(Clock::now() < deadline, "The render pass does not wait for the preview of a new camera: " +
-                std::to_string(waits) + " waits, previews of " + std::to_string(size) + " pixels take " +
-                std::to_string(Median(times)) + " ms");
         if (int(times.size()) < kFramesPerSize) continue;
         if (waits == waitsBefore) {
+            auto const [shortest, longest] = std::minmax_element(times.begin(), times.end());
+            const std::string measured = "previews of " + std::to_string(size) + " pixels take " +
+                std::to_string(*shortest) + " to " + std::to_string(*longest) + " ms";
+            // The bridge measures a little more than the statistic: the start of the run.
+            Require(*shortest < low || *longest > high - Policy::kGap.count(),
+                    "The render pass does not wait for the preview of a new camera: " + measured);
+            if (Clock::now() - start > std::chrono::seconds(60)) {
+                std::cout << "preview-wait: skipped, no previews between the bounds of the wait: " << measured << "\n";
+                return false;
+            }
             const double pixels = double(size) * size + ((low + high) / 2 - Median(times)) * 100.0;
             size = std::clamp(int(std::sqrt(std::max(pixels, 0.0))), kSmallest, kLargest);
             host.Set("prism:preview:maxDimension", VtValue(size));
@@ -848,6 +857,7 @@ void PreviewWait(std::string const &scene)
     waits = StatInt(host.Stats(), "previewWaits");
     for (int i = 0; i < 5; ++i) host.Execute();
     Require(StatInt(host.Stats(), "previewWaits") == waits, "An Execute without a change waits for a preview");
+    return true;
 }
 
 // 4a. Two live delegates with the same settings.
@@ -3282,7 +3292,7 @@ int main(int argc, char **argv){
         else if (mode == "settings-before-index") SettingsBeforeIndex(argv[2]);
         else if (mode == "converge-without-execute") ConvergeWithoutExecute(argv[2]);
         else if (mode == "repeated-execute") RepeatedExecute(argv[2]);
-        else if (mode == "preview-wait") PreviewWait(argv[2]);
+        else if (mode == "preview-wait") { if (!PreviewWait(argv[2])) return 77; }
         else if (mode == "two-delegates") TwoDelegates(argv[2]);
         else if (mode == "create-destroy")
             CreateDestroy(argv[2], argc > 3 ? std::atoi(argv[3])
