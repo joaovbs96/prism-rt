@@ -428,6 +428,31 @@ PrismRT --scene scene.usda --camera /World/Camera --material-aov base_color --ma
   </figcaption>
 </figure>
 
+### Materials with lobes of their own
+
+A material AOV is one value of the material's graph, read where the pixel's ray first hits. PrismRT does not work out a colour or a roughness from the lobes of a material.
+
+`base_color` is an input of a ready-made surface shader, such as OpenPBR or Standard Surface. A material that mixes or layers its own lobes has no such input. There, give the path of the value instead:
+
+```
+NG (the node graph)
+├─ diffuse1   oren_nayar_diffuse_bsdf   color
+├─ metal1     conductor_bsdf            roughness
+└─ mix1       mix of the two            mix
+```
+
+| You want | `--material-aov` | Hydra AOV | Result |
+| --- | --- | --- | --- |
+| The colour of the diffuse lobe | `diffuse=NG/diffuse1/color` | `shader:NG/diffuse1/color` | The colour, also when a texture or other nodes feed it |
+| The roughness of the metal lobe | `rough=NG/metal1/roughness` | `shader:NG/metal1/roughness` | The two roughness values |
+| How much metal there is | `metal=NG/mix1/mix` | `shader:NG/mix1/mix` | The weight, 0 to 1 |
+| The base colour | `base_color` | `shader:base_color` | 0: this material has no input of that name |
+| A lobe | `lobe=NG/mix1/fg` | `shader:NG/mix1/fg` | NaN and a warning: a lobe depends on the light and the view, so it has no single value |
+
+- Each AOV holds the value as it goes into its lobe, before any weight. For the share of a lobe in the material, write the weights as AOVs too and multiply them.
+- A path counts only for the materials that have it; on the others the AOV is 0. To get one picture of a scene with several kinds of materials, write one AOV for each kind and add them up.
+- In a `.mtlx` file, the path can also be an output of a node graph, such as `NG/base_color`. In a USD file, name the input of a node.
+
 ## Thread count
 
 `--threads N`, `PRISM_THREADS=N`, C++ `RendererOptions::limits.threads` and Python's `Renderer(threads=N)` limit the CPU threads for rendering and loading. With several renderers in a process, the smallest limit applies. The image does not depend on it.
