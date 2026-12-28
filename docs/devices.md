@@ -9,6 +9,8 @@ PrismRT --scene scene.usda --camera /World/Camera --device vulkan --output out.p
 
 `--device` takes `auto`, `cpu`, `vulkan` or `metal`. `auto`, the default, uses the GPU when it can and the CPU otherwise.
 
+`auto` does not count a software Vulkan driver, such as Mesa's lavapipe, as a GPU: it renders on the CPU, and the warning names the driver. To use such a driver, choose `vulkan`, or name the driver with one of the Vulkan loader's variables (`VK_DRIVER_FILES`, `VK_ICD_FILENAMES` or `VK_LOADER_DRIVERS_SELECT`). `--list-devices` lists it in any case, without "hardware ray tracing".
+
 ## Requirements
 
 | Device | Platform | Hardware | Software |

@@ -2,9 +2,12 @@
 // caps of the created devices.
 #include "device/device.h"
 
+#include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace {
 int failures = 0;
@@ -39,9 +42,46 @@ void MaterialCaps()
     std::cout << "vulkan caps: callables=" << caps->callables << '\n';
 }
 
+void SetVariable(const char* name, const char* value)
+{
+#ifdef _WIN32
+    _putenv_s(name, value ? value : "");
+#else
+    if (value) setenv(name, value, 1);
+    else unsetenv(name);
+#endif
+}
+
+// A software Vulkan driver is taken only on purpose.
+void SoftwareVulkan()
+{
+    using namespace prism::device;
+    const char* const variables[] = {"VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_LOADER_DRIVERS_SELECT"};
+    std::vector<std::optional<std::string>> before;
+    for (const char* name : variables) {
+        const char* value = std::getenv(name);
+        before.push_back(value ? std::optional<std::string>(value) : std::nullopt);
+        SetVariable(name, nullptr);
+    }
+    check(!TakesSoftwareVulkan(DevicePreference::Auto), "auto takes no software Vulkan device");
+    check(TakesSoftwareVulkan(DevicePreference::Vulkan), "the vulkan device can be a software one");
+    check(!TakesSoftwareVulkan(DevicePreference::Cpu) && !TakesSoftwareVulkan(DevicePreference::Metal),
+          "the other devices are no Vulkan devices");
+    for (const char* name : variables) {
+        SetVariable(name, "lvp_icd.json");
+        check(TakesSoftwareVulkan(DevicePreference::Auto), std::string("auto takes the driver that ") + name + " names");
+        SetVariable(name, "");
+        check(!TakesSoftwareVulkan(DevicePreference::Auto), std::string("an empty ") + name + " names no driver");
+        SetVariable(name, nullptr);
+    }
+    for (size_t i = 0; i < before.size(); ++i)
+        if (before[i]) SetVariable(variables[i], before[i]->c_str());
+}
+
 int main()
 {
     using namespace prism::device;
+    SoftwareVulkan();
     DevicePreference preference = DevicePreference::Cpu;
     check(ParseDevicePreference("auto", &preference) && preference == DevicePreference::Auto,
           "parse auto");
