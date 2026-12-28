@@ -372,6 +372,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.cpp")
         set_property(TEST prism_hydra_card_presentation_lost_vulkan APPEND PROPERTY ENVIRONMENT PRISM_GPU_STRICT=0)
     endif()
 endif()
+add_test(NAME prism_hydra_doc_examples
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/doc_examples.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/docs/hydra_internals.md"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/stock_presentation_test.cpp")
 # The same in programs that keep Hydra's own tasks (prism:hydra:nativeTasks off) and draw with HgiGL, without
 # a display: UsdImagingGLEngine, HdxTaskController, and a program that asks the render buffers for their
 # textures. Each picture against that of a program with the setting off.
