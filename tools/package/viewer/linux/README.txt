@@ -11,10 +11,12 @@ In this folder, run:
 or, with a file:
     ./prism_viewer.sh scene.usda
 
-For PrismRT Viewer in your application menu, run this once:
+For PrismRT Viewer in your application menu, press the button on its start page,
+or run this once:
     ./add_to_menu.sh
-Run it again after you move this folder. It writes one file, in your own
-applications folder, and needs no administrator.
+Do it again after you move this folder. It writes two files into your own
+~/.local/share, the menu entry and the types of USD and MaterialX files, and
+needs no administrator.
 
 To open a file, drop it on the window or use the Open button. The window also
 offers sample scenes. The first picture of a scene takes longer, because its
@@ -36,10 +38,11 @@ Problems: https://github.com/joaovbs96/prism-rt/issues
 
 Remove it
 ---------
-Run ./add_to_menu.sh --remove if you added it to the menu, then delete this
-folder. Nothing else was installed. Prepared materials and shaders are in
-~/.cache/PrismRT, and the logs of runs with an error in
-~/.local/state/prismrt-viewer. You can delete both at any time.
+If you added it to the menu, run ./add_to_menu.sh --remove or press the button
+in the About window (F1). Then delete this folder. Nothing else was installed.
+Prepared materials and shaders are in ~/.cache/PrismRT, and the logs of runs
+with an error in ~/.local/state/prismrt-viewer. You can delete both at any
+time.
 
 Licences
 --------

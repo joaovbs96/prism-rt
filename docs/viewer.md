@@ -38,7 +38,7 @@ cd prismrt-viewer-<version>
 ./prism_viewer.sh
 ```
 
-For PrismRT Viewer in your application menu, run `./add_to_menu.sh` once in this folder. It writes one file into your own applications folder and needs no administrator. Run it again after you move the folder.
+For PrismRT Viewer in your application menu, press **Add to the application menu** on the start page or in the About window (`F1`), or run `./add_to_menu.sh` once in this folder. It writes two files into your own `~/.local/share`, the menu entry and the types of USD and MaterialX files, and needs no administrator. After you move the folder, the same button repairs the entry.
 
 The viewer needs x86_64 with glibc 2.28 or later, an X11 or Wayland session, `libxkbcommon`, and a graphics driver with Vulkan and with OpenGL 4.5 and EGL, also to render on the CPU. The **Open** button needs a desktop portal (`xdg-desktop-portal`), which most desktops have. Without one, name the file: `./prism_viewer.sh scene.usda`.
 
@@ -60,7 +60,7 @@ The viewer needs macOS 14 or later on Apple silicon.
 
 ## Open files
 
-Use **Open**, or drop a file on the window. On Windows, you can also right-click a file and choose **Open with**, or drop it on the program in its folder. The arrow beside **Open** has a menu:
+Use **Open**, or drop a file on the window. On Windows, you can also right-click a file and choose **Open with**, or drop it on the program in its folder. On macOS, you can also use **Open With** in the Finder or drop a USD or MaterialX file on the app in the Dock, also while the viewer runs. Your default program for these files stays the same. The arrow beside **Open** has a menu:
 
 - **Open file** (`Ctrl+O`, `Cmd+O` on macOS)
 - **Reload file** (`Ctrl+R`, `Cmd+R` on macOS) reads the file from disk again, with its own settings and start camera.
@@ -223,7 +223,7 @@ For a new version, download it. Windows and macOS can refuse the first start aga
 - **macOS:** drag the new app onto Applications and choose **Replace**.
 - **Linux:** extract the new archive, run `./add_to_menu.sh` in the new folder, and delete the old one.
 
-To remove the viewer on Windows, open **Settings > Apps > Installed apps** and uninstall **PrismRT Viewer**. This removes only the files that were installed. If you use the zip, delete the folder. On macOS, move the app to the Trash. On Linux, run `./add_to_menu.sh --remove` in the folder, then delete it. The [cache](caches.md#location) and the folder with the logs of failed runs stay on the disk: `%TEMP%\prismrt-viewer` on Windows, and `~/.local/state/prismrt-viewer` elsewhere (on Linux in `$XDG_STATE_HOME`, if it is set). You can delete both at any time.
+To remove the viewer on Windows, open **Settings > Apps > Installed apps** and uninstall **PrismRT Viewer**. This removes only the files that were installed. If you use the zip, delete the folder. On macOS, move the app to the Trash. On Linux, press **Remove from the application menu** in the About window, or run `./add_to_menu.sh --remove` in the folder, then delete it. The [cache](caches.md#location) and the folder with the logs of failed runs stay on the disk: `%TEMP%\prismrt-viewer` on Windows, and `~/.local/state/prismrt-viewer` elsewhere (on Linux in `$XDG_STATE_HOME`, if it is set). You can delete both at any time.
 
 ## About and licences
 
