@@ -1275,7 +1275,8 @@ void Memory(Scene const& scene, std::string const& kind)
         host = Work(view, scene.prims.front());
         std::cout << view.Path() << std::endl;
     }
-    // The two halves are some 1,700 draws apart. On macOS the drivers' own storage counts, which comes and goes.
+    // The two halves are some 1,700 draws apart. On macOS the drivers' own storage counts, which comes and goes: by
+    // more than 8 MiB in some runs without growth over eight times as many draws.
     Require(card.host < std::max(host.host, 0.0) + (kMetal ? 32 : 8) && card.card < 8,
             "the memory grows by " + std::to_string(card.host) + " MiB, through host memory by " +
                 std::to_string(host.host) + ", on the card by " + std::to_string(card.card));
@@ -1312,7 +1313,8 @@ void Unframed(Scene const& scene)
     }
     const double grown = least[1] - least[0];
     std::cout << kAnswers - kWarmUp << " pictures outside of a frame: " << grown << " MiB\n";
-    // The driver keeps some hundred MiB at times; textures that stay would be thousands.
+    // The driver keeps some hundred MiB at times. Textures that stay would be thousands, and so
+    // would Metal's own objects without an autorelease pool round each answer.
     Require(grown < 512, "each picture outside of a frame leaves memory behind");
 }
 
