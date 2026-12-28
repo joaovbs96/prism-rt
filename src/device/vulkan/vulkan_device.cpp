@@ -438,6 +438,8 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     if (!physical)
         return fail(devices.empty() ? "no Vulkan device"
                                     : "no Vulkan device supports ray queries (" + rejected + ")");
+    if (softwareDevice && !takesSoftwareDevice)
+        return fail(name + " is a software device, not a GPU; name the vulkan device to use it");
     if (softwareDevice) {
         vulkan::NoteSoftwareDevice();
         std::cerr << "PrismRT Vulkan: " << name << " is a CPU implementation: back-face culling in the shader\n";
@@ -1649,6 +1651,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::Create(DeviceResources const& option
     impl->varyingEmitters = options.varyingEmitters;
     impl->programEvents = options.programEvents;
     impl->owner = options.owner;
+    impl->takesSoftwareDevice = options.softwareVulkan;
     if (!impl->initialize(reason)) return nullptr;
     return std::unique_ptr<VulkanDevice>(new VulkanDevice(std::move(impl)));
 }

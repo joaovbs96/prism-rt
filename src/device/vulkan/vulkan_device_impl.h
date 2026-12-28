@@ -229,6 +229,7 @@ struct VulkanDevice::Impl {
     // A CPU implementation (VK_PHYSICAL_DEVICE_TYPE_CPU, e.g. lavapipe): back-face
     // culling in the shader (see vulkan::HardwareCullingSetting).
     bool softwareDevice = false;
+    bool takesSoftwareDevice = true; // DeviceResources::softwareVulkan
     std::string name;
 
     PFN_vkCreateAccelerationStructureKHR createAccelerationStructure = nullptr;

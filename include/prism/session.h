@@ -242,9 +242,9 @@ struct UvLayout {
 struct SessionOptions {
     DevicePreference device = EnvironmentDefaults().device;  // PRISM_DEVICE, else Auto
     // Auto without a GPU device renders on the CPU device (with a warning and
-    // a note, deviceNote()). A device chosen explicitly, here or by
-    // PRISM_DEVICE, that cannot be created is Error(Unsupported) unless this
-    // allows the CPU device instead.
+    // a note, deviceNote()); a software Vulkan device is no GPU. A device
+    // chosen explicitly, here or by PRISM_DEVICE, that cannot be created is
+    // Error(Unsupported) unless this allows the CPU device instead.
     bool allowFallback = false;
     // The display window; dataWindow (inside it) is the part rendered (a
     // crop); empty: all of it.
