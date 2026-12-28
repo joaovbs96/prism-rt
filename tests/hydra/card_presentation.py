@@ -124,7 +124,7 @@ elif case == "selection":
           f"the highlight is where clicks select the prim, the outline around it ({pixels and pixels[0]})")
     run.warned(0)
 elif case == "lost":
-    run = Run("on", device="auto", PRISM_GPU_SIMULATE_DEVICE_LOST="60")
+    run = Run("on", PRISM_GPU_SIMULATE_DEVICE_LOST="60")
     check(run.compared > 0 and "GPU device lost" in run.device, "the device is lost after some copies")
     check(run.path == "host", "the last previews go through host memory")
 run.same(off, "the finished picture is the one of the previews through host memory")

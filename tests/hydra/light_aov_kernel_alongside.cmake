@@ -7,7 +7,7 @@
 # -DRENDER=<prism_hydra_render> -DSCENE=<scene.usda> -DCACHE=<empty cache directory> -DOUT=<output directory>
 file(REMOVE_RECURSE "${CACHE}")
 execute_process(
-    COMMAND "${CMAKE_COMMAND}" -E env "PRISM_CACHE_DIR=${CACHE}" PRISM_LOAD_PROFILE=1 PRISM_VULKAN_CALLABLES=0
+    COMMAND "${CMAKE_COMMAND}" -E env PRISM_DEVICE=vulkan "PRISM_CACHE_DIR=${CACHE}" PRISM_LOAD_PROFILE=1 PRISM_VULKAN_CALLABLES=0
         "${RENDER}" "${SCENE}" --render-settings /Render/Settings "${OUT}" --spp 16
     RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT result EQUAL 0)

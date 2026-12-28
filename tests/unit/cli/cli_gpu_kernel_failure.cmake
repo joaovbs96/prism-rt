@@ -7,6 +7,7 @@
 file(REMOVE_RECURSE "${CACHE}")
 set(ENV{PRISM_CACHE_DIR} "${CACHE}")
 unset(ENV{PRISM_DEVICE})
+include("${CMAKE_CURRENT_LIST_DIR}/auto_takes_software_vulkan.cmake")
 # The fallback is what this test checks; strict mode is turned on per run.
 set(ENV{PRISM_GPU_STRICT} 0)
 set(common --scene "${SCENE}" --camera /World/Camera --width 16 --height 16 --spp 1 --denoise none --no-progress
