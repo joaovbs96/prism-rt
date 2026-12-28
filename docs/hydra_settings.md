@@ -459,7 +459,7 @@ NG (the node graph)
 **Which path to write**
 
 - In a USD file, put the shaders in a `NodeGraph` prim and give each shader of a material its own name. For shaders directly under the `Material` prim, the graph gets a name made from the material's, which differs from one material to the next.
-- All shaders of a USD material count as one graph. With several `NodeGraph` prims, that is the one connected to the surface shader; the shaders of the others are found under its name too.
+- All shaders of a USD material count as one graph. Keep them in one `NodeGraph` prim. With several, the graph has the name of the `NodeGraph` whose shader feeds the surface shader's first connected input, and the shaders of the others are found under that name too.
 - An output of a USD `NodeGraph` is not found: name the input of a shader.
 - In a `.mtlx` file given to `--material`, the path can also be an output of a node graph, such as `NG/my_mask`. Nodes outside a node graph have no graph in their path: `diffuse1/color`.
 
