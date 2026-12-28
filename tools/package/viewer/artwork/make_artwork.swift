@@ -210,9 +210,9 @@ func background(_ scale: CGFloat) -> CGImage {
         context.addLines(between: [CGPoint(x: 300, y: 198), CGPoint(x: 360, y: 198)])
         context.addLines(between: [CGPoint(x: 346, y: 184), CGPoint(x: 360, y: 198), CGPoint(x: 346, y: 212)])
         context.strokePath()
-        drawText(context, "The first start needs your permission, because Apple has not checked the app.",
+        drawText(context, "macOS will block the app the first time you open it.",
                  at: CGPoint(x: left, y: bottom + 36), size: 13, weight: .semibold, text)
-        drawText(context, "Click Done, then open System Settings > Privacy & Security and click Open Anyway.",
+        drawText(context, "To allow it, click Done, then go to System Settings > Privacy & Security and click Open Anyway.",
                  at: CGPoint(x: left, y: bottom + 58), size: 13, weight: .regular, muted)
     }
 }
