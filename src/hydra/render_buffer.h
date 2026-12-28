@@ -190,8 +190,6 @@ public:
     // What Map would have given for `view`, whatever was published since; empty when the card
     // cannot give it.
     std::vector<uint8_t> ReadCard(CardView const &view) const;
-    // This buffer's pixels of an earlier publication, from its geometry (not the colour's).
-    std::vector<uint8_t> ReadGeometry(prism::hydra::CardPublication const &publication) const;
     // True while the publication is a deferred preview nothing has read.
     bool HasDeferredPreview() const;
     // Deferred previews magnified at a read since allocation.
