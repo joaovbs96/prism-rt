@@ -43,9 +43,8 @@ When something goes wrong
 
 Remove it
 ---------
-Installed with the setup program: Settings > Apps > Installed apps, PrismRT
-Viewer, Uninstall. From the zip: delete the folder. Prepared materials and
-shaders stay in
+Installed with the setup program: Settings > Apps, PrismRT Viewer, Uninstall.
+From the zip: delete the folder. Prepared materials and shaders stay in
 %LOCALAPPDATA%\PrismRT\cache, and the logs of runs with an error in
 %TEMP%\prismrt-viewer. You can delete both at any time.
 

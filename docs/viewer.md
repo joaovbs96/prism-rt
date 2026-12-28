@@ -40,6 +40,8 @@ cd prismrt-viewer-<version>
 
 For PrismRT Viewer in your application menu, press **Add to the application menu** on the start page or in the About window (`F1`), or run `./add_to_menu.sh` once in this folder. It writes two files into your own `~/.local/share`, the menu entry and the types of USD and MaterialX files, and needs no administrator. After you move the folder, the same button repairs the entry.
 
+A double click on a USD, MaterialX or `.mtl` file then opens the viewer, unless another program is set for these files. You can change it in your file manager.
+
 The viewer needs x86_64 with glibc 2.28 or later, an X11 or Wayland session, `libxkbcommon`, and a graphics driver with Vulkan and with OpenGL 4.5 and EGL, also to render on the CPU. The **Open** button needs a desktop portal (`xdg-desktop-portal`), which most desktops have. Without one, name the file: `./prism_viewer.sh scene.usda`.
 
 ### macOS
@@ -48,7 +50,7 @@ The viewer needs x86_64 with glibc 2.28 or later, an X11 or Wayland session, `li
 2. Drag **PrismRT Viewer** onto **Applications** in this window.
 3. Eject the disk image, and start **PrismRT Viewer** from Applications.
 
-macOS will block the viewer the first time you open it, because it is not notarized. To allow it, close the message. Then open **System Settings > Privacy & Security**, scroll down to **Security** and click **Open Anyway**. The button is there for about an hour ([Apple's instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)). macOS asks once more: click **Open** or **Open Anyway**, and enter your password if it asks for it. In a terminal, this line does the same for a viewer in Applications:
+macOS will block the viewer the first time you open it, because it is not notarized. To allow it, close the message, but do not click **Move to Trash** in it. Then open **System Settings > Privacy & Security**, scroll down to **Security** and click **Open Anyway**. The button is there for about an hour ([Apple's instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)). macOS asks once more: click **Open** or **Open Anyway**, and enter your password if it asks for it. In a terminal, this line does the same for a viewer in Applications:
 
 ```sh
 xattr -dr com.apple.quarantine "/Applications/PrismRT Viewer.app"
@@ -60,7 +62,7 @@ The viewer needs macOS 14 or later on Apple silicon.
 
 ## Open files
 
-Use **Open**, or drop a file on the window. On Windows, you can also right-click a file and choose **Open with**, or drop it on the program in its folder. On macOS, you can also use **Open With** in the Finder or drop a USD or MaterialX file on the app in the Dock, also while the viewer runs. Your default program for these files stays the same. The arrow beside **Open** has a menu:
+Use **Open**, or drop a file on the window. On Windows, you can also right-click a file and choose **Open with**, or drop it on the program in its folder. On macOS, you can also use **Open With** in the Finder or drop a USD or MaterialX file on the app in the Dock, also while the viewer runs. On Windows and macOS, a program that already opens these files stays their default. On Linux, the viewer can become it when you [add it to the application menu](#linux). The arrow beside **Open** has a menu:
 
 - **Open file** (`Ctrl+O`, `Cmd+O` on macOS)
 - **Reload file** (`Ctrl+R`, `Cmd+R` on macOS) reads the file from disk again, with its own settings and start camera.
@@ -219,11 +221,11 @@ In a terminal, in the folder of the viewer. The Windows setup program installs t
 
 For a new version, download it. Windows and macOS can refuse the first start again.
 
-- **Windows:** close the viewer and run the new setup program. It removes the installed version first and keeps your choices. If you use the zip, delete the old folder.
+- **Windows:** close the viewer and run the new setup program. It removes the installed version first and keeps your choices. If it stops before the end, run it again: the viewer can be missing until then. If you use the zip, delete the old folder.
 - **macOS:** drag the new app onto Applications and choose **Replace**.
 - **Linux:** extract the new archive, run `./add_to_menu.sh` in the new folder, and delete the old one.
 
-To remove the viewer on Windows, open **Settings > Apps > Installed apps** and uninstall **PrismRT Viewer**. This removes only the files that were installed. If you use the zip, delete the folder. On macOS, move the app to the Trash. On Linux, press **Remove from the application menu** in the About window, or run `./add_to_menu.sh --remove` in the folder, then delete it. The [cache](caches.md#location) and the folder with the logs of failed runs stay on the disk: `%TEMP%\prismrt-viewer` on Windows, and `~/.local/state/prismrt-viewer` elsewhere (on Linux in `$XDG_STATE_HOME`, if it is set). You can delete both at any time.
+To remove the viewer on Windows, open **Settings > Apps** and uninstall **PrismRT Viewer**. This removes only the files that were installed. If you use the zip, delete the folder. On macOS, move the app to the Trash. On Linux, press **Remove from the application menu** in the About window, or run `./add_to_menu.sh --remove` in the folder, then delete it. The [cache](caches.md#location) and the folder with the logs of failed runs stay on the disk: `%TEMP%\prismrt-viewer` on Windows, and `~/.local/state/prismrt-viewer` elsewhere (on Linux in `$XDG_STATE_HOME`, if it is set). You can delete both at any time.
 
 ## About and licences
 

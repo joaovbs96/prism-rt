@@ -17,6 +17,8 @@ or run this once:
 Do it again after you move this folder. It writes two files into your own
 ~/.local/share, the menu entry and the types of USD and MaterialX files, and
 needs no administrator.
+A double click on a USD, MaterialX or .mtl file then opens the viewer, unless
+another program is set for these files. You can change it in your file manager.
 
 To open a file, drop it on the window or use the Open button. The window also
 offers sample scenes. The first picture of a scene takes longer, because its
