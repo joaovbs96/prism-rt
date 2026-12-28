@@ -6,8 +6,8 @@
 )
 
 # A rough metal sphere filling most of the frame under a constant dome: the
-# filtered preview's glossy dome term (one fixed BSDF sample, the dome
-# along it) against the path-traced render of the same frame.
+# filtered preview's glossy reflection of the dome against the path-traced
+# render of the same frame.
 def Xform "World"
 {
     def Camera "Camera"

@@ -11,8 +11,7 @@
 # filtered_diffuse_dome.usda's diffuse sphere, coloured, resting on a black
 # ground that hides the lower half of the dome from it and reflects nothing:
 # the path-traced render is direct light alone, which the filtered preview
-# must match in colour and brightness (the ground shadows its dome
-# directions).
+# must match in colour and brightness (the ground shadows the dome).
 over "World"
 {
     over "Metal"
