@@ -1,9 +1,9 @@
 #pragma once
 
-// The approximate preview's filter on the Metal device
+// The filtered preview's filter on the Metal device
 // (shaders/gpu/metal/preview_filter.hlsl): the host's colour and guides are
 // copied to shared buffers, filtered in one command buffer and copied back,
-// bit-identical to the session's FilterApproximatePreview. A preview kept on
+// bit-identical to the session's FilterPreviewOnHost. A preview kept on
 // the device is filtered in place (metal_card_preview.h).
 //
 // Objective-C++ (built only with the Metal device).

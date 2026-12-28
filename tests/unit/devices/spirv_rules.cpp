@@ -107,7 +107,7 @@ int main()
 
     // The preview's filter: the shared functions, then its entry point.
     std::string entry;
-    if (LoadShaderSource("gpu/approximate_filter.hlsl", &source) &&
+    if (LoadShaderSource("gpu/preview_filter_common.hlsl", &source) &&
         LoadShaderSource("gpu/vulkan/preview_filter.hlsl", &entry))
         expect(compiled(source + "\n" + entry), "", "the preview filter's shader");
     else expect("missing", "", "the preview filter's shader source");

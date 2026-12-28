@@ -1,9 +1,9 @@
 #pragma once
 
-// The approximate preview's filter on a Vulkan device
+// The filtered preview's filter on a Vulkan device
 // (shaders/gpu/vulkan/preview_filter.hlsl): the host's colour and guides are
 // uploaded, filtered in one submission and read back, bit-identical to the
-// session's FilterApproximatePreview.
+// session's FilterPreviewOnHost.
 
 #include "device/device.h"
 #include "vulkan_api.h"

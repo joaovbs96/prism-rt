@@ -360,7 +360,7 @@ int RunAuthoredSettingsTests()
         }
         {
             // prism:preview:mode follows enableInteractive like the denoise
-            // default: approximate in an interactive host, pathTraced in a batch one;
+            // default: filtered in an interactive host, pathTraced in a batch one;
             // a host or prim value wins, a value that is not a mode is ignored.
             const TfToken interactive = HdRenderSettingsTokens->enableInteractive;
             const TfToken mode("prism:preview:mode");
@@ -370,18 +370,18 @@ int RunAuthoredSettingsTests()
             auto pathTraced = [&](PrismTaskDelegate const &d) {
                 return d.GetRenderSetting(mode) == VtValue(std::string("pathTraced"));
             };
-            auto approximate = [&](PrismTaskDelegate const &d) {
-                return d.GetRenderSetting(mode) == VtValue(std::string("approximate"));
+            auto filtered = [&](PrismTaskDelegate const &d) {
+                return d.GetRenderSetting(mode) == VtValue(std::string("filtered"));
             };
             PrismTaskDelegate host;
             host.SetTerminalSceneIndex(AsPlugin(index));
-            Require(approximate(host), "an interactive host's preview is not approximate by default");
+            Require(filtered(host), "an interactive host's preview is not filtered by default");
             host.SetRenderSetting(interactive, VtValue(false));
             Require(pathTraced(host), "a batch host's preview mode is not pathTraced");
             host.SetRenderSetting(interactive, VtValue(true));
-            Require(approximate(host), "enableInteractive true did not restore the approximate preview");
+            Require(filtered(host), "enableInteractive true did not restore the filtered preview");
             host.SetRenderSetting(mode, VtValue(std::string("nonsense")));
-            Require(approximate(host), "an unknown preview mode replaced the mode");
+            Require(filtered(host), "an unknown preview mode replaced the mode");
             host.SetRenderSetting(interactive, VtValue(false));
             Require(pathTraced(host), "an unknown preview mode was taken as explicit");
             host.SetRenderSetting(interactive, VtValue(true));
@@ -392,12 +392,12 @@ int RunAuthoredSettingsTests()
             host.SetRenderSetting(mode, VtValue(TfToken("pathTraced")));
             host.SetRenderSetting(interactive, VtValue(true));
             Require(pathTraced(host), "an explicit pathTraced preview was dropped by enableInteractive true");
-            host.SetRenderSetting(mode, VtValue(std::string("approximate")));
+            host.SetRenderSetting(mode, VtValue(std::string("filtered")));
             host.SetRenderSetting(interactive, VtValue(false));
-            Require(approximate(host), "an explicit approximate preview was dropped by enableInteractive false");
+            Require(filtered(host), "an explicit filtered preview was dropped by enableInteractive false");
             host.SetRenderSetting(interactive, VtValue(true));
             host.SetRenderSetting(mode, VtValue());
-            Require(approximate(host), "an unset preview mode in an interactive host is not approximate");
+            Require(filtered(host), "an unset preview mode in an interactive host is not filtered");
             host.SetRenderSetting(interactive, VtValue(false));
             Require(pathTraced(host), "an unset preview mode in a batch host is not pathTraced");
             host.SetRenderSetting(interactive, VtValue(true));

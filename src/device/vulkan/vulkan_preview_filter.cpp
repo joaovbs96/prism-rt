@@ -88,7 +88,7 @@ void ComputeBarrier(VkCommandBuffer commands)
 bool PreviewFilterSource(std::string* source, std::string* error)
 {
     std::string entry;
-    if (!gpu::LoadShaderSource("gpu/approximate_filter.hlsl", source) ||
+    if (!gpu::LoadShaderSource("gpu/preview_filter_common.hlsl", source) ||
         !gpu::LoadShaderSource("gpu/vulkan/preview_filter.hlsl", &entry)) {
         *error = "the preview filter's shader source is missing";
         return false;

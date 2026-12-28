@@ -699,8 +699,8 @@ void SceneBridge::Render()
                        settings.mnee, settings.causticPass};
     progressive.transparentEscapes = snapshot->domeCount == 0 || !settings.domeLightCameraVisibility;
     progressive.previewEnabled = settings.previewEnabled && settings.enableInteractive;
-    progressive.previewMode = settings.previewMode == RenderSettings::PreviewMode::Approximate
-                                  ? prism::session::PreviewMode::Approximate
+    progressive.previewMode = settings.previewMode == RenderSettings::PreviewMode::Filtered
+                                  ? prism::session::PreviewMode::Filtered
                               : settings.previewMode == RenderSettings::PreviewMode::Direct
                                   ? prism::session::PreviewMode::Direct
                                   : prism::session::PreviewMode::PathTraced;

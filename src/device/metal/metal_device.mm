@@ -867,7 +867,7 @@ struct MetalDevice::Impl {
     std::shared_ptr<MetalDenoiser> denoiser;
     std::shared_ptr<MetalDenoiser> gpuDenoiser();
 #endif
-    // The approximate preview's filter (metal_preview_filter.h), set up in the
+    // The filtered preview's filter (metal_preview_filter.h), set up in the
     // background from its first use: null when it cannot run, which is logged
     // once, and without `wait` until it is ready.
     std::mutex previewFilterMutex;
@@ -2332,7 +2332,7 @@ metal::MetalPreviewFilter* MetalDevice::Impl::gpuPreviewFilter(bool wait)
                 try {
                     setUpPreviewFilter();
                 } catch (std::exception const& failure) {
-                    std::cerr << "PrismRT Metal: the approximate preview is filtered on the host (" << failure.what()
+                    std::cerr << "PrismRT Metal: the preview is filtered on the host (" << failure.what()
                               << ")\n";
                 }
             }
@@ -2354,7 +2354,7 @@ void MetalDevice::Impl::setUpPreviewFilter()
     else if (std::string source; metal::PreviewFilterSource(&source, &error))
         filterPipeline = compilePreviewShader(std::move(source), &error);
     if (!filterPipeline) {
-        std::cerr << "PrismRT Metal: the approximate preview is filtered on the host (" << error << ")\n";
+        std::cerr << "PrismRT Metal: the preview is filtered on the host (" << error << ")\n";
         return;
     }
     previewFilter = std::make_unique<metal::MetalPreviewFilter>(previewShaderDevice(filterPipeline));

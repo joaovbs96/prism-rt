@@ -1,4 +1,4 @@
-// The approximate preview's filter (FilterApproximatePreview,
+// The filtered preview's filter (FilterPreviewOnHost,
 // src/session/preview.cpp) on a GPU: the same values bit for bit. Every
 // result is `precise` (no contraction into fused multiply-adds), in the
 // order the C++ evaluates it; divisions and square roots, which a device may
@@ -28,7 +28,7 @@
 #define kFilterFireflyBias asfloat(0x3A83126Fu) // 1e-3f
 #define kFilterStepScale asfloat(0x3CA3D70Au) // 0.02f
 
-// A pixel's guide as the filter reads it (ApproximateFilterGuide).
+// A pixel's guide as the filter reads it (PreviewFilterGuide).
 struct FilterGuide {
     float3 normal;
     float distance;
@@ -170,9 +170,9 @@ float filterKernel(int i)
     return i == 0 || i == 4 ? 1.0f / 16.0f : (i == 2 ? 3.0f / 8.0f : 1.0f / 4.0f);
 }
 
-// The steps of FilterApproximatePreview, each for the pixel `i` of an image of
+// The steps of FilterPreviewOnHost, each for the pixel `i` of an image of
 // `size` pixels (rows top-down as the session stores them). `mode`:
-//   0 prepare: the input colour (RGBA) and guides (ApproximateGuidePixel,
+//   0 prepare: the input colour (RGBA) and guides (PreviewGuidePixel,
 //     4 words) into the light to filter and the filter's guides (FilterGuide,
 //     8 words)
 //   1 the firefly clamp's factor of each pixel, from its 8 neighbours

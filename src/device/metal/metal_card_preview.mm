@@ -1,4 +1,4 @@
-// Approximate previews that stay on the Metal device (metal_card_preview.h).
+// Filtered previews that stay on the Metal device (metal_card_preview.h).
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>

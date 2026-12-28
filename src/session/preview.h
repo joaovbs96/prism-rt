@@ -30,9 +30,9 @@ struct PreviewResult {
 // How one preview renders (the engine decides).
 struct PreviewOptions {
     bool direct = false;   // device::PreviewRequest::directOnly
-    bool approximate = false; // device::PreviewRequest::approximate
+    bool filtered = false; // device::PreviewRequest::filtered
     bool denoise = false;  // denoise the colour with the albedo and normal guides
-    bool card = true;      // an approximate one may stay on the device (device/card_picture.h)
+    bool card = true;      // a filtered one may stay on the device (device/card_picture.h)
 };
 
 // Buffers kept across previews: a full-resolution preview would otherwise
@@ -42,8 +42,8 @@ struct PreviewScratch {
     std::vector<std::vector<int>> ints;
     std::vector<float> denoise;  // colour RGBA, albedo, normal (kDenoiseFloats per pixel)
     std::vector<float> denoised; // RGBA
-    ApproximateFilterScratch filter;            // the approximate preview's (FilterApproximatePreview)
-    std::vector<ApproximateGuidePixel> guides;  // its guides
+    PreviewFilterScratch filter;            // the filtered preview's (FilterPreviewOnHost)
+    std::vector<PreviewGuidePixel> guides;  // its guides
 };
 
 PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, ProgressiveSettings const &settings,

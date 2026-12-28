@@ -327,9 +327,9 @@
 	name	"xn__prismpreviewmode_31ah"
 	label	"Preview shading"
 	type	string
-	default	{ "approximate" }
-	menu	{ "approximate" "approximate" "direct" "direct" "pathTraced" "pathTraced" }
-	help	"Preview shading (approximate, direct, pathTraced)"
+	default	{ "filtered" }
+	menu	{ "filtered" "filtered" "direct" "direct" "pathTraced" "pathTraced" }
+	help	"Preview shading (filtered, direct, pathTraced)"
 	parmtag	{ "spare_category" "Preview" }
 	parmtag	{ "uiscope" "viewport toolbar" }
 	parmtag	{ "usdvaluetype" "string" }
