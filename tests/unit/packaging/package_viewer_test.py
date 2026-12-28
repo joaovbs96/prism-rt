@@ -399,7 +399,7 @@ def test_archive(folder: Path, base: Path, system) -> None:
         viewer.write_archive(folder, archive, system)
         check(False, f"{system.name}: an archive without one of the files")
     except OSError:
-        check(not archive.exists(), f"{system.name}: half an archive has the archive's name")
+        check(not list(archive.parent.glob(archive.name + "*")), f"{system.name}: half an archive stays")
     finally:
         viewer.files_of = original
 
@@ -563,6 +563,9 @@ def test_main(base: Path, system) -> None:
         write(prefix / f"bin/prismrt-viewer{system.exe}", f"built in {prefix}")
         said = run(*options, label)
         check("folders of the build machine" in said and not archive.exists(), f"{system.name}: a local path: '{said}'")
+        if system is not viewer.WINDOWS:
+            (prefix / viewer.ICON).unlink()
+            check(f"lacks {prefix / viewer.ICON}" in run(*options, label), f"{system.name}: a prefix without the icon")
     finally:
         for name, original in originals.items():
             setattr(viewer, name, original)

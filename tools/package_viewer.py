@@ -288,7 +288,8 @@ def assemble(package: Path, prefix: Path, folder: Path, system: System) -> None:
     """Copies the viewer's part of the PrismRT package and the viewer into the new folder."""
     tree, files = folder / system.tree, files_of(package)
     own = own_files(system, prefix)
-    absent = [str(source) for source in own.values() if not source.is_file()]
+    sources = [*own.values(), prefix / ICON] if system is MACOS else own.values()   # write_app draws the app's icon from it
+    absent = [str(source) for source in sources if not source.is_file()]
     if absent:
         raise SystemExit("PrismRT Viewer's prefix (tools/build_viewer.py) lacks " + ", ".join(absent))
     taken = select(files, system)
@@ -444,8 +445,11 @@ def run(command: list | str, environment: dict[str, str], expected: str = "") ->
     """What a program of the package says. It has to succeed and to say `expected`."""
     # Windows' cmd gets its command line as it is.
     command = command if isinstance(command, str) else [str(part) for part in command]
-    result = subprocess.run(command, env=environment, cwd=environment["HOME"], capture_output=True, text=True,
-                            encoding="utf-8", errors="replace", timeout=600)
+    try:
+        result = subprocess.run(command, env=environment, cwd=environment["HOME"], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=600)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"{command}\nnot finished after 10 minutes") from None
     said = result.stdout + result.stderr
     if result.returncode or expected not in said:
         raise SystemExit(f"{command}\nexit code {result.returncode}, expected 0 and '{expected}':\n{said}")
@@ -520,6 +524,15 @@ def write_archive(folder: Path, archive: Path, system: System) -> None:
     macOS then extracts both into a folder with the archive's name."""
     names = {folder / file: (Path() if system is MACOS else Path(folder.name)) / file for file in files_of(folder)}
     part = archive.with_name(archive.name + ".part")
+    try:
+        write_entries(names, part, system)
+        part.replace(archive)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def write_entries(names: dict[Path, Path], part: Path, system: System) -> None:
+    """Every file under its name in the archive."""
     if system is LINUX:
         with tarfile.open(part, "w:gz", compresslevel=6) as tar:
             for file, name in names.items():
@@ -534,7 +547,6 @@ def write_archive(folder: Path, archive: Path, system: System) -> None:
                     packed.writestr(link, os.readlink(file))
                 else:
                     packed.write(file, name.as_posix())
-    part.replace(archive)
 
 
 def main() -> int:
