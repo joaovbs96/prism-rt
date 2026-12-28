@@ -748,7 +748,7 @@ jobs:
         run: |
           python3 -I tools/package_viewer.py --package "$OUT/package/PrismRT" --package-version "$PACKAGE_VERSION"
           {
-            echo "VIEWER_PACKAGE=$OUT/package/prismrt-viewer-$PACKAGE_VERSION-macos-arm64.zip"
+            echo "VIEWER_PACKAGE=$OUT/package/prismrt-viewer-$PACKAGE_VERSION-macos-arm64.dmg"
             echo "VIEWER_FOLDER=$RUNNER_TEMP/viewer test é"
           } >> "$GITHUB_ENV"
 
@@ -770,11 +770,18 @@ jobs:
             "$(python3 -I "$GITHUB_WORKSPACE/tools/ci/package_version.py" --version-only)" | cmp - "$dir/$top/VERSION.txt"
 
       # In a folder whose name has a space and an accent, with a new user's environment (tools/package_viewer.py).
-      # ditto extracts the zip as the Finder does.
+      # The app is copied from the disk image, as people do it.
       - name: Smoke-test the viewer's package from a clean environment
         run: |
-          mkdir "$VIEWER_FOLDER"
-          ditto -x -k "$VIEWER_PACKAGE" "$VIEWER_FOLDER"
+          hdiutil verify "$VIEWER_PACKAGE"
+          volume="$RUNNER_TEMP/viewer volume"
+          mkdir "$VIEWER_FOLDER" "$volume"
+          hdiutil attach "$VIEWER_PACKAGE" -nobrowse -noautoopen -readonly -mountpoint "$volume"
+          test "$(readlink "$volume/Applications")" = /Applications
+          test -s "$volume/.DS_Store"
+          cmp "$volume/.background/background.tiff" tools/package/viewer/artwork/background.tiff
+          ditto "$volume/PrismRT Viewer.app" "$VIEWER_FOLDER/PrismRT Viewer.app"
+          hdiutil detach "$volume" || hdiutil detach -force "$volume"
           python3 -I tools/package_viewer.py --check "$VIEWER_FOLDER"
 
       # The runner has few processor cores and draws windows with them too.
