@@ -243,6 +243,8 @@ An application loads hdPrism from its plugin folder through `PXR_PLUGINPATH_NAME
 
 A host that saves images once the render converges should first check the `renderError` and `snapshotError` render statistics: a converged render can be a failed one, whose AOVs are then empty. The `displayedFrameCurrent` statistic says whether the image on show is of the current scene and camera. See [Converged images](hydra_internals.md#converged-images).
 
+The previews of a moving camera stay on the graphics card in hosts that draw with OpenGL (Windows and Linux) or Metal (macOS) on the card that renders, also with Hydra's stock tasks. A program with its own drawing asks for them: see [For a program with its own viewport](hydra_internals.md#for-a-program-with-its-own-viewport).
+
 A host that wants to draw only when there is something new to show reads the `imageRevision` statistic. See [Skipping an `Execute`](hydra_internals.md#skipping-an-execute).
 
 Hosts other than usdview get whole-prim selection highlights for instances, unless they supply complete selection data.
