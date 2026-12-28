@@ -191,6 +191,7 @@ def test_image():
             reference = check_window(read_store((mount / ".DS_Store").read_bytes()), volume)
             # The path alone would do here, but not for a Finder that goes by the numbers.
             picture = mount / disk_image.BACKGROUND
+            check(picture.read_bytes() == (disk_image.ARTWORK / picture.name).read_bytes(), "the picture is another one")
             kind, folder, file = reference[42:44], *(struct.unpack(">I", reference[at:at + 4])[0] for at in (46, 114))
             check((kind, folder, file) == (b"H+", picture.parent.stat().st_ino, picture.stat().st_ino),
                   f"the picture's reference: {kind}, folder {folder}, file {file}")
