@@ -65,6 +65,82 @@ Also note:
 - You can delete the delegate at any time, also while it prepares. Work that cannot be interrupted finishes on its own threads and is discarded.
 - Several delegates can run in one process, each with its own colour working space.
 
+### For a program with its own viewport
+
+While the camera moves, PrismRT's previews can stay on the graphics card from the render to the viewport (`prism:hydra:gpuPresentation`, on by default). A program that keeps Hydra's own tasks (`prism:hydra:nativeTasks` false) gets them as Hgi textures from `HdRenderBuffer::GetResource`. `HdxAovInputTask` asks for them by itself, so a program with `UsdImagingGLEngine` or `HdxTaskController` changes nothing in its drawing. A program that maps the buffers works as before and gets no textures.
+
+| | Through host memory | On the graphics card |
+| --- | --- | --- |
+| Who shows the picture | Any program that calls `Map()`, and Hydra's tasks | `HdxAovInputTask`, or a program that calls `GetResource(false)` itself |
+| Which way a preview takes | Card, host memory, upload to the viewport | A copy inside the card |
+| Graphics API | Any, or none | HgiGL on the card that renders, with the Vulkan device, on Windows and Linux |
+| How PrismRT gets the Hgi | Not needed | From the drivers of the render index (`HdRenderIndex::New`); `UsdImagingGLEngine` passes its own |
+| Outputs | All, in every format | The picture comes from the `color` output (four 32-bit floats), the depth from `depth` (one 32-bit float), if it is bound. Previews stay on the card only while every bound output is one of these or `primId`, `instanceId` or `elementId` as 32-bit integers. Another output, such as `normal`, takes them through host memory |
+| Which pictures | All | Approximate previews (`prism:preview:mode`). The first ones, all passes and the finished picture go through host memory |
+| Thread and context | Any thread for `Map()` | The thread that draws, with its OpenGL context current, and always the same context |
+
+**Order of the calls.** Resolve both buffers, then call `GetResource` of the colour, then of the depth, in the drawing context, at every draw. The textures are valid until the next `GetResource` of the same buffer. An empty answer of the colour means that this picture is in host memory: map both buffers then. The depth gives a texture only right after the colour gave one.
+
+**What the program may do with the textures.** They are copies for the program: it can read them and draw over them, as Hydra's tasks do. It may not
+
+- keep a handle over the next `GetResource`, or destroy it,
+- use a handle in another OpenGL context,
+- map the colour at every draw: a program that reads most previews is better served by host memory, so they go that way until it stops (`presentationFallbackReason` is then `the host reads the previews`). `Map()` of the ids and the depth costs no copy from the card, because their values come to host memory with each preview,
+- destroy its Hgi before the render index. Hydra's own tasks have the same rule.
+
+A pick or a selection between two draws needs nothing special: the ids and the depth that it maps are those of the picture on show. Hydra's own selection highlight still uploads the ids to the viewport at each draw, whichever way the picture takes.
+
+**A program with `UsdImagingGLEngine`** draws as with any renderer. The engine makes an Hgi and gives it to the render index:
+
+```cpp
+UsdImagingGLEngine::Parameters parameters;
+parameters.rendererPluginId = TfToken("HdPrismRendererPlugin");
+m_engine = std::make_unique<UsdImagingGLEngine>(parameters);
+```
+
+**A program with a render index of its own**, for example with `HdxTaskController`, gives it the Hgi that its tasks draw with. Without the driver the previews go through host memory:
+
+```cpp
+// The driver has to live as long as the render index, and the Hgi longer.
+m_hgi = Hgi::CreateNamedHgi(HgiTokens->OpenGL);
+m_driver = {HgiTokens->renderDriver, VtValue(m_hgi.get())};
+m_delegate = HdRendererPluginRegistry::GetInstance().CreateRenderDelegate(TfToken("HdPrismRendererPlugin"));
+m_index.reset(HdRenderIndex::New(m_delegate.Get(), {&m_driver}));
+```
+
+**A program that draws itself** runs only the render task and asks the buffers. `Upload` and `Present` stand for what the program does today with the mapped values:
+
+```cpp
+// After each Execute, on the thread and in the OpenGL context that draw.
+void Show()
+{
+    HdRenderBuffer* const colour = m_controller->GetRenderOutput(m_output);
+    HdRenderBuffer* const depth = m_controller->GetRenderOutput(HdAovTokens->depth);
+    colour->Resolve();
+    if (depth) depth->Resolve();
+    const VtValue colourTexture = colour->GetResource(/*multiSampled=*/false);
+    const VtValue depthTexture = depth ? depth->GetResource(false) : VtValue();
+    if (colourTexture.IsHolding<HgiTextureHandle>()) {
+        // A preview on the graphics card. The textures are this program's to read, and to draw over,
+        // until the next GetResource.
+        Present(colourTexture.UncheckedGet<HgiTextureHandle>(), depthTexture.GetWithDefault<HgiTextureHandle>());
+        return;
+    }
+    // Everything else, as without prism:hydra:gpuPresentation.
+    Upload(colour, HgiFormatFloat32Vec4, HgiTextureUsageBitsColorTarget, &m_uploadedColour);
+    if (depth) Upload(depth, HgiFormatFloat32, HgiTextureUsageBitsDepthTarget, &m_uploadedDepth);
+    Present(m_uploadedColour, m_uploadedDepth);
+}
+```
+
+**Which way was taken.** `presentationPath` is `gpu` or `host` for the last preview, and `presentationFallbackReason` says why it was not the card. `presentationTextures` counts the previews given as textures, `presentationNoTextures` the empty answers for each reason, and `presentationCardReads` the previews that were read back from the card after all (see [Statistics](#statistics)).
+
+**Turning it off.** Set `prism:hydra:gpuPresentation` to false, or `PRISM_HYDRA_GPU_PRESENTATION=0`. It works at the next draw, in both directions.
+
+**Where it is not possible** (the CPU device, another Hgi, the viewport on another graphics card, no OpenGL context), `GetResource` gives nothing and `Map()` the same pictures as before. A missing or other context is no failure: textures come again when the first context is current. If the graphics driver copies a picture wrongly, or three in a row too late, the previews go through host memory for the rest of the session, with one warning.
+
+`prism_hydra_stock_presentation_test` runs the three programs, and these examples are parts of it.
+
 ### Textures
 
 - The delegate keeps no source texture open, so files can be replaced while it runs.
@@ -182,6 +258,8 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `nativeTaskRuns`, `hostTaskRuns` | How often PrismRT's own tasks and the host's stock tasks ran in their place (`prism:hydra:nativeTasks`) |
 | `presentationPath`, `presentationFallbackReason` | Where the last preview lay for the viewport (`gpu` or `host`), and with `prism:hydra:gpuPresentation` on why it was not the GPU |
 | `presentationCardPreviews`, `presentationCardCopies` | Previews that stayed on the GPU, and those copied into a viewport's textures there |
+| `presentationTextures`, `presentationTextureDraws`, `presentationNoTextures` | For a host with its own tasks: how often `GetResource` gave a preview as a texture, the draws on the GPU for that, and the empty answers for each reason ([For a program with its own viewport](#for-a-program-with-its-own-viewport)) |
+| `presentationCardReads` | Previews on the GPU whose colour was read back, because the host mapped it |
 | `sceneFiltersFromHost`, `sceneFiltersOwn` | How many of the delegate's [scene filters](#scene-filters) the host applied as scene index plugins, and how many the delegate added |
 | `prismVersion`, `prismVersionNumber` | The PrismRT version, as the string `prism::Version()` returns (`1.1.0`) and as the integer major * 10000 + minor * 100 + patch (`10100`), present from the renderer's construction, before any scene is prepared. A host that gates on a feature compares the integer; a missing key means PrismRT 1.0.x |
 | `prismDevice` | The device, with the reason after a fallback |
