@@ -1,6 +1,6 @@
 // Depth uploads into HgiMetal's textures, without a window, a scene or a renderer: each texture is
 // filled, read back through a buffer, filled with other values and read back again.
-// - UploadMetalDepth, the delegate's own route, must be exact;
+// - UploadMetalDepth, the delegate's own route, and CopyMetalDepth must be exact;
 // - the route of OpenUSD's HdxAovInputTask (initial data, then CopyTextureCpuToGpu), for depth and,
 //   as a control, for colour, is only reported: it is OpenUSD's code, not PrismRT's.
 // Skipped (77) without a Metal device.
@@ -138,6 +138,25 @@ bool TestOwnRoute(HgiMetal &hgi, GfVec3i const &size, std::string const &name)
     return exact;
 }
 
+// The copy that later tasks draw into, with values outside of [0, 1] too; the first texture keeps its own.
+bool TestCopy(HgiMetal &hgi, GfVec3i const &size, std::string const &name)
+{
+    std::vector<float> values = Values(size_t(size[0]) * size[1]);
+    for (size_t i = 0; i < values.size(); i += 3) values[i] = values[i] * 4.0f - 2.0f;
+    const std::vector<float> others(values.rbegin(), values.rend());
+    HgiTextureHandle from = CreateTexture(hgi, size, true, nullptr), to = CreateTexture(hgi, size, true, nullptr);
+    hgi.StartFrame();
+    const bool copied = prism::hydra::UploadMetalDepth(&hgi, from, values.data()) &&
+                        prism::hydra::UploadMetalDepth(&hgi, to, others.data()) &&
+                        prism::hydra::CopyMetalDepth(&hgi, from, to);
+    hgi.EndFrame();
+    if (!copied) std::cout << name << ": refused" << std::endl;
+    const bool exact = Compare(hgi, name, to, values) && Compare(hgi, name + ", its source", from, values);
+    hgi.DestroyTexture(&from);
+    hgi.DestroyTexture(&to);
+    return copied && exact;
+}
+
 void ReportStockRoute(HgiMetal &hgi, GfVec3i const &size, bool depth, std::string const &name)
 {
     const std::vector<float> first = Values(size_t(size[0]) * size[1] * (depth ? 1 : 4));
@@ -169,10 +188,11 @@ int main()
         };
         bool exact = true;
         for (GfVec3i const &size : sizes) exact = TestOwnRoute(hgi, size, label("PrismRT depth", size)) && exact;
+        for (GfVec3i const &size : sizes) exact = TestCopy(hgi, size, label("PrismRT depth copy", size)) && exact;
         for (GfVec3i const &size : sizes) ReportStockRoute(hgi, size, false, label("OpenUSD colour", size));
         // Last: Metal's validation layer may end the program here.
         for (GfVec3i const &size : sizes) ReportStockRoute(hgi, size, true, label("OpenUSD depth", size));
-        if (!exact) std::cerr << "FAILED: UploadMetalDepth is not exact" << std::endl;
+        if (!exact) std::cerr << "FAILED: PrismRT's own depth is not exact" << std::endl;
         return exact ? 0 : 1;
     }
 }

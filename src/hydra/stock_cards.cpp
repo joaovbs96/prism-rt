@@ -4,6 +4,7 @@
 #include "card_textures.h"
 #include "core/frame_timeline.h"
 #include "device/card_picture.h"
+#include "metal_depth.h"
 #include "screen_pass.h"
 #include "stock_output.h"
 
@@ -39,6 +40,23 @@ public:
     bool Enabled() const override { return _cards->GetPresentation()->Enabled(); }
 
     VtValue Colour(PrismRenderBuffer const &buffer) override
+    {
+        VtValue texture;
+        InAutoreleasePool([&] { texture = AnswerColour(buffer); });
+        return texture;
+    }
+    VtValue Depth(PrismRenderBuffer const &) override
+    {
+        VtValue texture;
+        InAutoreleasePool([&] { texture = AnswerDepth(); });
+        return texture;
+    }
+
+private:
+    // Draws without a preview from the card before its textures go: a move often goes on.
+    static constexpr int kIdleDraws = 8;
+
+    VtValue AnswerColour(PrismRenderBuffer const &buffer)
     {
         auto const &presentation = _cards->GetPresentation();
         _cards->Sweep();
@@ -85,21 +103,16 @@ public:
         return VtValue(_workingColour);
     }
 
-    VtValue Depth(PrismRenderBuffer const &) override
+    VtValue AnswerDepth()
     {
         if (!shown.TakeDepth()) return {};
         auto const &size = _depth->GetDescriptor().dimensions;
         EnsureViewportTexture(_cards->GetHgi(), _workingDepth, unsigned(size[0]), unsigned(size[1]),
                               HgiFormatFloat32, HgiTextureUsageBitsDepthTarget);
-        const GfVec4f one(1.0f);
-        _cards->Depths()->Draw(_depth, _workingDepth, one.data(), false);
+        if (!_cards->Depths()->Copy(_depth, _workingDepth)) return {};
         _cards->GetPresentation()->stockDraws.fetch_add(1, std::memory_order_relaxed);
         return VtValue(_workingDepth);
     }
-
-private:
-    // Draws without a preview from the card before its textures go: a move often goes on.
-    static constexpr int kIdleDraws = 8;
 
     std::array<HgiTextureHandle *, 4> All() { return {&_colour, &_depth, &_workingColour, &_workingDepth}; }
 
@@ -169,9 +182,9 @@ ScreenPass *StockCards::Colours()
     return _colours->IsValid() ? _colours.get() : nullptr;
 }
 
-ScreenPass *StockCards::Depths()
+DepthCopier *StockCards::Depths()
 {
-    if (!_depths) _depths = MakeDepthCopier(_hgi);
+    if (!_depths) _depths = std::make_unique<DepthCopier>(_hgi);
     return _depths->IsValid() ? _depths.get() : nullptr;
 }
 
