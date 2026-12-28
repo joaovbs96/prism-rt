@@ -5,15 +5,15 @@ While you move the camera in a viewport, PrismRT shows a quick preview of each v
 There are three kinds of preview, chosen with `prism:preview:mode`. Approximate is the default in usdview, PrismRT Viewer and other interactive hosts:
 
 <figure markdown="span">
-  <video autoplay loop muted playsinline preload="metadata" width="2056" height="740" poster="../images/animations/preview_modes.jpg" aria-label="The same camera move over coloured, metal and glass spheres in three windows: approximate on the left, smooth, with blurred reflections; direct in the middle, grainy, with black glass and black reflections of other objects; path traced on the right, grainy, with every reflection. At the end the camera rests and all three show the same render"><source src="../images/animations/preview_modes.mp4" type="video/mp4"></video>
+  <video autoplay loop muted playsinline preload="metadata" width="2056" height="740" poster="../images/animations/preview_modes.jpg" aria-label="The same camera move over coloured, metal and glass spheres in three windows: approximate on the left, smooth, with blurred reflections; direct in the middle, sharper but grainy, with black glass and black reflections of other objects; path traced on the right, coarse and grainy, with every reflection. At the end the camera rests and all three show the same render"><source src="../images/animations/preview_modes.mp4" type="video/mp4"></video>
   <figcaption markdown="span">The same camera move in each mode, recorded one after the other and played in real time. At the end the camera rests and the full render takes over.
-    <span data-k="Device">Metal, 2048 × 2048 pixels per window, shown smaller here. Default settings except the mode</span>
+    <span data-k="Device">CPU, 2048 × 2048 pixels per window, shown smaller here. Default settings except the mode</span>
     <span data-k="Source">`assets/scenes/InOneWeekend.usda` (Apache 2.0)</span>
     <span data-k="About">After [_Ray Tracing in One Weekend_](https://raytracing.github.io/) by Peter Shirley</span>
   </figcaption>
 </figure>
 
-This scene is light, so all three modes follow the camera smoothly. In a heavy scene the approximate and the direct preview get coarser to keep up. On a GPU the path-traced one cannot get that small, so it starts to stutter.
+The windows are large for a CPU, so each preview is coarser than the view to keep up with the camera. The path-traced one is the coarsest, because on the CPU it has at most 96 pixels by default. On a GPU the previews are sharper. In a heavy scene the approximate and the direct preview get coarser there too, but the path-traced one cannot get that small, so it starts to stutter.
 
 | | Approximate (default) | Direct | Path traced |
 | --- | --- | --- | --- |
