@@ -47,7 +47,9 @@ FILES = """
 + {lib}/<prism>
 ? {lib}/<OpenColorIO_2_6>
 ? {lib}/<openvdb>
++ {lib}/<OpenImageDenoise_device_cpu>
 + {lib}/resources/default_dome/default_dome.hdr
+? {lib}/resources/default_dome/LICENCE
 + {lib}/resources/material_preview.usda
 + {lib}/resources/shaderball/LICENCE
 ? {lib}/resources/shaderball/maps/uvgrid.exr
@@ -63,6 +65,7 @@ FILES = """
 - lib/usd/plugins/prism/houdini_plugins/soho/Prism.ds
 + materialx/libraries/stdlib/stdlib_defs.mtlx
 + mdl/lib/<mdl_sdk>
++ mdl/lib/[nv_openimageio]
 + dxc/dxc{exe}
 - usd/bin/usdview
 + usd/lib/<usd_usd>
@@ -122,6 +125,7 @@ LICENSES = """
 + NVIDIA-OptiX-samples-LICENSE.txt
 + OpenSubdiv-LICENSE.txt
 + StandardShaderBall-LICENCE
++ OpenImageDenoise-LICENSE.txt
 + vk_oidn-LICENSE.txt
 + oidn-weights-LICENSE.txt
 + OpenUSD-LICENSE.txt

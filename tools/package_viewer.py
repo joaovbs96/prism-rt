@@ -111,9 +111,12 @@ RULES = (
     ("+", "bin/PrismRT{exe}"),
     ("+", "bin/assets/**"),
     ("+", PRISM_LIBRARY),
+    # Open Image Denoise loads it by name.
+    ("+", "{lib}/*OpenImageDenoise_device_cpu*"),
     ("?", "{lib}/{dll}"),
     # The light of a scene that has none, and the stage that shows a material.
-    ("+", "{lib}/resources/default_dome/**"),
+    ("+", "{lib}/resources/default_dome/default_dome.hdr"),
+    ("?", "{lib}/resources/default_dome/**"),
     ("+", "{lib}/resources/material_preview.usda"),
     ("+", "{lib}/resources/shaderball/**"),
     ("?", "{lib}/prism_shaders.pack"),
@@ -127,7 +130,10 @@ RULES = (
     ("+", "lib/usd/plugins/prism/resources/**"),
     ("-", "lib/usd/plugins/prism/**"),
     ("+", "materialx/libraries/**"),
-    ("+", "mdl/**"),
+    # Without the second, materials lose their textures.
+    ("+", "mdl/**/*mdl_sdk.*"),
+    ("+", "mdl/**/nv_openimageio.*"),
+    ("?", "mdl/**"),
     ("+", "dxc/**"),
     ("-", "usd/bin/**"),
     ("+", "usd/lib/{dll}"),
