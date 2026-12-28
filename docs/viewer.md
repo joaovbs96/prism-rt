@@ -48,7 +48,7 @@ The viewer needs x86_64 with glibc 2.28 or later, an X11 or Wayland session, `li
 2. Drag **PrismRT Viewer** onto **Applications** in this window.
 3. Eject the disk image, and start **PrismRT Viewer** from Applications.
 
-macOS will block the viewer the first time you open it, because it is not notarized. To allow it, click **Done** in the message. Then open **System Settings > Privacy & Security**, scroll down to **Security** and click **Open Anyway**. The button is there for about an hour ([Apple's instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)). macOS asks once more: click **Open** or **Open Anyway**, and enter your password if it asks for it. In a terminal, this line does the same for a viewer in Applications:
+macOS will block the viewer the first time you open it, because it is not notarized. To allow it, close the message. Then open **System Settings > Privacy & Security**, scroll down to **Security** and click **Open Anyway**. The button is there for about an hour ([Apple's instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)). macOS asks once more: click **Open** or **Open Anyway**, and enter your password if it asks for it. In a terminal, this line does the same for a viewer in Applications:
 
 ```sh
 xattr -dr com.apple.quarantine "/Applications/PrismRT Viewer.app"
