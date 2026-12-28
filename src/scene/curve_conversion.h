@@ -58,7 +58,7 @@ struct ConvertedCurves {
     int primvarStride = 0;
     std::vector<float> primvarValues;
     size_t curves = 0;          // curves converted
-    size_t droppedCurves = 0;   // with an invalid vertex count, index or point, or no width
+    size_t droppedCurves = 0;   // with an invalid vertex count, index or point, no width or no length
     bool defaultWidths = false; // no widths: every curve is the default width
     bool normalsIgnored = false;
     std::vector<std::string> warnings;  // dropped curves and primvars, invalid widths
@@ -71,7 +71,9 @@ struct ConvertedCurves {
 PRISM_INTERNAL_API ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkOnly = false,
                                            CurveAcceleration acceleration = CurveAcceleration::Balanced);
 
-// Why nothing of the description can be drawn; empty if a curve can.
+// Why nothing of the description can be drawn: it is not consistent, or every
+// curve has an invalid vertex count, an invalid point or index, no width or no
+// length (the first curve's reason). Empty if a curve can be drawn.
 PRISM_INTERNAL_API std::string RefusalReason(CurvesDesc const& desc);
 
 } // namespace prism::curves
