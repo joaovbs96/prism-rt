@@ -37,7 +37,7 @@ int RunProgressiveIntegrationTests()
         // devices finish this plane too quickly. The protocol under test is
         // the same for every device.
         settings.device = prism::device::DevicePreference::Cpu;
-        // After a direct-light preview the first pass's tiles are held for a
+        // After a filtered preview the first pass's tiles are held for a
         // handover window, which a fast first pass can finish within: no
         // tile would be presented. The path-traced preview has no handover.
         settings.previewMode = decltype(settings.previewMode)::PathTraced;
@@ -100,7 +100,7 @@ int RunProgressiveIntegrationTests()
                 static_cast<int64_t>(size)*size*sizeof(int),
                 "Prim-ID staging retained unused geometric attributes");
         // Filtered mode (the interactive default) with a half-second hold
-        // (prism:preview:holdMs): after the direct-light preview the first
+        // (prism:preview:holdMs): after the preview the first
         // pass's tiles are held for a handover window that starts once the
         // preview is published. The preview stays
         // until the window ends or the pass does, whichever comes first.

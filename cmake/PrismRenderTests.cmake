@@ -4748,11 +4748,10 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         FIXTURES_REQUIRED prism_hydra_batch_host)
 endif()
 
-# The direct-light preview limits the depth to 2 with MNEE off. Without the
-# caustic pass that is exactly the image of the visible and direct
-# contributions, sample for sample, in scenes without cutouts (a cutout
-# crossing takes a step of the depth but is no scattering event of the
-# contributions). CPU device.
+# A depth limit of 2 with MNEE and the caustic pass off is exactly the image of
+# the visible and direct contributions, sample for sample, in scenes without
+# cutouts (a cutout crossing takes a step of the depth but is no scattering
+# event of the contributions). CPU device.
 if(TARGET PrismRT AND TARGET prism_compare_images)
     set(_prism_direct_depth "${CMAKE_BINARY_DIR}/direct_depth")
     set(_prism_direct_depth_preview_parity "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/preview_parity.usda")

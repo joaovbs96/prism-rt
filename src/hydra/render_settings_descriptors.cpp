@@ -119,7 +119,6 @@ TfToken const _previewMaxDimension(prism::settings::key::previewMaxDimension);
 TfToken const _refinementDelayMs(prism::settings::key::refinementDelayMs);
 TfToken const _previewMode(prism::settings::key::previewMode);
 TfToken const _previewMinScale(prism::settings::key::previewMinScale);
-TfToken const _previewDenoise(prism::settings::key::previewDenoise);
 TfToken const _previewHoldSamples(prism::settings::key::previewHoldSamples);
 TfToken const _previewHoldMs(prism::settings::key::previewHoldMs);
 TfToken const _cpuWorkerPriority(prism::settings::key::cpuWorkerPriority);
@@ -242,8 +241,8 @@ bool _IsBadValue(TfToken const &key, VtValue const &value)
     return true;
 }
 
-// prism:preview:mode: the text filtered, direct or pathTraced; anything
-// else is not a mode.
+// prism:preview:mode: the text filtered or pathTraced; anything else is not a
+// mode.
 using PreviewMode = prism::hydra::RenderSettings::PreviewMode;
 
 std::optional<PreviewMode> _PreviewModeFrom(VtValue const &v)
@@ -253,14 +252,13 @@ std::optional<PreviewMode> _PreviewModeFrom(VtValue const &v)
     else if (v.IsHolding<TfToken>()) text = v.UncheckedGet<TfToken>().GetString();
     else return std::nullopt;
     if (text == "filtered") return PreviewMode::Filtered;
-    if (text == "direct") return PreviewMode::Direct;
     if (text == "pathTraced") return PreviewMode::PathTraced;
     return std::nullopt;
 }
 
 char const *_PreviewModeName(PreviewMode mode)
 {
-    return mode == PreviewMode::Filtered ? "filtered" : mode == PreviewMode::Direct ? "direct" : "pathTraced";
+    return mode == PreviewMode::Filtered ? "filtered" : "pathTraced";
 }
 
 // prism:paths:mnee: a bool (true is on) or the text off, auto or on.
@@ -489,7 +487,6 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_refinementDelayMs, VtValue(d.refinementDelayMs)},
         {_previewMode, VtValue(std::string(_PreviewModeName(d.previewMode)))},
         {_previewMinScale, VtValue(d.previewMinScale)},
-        {_previewDenoise, VtValue(d.previewDenoise)},
         {_previewHoldSamples, VtValue(d.previewHoldSamples)},
         // Unset (-1) reads as 0 (holdSamples alone then holds half a second).
         {_previewHoldMs, VtValue(std::max(0, d.previewHoldMs))},
@@ -657,7 +654,6 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _refinementDelayMs) return VtValue(s.refinementDelayMs);
     if (key == _previewMode) return VtValue(std::string(_PreviewModeName(s.previewMode)));
     if (key == _previewMinScale) return VtValue(s.previewMinScale);
-    if (key == _previewDenoise) return VtValue(s.previewDenoise);
     if (key == _previewHoldSamples) return VtValue(s.previewHoldSamples);
     if (key == _previewHoldMs) return VtValue(std::max(0, s.previewHoldMs));
     if (key == _cpuWorkerPriority) return VtValue(std::string(prism::CpuWorkerPriorityName(s.cpuWorkerPriority)));
@@ -757,7 +753,7 @@ void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &valu
     // enableInteractive changes their defaults. A preview mode that is not
     // one is ignored and stays implicit.
     if (key == _previewMode && !_PreviewModeFrom(value)) {
-        TF_WARN("PrismRT: prism:preview:mode takes filtered, direct or pathTraced; retaining the previous value");
+        TF_WARN("PrismRT: prism:preview:mode takes filtered or pathTraced; retaining the previous value");
         return;
     }
     if (_IsBadValue(key, value)) return;  // nor is it an explicit value
@@ -993,8 +989,6 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         const float scale = _Get(value, s.previewMinScale);
         s.previewMinScale = std::isfinite(scale) ? std::clamp(scale, 0.1f, 1.0f) : s.previewMinScale;
     }
-    else if (key == _previewDenoise)
-        s.previewDenoise = _Get(value, s.previewDenoise);
     else if (key == _previewHoldSamples)
         s.previewHoldSamples = std::max(0, _Get(value, s.previewHoldSamples));
     else if (key == _previewHoldMs) {

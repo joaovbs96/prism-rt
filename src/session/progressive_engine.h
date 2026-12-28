@@ -170,7 +170,7 @@ private:
     std::chrono::steady_clock::time_point m_devicePreparationStart;
     std::shared_ptr<device::RenderDevice> m_previewDevice;
     PreviewMeasurement m_previewMeasurement;  // render thread only
-    // Direct-light previews' (PreviewMode::Direct), sized on their own.
+    // Filtered previews' (PreviewMode::Filtered), sized on their own.
     PreviewMeasurement m_filteredPreviewMeasurement;  // render thread only
     // Previews of geometric outputs only (primary rays alone), sized on
     // their own: they cost far less than a colour preview of the same size.

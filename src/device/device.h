@@ -236,14 +236,8 @@ struct PreviewRequest {
     unsigned previewWidth = 0, previewHeight = 0;
     unsigned seed = 0;
     SampleShading shading;
-    // Direct light only (the interactive preview mode): light seen by the
-    // camera and light reaching the first surface. The path ends after the
-    // first scattering vertex's BSDF sample (a depth limit of 2), so both
-    // strategies of that vertex are kept with their MIS weights; manifold
-    // NEE and the caustic pass are off.
-    bool directOnly = false;
-    // The filtered preview: a short path trace that the session filters
-    // (FilterPreviewOnHost).
+    // The filtered preview: a short path trace without manifold NEE that the
+    // session filters (FilterPreviewOnHost).
     bool filtered = false;
     bool tracePrimary = false;
     // False: no path is traced (a view of geometric outputs only); writePixel

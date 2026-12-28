@@ -25,11 +25,8 @@ struct SampleMotion {
     unsigned seed = 0;
 };
 
-// Per-call changes to how a sample is traced. The direct-light preview limits
-// the path to the camera's hit and one scattering vertex (depthLimit 2): light
-// seen directly and light reaching the first surface, with both strategies of
-// that vertex (next-event estimation and the BSDF sample) and nothing after
-// them; manifold NEE is off, since it also weighs the emission a path meets.
+// Per-call changes to how a sample is traced: the filtered preview limits the
+// path's depth and turns manifold NEE off.
 struct TraceOverrides {
     int depthLimit = 0;  // 0: the scene's maximum depth
     bool noMnee = false;

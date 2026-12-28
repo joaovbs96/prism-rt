@@ -364,9 +364,6 @@ int RunAuthoredSettingsTests()
             // a host or prim value wins, a value that is not a mode is ignored.
             const TfToken interactive = HdRenderSettingsTokens->enableInteractive;
             const TfToken mode("prism:preview:mode");
-            auto direct = [&](PrismTaskDelegate const &d) {
-                return d.GetRenderSetting(mode) == VtValue(std::string("direct"));
-            };
             auto pathTraced = [&](PrismTaskDelegate const &d) {
                 return d.GetRenderSetting(mode) == VtValue(std::string("pathTraced"));
             };
@@ -386,9 +383,6 @@ int RunAuthoredSettingsTests()
             Require(pathTraced(host), "an unknown preview mode was taken as explicit");
             host.SetRenderSetting(interactive, VtValue(true));
             // Explicit host values win both ways, even at the current value.
-            host.SetRenderSetting(mode, VtValue(std::string("direct")));
-            host.SetRenderSetting(interactive, VtValue(false));
-            Require(direct(host), "an explicit direct preview was dropped by enableInteractive false");
             host.SetRenderSetting(mode, VtValue(TfToken("pathTraced")));
             host.SetRenderSetting(interactive, VtValue(true));
             Require(pathTraced(host), "an explicit pathTraced preview was dropped by enableInteractive true");
@@ -402,9 +396,8 @@ int RunAuthoredSettingsTests()
             Require(pathTraced(host), "an unset preview mode in a batch host is not pathTraced");
             host.SetRenderSetting(interactive, VtValue(true));
 
-            // The direct preview's size, denoising and hold.
+            // The filtered preview's size and hold.
             const TfToken minScale("prism:preview:minScale"), holdSamples("prism:preview:holdSamples");
-            const TfToken previewDenoise("prism:preview:denoise");
             // A tenth of the view in an interactive host, half of it in a
             // batch host, unless the host sets it.
             Require(host.GetRenderSetting(minScale) == VtValue(0.1f),
@@ -428,15 +421,13 @@ int RunAuthoredSettingsTests()
             Require(host.GetRenderSetting(holdSamples) == VtValue(0), "a negative hold was kept");
             host.SetRenderSetting(holdSamples, VtValue(4));
             Require(host.GetRenderSetting(holdSamples) == VtValue(4), "prism:preview:holdSamples was not applied");
-            Require(host.GetRenderSetting(previewDenoise) == VtValue(prism::defaults::ViewportPreviewDenoise()),
-                    "prism:preview:denoise does not default to the viewport's");
 
             // A prim's mode also wins over the default.
             auto prims = TfCreateRefPtr(new CountingSceneIndex());
             prims->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
             HdRenderSettingsSchema::Builder builder;
             builder.SetNamespacedSettings(HdRetainedContainerDataSource::New(
-                       mode, HdRetainedTypedSampledDataSource<TfToken>::New(TfToken("direct"))))
+                       mode, HdRetainedTypedSampledDataSource<TfToken>::New(TfToken("filtered"))))
                 .SetActive(HdRetainedTypedSampledDataSource<bool>::New(true));
             prims->Add(SdfPath("/Settings"), HdPrimTypeTokens->renderSettings,
                        HdRetainedContainerDataSource::New(HdRenderSettingsSchema::GetSchemaToken(), builder.Build()));
@@ -444,7 +435,7 @@ int RunAuthoredSettingsTests()
             authored.SetTerminalSceneIndex(AsPlugin(prims));
             authored.Update();
             authored.SetRenderSetting(interactive, VtValue(false));
-            Require(direct(authored), "a prim's direct preview was dropped by enableInteractive false");
+            Require(filtered(authored), "a prim's filtered preview was dropped by enableInteractive false");
         }
         delegate.Update();
         Require(delegate.GetRenderSetting(TfToken("prism:sampling:samples"))

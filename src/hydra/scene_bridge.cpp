@@ -500,7 +500,6 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.refinementDelayMs == settings.refinementDelayMs &&
             current.previewMode == settings.previewMode &&
             current.previewMinScale == settings.previewMinScale &&
-            current.previewDenoise == settings.previewDenoise &&
             current.previewHoldSamples == settings.previewHoldSamples &&
             current.previewHoldMs == settings.previewHoldMs &&
             current.cpuReservedThreads == settings.cpuReservedThreads &&

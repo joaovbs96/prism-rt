@@ -1111,15 +1111,10 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     if (request.shading.pixelFilter == prism::PixelFilter::BlackmanHarris) frame.settings.z |= kFrameBlackmanHarris;
     if (request.tracePrimary) frame.settings.z |= kFramePrimaryHits;
     if (lightAovs) frame.settings.z |= kFrameLightAovs;
-    // Direct light only (PreviewRequest::directOnly): the kernel reads the
-    // depth limit and the MNEE switch from the frame, so the same kernel
-    // traces it.
-    // The filtered preview (PreviewRequest::filtered) the same way: a
-    // short path trace that the session filters.
-    if (request.directOnly) {
-        frame.settings.x = std::min(frame.settings.x, 2u);
-        frame.settings.z &= ~uint32_t(kFrameMnee);
-    } else if (request.filtered) {
+    // The filtered preview (PreviewRequest::filtered), a short path trace that
+    // the session filters: the kernel reads the depth limit and the MNEE
+    // switch from the frame, so the same kernel traces it.
+    if (request.filtered) {
         frame.settings.x = std::min(frame.settings.x, uint32_t(kFilteredPreviewDepth));
         frame.settings.z &= ~uint32_t(kFrameMnee);
     }

@@ -882,8 +882,8 @@
 	label	"Preview shading"
 	type	string
 	default	{ "filtered" }
-	menu	{ "filtered" "filtered" "direct" "direct" "pathTraced" "pathTraced" }
-	help	"Preview shading (filtered, direct, pathTraced)"
+	menu	{ "filtered" "filtered" "pathTraced" "pathTraced" }
+	help	"Preview shading (filtered, pathTraced)"
 	parmtag	{ "spare_category" "Preview" }
 	parmtag	{ "usdvaluetype" "string" }
     }
@@ -897,16 +897,6 @@
 	help	"Preview minimum scale (0.1 to 1)"
 	parmtag	{ "spare_category" "Preview" }
 	parmtag	{ "usdvaluetype" "float" }
-    }
-
-    parm {
-	name	"xn__prismpreviewdenoise_z6ah"
-	label	"Denoise the direct preview"
-	type	toggle
-	default	{ "0" }
-	help	"Denoise the direct preview"
-	parmtag	{ "spare_category" "Preview" }
-	parmtag	{ "usdvaluetype" "bool" }
     }
 
     parm {

@@ -4,7 +4,6 @@
 #include "preview.h"
 
 #include "background_tint.h"
-#include "denoise_worker.h"
 #include "progressive_engine.h"
 
 #include "camera/camera_ray_diagnostics.h"
@@ -114,9 +113,8 @@ int AdaptiveFilteredPreviewDimension(PreviewMeasurement const &last, int targetM
 {
     maxDimension = std::max(maxDimension, 16);
     const int floor = std::clamp(floorDimension, 16, maxDimension);
-    // A GPU starts at the full size (a direct preview is cheap there) up to
-    // kFirstGpuFilteredPreview, the CPU at the floor; both then follow the
-    // target.
+    // A GPU starts at the full size up to kFirstGpuFilteredPreview, the CPU at
+    // the floor; both then follow the target.
     if (!last.valid || last.gpu != gpu || last.width == 0 || last.height == 0)
         return gpu ? std::min(maxDimension, kFirstGpuFilteredPreview) : floor;
     return ScaledPreviewDimension(last, targetMilliseconds, maxDimension, floor);
@@ -518,20 +516,13 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     if (targets.empty()) return result;
     const bool hasColor = std::any_of(targets.begin(), targets.end(),
                                       [](Target const &t) { return output::ColorAov(t.kind); });
-    // Denoising reads the albedo and normal guides of the light AOVs.
-    std::vector<float> localDenoise;
-    std::vector<float> &denoiseInput = scratch ? scratch->denoise : localDenoise;
-    // A filtered preview is never denoised: it is filtered
-    // (FilterPreviewOnHost), guided by its primary hits.
-    const bool denoise = options.denoise && hasColor && !options.filtered;
-    if (denoise) denoiseInput.assign(pixels * kDenoiseFloats, 0.0f);
+    // The filter (FilterPreviewOnHost) is guided by the primary hits.
     const bool filter = options.filtered && hasColor;
     std::vector<PreviewGuidePixel> localGuides;
     std::vector<PreviewGuidePixel> &guides = scratch ? scratch->guides : localGuides;
     if (filter && !onCard) guides.assign(pixels, PreviewGuidePixel{});
     // Glass before a transparent background (background_tint.h).
     const bool glass = (hasColor || needLight) && scene.transparentBackground();
-    std::vector<Color3> through(glass && denoise ? pixels : 0);
     float backgroundLight = 0.0f;
     result.tracedPixels = pixels;
     result.boundAovCount = targets.size();
@@ -560,18 +551,16 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     request.shading.nee = settings.nee;
     request.shading.exposureScale = view.exposureScale;
     request.shading.transparentEscapes = settings.transparentEscapes;
-    request.directOnly = options.direct && !options.filtered;
     request.filtered = options.filtered;
     request.tracePrimary = needPrimary || filter;
     // Geometric outputs alone need no path: the primary rays only.
     request.traceColor = hasColor || needLight;
     request.colorPixels = &colorTracedPixels;
-    // A direct-light or filtered preview is finished rather than
-    // abandoned when the camera moves: it is no smaller than its floor, and a
-    // camera that keeps moving would otherwise never show one. A path-traced
-    // preview stops at once (the next, at most 96 pixels on the CPU, follows),
-    // on a GPU only if it is slow.
-    if (!options.direct) request.stopRequested = [&target] { return target.StopRequested(); };
+    // A filtered preview is finished rather than abandoned when the camera
+    // moves: it is no smaller than its floor, and a camera that keeps moving
+    // would otherwise never show one. A path-traced preview stops at once (the
+    // next, at most 96 pixels on the CPU, follows), on a GPU only if it is slow.
+    if (!options.filtered) request.stopRequested = [&target] { return target.StopRequested(); };
     request.traceMilliseconds = &result.traceMilliseconds;
     request.writePixel = [&](unsigned int px, unsigned int py, Color3 const &color, float coverage,
                              RayHit const *primary) {
@@ -582,11 +571,6 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
             dst.normal[0] = primary->n.x(); dst.normal[1] = primary->n.y(); dst.normal[2] = primary->n.z();
             dst.distance = primary->t;
             SanitizeGuide(dst);
-        }
-        if (denoise) {
-            float *dst = denoiseInput.data() + pixel * kDenoiseFloats;
-            dst[0] = color.x(); dst[1] = color.y();
-            dst[2] = color.z(); dst[3] = coverage;
         }
         for (Target &t : targets) {
             if (output::ColorAov(t.kind)) {
@@ -601,16 +585,9 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
                 t.ints.empty() ? nullptr : t.ints.data() + pixel);
         }
     };
-    if (needLight || denoise)
+    if (needLight)
         request.writeLightAovs = [&](unsigned int px, unsigned int py, device::LightAovPixel const &aovs) {
             const size_t pixel = (static_cast<size_t>(result.height - 1 - py) * result.width + px);
-            if (denoise) {
-                float *dst = denoiseInput.data() + pixel * kDenoiseFloats;
-                for (int c = 0; c < 3; ++c) {
-                    dst[4 + c] = aovs.albedo[c];
-                    dst[7 + c] = aovs.normal[c];
-                }
-            }
             for (Target &t : targets) {
                 if (!output::LightAov(t.kind)) continue;
                 Color3 const &value = LightAovValue(aovs, t.kind);
@@ -622,7 +599,6 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         request.backgroundLight = &backgroundLight;
         request.writeThrough = [&](unsigned int px, unsigned int py, Color3 const &value) {
             const size_t pixel = (static_cast<size_t>(result.height - 1 - py) * result.width + px);
-            if (denoise) through[pixel] = value;
             const BackgroundTint tint = TintOf(value, backgroundLight);
             for (Target &t : targets) {
                 if (!output::ColorAov(t.kind) && t.kind != AovKind::Specular) continue;
@@ -693,50 +669,6 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         result.traceMilliseconds += extra;
     }
     result.traceMilliseconds += setupMilliseconds;
-    if (denoise) {
-        // The device's denoiser (a GPU device's own, else OIDN on the CPU), at
-        // fast quality without the guides' prefilter: a preview has a frame's
-        // time. Each colour output shows the denoised RGB and the raw coverage
-        // (glass before a transparent background: the denoised alpha).
-        auto const denoiseStart = std::chrono::steady_clock::now();
-        const frame_timeline::Scope denoiseSpan(frame_timeline::Event::Denoise);
-        std::string error;
-        if (auto denoiser = renderDevice.CreateDenoiser(&error)) {
-            std::vector<float> localDenoised;
-            std::vector<float> &denoised = scratch ? scratch->denoised : localDenoised;
-            denoised.resize(pixels * 4);
-            device::DenoiseRequest denoiseRequest;
-            denoiseRequest.width = result.width;
-            denoiseRequest.height = result.height;
-            denoiseRequest.color = {denoiseInput.data(), unsigned(kDenoiseFloats)};
-            denoiseRequest.albedo = {denoiseInput.data() + 4, unsigned(kDenoiseFloats)};
-            denoiseRequest.normal = {denoiseInput.data() + 7, unsigned(kDenoiseFloats)};
-            denoiseRequest.output = denoised.data();
-            denoiseRequest.outputStride = 4;
-            denoiseRequest.settings.quality = device::DenoiseQuality::Fast;
-            denoiseRequest.settings.prefilter = false;
-            try {
-                denoiser->Denoise(denoiseRequest);
-                if (glass)
-                    TintDenoised(denoiser.get(), denoiseRequest, denoiseInput.data(), kDenoiseFloats, &through[0][0],
-                                 backgroundLight, denoised.data(), 4, denoised.data() + 3, 4);
-                else
-                    device::LimitDenoisedToCoverage(denoiseInput.data(), kDenoiseFloats, denoised.data(), 4, pixels);
-                for (Target &t : targets) {
-                    if (!output::ColorAov(t.kind)) continue;
-                    tbb::parallel_for(size_t(0), pixels, [&](size_t pixel) {
-                        std::copy_n(denoised.data() + pixel * 4, glass ? 4 : 3, t.floats.data() + pixel * 4);
-                    });
-                }
-                result.denoised = true;
-            } catch (std::exception const &) {
-                // The raw preview is shown.
-            }
-        }
-        result.denoiseMilliseconds = 1000.0 * std::chrono::duration<double>(
-            std::chrono::steady_clock::now() - denoiseStart).count();
-        result.traceMilliseconds += result.denoiseMilliseconds;
-    }
     auto const publicationStart = std::chrono::steady_clock::now();
     const frame_timeline::Scope publishSpan(frame_timeline::Event::Publish, result.publishedBytes);
     SleepMilliseconds(delay.publication);
