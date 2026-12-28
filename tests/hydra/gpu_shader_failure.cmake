@@ -9,7 +9,7 @@ function(render broken strict)
     file(REMOVE_RECURSE "${CACHE}")
     file(REMOVE_RECURSE "${OUT}")
     execute_process(
-        COMMAND "${CMAKE_COMMAND}" -E env --unset=PRISM_DEVICE "PRISM_CACHE_DIR=${CACHE}"
+        COMMAND "${CMAKE_COMMAND}" -E env PRISM_DEVICE=${DEVICE} "PRISM_CACHE_DIR=${CACHE}"
             "PRISM_TEST_BROKEN_SHADER=${broken}" "PRISM_GPU_STRICT=${strict}"
             "${RENDER}" "${SCENE}" --render-settings /Render/Settings "${OUT}" --spp 4
         RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
