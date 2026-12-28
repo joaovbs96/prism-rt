@@ -8,6 +8,8 @@
 // short, and the filter must run on the device and write them again.
 // Exit code 77: no such device.
 
+#include "cache/cache.h"
+#include "cache/store.h"
 #include "device/device.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "session/progressive_target.h"
@@ -19,6 +21,7 @@
 #include <filesystem>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -149,6 +152,16 @@ int main(int argc, char **argv)
         if (device->FilterPreview(request)) damaged = DamageCache(metal ? "metal" : "vulkan");
         if (damaged.empty()) {
             std::cerr << "FAIL: no cached shader to damage\n";
+            return 1;
+        }
+        // Listed, so that no trim removes them while this process runs.
+        std::set<std::string> listed;
+        for (auto const &manifest : prism::cache::ListManifests(prism::cache::ShaderRoot()))
+            if (manifest.own) listed.insert(manifest.used.begin(), manifest.used.end());
+        for (CachedFile const &file : damaged) {
+            const std::string entry = (metal ? "metal/" : "vulkan/") + file.path.filename().string();
+            if (listed.contains(entry)) continue;
+            std::cerr << "FAIL: " << entry << " is not listed as in use\n";
             return 1;
         }
         device = CreateDevice(metal ? DevicePreference::Metal : DevicePreference::Vulkan,
