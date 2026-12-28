@@ -21,6 +21,7 @@
 #include <cstring>
 #include <format>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -147,7 +148,8 @@ struct Buffer {
 };
 
 // Bytes of the kept preview per pixel: the filtered colour, the depth, the hit.
-constexpr VkDeviceSize kKeptBytes = 16 + 4 + 8;
+constexpr VkDeviceSize kKeptColour = 16, kKeptGeometry = 4 + 8;
+constexpr VkDeviceSize kKeptBytes = kKeptColour + kKeptGeometry;
 
 struct Slot {
     CardPicture::Memory shared;
@@ -163,6 +165,69 @@ struct Slot {
     // The semaphore's last signal has no wait yet.
     std::atomic<bool> signalled{false};
     std::atomic<bool> retired{false};
+};
+
+class KeptGeometry;
+
+// Host memory that the card copies a preview's depth and hits into. It belongs to no slot: a reader
+// may keep it while the slot takes the next pictures.
+struct GeometryBuffer {
+    Buffer buffer; // Vulkan calls under Impl::mutex only
+    unsigned width = 0, height = 0; // the view's
+    std::atomic<bool> used{false};  // a preview is written into it, or `reader` has not copied it
+    std::weak_ptr<const KeptGeometry> reader;
+};
+
+// The depth and the hits as they lie one after the other in a kept preview.
+void CopyGeometry(const float* from, CardPixels* pixels)
+{
+    const size_t count = size_t(pixels->width) * pixels->height;
+    pixels->depth.assign(from, from + count);
+    auto const* hits = reinterpret_cast<const uint32_t*>(from + count);
+    pixels->hits.assign(hits, hits + 2 * count);
+}
+
+class KeptGeometry final : public CardGeometry {
+public:
+    KeptGeometry(std::shared_ptr<GeometryBuffer> buffer, unsigned width, unsigned height)
+        : m_buffer(std::move(buffer)), m_width(width), m_height(height) {}
+    ~KeptGeometry() override { letGo(); }
+
+    std::shared_ptr<const CardPixels> Read() const override
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_buffer) return m_pixels;
+        try {
+            auto pixels = std::make_shared<CardPixels>();
+            pixels->width = m_width;
+            pixels->height = m_height;
+            CopyGeometry(static_cast<const float*>(m_buffer->buffer.mapped), pixels.get());
+            m_pixels = std::move(pixels);
+        } catch (std::bad_alloc const&) {
+            return nullptr;
+        }
+        letGo();
+        return m_pixels;
+    }
+    // The buffer goes now: what can be copied is copied.
+    void Leave() const
+    {
+        (void)Read();
+        std::lock_guard lock(m_mutex);
+        letGo();
+    }
+
+private:
+    void letGo() const
+    {
+        if (m_buffer) m_buffer->used.store(false, std::memory_order_release);
+        m_buffer.reset();
+    }
+
+    mutable std::mutex m_mutex;
+    mutable std::shared_ptr<GeometryBuffer> m_buffer; // until it is copied
+    mutable std::shared_ptr<const CardPixels> m_pixels;
+    unsigned m_width, m_height;
 };
 
 bool PresentSpirv(std::vector<char>* bytes, std::string* error)
@@ -201,6 +266,8 @@ struct VulkanCardPreview::Impl {
     VkPipeline pipeline = VK_NULL_HANDLE;
     std::vector<std::shared_ptr<Slot>> slots;
     std::shared_ptr<Slot> reserved;
+    std::vector<std::shared_ptr<GeometryBuffer>> geometry;
+    std::shared_ptr<GeometryBuffer> reservedGeometry;
     std::chrono::steady_clock::time_point lastPicture; // when one was begun
 
     std::mutex readMutex; // a host thread may read while a picture is made
@@ -221,9 +288,12 @@ struct VulkanCardPreview::Impl {
     void destroyBuffer(Buffer& buffer);
     std::shared_ptr<Slot> createSlot(unsigned width, unsigned height);
     void destroySlot(Slot& slot);
+    std::shared_ptr<GeometryBuffer> takeGeometry(VkDeviceSize bytes, unsigned width, unsigned height);
+    void dropReservation();
     void dispatch(VkCommandBuffer commands, PresentParams params, uint32_t count);
-    static void recordSamples(Slot const& slot);
-    void finish(Slot& slot, CardPreviewInput const& input, CardPreview const& how, VulkanPreviewFilter& filter);
+    static void recordHostCopies(Slot const& slot, Buffer const& geometry, uint32_t previewPixels);
+    void finish(Slot& slot, Buffer const& geometry, CardPreviewInput const& input, CardPreview const& how,
+                VulkanPreviewFilter& filter);
     void submitRead(Slot const& slot, VkDeviceSize bytes);
     bool readDone(uint64_t limit);
     std::shared_ptr<const CardPixels> read(std::shared_ptr<Slot> const& slot, unsigned width, unsigned height);
@@ -360,6 +430,47 @@ void VulkanCardPreview::Impl::destroySlot(Slot& slot)
     destroyBuffer(slot.samples);
 }
 
+// A free buffer of at least `bytes`, or one more: as many come together as previews are read or
+// held, and nothing waits for one.
+std::shared_ptr<GeometryBuffer> VulkanCardPreview::Impl::takeGeometry(VkDeviceSize bytes, unsigned width,
+                                                                      unsigned height)
+{
+    std::shared_ptr<GeometryBuffer> taken;
+    std::erase_if(geometry, [&](std::shared_ptr<GeometryBuffer> const& one) {
+        // Whatever its reader did with the memory comes before this.
+        if (one->used.load(std::memory_order_acquire)) return false;
+        if (one->width == width && one->height == height && one->buffer.size >= bytes) {
+            if (!taken) taken = one;
+            return false;
+        }
+        destroyBuffer(one->buffer);
+        return true;
+    });
+    if (!taken) {
+        taken = std::make_shared<GeometryBuffer>();
+        taken->width = width;
+        taken->height = height;
+        geometry.reserve(geometry.size() + 1);
+        try {
+            createBuffer(bytes, Kind::Readback, &taken->buffer);
+        } catch (...) {
+            destroyBuffer(taken->buffer);
+            throw;
+        }
+        geometry.push_back(taken);
+    }
+    taken->reader.reset();
+    taken->used.store(true, std::memory_order_relaxed);
+    return taken;
+}
+
+void VulkanCardPreview::Impl::dropReservation()
+{
+    reserved.reset();
+    if (reservedGeometry) reservedGeometry->used.store(false, std::memory_order_release);
+    reservedGeometry.reset();
+}
+
 void VulkanCardPreview::Impl::createPipeline(std::vector<char> const& spirv)
 {
     VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -451,7 +562,8 @@ void VulkanCardPreview::Impl::dispatch(VkCommandBuffer commands, PresentParams p
     vkCmdDispatch(commands, grid.x, grid.y, 1);
 }
 
-void VulkanCardPreview::Impl::recordSamples(Slot const& slot)
+// The samples of the picture, and the preview's depth and hits.
+void VulkanCardPreview::Impl::recordHostCopies(Slot const& slot, Buffer const& geometry, uint32_t previewPixels)
 {
     CardPicture::Memory const& shared = slot.shared;
     std::vector<VkBufferCopy> regions;
@@ -469,14 +581,16 @@ void VulkanCardPreview::Impl::recordSamples(Slot const& slot)
     vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
                          &barrier, 0, nullptr, 0, nullptr);
     vkCmdCopyBuffer(slot.commands, slot.picture.buffer, slot.samples.buffer, uint32_t(regions.size()), regions.data());
+    const VkBufferCopy region{previewPixels * kKeptColour, 0, previewPixels * kKeptGeometry};
+    vkCmdCopyBuffer(slot.commands, slot.kept.buffer, geometry.buffer, 1, &region);
     barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
     vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0,
                          nullptr, 0, nullptr);
 }
 
-void VulkanCardPreview::Impl::finish(Slot& slot, CardPreviewInput const& input, CardPreview const& how,
-                                     VulkanPreviewFilter& filter)
+void VulkanCardPreview::Impl::finish(Slot& slot, Buffer const& geometry, CardPreviewInput const& input,
+                                     CardPreview const& how, VulkanPreviewFilter& filter)
 {
     const uint32_t count = input.previewWidth * input.previewHeight;
     PresentParams params;
@@ -519,7 +633,7 @@ void VulkanCardPreview::Impl::finish(Slot& slot, CardPreviewInput const& input, 
     params.mode = how.transform ? kFinishTransform : kFinish;
     std::copy_n(how.matrix, 9, params.values);
     dispatch(slot.commands, params, input.width * input.height);
-    recordSamples(slot);
+    recordHostCopies(slot, geometry, count);
     // The picture goes to the other graphics API. Its next writer discards the contents, so it
     // takes no ownership back.
     VkBufferMemoryBarrier release{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
@@ -597,9 +711,7 @@ std::shared_ptr<const CardPixels> VulkanCardPreview::Impl::read(std::shared_ptr<
     pixels->height = height;
     auto const* data = static_cast<const float*>(readback.mapped);
     pixels->colour.assign(data, data + 4 * count);
-    pixels->depth.assign(data + 4 * count, data + 5 * count);
-    pixels->hits.resize(2 * count);
-    std::memcpy(pixels->hits.data(), data + 5 * count, count * 8);
+    CopyGeometry(data + 4 * count, pixels.get());
     return pixels;
 }
 
@@ -644,6 +756,8 @@ void VulkanCardPreview::Impl::destroy()
 {
     for (auto& slot : slots) destroySlot(*slot);
     slots.clear();
+    for (auto& one : geometry) destroyBuffer(one->buffer);
+    geometry.clear();
     reading.reset();
     destroyBuffer(readback);
     if (pipeline) vkDestroyPipeline(d.device, pipeline, nullptr);
@@ -660,14 +774,16 @@ namespace {
 class Picture final : public CardPicture {
 public:
     Picture(std::shared_ptr<VulkanCardPreview> owner, VulkanCardPreview::Impl* impl, std::shared_ptr<Slot> slot,
-            unsigned width, unsigned height)
-        : m_owner(std::move(owner)), m_impl(impl), m_slot(std::move(slot)), m_width(width), m_height(height)
+            std::shared_ptr<const KeptGeometry> geometry, unsigned width, unsigned height)
+        : m_owner(std::move(owner)), m_impl(impl), m_slot(std::move(slot)), m_width(width), m_height(height),
+          m_geometry(std::move(geometry))
     {
         std::memcpy(&m_samples, m_slot->samples.mapped, sizeof(m_samples));
     }
 
     Memory const& SharedMemory() const override { return m_slot->shared; }
     CardSamples const& Samples() const override { return m_samples; }
+    std::shared_ptr<const CardGeometry> Geometry() const override { return m_geometry; }
     bool ExportHandles(SharedHandle* memory, SharedHandle* semaphore, std::string* error) const override
     {
         std::lock_guard lock(m_slot->handleMutex);
@@ -700,6 +816,7 @@ private:
     std::shared_ptr<Slot> m_slot;
     unsigned m_width, m_height;
     CardSamples m_samples;
+    std::shared_ptr<const CardGeometry> m_geometry;
     std::mutex m_mutex;
     std::shared_ptr<const CardPixels> m_pixels;
 };
@@ -724,7 +841,7 @@ bool VulkanCardPreview::Reserve(unsigned previewWidth, unsigned previewHeight, u
 {
     Impl& i = *m_impl;
     std::lock_guard lock(i.mutex);
-    i.reserved.reset();
+    i.dropReservation();
     i.lastPicture = std::chrono::steady_clock::now();
     if (i.closed.load()) {
         *error = "the graphics device takes no more work";
@@ -769,12 +886,13 @@ bool VulkanCardPreview::Reserve(unsigned previewWidth, unsigned previewHeight, u
             i.destroyBuffer(i.reserved->kept);
             i.createBuffer(kept, Impl::Kind::Local, &i.reserved->kept);
         }
+        i.reservedGeometry = i.takeGeometry(VkDeviceSize(previewWidth) * previewHeight * kKeptGeometry, width, height);
         const auto filterLock = filter.Lock();
         if (filter.Reserve(previewWidth, previewHeight, error)) return true;
     } catch (std::exception const& e) {
         *error = e.what();
     }
-    i.reserved.reset();
+    i.dropReservation();
     return false;
 }
 
@@ -783,27 +901,38 @@ std::shared_ptr<CardPicture> VulkanCardPreview::Finish(CardPreviewInput const& i
 {
     Impl& i = *m_impl;
     std::lock_guard lock(i.mutex);
-    const std::shared_ptr<Slot> slot = std::exchange(i.reserved, nullptr);
+    const std::shared_ptr<Slot> slot = i.reserved;
     if (!slot || i.closed.load()) {
+        i.dropReservation();
         *error = "the graphics device takes no more work";
         return nullptr;
     }
     const auto filterLock = filter.Lock();
     // The filter of another view may have run since Reserve.
-    if (!filter.Reserve(input.previewWidth, input.previewHeight, error)) return nullptr;
+    if (!filter.Reserve(input.previewWidth, input.previewHeight, error)) {
+        i.dropReservation();
+        return nullptr;
+    }
+    std::shared_ptr<GeometryBuffer> const& kept = i.reservedGeometry;
     try {
-        i.finish(*slot, input, how, filter);
+        i.finish(*slot, kept->buffer, input, how, filter);
     } catch (std::exception const& e) {
+        // After a submission that the card may still run, `closed` lets no other picture in.
+        i.dropReservation();
         *error = e.what();
         return nullptr;
     }
-    return std::make_shared<Picture>(shared_from_this(), &i, slot, input.previewWidth, input.previewHeight);
+    const auto geometry = std::make_shared<const KeptGeometry>(kept, input.previewWidth, input.previewHeight);
+    kept->reader = geometry;
+    i.reservedGeometry.reset(); // the reader's now
+    i.reserved.reset();
+    return std::make_shared<Picture>(shared_from_this(), &i, slot, geometry, input.previewWidth, input.previewHeight);
 }
 
 void VulkanCardPreview::Cancel()
 {
     std::lock_guard lock(m_impl->mutex);
-    m_impl->reserved.reset();
+    m_impl->dropReservation();
 }
 
 bool VulkanCardPreview::Trim(std::chrono::milliseconds unused, bool* freed)
@@ -826,7 +955,12 @@ bool VulkanCardPreview::Trim(std::chrono::milliseconds unused, bool* freed)
         return true;
     });
     if (freed) *freed = i.slots.size() < before;
-    return i.slots.empty();
+    std::erase_if(i.geometry, [&](std::shared_ptr<GeometryBuffer> const& one) {
+        if (one->used.load(std::memory_order_acquire)) return false;
+        i.destroyBuffer(one->buffer);
+        return true;
+    });
+    return i.slots.empty() && i.geometry.empty();
 }
 
 void VulkanCardPreview::Close()
@@ -840,7 +974,10 @@ void VulkanCardPreview::Shutdown(bool hung)
 {
     Close();
     std::scoped_lock lock(m_impl->mutex, m_impl->readMutex);
-    m_impl->reserved.reset();
+    m_impl->dropReservation();
+    // Who still holds a preview's ids and depth keeps them.
+    for (auto const& one : m_impl->geometry)
+        if (auto const reader = one->reader.lock()) reader->Leave();
     if (!hung && m_impl->d.device) m_impl->destroy();
 }
 
