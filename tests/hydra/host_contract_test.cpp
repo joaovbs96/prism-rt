@@ -63,6 +63,7 @@
 #include <prism/renderer.h>
 
 #include "hydra/implicit_mesh_scene_index.h"
+#include "hydra/preview_wait_policy.h"
 #include "recording_hgi.h"
 
 #include <pxr/pxr.h>
@@ -797,24 +798,51 @@ void RepeatedExecute(std::string const &scene)
     Require(!unconverged.empty(), "No unconverged frames measured");
 }
 
-// 3b. The render pass waits for the preview of a new camera. A busy machine
-// can take longer than its limit, so some Executes must have waited, not all.
+// 3b. The render pass waits for the preview of a new camera. A preview takes
+// the test's delay and what the machine needs besides, which on a busy one can
+// exceed the limit of the wait: the test fits the preview's size, and so its
+// delay, until the time is between the bounds. Some Executes must then have
+// waited, not all.
 void PreviewWait(std::string const &scene)
 {
-    // Read at the first preview: previews between the bounds of the wait.
-    SetEnvironment("PRISM_TEST_PREVIEW_DELAY_MS", "29,0");
-    Options options; options.width = options.height = 64; options.spp = 100000;
+    // Read at the first preview: 10 ms per 1000 pixels.
+    SetEnvironment("PRISM_TEST_PREVIEW_DELAY_MS", "0,0,10000");
+    using Policy = prism::hydra::PreviewWaitPolicy;
+    const double low = Policy::Milliseconds(Policy::kLowerBound + Policy::kGap).count();
+    const double high = Policy::Milliseconds(Policy::kLimit - Policy::kGap).count();
+    constexpr int kSmallest = 16, kLargest = 96, kFramesPerSize = 10;
+    Options options; options.width = options.height = 128; options.spp = 100000;
     Host host(Open(scene), options);
-    host.Set("prism:preview:maxDimension", VtValue(16));
+    host.Set("prism:preview:adaptive", VtValue(false));
+    int size = 56;
+    host.Set("prism:preview:maxDimension", VtValue(size));
     const auto deadline = Clock::now() + std::chrono::seconds(120);
-    int64_t waits = 0;
+    int64_t waits = 0, waitsBefore = 0;
+    std::vector<double> times;
     for (int frame = 0; waits < 10; ++frame) {
         host.SetCameraZ(0.5 + 0.001 * (frame % 50));
         host.Execute();
+        // The preview of this camera ends, so that its time is measured.
+        while (!StatBool(host.Stats(), "displayedFrameCurrent")) {
+            Require(Clock::now() < deadline, "The preview of a new camera does not end");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            host.Execute();
+        }
         waits = StatInt(host.Stats(), "previewWaits");
-        Require(Clock::now() < deadline, "The render pass does not wait for the preview of a new camera");
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        times.push_back(StatDouble(host.Stats(), "previewMilliseconds"));
+        Require(Clock::now() < deadline, "The render pass does not wait for the preview of a new camera: " +
+                std::to_string(waits) + " waits, previews of " + std::to_string(size) + " pixels take " +
+                std::to_string(Median(times)) + " ms");
+        if (int(times.size()) < kFramesPerSize) continue;
+        if (waits == waitsBefore) {
+            const double pixels = double(size) * size + ((low + high) / 2 - Median(times)) * 100.0;
+            size = std::clamp(int(std::sqrt(std::max(pixels, 0.0))), kSmallest, kLargest);
+            host.Set("prism:preview:maxDimension", VtValue(size));
+        }
+        waitsBefore = waits;
+        times.clear();
     }
+    std::cout << "preview-wait: " << waits << " waits, previews of " << size << " pixels\n";
     // A camera that rests is not waited for.
     host.Execute();
     waits = StatInt(host.Stats(), "previewWaits");
