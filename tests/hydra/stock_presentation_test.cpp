@@ -1,7 +1,9 @@
-// Previews that stay on the graphics card in three programs that keep Hydra's own tasks: UsdImagingGLEngine,
-// HdxTaskController, and one that draws itself. docs/hydra_internals.md shows parts of them.
+// Previews that stay on the graphics card in three programs that keep Hydra's own tasks, with HgiGL or HgiMetal
+// and no window. docs/hydra_internals.md shows parts of them.
 // prism_hydra_stock_presentation_test <part> <scene> <camera> <cache folder>
+#if !defined(__APPLE__)
 #include "../gl_context.h"
+#endif
 #include "hgi_objects.h"
 
 #include <pxr/base/gf/camera.h>
@@ -12,7 +14,9 @@
 #include <pxr/base/tf/errorMark.h>
 #include <pxr/base/tf/setenv.h>
 #include <pxr/base/tf/stringUtils.h>
+#if !defined(__APPLE__)
 #include <pxr/imaging/garch/glApi.h>
+#endif
 #include <pxr/imaging/hd/driver.h>
 #include <pxr/imaging/hd/engine.h>
 #include <pxr/imaging/hd/pluginRenderDelegateUniqueHandle.h>
@@ -64,14 +68,55 @@
 #if defined(__linux__)
 #include <malloc.h>
 #include <unistd.h>
+#elif defined(__APPLE__)
+#include <mach/mach.h>
 #endif
 
 PXR_NAMESPACE_USING_DIRECTIVE
+
+#if defined(__APPLE__)
+extern "C" void* objc_autoreleasePoolPush(void);
+extern "C" void objc_autoreleasePoolPop(void* pool);
+#endif
 
 namespace {
 
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
+
+#if defined(__APPLE__)
+const std::string kDevice = "metal";
+constexpr bool kMetal = true;
+
+// HgiMetal has no context that a thread could lack. `accept`: as for the graphics cards of the others.
+class GlContext {
+public:
+    explicit GlContext(std::function<bool(unsigned char const*)> const& accept) : m_card(accept(nullptr)) {}
+    bool Current(bool) { return m_card; }
+
+private:
+    bool m_card;
+};
+bool LoadGraphics() { return true; }
+void ForgetGraphicsErrors() {}
+// What the test itself asks of HgiMetal outside of a frame goes with it.
+struct Pool {
+    void* const pool = objc_autoreleasePoolPush();
+    ~Pool() { objc_autoreleasePoolPop(pool); }
+};
+#else
+const std::string kDevice = "vulkan";
+constexpr bool kMetal = false;
+
+bool LoadGraphics() { return GarchGLApiLoad(); }
+void ForgetGraphicsErrors()
+{
+    while (glGetError() != GL_NO_ERROR) {}
+}
+struct Pool {
+    ~Pool() {}
+};
+#endif
 
 constexpr int kSkipped = 77;
 const TfToken kPrism("HdPrismRendererPlugin");
@@ -124,6 +169,7 @@ Picture ReadTexture(Hgi& hgi, HgiTextureHandle const& texture)
     copy.gpuSourceTexture = texture;
     copy.cpuDestinationBuffer = picture.values.data();
     copy.destinationBufferByteSize = picture.values.size() * sizeof(float);
+    const Pool pool;
     HgiBlitCmdsUniquePtr commands = hgi.CreateBlitCmds();
     commands->CopyTextureGpuToCpu(copy);
     hgi.SubmitCmds(commands.get(), HgiSubmitWaitTypeWaitUntilCompleted);
@@ -240,7 +286,7 @@ public:
     {
         // [docs: render index]
         // The driver has to live as long as the render index, and the Hgi longer.
-        m_hgi = Hgi::CreateNamedHgi(HgiTokens->OpenGL);
+        m_hgi = Hgi::CreatePlatformDefaultHgi(); // HgiGL, on macOS HgiMetal
         m_driver = {HgiTokens->renderDriver, VtValue(m_hgi.get())};
         m_delegate = HdRendererPluginRegistry::GetInstance().CreateRenderDelegate(TfToken("HdPrismRendererPlugin"));
         m_index.reset(HdRenderIndex::New(m_delegate.Get(), {&m_driver}));
@@ -367,7 +413,7 @@ public:
 
 private:
     // [docs: own drawing]
-    // After each Execute, on the thread and in the OpenGL context that draw.
+    // After each Execute, on the thread that draws, with OpenGL in its context.
     void Show()
     {
         HdRenderBuffer* const colour = m_controller->GetRenderOutput(m_output);
@@ -442,7 +488,7 @@ private:
 // One of them, with a camera that turns.
 class View {
 public:
-    View(Scene const& scene, std::string const& kind, bool onCard, std::string const& device = "vulkan")
+    View(Scene const& scene, std::string const& kind, bool onCard, std::string const& device = kDevice)
         : m_scene(scene), m_kind(kind)
     {
         if (kind == "engine") m_host = std::make_unique<EngineHost>(scene);
@@ -830,13 +876,19 @@ void Selection(Scene const& scene, std::string const& kind)
     card.StayOnCard(10, "a move without a selection");
     // The first preview after a selection has its highlight.
     for (int round = 0; round < 4; ++round) {
-        card.MoveOnCard(2);
-        card->Select({prims[size_t(round) % prims.size()]});
-        const int64_t reads = card.Reads(), busy = card.Busy();
-        card.Move();
-        Require(card.Reads() - reads <= card.Busy() - busy && card.OnCard(),
-                "a new selection reads a preview: " + card.Path());
-        card->Select({});
+        // A draw may find a pass on show, and read the preview that comes before the task maps: another move.
+        for (int attempt = 0;; ++attempt) {
+            Require(attempt < 20, "no preview at a new selection: " + card.Path());
+            card.MoveOnCard(2);
+            card->Select({prims[size_t(round) % prims.size()]});
+            const int64_t reads = card.Reads(), given = card.Textures();
+            card.Move();
+            const bool preview = card.Textures() > given;
+            Require(!preview || (card.Reads() == reads && card.OnCard()),
+                    "a new selection reads a preview: " + card.Path());
+            card->Select({});
+            if (preview) break;
+        }
     }
     int highlighted = 0;
     for (SdfPath const& prim : prims) {
@@ -990,6 +1042,7 @@ void Others(Scene const& scene, GlContext& context)
     for (std::string const kind : {"engine", "controller", "own"}) {
         View card(scene, kind, true);
         card.MoveOnCard(5);
+        if (kMetal) continue; // and ends in the middle of a move
         // Another thread's context, or none, is no failure: nothing is given until it is back.
         GlContext other([](unsigned char const*) { return true; });
         Require(other.Current(true), "no second context");
@@ -1007,7 +1060,7 @@ void Others(Scene const& scene, GlContext& context)
         // Another Hgi than the textures were made with is refused, and the first one goes on.
         View card(scene, "controller", true);
         card.MoveOnCard(3);
-        HgiUniquePtr const other = Hgi::CreateNamedHgi(HgiTokens->OpenGL);
+        HgiUniquePtr const other = Hgi::CreatePlatformDefaultHgi();
         HdDriver driver{HgiTokens->renderDriver, VtValue(other.get())};
         TfErrorMark mark;
         dynamic_cast<IndexHost&>(*card).Delegate()->SetDrivers({&driver});
@@ -1021,8 +1074,59 @@ void Others(Scene const& scene, GlContext& context)
         if (round >= 4) context.Current(false);
         card.reset();
         context.Current(true);
-        while (glGetError() != GL_NO_ERROR) {}
+        ForgetGraphicsErrors();
     }
+}
+
+// The depth that Map gives.
+Picture MappedDepth(View& view)
+{
+    HdRenderBuffer* const buffer = view->Buffer(HdAovTokens->depth);
+    Require(buffer && buffer->GetFormat() == HdFormatFloat32, "no float depth");
+    Picture picture{int(buffer->GetWidth()), int(buffer->GetHeight()), 1, {}};
+    if (auto const* const values = static_cast<const float*>(buffer->Map()))
+        picture.values.assign(values, values + size_t(picture.width) * size_t(picture.height));
+    buffer->Unmap();
+    return picture;
+}
+
+// Share of the pixels whose depth changes by more than a sample's place in the pixel explains.
+double Jump(Picture const& a, Picture const& b)
+{
+    Require(!a.values.empty() && a.values.size() == b.values.size(), "no depth to compare");
+    size_t changed = 0;
+    for (size_t i = 0; i < a.values.size(); ++i) changed += !(std::abs(a.values[i] - b.values[i]) <= 0.002f);
+    return double(changed) / double(a.values.size());
+}
+
+// The finished picture comes through host memory, uploaded by the program: its depth goes on from the last
+// preview's on the card.
+void Settled(Scene const& scene, std::string const& kind)
+{
+    View card(scene, kind, true), host(scene, kind, false);
+    card.MoveOnCard(5);
+    // The preview of the view that then finishes, and as large.
+    for (View* view : {&card, &host}) (*view)->Set(TfToken("prism:preview:maxDimension"), VtValue(480));
+    const int64_t copies = card.Copies();
+    (void)card.Rest(0);
+    const Picture preview = card.Shown(HdAovTokens->depth), previewMapped = MappedDepth(card);
+    Require(card.Copies() > copies && card.Text("presentationPath") == "gpu",
+            "the last preview left the card: " + card.Path());
+    (void)host.Rest(0);
+    const Picture hostPreview = host.Shown(HdAovTokens->depth);
+    (void)host.Finish();
+    const Picture hostFinished = host.Shown(HdAovTokens->depth);
+    (void)card.Finish();
+    const Picture finished = card.Shown(HdAovTokens->depth);
+    const double jump = Jump(preview, finished), hostJump = Jump(hostPreview, hostFinished);
+    const auto [least, most] = std::minmax_element(finished.values.begin(), finished.values.end());
+    std::cout << "depth " << *least << " to " << *most << ", changes in " << 100 * jump
+              << " % of the pixels, through host memory in " << 100 * hostJump << " %\n";
+    Require(*most - *least > 0.05f, "the depth is flat");
+    Require(preview.values == previewMapped.values || !kMetal, "the preview's depth is not the one that Map gives");
+    Require(finished.values == MappedDepth(card).values || !kMetal, "the finished depth is not the one that Map gives");
+    Same(finished, hostFinished, "the finished depth");
+    Require(jump <= hostJump + 0.001, "the depth jumps when the picture finishes");
 }
 
 // A copy that goes wrong is found before it shows, and the previews go on through host memory.
@@ -1079,6 +1183,12 @@ double ResidentMiB()
         std::fclose(file);
     }
     return double(resident) * double(sysconf(_SC_PAGESIZE)) / (1 << 20);
+#elif defined(__APPLE__)
+    // With what Metal holds, which is the same memory.
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return -1;
+    return double(info.phys_footprint) / (1 << 20);
 #else
     return -1;
 #endif
@@ -1087,10 +1197,14 @@ double ResidentMiB()
 // The card's free memory; negative of drivers that do not tell.
 int FreeCardMiB()
 {
+#if defined(__APPLE__)
+    return -1;
+#else
     GLint kilobytes = -1024;
     glGetIntegerv(0x9049 /* GL_GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX */, &kilobytes);
     while (glGetError() != GL_NO_ERROR) kilobytes = -1024;
     return kilobytes / 1024;
+#endif
 }
 
 // Some thousand draws with a selection and picks, and moves that stop: the memory and the Hgi objects,
@@ -1161,12 +1275,45 @@ void Memory(Scene const& scene, std::string const& kind)
         host = Work(view, scene.prims.front());
         std::cout << view.Path() << std::endl;
     }
-    // The two halves are some 1,700 draws apart.
-    Require(card.host < std::max(host.host, 0.0) + 8 && card.card < 8,
+    // The two halves are some 1,700 draws apart. On macOS the drivers' own storage counts, which comes and goes.
+    Require(card.host < std::max(host.host, 0.0) + (kMetal ? 32 : 8) && card.card < 8,
             "the memory grows by " + std::to_string(card.host) + " MiB, through host memory by " +
                 std::to_string(host.host) + ", on the card by " + std::to_string(card.card));
     Require(card.objects <= host.objects + 40, "each draw makes Hgi objects");
     if (ResidentMiB() < 0) throw Skip("the host memory is not measured on this system; the rest passed");
+}
+
+// A program that asks outside of a frame of its Hgi, thousands of times.
+void Unframed(Scene const& scene)
+{
+    constexpr int kWarmUp = 1000, kAnswers = 7000, kOfOnePicture = 250;
+    View card(scene, "own", true);
+    card.MoveOnCard(5);
+    HdRenderBuffer* const colour = card->Buffer(HdAovTokens->color);
+    HdRenderBuffer* const depth = card->Buffer(HdAovTokens->depth);
+    double least[2] = {INFINITY, INFINITY}; // MiB, of the two halves
+    const auto limit = Limit(10min);
+    for (int answers = 0, round = 0;; ++round) {
+        Require(Clock::now() < limit, "pictures at rest have few textures: " + card.Path());
+        (void)card.Rest(round % 2 ? 2.0 : 3.0);
+        // Now the card has finished what was asked of it before, which holds memory until then.
+        if (answers >= kWarmUp) {
+            double& half = least[answers >= (kWarmUp + kAnswers) / 2];
+            half = std::min(half, ResidentMiB());
+        }
+        if (answers >= kAnswers) break;
+        // Until the render goes on, which takes the preview away.
+        for (int i = 0; i < kOfOnePicture; ++i, ++answers) {
+            colour->Resolve();
+            depth->Resolve();
+            if (!colour->GetResource(false).IsHolding<HgiTextureHandle>()) break;
+            Require(depth->GetResource(false).IsHolding<HgiTextureHandle>(), "a picture without its depth: " + card.Path());
+        }
+    }
+    const double grown = least[1] - least[0];
+    std::cout << kAnswers - kWarmUp << " pictures outside of a frame: " << grown << " MiB\n";
+    // The driver keeps some hundred MiB at times; textures that stay would be thousands.
+    Require(grown < 512, "each picture outside of a frame leaves memory behind");
 }
 
 Scene Load(std::string const& file, std::string const& camera)
@@ -1193,7 +1340,8 @@ void Off(Scene const& scene, GlContext& context)
     for (char const* part : {"pictures:engine", "pictures:controller", "pictures:own", "again:engine",
                              "again:controller", "again:native", "selection:engine", "selection:controller",
                              "outputs:engine", "outputs:controller", "changes:engine", "changes:controller", "others",
-                             "faults:engine", "faults:own", "memory:engine", "memory:controller"}) {
+                             "faults:engine", "faults:own", "memory:engine", "memory:controller",
+                             "settled:engine", "settled:controller", "settled:native", "unframed"}) {
         g_featureOff = true;
         std::string error;
         try {
@@ -1223,6 +1371,8 @@ void Run(std::string const& part, Scene const& scene, GlContext& context)
     else if (name == "off") Off(scene, context);
     else if (name == "lost") Lost(scene);
     else if (name == "memory") Memory(scene, kind);
+    else if (name == "settled") Settled(scene, kind);
+    else if (name == "unframed") Unframed(scene);
     else throw std::runtime_error("no such part");
 }
 
@@ -1240,13 +1390,14 @@ int main(int argc, char** argv)
             int seen = 0;
             GlContext context([&](unsigned char const*) { return seen++ == card; });
             if (!context.Current(true)) throw Skip("no OpenGL context on the graphics card that renders");
-            if (!GarchGLApiLoad()) throw std::runtime_error("no OpenGL functions");
+            if (!LoadGraphics()) throw std::runtime_error("no OpenGL functions");
             if (part != "lost") {
                 View probe(scene, "engine", true);
                 const auto limit = Clock::now() + 5min;
                 while (probe.Copies() == 0 && probe.Text("presentationFallbackReason").find("graphics device") == std::string::npos) {
                     const std::string device = probe.Text("prismDevice");
-                    if (device.find("llvmpipe") != std::string::npos || device.find("no Vulkan") != std::string::npos)
+                    if (device.find("llvmpipe") != std::string::npos || device.find("no Vulkan") != std::string::npos ||
+                        device.find("no Metal") != std::string::npos)
                         throw Skip("no graphics card: " + device);
                     Require(Clock::now() < limit, "no preview on the card: " + probe.Path());
                     probe.Move();
