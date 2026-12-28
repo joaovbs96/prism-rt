@@ -64,7 +64,7 @@ std::vector<size_t> PublicationOrder(size_t count, KindOf kindOf)
 }
 
 // How the preview while the camera moves is shaded (ProgressiveSettings).
-enum class PreviewMode { PathTraced, Direct, Filtered };
+enum class PreviewMode { PathTraced, Filtered };
 
 // The settings of one accumulation (the delegate's render settings).
 struct ProgressiveSettings {
@@ -93,19 +93,13 @@ struct ProgressiveSettings {
     bool adaptivePreview = true;
     int previewTargetMs = 33;
     int previewMaxDimension = 0;
-    // The preview's shading (prism:preview:mode). Direct: one sample per
-    // pixel of direct light only (device::PreviewRequest::directOnly).
-    // Filtered: deterministic and noise-free (PreviewRequest::filtered).
-    // Both are sized to previewTargetMs between previewMinScale of the view's
-    // long edge and the full view (previewMaxDimension, when set, caps them);
-    // the CPU preview that covers a GPU's preparation is filtered in
-    // filtered mode and path traced in direct mode.
+    // The preview's shading (prism:preview:mode). Filtered: deterministic and
+    // noise-free (PreviewRequest::filtered), sized to previewTargetMs between
+    // previewMinScale of the view's long edge and the full view
+    // (previewMaxDimension, when set, caps it).
     PreviewMode previewMode = PreviewMode::PathTraced;
     float previewMinScale = 0.5f;
-    // Direct previews only: denoise with the albedo and normal guides (fast
-    // quality, the device's denoiser).
-    bool previewDenoise = false;
-    // After a direct preview, the accumulation is shown once it has this
+    // After a filtered preview, the accumulation is shown once it has this
     // many samples (0: from its first pass), and the first pass whole rather
     // than tile by tile, for at most previewHoldMs of the full render
     // (negative: 500 ms with previewHoldSamples, else 0).
@@ -258,11 +252,10 @@ struct PreviewMeasurement {
 // `maxDimension`.
 PRISM_INTERNAL_API int AdaptivePreviewDimension(PreviewMeasurement const &last, int targetMilliseconds,
                                                 int maxDimension, int viewDimension, bool gpu);
-// The same for a direct-light or filtered preview: between
-// `floorDimension` (the view's long edge times previewMinScale) and
-// `maxDimension` (the view's), starting on a GPU at the full size up to
-// kFirstGpuFilteredPreview (one dispatch of unmeasured cost) and on the CPU at
-// the floor.
+// The same for a filtered preview: between `floorDimension` (the view's long
+// edge times previewMinScale) and `maxDimension` (the view's), starting on a
+// GPU at the full size up to kFirstGpuFilteredPreview (one dispatch of
+// unmeasured cost) and on the CPU at the floor.
 constexpr int kFirstGpuFilteredPreview = 1024;
 PRISM_INTERNAL_API int AdaptiveFilteredPreviewDimension(PreviewMeasurement const &last, int targetMilliseconds,
                                                         int maxDimension, int floorDimension, bool gpu);
@@ -310,16 +303,11 @@ struct ProgressiveStats {
     uint64_t previewTracedPixels = 0;
     uint64_t previewBoundAovCount = 0;
     unsigned previewWidth = 0, previewHeight = 0;
-    // The last preview's mode (PreviewMode: 0 path traced, 1 direct, 2
-    // filtered); it was direct light only (PreviewMode::Direct), and
-    // denoised (previewDenoise) taking previewDenoiseMilliseconds.
+    // The last preview's mode (PreviewMode: 0 path traced, 1 filtered).
     int previewMode = 0;
-    bool previewDirect = false;
-    bool previewDenoised = false;
-    double previewDenoiseMilliseconds = 0.0;
-    // Direct previews whose cost exceeded previewTargetMs.
+    // Filtered previews whose cost exceeded previewTargetMs.
     uint64_t previewOverTarget = 0;
-    // Passes after a direct preview that were not shown (previewHoldSamples)
+    // Passes after a filtered preview that were not shown (previewHoldSamples)
     // and tile presentations held back while the first pass ran.
     uint64_t previewHeldPasses = 0;
     uint64_t firstPassPrimaryScratchBytes = 0;

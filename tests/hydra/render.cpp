@@ -943,8 +943,7 @@ int main(int argc, char** argv) {
             };
             std::cout << "Preview " << step << ": " << stat("previewWidth") << "x" << stat("previewHeight")
                       << ", cost " << stat("previewCostMilliseconds") << " ms, mode " << stat("previewMode")
-                      << ", denoised " << stat("previewDenoised") << ", denoise " << stat("previewDenoiseMilliseconds")
-                      << " ms, wall " << stat("previewMilliseconds") << " ms, publication "
+                      << ", wall " << stat("previewMilliseconds") << " ms, publication "
                       << stat("previewPublicationMilliseconds") << " ms\n";
         }
         for (int step = 1; step <= editSequence; ++step) {

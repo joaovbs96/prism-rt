@@ -939,7 +939,7 @@ void PreviewsPublishWhatIsRead()
     for (auto *buffer : ids) expansions.push_back(buffer->GetDeferredExpansions());
     fixture.Preview();
     auto stats = fixture.bridge->GetStats();
-    Require(Stat(stats, "previewMode") == 2, "the preview was not filtered");
+    Require(Stat(stats, "previewMode") == 1, "the preview was not filtered");
     Require(Stat(stats, "previewWidth") == 16, "the preview is not smaller than the view");
     Require(Stat(stats, "previewBoundAovCount") == int64_t(all.size()), "the preview did not trace every output");
     const int64_t publishedBytes = int64_t(size) * size * sizeof(float) * (4 + 1 + 3 + 1);

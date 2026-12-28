@@ -387,7 +387,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     const bool previewLightAovs = std::any_of(outputs.begin(), outputs.end(), [](ProgressiveOutput const &output) {
         return output.bound && output::LightAov(output.kind);
     });
-    // A direct-light preview was shown before this accumulation's first pass
+    // A filtered preview was shown before this accumulation's first pass
     // (the pass loop shows that pass whole and honours previewHoldSamples).
     bool filteredPreviewShown = false;
     // A view of geometric outputs only (no colour, no light AOV) previews
@@ -415,40 +415,32 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             : !gpuPreview ? (previewingGpu && settings.adaptivePreview ? 256 : 96)
             : settings.adaptivePreview ? std::max(fullDimension, 16) : 512;
         int previewMaxDimension = maxDimension;
-        // A direct-light or filtered preview is sized between
-        // previewMinScale of the view and the full view, or
-        // previewMaxDimension when set. The CPU preview that covers a GPU's
-        // preparation is filtered too (the first image of a viewport that
-        // opens a scene), while a direct one stays path traced.
+        // A filtered preview is sized between previewMinScale of the view
+        // and the full view, or previewMaxDimension when set. So is the CPU
+        // preview that covers a GPU's preparation (the first image of a
+        // viewport that opens a scene).
         const bool filtered = settings.previewMode == PreviewMode::Filtered;
-        const bool direct = (settings.previewMode == PreviewMode::Direct && !previewingGpu) || filtered;
-        if (direct) {
-            const int directMax = settings.previewMaxDimension > 0
+        if (filtered) {
+            const int filteredMax = settings.previewMaxDimension > 0
                 ? std::clamp(settings.previewMaxDimension, 16, std::max(fullDimension, 16))
                 : std::max(fullDimension, 16);
             const float minScale = std::clamp(settings.previewMinScale, 0.1f, 1.0f);
-            const int directFloor = static_cast<int>(std::lround(minScale * fullDimension));
+            const int filteredFloor = static_cast<int>(std::lround(minScale * fullDimension));
             // A geometric-only preview traces on the host whatever the
             // device: it is sized as the CPU device's.
             previewMaxDimension = settings.adaptivePreview
                 ? AdaptiveFilteredPreviewDimension(geometricPreview ? m_geometricPreviewMeasurement
-                                                                  : m_filteredPreviewMeasurement,
-                                                 settings.previewTargetMs, directMax, directFloor,
-                                                 gpuPreview && !geometricPreview)
-                : directMax;
+                                                                    : m_filteredPreviewMeasurement,
+                                                   settings.previewTargetMs, filteredMax, filteredFloor,
+                                                   gpuPreview && !geometricPreview)
+                : filteredMax;
         } else if (settings.adaptivePreview) {
             previewMaxDimension = AdaptivePreviewDimension(m_previewMeasurement, settings.previewTargetMs,
                                                            maxDimension, fullDimension, gpuPreview);
         }
         if (previewLightAovs && !lightAovsReady()) return Outcome::Stopped;
         PreviewOptions previewOptions;
-        previewOptions.direct = direct;
         previewOptions.filtered = filtered;
-        // Denoising needs the guides' kernel: until it is built the preview
-        // stays raw rather than wait for it. A filtered preview has no
-        // noise to remove.
-        previewOptions.denoise =
-            direct && !filtered && settings.previewDenoise && !activeDevice->LightAovsPending();
         if (!m_previewScratch) m_previewScratch = std::make_unique<PreviewScratch>();
         auto const previewStart = std::chrono::steady_clock::now();
         const frame_timeline::PictureScope previewPicture;
@@ -476,21 +468,18 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             m_stats.previewBoundAovCount = preview.boundAovCount;
             m_stats.previewWidth = preview.width;
             m_stats.previewHeight = preview.height;
-            m_stats.previewDirect = direct && !filtered;
-            m_stats.previewMode = filtered ? 2 : direct ? 1 : 0;
-            m_stats.previewDenoised = preview.denoised;
-            m_stats.previewDenoiseMilliseconds = preview.denoiseMilliseconds;
+            m_stats.previewMode = int(settings.previewMode);
             if (preview.published) {
                 m_stats.previewCostMilliseconds = preview.traceMilliseconds + preview.publicationMilliseconds;
                 (geometricPreview ? m_geometricPreviewMeasurement
-                 : direct         ? m_filteredPreviewMeasurement
+                 : filtered       ? m_filteredPreviewMeasurement
                                   : m_previewMeasurement) =
                     {true, gpuPreview && !geometricPreview, preview.traceMilliseconds, preview.publicationMilliseconds, preview.width,
                      preview.height};
-                if (direct && m_stats.previewCostMilliseconds > double(settings.previewTargetMs))
+                if (filtered && m_stats.previewCostMilliseconds > double(settings.previewTargetMs))
                     ++m_stats.previewOverTarget;
                 firstPreview = m_stats.previewPublishes++ == 0;
-                filteredPreviewShown = direct;
+                filteredPreviewShown = filtered;
             }
         }
         if (preview.published) {
@@ -822,11 +811,11 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         m_timing.completedPasses = 0;
         m_timing.activePixels = size_t(width) * height;
     };
-    // After a direct-light preview the path-traced passes are brighter (they
-    // add the indirect light): the first pass is shown whole rather than tile
-    // by tile, and with previewHoldSamples the preview stays until that many
-    // samples. Both only for previewHoldMs (by default half a second with
-    // previewHoldSamples, else none), so a slow scene never looks frozen.
+    // The first passes are noisier than a filtered preview: after one, the
+    // first pass is shown whole rather than tile by tile, and with
+    // previewHoldSamples the preview stays until that many samples. Both only
+    // for previewHoldMs (by default half a second with previewHoldSamples,
+    // else none), so a slow scene never looks frozen.
     const int holdMilliseconds = settings.previewHoldMs >= 0 ? std::min(settings.previewHoldMs, 2000)
                                  : settings.previewHoldSamples > 0 ? 500 : 0;
     const auto handoverDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(holdMilliseconds);

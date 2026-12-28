@@ -1243,11 +1243,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         COMMAND prism_hydra_scene_bridge_test coverage)
     set_tests_properties(prism_hydra_coverage_cpu PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
-    # The previews of interactive hosts (prism:preview:mode): the default
-    # filtered one (full size, the same image for every seed, nothing left
-    # in the accumulation; on a GPU against the CPU) and the direct one (size,
-    # agreement with a direct-light render, the accumulation after it,
-    # holdSamples and denoising).
+    # The previews of interactive hosts (prism:preview:mode): the sizes of both
+    # modes, the hand-over (holdSamples, holdMs), and the default filtered one
+    # (the same image for every seed, nothing left in the accumulation; on a
+    # GPU against the CPU).
     add_test(NAME prism_hydra_preview_mode_cpu
         COMMAND prism_hydra_scene_bridge_test preview-mode cpu)
     set_tests_properties(prism_hydra_preview_mode_cpu PROPERTIES TIMEOUT 600
