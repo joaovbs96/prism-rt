@@ -1788,6 +1788,12 @@ add_test(NAME prism_cli_explicit_device_test
         "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_explicit_device.exr"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_explicit_device.cmake")
 set_tests_properties(prism_cli_explicit_device_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+add_test(NAME prism_cli_refused_curves_test
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/curves_refused.usda"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_refused_curves.exr"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_refused_curves.cmake")
+set_tests_properties(prism_cli_refused_curves_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
 # Folded class compiles keep the class compile's image (tests/unit/materials/fold_modes_images.cmake):
 # a UDIM texture read through a primvar reader, texture coordinate sets by name.
 if(TARGET prism_compare_images)

@@ -226,7 +226,6 @@ ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkO
             Invalid("curve widths have " + std::to_string(widths.count) + " values; their interpolation needs " +
                     std::to_string(expected(widthsInterpolation)));
     }
-    if (checkOnly) return out;
     out.defaultWidths = !hasWidths;
     out.normalsIgnored = !desc.normals.empty();
     const double defaultRadius = 0.5 * defaultWidth;
@@ -235,7 +234,7 @@ ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkO
         const double r = 0.5 * Element(widths, i, 0);
         return std::isfinite(r) && r > 0.0 ? r : 0.0;
     };
-    for (size_t i = 0; i < widths.count; ++i)
+    for (size_t i = 0; i < widths.count && !checkOnly; ++i)
         if (const double width = Element(widths, i, 0); !std::isfinite(width) || width < 0.0) {
             out.warnings.push_back("negative or non-finite widths count as 0");
             break;
@@ -244,6 +243,7 @@ ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkO
     // Primvars of a supported interpolation and size, by name.
     std::vector<Source> sources;
     for (Primvar const& primvar : desc.primvars) {
+        if (checkOnly) break;
         BufferView const& view = primvar.data;
         if (view.empty() || view.components < 1 || view.components > 4) continue;
         const size_t need = expected(primvar.interpolation);
@@ -335,6 +335,10 @@ ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkO
         if (!wide) {
             drop("has no width above 0");
             continue;
+        }
+        if (checkOnly) {
+            ++out.curves;
+            return out;
         }
 
         // The wrapped control points (phantoms reflect the end points: 2 P[0] - P[1]).
@@ -553,6 +557,17 @@ ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkO
     if (out.droppedCurves > 16)
         out.warnings.push_back(std::to_string(out.droppedCurves - 16) + " more curves skipped");
     return out;
+}
+
+std::string RefusalReason(CurvesDesc const& desc)
+{
+    try {
+        const ConvertedCurves checked = Convert(desc, 1.0, true);
+        if (checked.curves > 0) return {};
+        return checked.warnings.empty() ? "there is no curve" : "no curve can be drawn (" + checked.warnings.front() + ")";
+    } catch (Error const& error) {
+        return error.what();
+    }
 }
 
 } // namespace prism::curves

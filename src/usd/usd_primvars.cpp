@@ -3,6 +3,8 @@
 #include "usd/usd_stage_mesh.h"
 #include "usd/usd_curves_source.h"
 
+#include "scene/curve_conversion.h"
+
 // ============================================================================
 // Mesh sources: UsdGeomMesh and implicit surfaces as the shared conversion
 // (src/mesh/mesh_conversion.h) reads them, the way UsdImaging presents them
@@ -257,7 +259,13 @@ size_t USDMesh::curvesFor(pxr::UsdPrim const& prim)
     prism::usd_detail::ReadNamedPrimvars(prim, time, &source);
     prism::CurvesDesc desc;
     std::vector<std::string> warnings;
-    const bool ok = prism::usd::CurvesDescOf(source, prim.GetPath().GetString(), &desc, &warnings);
+    bool ok = prism::usd::CurvesDescOf(source, prim.GetPath().GetString(), &desc, &warnings);
+    if (ok)
+        // Not placed: a scene of only such curves has nothing to render.
+        if (const std::string reason = prism::curves::RefusalReason(desc); !reason.empty()) {
+            warnings.push_back("curves <" + prim.GetPath().GetString() + "> are skipped: " + reason);
+            ok = false;
+        }
     for (std::string const& warning : warnings) std::cerr << "PrismRT: " << warning << '\n';
     size_t index = SIZE_MAX;
     if (ok) {
