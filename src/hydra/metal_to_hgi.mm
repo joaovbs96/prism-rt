@@ -256,8 +256,9 @@ private:
 
 } // namespace
 
-std::unique_ptr<CardImporter> CardImporter::Create(Hgi *hgi, std::string *reason)
+std::unique_ptr<CardImporter> CardImporter::Create(Hgi *hgi, std::string *reason, bool *notNow)
 {
+    if (notNow) *notNow = !hgi || hgi->GetAPIName() != HgiTokens->Metal;
     if (!hgi || hgi->GetAPIName() != HgiTokens->Metal) {
         *reason = "the viewport does not draw with Metal";
         return nullptr;

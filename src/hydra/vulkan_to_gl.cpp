@@ -172,6 +172,8 @@ public:
         RetirePending(current);
     }
 
+    bool InContext() const override { return CurrentContext() == _context; }
+
     Result Copy(std::shared_ptr<prism::device::CardPicture> const &picture, HgiTextureHandle const &colour,
                 HgiTextureHandle const &depth, std::string *reason) override
     {
@@ -449,13 +451,20 @@ private:
 
 } // namespace
 
-std::unique_ptr<CardImporter> CardImporter::Create(Hgi *hgi, std::string *reason)
+std::unique_ptr<CardImporter> CardImporter::Create(Hgi *hgi, std::string *reason, bool *notNow)
 {
+    if (notNow) *notNow = false;
     if (!hgi || hgi->GetAPIName() != HgiTokens->OpenGL) {
         *reason = "the viewport does not draw with OpenGL";
+        if (notNow) *notNow = true;
         return nullptr;
     }
-    if (!HasContext(CurrentContext()) || !GarchGLApiLoad() || !GARCH_GL_EXT_memory_object ||
+    if (!HasContext(CurrentContext())) {
+        *reason = "the thread that draws has no OpenGL context";
+        if (notNow) *notNow = true;
+        return nullptr;
+    }
+    if (!GarchGLApiLoad() || !GARCH_GL_EXT_memory_object ||
         !GARCH_GL_EXT_semaphore || !ImportsHandles() || !GARCH_GL_VERSION_4_5) {
         *reason = "the viewport's OpenGL cannot import memory";
         return nullptr;
@@ -469,8 +478,9 @@ std::unique_ptr<CardImporter> CardImporter::Create(Hgi *hgi, std::string *reason
 
 namespace prism::hydra {
 
-std::unique_ptr<CardImporter> CardImporter::Create(pxr::Hgi *, std::string *reason)
+std::unique_ptr<CardImporter> CardImporter::Create(pxr::Hgi *, std::string *reason, bool *notNow)
 {
+    if (notNow) *notNow = true;
     *reason = "not on this platform";
     return nullptr;
 }

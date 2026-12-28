@@ -9,6 +9,8 @@
 // - a preview that stays on the card reads back as the immediate one, once,
 //   and a picture the card cannot give leaves the publication before it with
 //   its own frame; a host that reads one keeps nobody else waiting;
+// - a host's own tasks get the colour and the depth of one preview on the
+//   card, and its picks and selections the ids and the depth of that one;
 // - a later publication replaces a deferred preview that nobody read;
 // - a preview with the last one's values keeps its pixels with a new frame;
 // - an approximate preview magnifies no id output unless it is read, and
@@ -20,6 +22,7 @@
 #include "integration_fixture.h"
 #include "hydra/card_copy_check.h"
 #include "hydra/card_presentation.h"
+#include "hydra/stock_output.h"
 #include "device/card_picture.h"
 
 #include <algorithm>
@@ -106,17 +109,31 @@ void DeferredMatchesImmediate()
     }
 }
 
+class HostGeometry final : public prism::device::CardGeometry {
+public:
+    explicit HostGeometry(std::shared_ptr<const prism::device::CardPixels> pixels) : _pixels(std::move(pixels)) {}
+    std::shared_ptr<const prism::device::CardPixels> Read() const override { return _pixels; }
+
+private:
+    std::shared_ptr<const prism::device::CardPixels> _pixels;
+};
+
 // A picture on a card that is not there: its pixels are given, or refused.
 class HostPicture final : public prism::device::CardPicture {
 public:
     // `late`: so many reads give nothing before the pixels are there.
-    explicit HostPicture(std::shared_ptr<const prism::device::CardPixels> pixels, int late = 0)
-        : _pixels(std::move(pixels)), _late(late) {}
+    // `geometry`: gives the hits and the depth without a read, as a device does.
+    explicit HostPicture(std::shared_ptr<const prism::device::CardPixels> pixels, int late = 0, bool geometry = false)
+        : _pixels(std::move(pixels)), _late(late), _geometry(geometry) {}
     Memory const &SharedMemory() const override { return _memory; }
     prism::device::CardSamples const &Samples() const override { return _samples; }
     bool ExportHandles(prism::device::SharedHandle *, prism::device::SharedHandle *, std::string *) const override { return false; }
     bool TakeSignal() override { return false; }
     void Retire() override {}
+    std::shared_ptr<const prism::device::CardGeometry> Geometry() const override
+    {
+        return _geometry ? std::make_shared<const HostGeometry>(_pixels) : nullptr;
+    }
     std::shared_ptr<const prism::device::CardPixels> Read(std::string *error) override
     {
         ++reads;
@@ -131,7 +148,32 @@ private:
     prism::device::CardSamples _samples;
     std::shared_ptr<const prism::device::CardPixels> _pixels;
     int _late;
+    bool _geometry;
 };
+
+// Publishes a preview from the card in one buffer, or in several.
+struct CardOutput {
+    PrismRenderBuffer *buffer;
+    PrismRenderBuffer::CardRole role;
+    PrismRenderBuffer::CardValues values;
+};
+std::shared_ptr<const CardPublication> PublishCards(std::shared_ptr<prism::device::CardPicture> const &picture,
+                                                    std::vector<CardOutput> const &outputs,
+                                                    std::shared_ptr<CardPresentation> const &presentation,
+                                                    PrismRenderBuffer::Frame frame)
+{
+    auto publication = std::make_shared<CardPublication>();
+    publication->serial = presentation->NextSerial();
+    publication->frame = std::move(frame);
+    publication->geometry = picture->Geometry();
+    publication->presentation = presentation;
+    for (CardOutput const &output : outputs) {
+        publication->outputs.push_back({output.buffer, output.role, output.values});
+        if (output.role == PrismRenderBuffer::CardRole::Colour) publication->colour = output.buffer->GetStockOutput();
+    }
+    for (CardOutput const &output : outputs) output.buffer->PublishCard(picture, publication);
+    return publication;
+}
 
 // A preview on the card reads back as the immediate publication of its values.
 void CardPreviewsMatchImmediate()
@@ -171,7 +213,9 @@ void CardPreviewsMatchImmediate()
             auto const presentation = std::make_shared<CardPresentation>();
             auto const picture = std::make_shared<HostPicture>(pixels);
             auto const frame = std::make_shared<const PublishedFrame>();
-            card.PublishCard(picture, values, presentation, frame);
+            using Role = PrismRenderBuffer::CardRole;
+            const Role role = output == 0 ? Role::Colour : output == 1 ? Role::Depth : Role::Id;
+            PublishCards(picture, {{&card, role, values}}, presentation, frame);
             auto const view = card.CaptureCard();
             Require(view.picture == picture && view.frame == frame && picture->reads == 0,
                     "a preview on the card was read at its publication");
@@ -186,7 +230,7 @@ void CardPreviewsMatchImmediate()
             // later previews too.
             auto const lost = std::make_shared<HostPicture>(nullptr);
             for (int i = 0; i < 2; ++i) {
-                card.PublishCard(lost, values, presentation, std::make_shared<const PublishedFrame>());
+                PublishCards(lost, {{&card, role, values}}, presentation, std::make_shared<const PublishedFrame>());
                 const void *shown = card.Map();
                 Require(shown && std::memcmp(shown, expected.data(), expected.size()) == 0,
                         "a picture that the card refused changed the pixels");
@@ -199,7 +243,7 @@ void CardPreviewsMatchImmediate()
             // One that comes late is taken at the next read.
             auto const late = std::make_shared<HostPicture>(pixels, 1);
             auto const lateFrame = std::make_shared<const PublishedFrame>();
-            card.PublishCard(late, values, presentation, lateFrame);
+            PublishCards(late, {{&card, role, values}}, presentation, lateFrame);
             Require(card.Capture().frame == frame, "a late picture was shown before it came");
             Require(card.Capture().frame == lateFrame && Bytes(card) == expected, "a late picture was not taken");
         }
@@ -266,8 +310,9 @@ void PreviewsChangeTheirWay()
         pixels->height = 2;
         pixels->colour.assign(32, value);
         auto const picture = std::make_shared<HostPicture>(lost ? nullptr : pixels);
-        buffer.PublishCard(picture, [](prism::device::CardPixels const &read, std::vector<float> *floats,
-                                       std::vector<int> *) { *floats = read.colour; }, presentation, frameOf(revision));
+        PublishCards(picture, {{&buffer, PrismRenderBuffer::CardRole::Colour,
+                                [](prism::device::CardPixels const &read, std::vector<float> *floats,
+                                   std::vector<int> *) { *floats = read.colour; }}}, presentation, frameOf(revision));
         Require(buffer.CaptureCard().picture == picture && picture->reads == 0, "a preview on the card is not offered");
         return std::weak_ptr<HostPicture>(picture);
     };
@@ -297,6 +342,365 @@ void PreviewsChangeTheirWay()
         for (unsigned x = 0; x < 16; ++x) buffer.WriteFloat(x, y, values, 4, false);
     buffer.Publish(frameOf(7));
     Require(shows(8.0f, 7) && last.expired(), "the first pass after a preview on the card");
+}
+
+// A host's own tasks: the read score, up to one read among three previews on the card.
+void ReadsAreScored()
+{
+    // `unread` previews that nobody maps after each one that a host maps.
+    auto host = [](int unread) {
+        CardReadScore score;
+        int through = 0, previews = 0;
+        for (int round = 0; round < 60; ++round)
+            for (int i = 0; i <= unread; ++i) {
+                if (i == 0) score.Read();
+                score.Next();
+                through += score.Host();
+                ++previews;
+            }
+        return double(through) / previews;
+    };
+    Require(host(0) > 0.9, "a host that reads every preview keeps them on the card");
+    Require(host(1) > 0.8, "a host that reads every other preview keeps them on the card");
+    Require(host(2) == 0.0 && host(3) == 0.0, "a host that reads one preview of three gets them through host memory");
+    CardReadScore score;
+    auto previews = [&](int count, bool read) {
+        for (int i = 0; i < count; ++i) {
+            if (read) for (int again = 0; again < 5; ++again) score.Read();
+            score.Next();
+        }
+    };
+    previews(2, true);
+    Require(!score.Host(), "two reads end the previews on the card");
+    previews(1, true);
+    Require(score.Host(), "three reads in a row leave the previews on the card");
+    previews(1000, true);
+    previews(CardReadScore::kMost - 1, false);
+    Require(score.Host(), "the previews go back to the card too early");
+    previews(1, false);
+    Require(!score.Host(), "a long time of reads is held against a host that has stopped");
+}
+
+// Stands for the textures of a colour buffer (stock_cards.h): gives an int as the resource.
+class CountedOutput final : public StockOutput {
+public:
+    explicit CountedOutput(std::shared_ptr<CardPresentation> presentation) : _presentation(std::move(presentation)) {}
+    VtValue Colour(PrismRenderBuffer const &buffer) override
+    {
+        auto const view = buffer.CaptureCard();
+        shown.Show(refuse ? nullptr : view.publication);
+        return view.picture && !refuse ? VtValue(1) : VtValue();
+    }
+    VtValue Depth(PrismRenderBuffer const &) override { return shown.TakeDepth() ? VtValue(2) : VtValue(); }
+    bool Enabled() const override { return _presentation->Enabled(); }
+    bool refuse = false;
+
+private:
+    std::shared_ptr<CardPresentation> _presentation;
+};
+
+// GetResource as a host's tasks call it, and what a pick or a selection maps between two draws.
+void StockTasksGetOnePicture()
+{
+    using prism::device::CardPixels;
+    using Role = PrismRenderBuffer::CardRole;
+    auto const presentation = std::make_shared<CardPresentation>();
+    presentation->Enable(true);
+    presentation->AddViewport(1);
+    presentation->SetStock(true);
+    auto const output = std::make_shared<CountedOutput>(presentation);
+    PrismRenderBuffer colour(SdfPath("/colour"), nullptr, nullptr, output), depth(SdfPath("/depth"), nullptr),
+        ids(SdfPath("/ids"), nullptr);
+    colour.Allocate(GfVec3i(8, 4, 1), HdFormatFloat32Vec4, false);
+    depth.Allocate(GfVec3i(8, 4, 1), HdFormatFloat32, false);
+    ids.Allocate(GfVec3i(8, 4, 1), HdFormatInt32, false);
+    std::shared_ptr<HostPicture> picture;
+    // The picture `value` has that colour and depth, and that id in every pixel. `outputs`: how many of
+    // the three are published yet.
+    std::vector<CardOutput> outputs{
+        {&colour, Role::Colour, [](CardPixels const &read, std::vector<float> *floats, std::vector<int> *) { *floats = read.colour; }},
+        {&depth, Role::Depth, [](CardPixels const &read, std::vector<float> *floats, std::vector<int> *) { *floats = read.depth; }},
+        {&ids, Role::Id, [](CardPixels const &read, std::vector<float> *, std::vector<int> *ints) {
+             ints->assign(read.hits.size() / 2, int(read.hits[0]));
+         }}};
+    auto make = [&](int value) {
+        auto pixels = std::make_shared<CardPixels>();
+        pixels->width = 4;
+        pixels->height = 2;
+        pixels->colour.assign(32, float(value));
+        pixels->depth.assign(8, float(value));
+        pixels->hits.assign(16, uint32_t(value));
+        picture = std::make_shared<HostPicture>(pixels, 0, true);
+        return picture;
+    };
+    auto publish = [&](int value) {
+        auto const last = picture;
+        PublishCards(make(value), outputs, presentation, std::make_shared<const PublishedFrame>());
+        presentation->NotePreview(true);
+        Require(!last || last->reads == 0, "a preview was read from the card");
+    };
+    auto draw = [&] {
+        colour.Resolve();
+        depth.Resolve();
+        const bool first = !colour.GetResource(false).IsEmpty();
+        return std::pair{first, !depth.GetResource(false).IsEmpty()};
+    };
+    auto id = [&] {
+        const int value = *static_cast<const int *>(ids.Map());
+        ids.Unmap();
+        return value;
+    };
+    auto distance = [&] {
+        const float value = *static_cast<const float *>(depth.Map());
+        depth.Unmap();
+        return int(value);
+    };
+    Require(!draw().first, "a texture before the first preview");
+    publish(1);
+    Require(depth.GetResource(false).IsEmpty(), "the depth gives a texture though the colour gave none");
+    Require(draw() == std::pair(true, true) && draw() == std::pair(true, true), "a preview gives no textures");
+    Require(depth.GetResource(false).IsEmpty(), "the depth of one answer is given twice");
+    Require(!colour.GetResource(false).IsEmpty(), "the colour gives no texture");
+    depth.Resolve();
+    Require(depth.GetResource(false).IsEmpty(), "the depth shown alone gets the texture meant for another draw");
+    distance(); // the map after an answer without a texture
+
+    // A pick resolves before it maps, and the render thread is one preview ahead.
+    draw();
+    publish(2);
+    ids.Resolve();
+    depth.Resolve();
+    Require(id() == 1 && distance() == 1 && id() == 1, "a pick reads another preview than the viewport shows");
+    draw();
+    Require(id() == 2 && distance() == 2, "a pick reads the preview before the shown one");
+    Require(id() == 2, "a second map differs");
+    publish(3);
+    Require(id() == 2 && distance() == 2, "a preview that was read already is mixed with the next one");
+    publish(4);
+    Require(id() == 4 && distance() == 4, "a viewport that draws no more holds the ids back");
+    draw();
+
+    // The colour is published first: a draw between the outputs.
+    {
+        auto publication = std::make_shared<CardPublication>();
+        publication->serial = presentation->NextSerial();
+        publication->frame = std::make_shared<const PublishedFrame>();
+        publication->geometry = make(5)->Geometry();
+        publication->presentation = presentation;
+        for (CardOutput const &o : outputs) publication->outputs.push_back({o.buffer, o.role, o.values});
+        publication->colour = output;
+        colour.PublishCard(picture, publication);
+        Require(draw() == std::pair(true, true), "a preview whose depth is not published yet gives no depth");
+        Require(id() == 5 && distance() == 5, "the ids are not those of the colour that is shown");
+        depth.PublishCard(picture, publication);
+        ids.PublishCard(picture, publication);
+        Require(id() == 5 && distance() == 5, "the ids change with their own publication");
+    }
+
+    // A finished pass: whatever is shown, its own ids.
+    publish(6);
+    draw();
+    publish(7);
+    ids.BeginFrame(VtValue());
+    for (unsigned y = 0; y < 4; ++y)
+        for (unsigned x = 0; x < 8; ++x) {
+            const int value = 70;
+            ids.WriteInt(x, y, &value, 1);
+        }
+    ids.Publish(std::make_shared<const PublishedFrame>());
+    Require(id() == 70, "the ids of a pass are hidden behind a preview's");
+    Require(distance() == 6, "the depth is not that of the shown preview");
+
+    // No texture for the colour: the task maps for itself, which is no read by the host.
+    publish(8);
+    output->refuse = true;
+    const uint64_t read = presentation->read.load();
+    for (int i = 9; i < 29; ++i) {
+        PublishCards(make(i), outputs, presentation, std::make_shared<const PublishedFrame>());
+        presentation->NotePreview(true);
+        Require(draw() == std::pair(false, false), "a refused colour gives a texture");
+        Require(*static_cast<const float *>(colour.Map()) == float(i), "a refused colour maps another preview");
+        colour.Unmap();
+        Require(distance() == i && id() == i, "the outputs differ after a refused colour");
+    }
+    Require(presentation->NextPreview() && presentation->read.load() == read + 20,
+            "a task's own maps count as reads of the host");
+    output->refuse = false;
+    for (int i = 0; i < 3; ++i) {
+        PublishCards(make(30 + i), outputs, presentation, std::make_shared<const PublishedFrame>());
+        presentation->NotePreview(true);
+        draw();
+        for (int pick = 0; pick < 3; ++pick) (void)id(), (void)distance();
+        Require(presentation->NextPreview(), "picks send the previews through host memory");
+        colour.Map();
+        colour.Unmap();
+    }
+    presentation->NotePreview(true);
+    Require(!presentation->NextPreview() && presentation->Fallback() == "the host reads the previews",
+            "a host that maps each preview's colour keeps them on the card");
+
+    // The setting off, a new size: nothing is shown any more.
+    presentation->Enable(false);
+    presentation->Enable(true);
+    picture.reset();
+    publish(40);
+    draw();
+    publish(41);
+    Require(id() == 40, "the shown preview is forgotten");
+    presentation->Enable(false);
+    Require(id() == 41, "with the setting off the ids are still the shown preview's");
+    presentation->Enable(true);
+    publish(42);
+    draw();
+    publish(43);
+    colour.Allocate(GfVec3i(8, 4, 1), HdFormatFloat32Vec4, false);
+    Require(id() == 43, "a colour buffer of a new size still shows a preview");
+    Require(depth.GetResource(false).IsEmpty(), "the depth of a colour buffer that was made again gives a texture");
+    // Pinned by PrismRT's own task.
+    publish(44);
+    colour.Pin();
+    Require(colour.GetResource(false).IsEmpty(), "a pinned colour gives a texture");
+    colour.Unmap();
+    picture.reset();
+    publish(45);
+    Require(!colour.GetResource(false).IsEmpty(), "a colour gives no texture after its pin");
+}
+
+// Outputs whose first preview is on its way, and a device that gives the ids and the depth only with a read.
+void OutputsJoinAPreview()
+{
+    using prism::device::CardPixels;
+    using Role = PrismRenderBuffer::CardRole;
+    auto pixels = std::make_shared<CardPixels>();
+    pixels->width = 4;
+    pixels->height = 2;
+    pixels->colour.assign(32, 1.0f);
+    pixels->depth.assign(8, 1.0f);
+    pixels->hits.assign(16, 1u);
+    for (bool geometry : {true, false}) {
+        auto const presentation = std::make_shared<CardPresentation>();
+        presentation->Enable(true);
+        presentation->AddViewport(1);
+        presentation->SetStock(true);
+        auto const output = std::make_shared<CountedOutput>(presentation);
+        PrismRenderBuffer colour(SdfPath("/colour"), nullptr, nullptr, output), depth(SdfPath("/depth"), nullptr),
+            ids(SdfPath("/ids"), nullptr);
+        colour.Allocate(GfVec3i(8, 4, 1), HdFormatFloat32Vec4, false);
+        depth.Allocate(GfVec3i(8, 4, 1), HdFormatFloat32, false);
+        ids.Allocate(GfVec3i(8, 4, 1), HdFormatInt32, false);
+        auto publish = [&](bool all) {
+            auto const picture = std::make_shared<HostPicture>(pixels, 0, geometry);
+            auto publication = std::make_shared<CardPublication>();
+            publication->serial = presentation->NextSerial();
+            publication->frame = std::make_shared<const PublishedFrame>();
+            publication->geometry = picture->Geometry();
+            publication->presentation = presentation;
+            publication->colour = output;
+            publication->outputs = {
+                {&colour, Role::Colour, [](CardPixels const &read, std::vector<float> *floats, std::vector<int> *) { *floats = read.colour; }},
+                {&depth, Role::Depth, [](CardPixels const &read, std::vector<float> *floats, std::vector<int> *) { *floats = read.depth; }},
+                {&ids, Role::Id, [](CardPixels const &read, std::vector<float> *, std::vector<int> *ints) {
+                     ints->assign(read.hits.size() / 2, int(read.hits[0]));
+                 }}};
+            for (PrismRenderBuffer *buffer : {&colour, &depth, &ids}) buffer->JoinCard(*publication);
+            for (PrismRenderBuffer *buffer : {&colour, &depth, &ids})
+                if (all || buffer == &colour) buffer->PublishCard(picture, publication);
+        };
+        publish(false);
+        colour.Resolve();
+        depth.Resolve();
+        Require(!colour.GetResource(false).IsEmpty() && !depth.GetResource(false).IsEmpty(),
+                "a new depth buffer gives no texture while its first preview is on its way");
+        // Maps at every preview: without a read of the card they may go on, with one they may not.
+        for (PrismRenderBuffer *buffer : {&ids, &depth}) {
+            for (int i = 0; i < 12; ++i) {
+                publish(true);
+                presentation->NotePreview(true);
+                Require(buffer->Map() != nullptr, "an output has no pixels");
+                buffer->Unmap();
+            }
+            Require(presentation->NextPreview() == geometry,
+                    geometry ? "maps that read nothing from the card end the previews there"
+                             : "maps that read the card each time keep the previews there");
+            // In host memory as well they go on being counted.
+            for (int i = 0; !geometry && i < 12; ++i) {
+                const std::vector<int> values(8, 1);
+                const std::vector<float> distances(8, 1.0f);
+                if (buffer == &ids) ids.PublishPreviewInt(4, 2, values, 1);
+                else depth.PublishPreviewFloat(4, 2, distances, 1);
+                presentation->NotePreview(false);
+                buffer->Map();
+                buffer->Unmap();
+                Require(!presentation->NextPreview(), "a host that maps each preview gets the card back");
+            }
+            for (int i = 0; i < 12; ++i) presentation->NotePreview(false);
+            Require(presentation->NextPreview(), "a host that maps no more does not get the card back");
+        }
+    }
+}
+
+// A viewport draws and picks while the render thread publishes. Each map gives one whole picture, and
+// never an older one than the map before.
+void DrawsRunAgainstPublications()
+{
+    using prism::device::CardPixels;
+    using Role = PrismRenderBuffer::CardRole;
+    constexpr int kPreviews = 3000;
+    auto const presentation = std::make_shared<CardPresentation>();
+    presentation->Enable(true);
+    presentation->AddViewport(1);
+    presentation->SetStock(true);
+    auto const output = std::make_shared<CountedOutput>(presentation);
+    PrismRenderBuffer colour(SdfPath("/colour"), nullptr, nullptr, output), depth(SdfPath("/depth"), nullptr),
+        ids(SdfPath("/ids"), nullptr);
+    colour.Allocate(GfVec3i(8, 4, 1), HdFormatFloat32Vec4, false);
+    depth.Allocate(GfVec3i(8, 4, 1), HdFormatFloat32, false);
+    ids.Allocate(GfVec3i(8, 4, 1), HdFormatInt32, false);
+    const std::vector<CardOutput> outputs{
+        {&colour, Role::Colour, [](CardPixels const &read, std::vector<float> *floats, std::vector<int> *) { *floats = read.colour; }},
+        {&depth, Role::Depth, [](CardPixels const &read, std::vector<float> *floats, std::vector<int> *) { *floats = read.depth; }},
+        {&ids, Role::Id, [](CardPixels const &read, std::vector<float> *, std::vector<int> *ints) {
+             ints->assign(read.hits.size() / 2, int(read.hits[0]));
+         }}};
+    std::atomic<bool> done{false};
+    std::thread render([&] {
+        for (int value = 1; value <= kPreviews; ++value) {
+            auto pixels = std::make_shared<CardPixels>();
+            pixels->width = 4;
+            pixels->height = 2;
+            pixels->colour.assign(32, float(value));
+            pixels->depth.assign(8, float(value));
+            pixels->hits.assign(16, uint32_t(value));
+            PublishCards(std::make_shared<HostPicture>(pixels, 0, true), outputs, presentation,
+                         std::make_shared<const PublishedFrame>());
+            presentation->NotePreview(true);
+        }
+        done.store(true);
+    });
+    std::string wrong;
+    int last = 0;
+    float lastDepth = 0.0f;
+    for (bool end = false; !end;) {
+        end = done.load();
+        colour.Resolve();
+        depth.Resolve();
+        (void)colour.GetResource(false);
+        (void)depth.GetResource(false);
+        auto const *id = static_cast<const int *>(ids.Map());
+        if (id && std::any_of(id, id + 32, [&](int one) { return one != id[0]; })) wrong = "the ids are of two pictures";
+        if (id && id[0] < last) wrong = "the ids go back to an older picture";
+        if (id) last = id[0];
+        ids.Unmap();
+        auto const *distance = static_cast<const float *>(depth.Map());
+        if (distance && std::any_of(distance, distance + 32, [&](float one) { return one != distance[0]; }))
+            wrong = "the depth is of two pictures";
+        if (distance && distance[0] < lastDepth) wrong = "the depth goes back to an older picture";
+        if (distance) lastDepth = distance[0];
+        depth.Unmap();
+    }
+    render.join();
+    Require(wrong.empty(), wrong.c_str());
+    Require(last == kPreviews && lastDepth == float(kPreviews), "the last preview is not the one that is mapped");
 }
 
 // Which copies of pictures are checked, and against what (card_copy_check.h).
@@ -393,7 +797,7 @@ void ReadsFromTheCardLeaveTheBufferFree()
     auto publish = [&](std::shared_ptr<SlowPicture> const &picture, uint64_t revision) {
         auto frame = std::make_shared<PublishedFrame>();
         frame->cameraRevision = revision;
-        buffer.PublishCard(picture, values, presentation, frame);
+        PublishCards(picture, {{&buffer, PrismRenderBuffer::CardRole::Colour, values}}, presentation, frame);
     };
     auto const first = std::make_shared<SlowPicture>(1.0f, true);
     publish(first, 1);
@@ -623,6 +1027,10 @@ int RunPreviewPublicationTests()
     try {
         DeferredMatchesImmediate();
         CardPreviewsMatchImmediate();
+        ReadsAreScored();
+        StockTasksGetOnePicture();
+        OutputsJoinAPreview();
+        DrawsRunAgainstPublications();
         CopiesAreChecked();
         PreviewsChangeTheirWay();
         ReadsFromTheCardLeaveTheBufferFree();

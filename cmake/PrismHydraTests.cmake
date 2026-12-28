@@ -372,6 +372,57 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.cpp")
         set_property(TEST prism_hydra_card_presentation_lost_vulkan APPEND PROPERTY ENVIRONMENT PRISM_GPU_STRICT=0)
     endif()
 endif()
+add_test(NAME prism_hydra_doc_examples
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/doc_examples.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/docs/hydra_internals.md"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/stock_presentation_test.cpp")
+# The same in programs that keep Hydra's own tasks (prism:hydra:nativeTasks off) and draw with HgiGL, without
+# a display, or HgiMetal, without a window: UsdImagingGLEngine, HdxTaskController, and a program that asks
+# the render buffers for their textures. Each picture against that of a program with the setting off.
+set(_prism_stock_hgi)
+set(_prism_stock_device vulkan)
+set(_prism_stock_environment "${_prism_test_environment};PRISM_HYDRA_NATIVE_TASKS=0")
+set(_prism_stock_parts pictures:engine pictures:controller pictures:own again:engine again:controller
+    again:native selection:engine selection:controller outputs:engine outputs:controller changes:engine
+    changes:controller others off faults:engine faults:own lost memory:engine memory:controller)
+if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND PRISM_ENABLE_VULKAN AND TARGET hgiGL)
+    if(WIN32)
+        set(_prism_stock_hgi opengl32 user32 gdi32)
+    else()
+        find_package(OpenGL COMPONENTS EGL OpenGL)
+        if(TARGET OpenGL::EGL)
+            set(_prism_stock_hgi OpenGL::EGL OpenGL::OpenGL)
+        endif()
+    endif()
+elseif(PRISM_ENABLE_METAL AND TARGET hgiMetal)
+    set(_prism_stock_hgi hgiMetal)
+    set(_prism_stock_device metal)
+    list(APPEND _prism_stock_environment PRISM_DISABLE_VULKAN=1)
+    # The depth from the last preview to the finished picture, and draws without StartFrame.
+    list(APPEND _prism_stock_parts settled:engine settled:controller settled:native unframed)
+endif()
+if(_prism_stock_hgi AND TARGET usdImagingGL)
+    add_executable(prism_hydra_stock_presentation_test tests/hydra/stock_presentation_test.cpp)
+    target_include_directories(prism_hydra_stock_presentation_test PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_stock_presentation_test PRIVATE
+        usdImagingGL hdx hgi garch hd ${PXR_LIBRARIES} ${_prism_stock_hgi})
+    set_target_properties(prism_hydra_stock_presentation_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    add_dependencies(prism_hydra_stock_presentation_test hdPrism)
+    foreach(_part ${_prism_stock_parts})
+        string(REPLACE ":" "_" _name "${_part}")
+        add_test(NAME prism_hydra_stock_presentation_${_name}_${_prism_stock_device}
+            COMMAND prism_hydra_stock_presentation_test ${_part}
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" /World/Camera
+                "${CMAKE_BINARY_DIR}/card_presentation/cache")
+        set_tests_properties(prism_hydra_stock_presentation_${_name}_${_prism_stock_device} PROPERTIES
+            ENVIRONMENT "${_prism_stock_environment}"
+            LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77 TIMEOUT 900)
+    endforeach()
+    # The camera goes on moving on the CPU device.
+    set_property(TEST prism_hydra_stock_presentation_lost_${_prism_stock_device} APPEND PROPERTY
+        ENVIRONMENT PRISM_GPU_SIMULATE_DEVICE_LOST=25 PRISM_GPU_STRICT=0)
+endif()
 # The same in viewports that draw with HgiMetal, without a window: moves, resizes, switches of the setting,
 # the device and the renderer, a selection, two viewports, and faults of the copies.
 if(PRISM_ENABLE_METAL AND TARGET hgiMetal)
@@ -389,6 +440,19 @@ if(PRISM_ENABLE_METAL AND TARGET hgiMetal)
     set_tests_properties(prism_hydra_card_presentation_metal PROPERTIES TIMEOUT 900
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_HYDRA_NATIVE_TASKS=1;PRISM_TEST_PRESENTATION=1"
         LABELS gpu RESOURCE_LOCK gpu)
+    # Depth uploads into HgiMetal's textures: the delegate's own must be exact, OpenUSD's are reported.
+    set(_prism_metal_depth_sources tests/hydra/metal_depth_test.mm src/hydra/metal_depth.mm)
+    set_source_files_properties(${_prism_metal_depth_sources} PROPERTIES
+        LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+    add_executable(prism_hydra_metal_depth_test ${_prism_metal_depth_sources})
+    target_compile_definitions(prism_hydra_metal_depth_test PRIVATE PRISM_HAS_HGI_METAL=1)
+    target_include_directories(prism_hydra_metal_depth_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_metal_depth_test PRIVATE
+        hgiMetal hgi ${PXR_LIBRARIES} "-framework Metal" "-framework Foundation")
+    add_test(NAME prism_hydra_metal_depth COMMAND prism_hydra_metal_depth_test)
+    set_tests_properties(prism_hydra_metal_depth PROPERTIES TIMEOUT 120
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77)
 endif()
 # Materials follow incremental edits of an open session (value edit, texture connected and disconnected,
 # topology): the image equals a fresh engine's after each edit. On Vulkan a structural edit plans a new

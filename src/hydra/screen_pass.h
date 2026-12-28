@@ -28,9 +28,11 @@ public:
                         float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1);
 
     // `fragment` has the texture and the constants of the shader, whose input is uvOut and whose output
-    // is hd_FragColor. `blending` is read for its blend state only.
+    // is hd_FragColor, or gl_FragDepth into a depth texture (`kDepth`). `blending` is read for its blend
+    // state only. Without constants, `constantBytes` is 0 and the draws take null.
+    enum class Output { kColour, kDepth };
     ScreenPass(pxr::Hgi *hgi, std::string name, pxr::HgiShaderFunctionDesc fragment, uint32_t constantBytes,
-               pxr::HgiAttachmentDesc const &blending = {});
+               pxr::HgiAttachmentDesc const &blending = {}, Output output = Output::kColour);
     ~ScreenPass();
     ScreenPass(ScreenPass const &) = delete;
     ScreenPass &operator=(ScreenPass const &) = delete;
@@ -53,6 +55,7 @@ private:
 
     pxr::Hgi *_hgi;
     std::string _name;
+    bool _depth;
     pxr::HgiGraphicsPipelineDesc _description; // without what the target decides
     std::array<pxr::HgiGraphicsPipelineHandle, 2> _pipelines; // by `keep`
     pxr::HgiSamplerHandle _sampler;

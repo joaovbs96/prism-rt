@@ -21,6 +21,16 @@ struct CardPixels {
     std::vector<uint32_t> hits;   // placement and primitive of the pixel-centre hit; ~0u twice on a miss
 };
 
+// A preview's hits and depth, without its colour. The device chooses where it keeps them; whoever
+// holds this holds neither the picture nor its memory.
+class CardGeometry {
+public:
+    virtual ~CardGeometry() = default;
+    // In host memory, copied at the first call at the latest: the same pixels each time, also after
+    // the picture and the device are gone. Any thread. Null only when no host memory was left.
+    virtual std::shared_ptr<const CardPixels> Read() const = 0;
+};
+
 // A grid of pixels of a finished picture, which its copies are checked against.
 struct CardSamples {
     static constexpr unsigned kSide = 16;
@@ -50,6 +60,9 @@ public:
     virtual Memory const& SharedMemory() const = 0;
     // As the device itself reads them back; Metal finishes them apart from the memory.
     virtual CardSamples const& Samples() const = 0;
+    // The preview's hits and depth, which take no read of the card. Null when the device does not
+    // give them.
+    virtual std::shared_ptr<const CardGeometry> Geometry() const { return nullptr; }
     // New handles of the memory and of the semaphore signalled with each picture in it.
     virtual bool ExportHandles(SharedHandle* memory, SharedHandle* semaphore, std::string* error) const = 0;
     // Metal: the memory itself, an MTLBuffer that lives as long as the picture, without a semaphore.
