@@ -377,11 +377,17 @@ int RunAuthoredSettingsTests()
             Require(pathTraced(host), "a batch host's preview mode is not pathTraced");
             host.SetRenderSetting(interactive, VtValue(true));
             Require(filtered(host), "enableInteractive true did not restore the filtered preview");
-            host.SetRenderSetting(mode, VtValue(std::string("nonsense")));
-            Require(filtered(host), "an unknown preview mode replaced the mode");
-            host.SetRenderSetting(interactive, VtValue(false));
-            Require(pathTraced(host), "an unknown preview mode was taken as explicit");
-            host.SetRenderSetting(interactive, VtValue(true));
+            for (char const *unknown : {"nonsense", "direct", "approximate"}) {
+                WarningCatcher warnings;
+                host.SetRenderSetting(mode, VtValue(std::string(unknown)));
+                Require(warnings.messages == std::vector<std::string>{"PrismRT: prism:preview:mode takes filtered or "
+                                                                      "pathTraced; retaining the previous value"},
+                        std::string("no message for the unknown preview mode ") + unknown);
+                Require(filtered(host), std::string("an unknown preview mode replaced the mode: ") + unknown);
+                host.SetRenderSetting(interactive, VtValue(false));
+                Require(pathTraced(host), std::string("an unknown preview mode was taken as explicit: ") + unknown);
+                host.SetRenderSetting(interactive, VtValue(true));
+            }
             // Explicit host values win both ways, even at the current value.
             host.SetRenderSetting(mode, VtValue(TfToken("pathTraced")));
             host.SetRenderSetting(interactive, VtValue(true));
