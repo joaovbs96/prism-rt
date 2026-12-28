@@ -262,6 +262,13 @@ private:
     // First mapper: pins the publication (Map, Pin). Called with _mutex held
     // by `lock` (_ResolveDeferred).
     void _PinPublished(std::unique_lock<std::recursive_mutex> &lock);
+    // The preview that a host's own tasks show, where this buffer's values of it are what the host
+    // means: they are the depth or the ids, and the buffer's own publication is a preview of the
+    // same move, next to the shown one. Null: the publication itself. Called with _mutex held.
+    std::shared_ptr<const prism::hydra::CardPublication> _ShownPreview() const;
+    // Pins that preview's pixels for the first mapper; false when they cannot be had. Called with
+    // _mutex held.
+    bool _PinShown(std::shared_ptr<const prism::hydra::CardPublication> const &shown);
     // Before a first Map: tells the presentation of a host that reads previews. Called with _mutex held.
     void _NoteHostRead() const;
     // Forgets the preview from the card that was published last: another publication took its
@@ -412,6 +419,9 @@ private:
     std::atomic<bool> _isPreview{false};
     // GetResource gave nothing: the next Map is the asking task's own upload.
     mutable bool _ownMap = false;
+    // The pixels of _ShownPreview, and of which publication they are.
+    std::shared_ptr<std::vector<uint8_t>> _shownPixels;
+    std::weak_ptr<const prism::hydra::CardPublication> _shownSource;
     std::shared_ptr<prism::hydra::StockOutput> _stock;
     std::shared_ptr<PrismRprimIds> _primIds;
     mutable std::weak_ptr<const std::vector<uint8_t>> _translatedSource;
