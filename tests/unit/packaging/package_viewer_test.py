@@ -492,8 +492,10 @@ def test_setup(base: Path) -> None:
     endings = re.search(r"^#dim Types\[(\d+)\] \{(.*)\}$", text, re.MULTILINE)
     check(sorted(re.findall(r'"([^"]+)"', endings[2])) == sorted(viewer.MACOS_TYPES) and
           int(endings[1]) == len(viewer.MACOS_TYPES) and f"Number < {endings[1]};" in text, f"setup.iss: {endings[0]}")
-    check(all(ending in re.search(r"^OpenWith=(.*)$", text, re.MULTILINE)[1] for ending in viewer.MACOS_TYPES),
-          "setup.iss: the text of Open with")
+    # Inno Setup shows this message on a processor that ArchitecturesAllowed leaves out. OnlyOnTheseArchitectures still
+    # compiles, but is never shown.
+    check("x64" in settings.get("WindowsVersionNotSupported", "") and "OnlyOnTheseArchitectures" not in settings,
+          "setup.iss: the message for another processor")
     limit = re.search(r"fewer than (\d+) characters", (ROOT / "tools/package/viewer/windows/README.txt").read_text())[1]
     check(f"Length(Folder) < {limit};" in text and f"fewer than {limit} characters" in text, "the longest path of the folder")
     artwork = ROOT / "tools/package/viewer/artwork"

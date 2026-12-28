@@ -52,14 +52,14 @@ WizardSmallImageFileDynamicDark=artwork\small-*.png
 
 [Messages]
 WinVersionTooLowError={#Name} needs Windows 11, or Windows 10. This Windows is older.
-OnlyOnTheseArchitectures={#Name} needs Windows on an Intel or AMD processor with 64 bits (x64). This PC has another processor or a 32-bit Windows.
+WindowsVersionNotSupported={#Name} needs Windows on an Intel or AMD processor with 64 bits (x64). This PC has another processor or a 32-bit Windows.
 WelcomeLabel2=This installs [name/ver] for your user account. It needs no administrator.%n%nPrismRT Viewer is a small window that shows a USD scene or a MaterialX material, rendered by PrismRT. It is a preview.
 ConfirmUninstall=Do you want to remove %1?%n%nPrepared materials and shaders stay in AppData\Local\PrismRT, and the logs of runs with an error in AppData\Local\Temp\prismrt-viewer, both in your user folder. You can delete them at any time.
 
 [CustomMessages]
 Desktop=Create a &desktop shortcut
-OpenWith=Offer {#Name} under "&Open with" for .usda, .usdc, .usd, .usdz and .mtlx files. They keep the program that opens them now.
-Running={#Name} is running. Close its window, then click Retry. It can take some minutes until it has ended.
+OpenWith=Offer it under "&Open with" for USD and MaterialX files (they keep their program)
+Running={#Name} is running. Close its window, then click Retry. It can take some minutes until it has ended. If no viewer is open, restart Windows.
 LongPath=This folder's path is too long: Windows could not open every file in it. Choose a folder whose path has fewer than 160 characters.
 OldVersion=The installed version could not be removed. Restart Windows, then run this setup program again.
 
@@ -78,6 +78,8 @@ Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Program}"; Tasks: desktop
 Root: HKA; Subkey: "Software\Classes\{#FileClass}"; ValueType: string; ValueData: "3D scene or material"; Flags: uninsdeletekey; Tasks: openwith
 Root: HKA; Subkey: "Software\Classes\{#FileClass}\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#Name}"; Tasks: openwith
 Root: HKA; Subkey: "Software\Classes\{#FileClass}\DefaultIcon"; ValueType: string; ValueData: "{app}\{#Program},0"; Tasks: openwith
+; The name under Open with.
+Root: HKA; Subkey: "Software\Classes\{#FileClass}\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#Name}"; Tasks: openwith
 Root: HKA; Subkey: "Software\Classes\{#FileClass}\shell\open\command"; ValueType: string; ValueData: """{app}\{#Program}"" ""%1"""; Tasks: openwith
 ; Only a value in the list of programs that can open the type. The type's own program is another value, which stays.
 #dim Types[5] {".usda", ".usdc", ".usd", ".usdz", ".mtlx"}
@@ -168,7 +170,10 @@ begin
           Tries := Tries + 1;
         end;
         if FileExists(Uninstaller) then
-          Result := CustomMessage('OldVersion');
+          Result := CustomMessage('OldVersion')
+        else
+          { After that it still removes the empty folder. }
+          Sleep(500);
       end;
     end;
   end;
