@@ -1,0 +1,1075 @@
+// Previews that stay on the graphics card (prism:hydra:gpuPresentation) in programs that keep Hydra's own
+// tasks (prism:hydra:nativeTasks off): UsdImagingGLEngine, a render index with HdxTaskController, and a
+// program that draws itself and asks the render buffers for their textures. They draw with HgiGL, without a
+// display. docs/hydra_internals.md shows parts of the three hosts.
+// prism_hydra_stock_presentation_test <part> <scene> <camera> <cache folder>
+#include "../gl_context.h"
+#include "hgi_objects.h"
+
+#include <pxr/base/gf/camera.h>
+#include <pxr/base/gf/frustum.h>
+#include <pxr/base/gf/matrix4d.h>
+#include <pxr/base/gf/range1d.h>
+#include <pxr/base/gf/rotation.h>
+#include <pxr/base/tf/setenv.h>
+#include <pxr/base/tf/stringUtils.h>
+#include <pxr/imaging/garch/glApi.h>
+#include <pxr/imaging/hd/driver.h>
+#include <pxr/imaging/hd/engine.h>
+#include <pxr/imaging/hd/pluginRenderDelegateUniqueHandle.h>
+#include <pxr/imaging/hd/renderBuffer.h>
+#include <pxr/imaging/hd/renderDelegate.h>
+#include <pxr/imaging/hd/renderIndex.h>
+#include <pxr/imaging/hd/rendererPluginRegistry.h>
+#include <pxr/imaging/hd/selection.h>
+#include <pxr/imaging/hd/tokens.h>
+#include <pxr/imaging/hdx/colorCorrectionTask.h>
+#include <pxr/imaging/hdx/pickTask.h>
+#include <pxr/imaging/hdx/renderTask.h>
+#include <pxr/imaging/hdx/selectionTracker.h>
+#include <pxr/imaging/hdx/taskController.h>
+#include <pxr/imaging/hdx/tokens.h>
+#include <pxr/imaging/hgi/blitCmds.h>
+#include <pxr/imaging/hgi/blitCmdsOps.h>
+#include <pxr/imaging/hgi/graphicsCmds.h>
+#include <pxr/imaging/hgi/graphicsCmdsDesc.h>
+#include <pxr/imaging/hgi/hgi.h>
+#include <pxr/imaging/hgi/tokens.h>
+#include <pxr/usd/usd/primRange.h>
+#include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usdGeom/camera.h>
+#include <pxr/usd/usdGeom/gprim.h>
+#include <pxr/usdImaging/usdImaging/sceneIndices.h>
+#include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
+#include <pxr/usdImaging/usdImagingGL/engine.h>
+#include <pxr/usdImaging/usdImagingGL/renderParams.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+#if defined(__linux__)
+#include <malloc.h>
+#include <unistd.h>
+#endif
+
+PXR_NAMESPACE_USING_DIRECTIVE
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+constexpr int kSkipped = 77;
+const TfToken kPrism("HdPrismRendererPlugin");
+const TfToken kPresentation("prism:hydra:gpuPresentation");
+bool g_featureOff = false; // the part "off": the setting stays off whatever the parts ask for
+constexpr float kLargest = 1e-3f; // difference of a picture on the card from the host's, relative above 1
+
+void Require(bool condition, std::string const& message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+// The longest wait for something on the card.
+Clock::time_point Limit(Clock::duration wait) { return Clock::now() + (g_featureOff ? std::min<Clock::duration>(wait, 4s) : wait); }
+struct Skip : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+struct Picture {
+    int width = 0, height = 0, channels = 0;
+    std::vector<float> values; // rows from the bottom
+};
+
+float Largest(Picture const& a, Picture const& b)
+{
+    if (a.values.empty() || a.width != b.width || a.height != b.height || a.channels != b.channels) return INFINITY;
+    float largest = 0;
+    for (size_t i = 0; i < a.values.size(); ++i) {
+        const float difference = std::abs(a.values[i] - b.values[i]) / std::max(1.0f, std::abs(b.values[i]));
+        if (!(difference <= largest)) largest = difference;
+    }
+    return largest;
+}
+int Different(Picture const& a, Picture const& b)
+{
+    int pixels = 0;
+    for (size_t i = 0; i + 3 < a.values.size(); i += 4)
+        pixels += !std::equal(&a.values[i], &a.values[i] + 3, &b.values[i],
+                              [](float x, float y) { return std::abs(x - y) <= kLargest * std::max(1.0f, std::abs(y)); });
+    return pixels;
+}
+
+Picture ReadTexture(Hgi& hgi, HgiTextureHandle const& texture)
+{
+    if (!texture) return {};
+    HgiTextureDesc const& description = texture->GetDescriptor();
+    Picture picture{description.dimensions[0], description.dimensions[1], int(HgiGetComponentCount(description.format)), {}};
+    if (HgiGetComponentBaseFormat(description.format) != HgiFormatFloat32) return {};
+    picture.values.resize(size_t(picture.width) * size_t(picture.height) * size_t(picture.channels));
+    HgiTextureGpuToCpuOp copy;
+    copy.gpuSourceTexture = texture;
+    copy.cpuDestinationBuffer = picture.values.data();
+    copy.destinationBufferByteSize = picture.values.size() * sizeof(float);
+    HgiBlitCmdsUniquePtr commands = hgi.CreateBlitCmds();
+    commands->CopyTextureGpuToCpu(copy);
+    hgi.SubmitCmds(commands.get(), HgiSubmitWaitTypeWaitUntilCompleted);
+    return picture;
+}
+
+// A program that draws over all of the colour and the depth.
+void DrawOver(Hgi& hgi, HgiTextureHandle const& colour, HgiTextureHandle const& depth)
+{
+    Require(colour && depth, "no textures to draw over");
+    HgiGraphicsCmdsDesc description;
+    HgiAttachmentDesc attachment;
+    attachment.loadOp = HgiAttachmentLoadOpClear;
+    attachment.storeOp = HgiAttachmentStoreOpStore;
+    attachment.format = colour->GetDescriptor().format;
+    attachment.usage = colour->GetDescriptor().usage;
+    attachment.clearValue = GfVec4f(3, 4, 5, 1);
+    description.colorAttachmentDescs = {attachment};
+    description.colorTextures = {colour};
+    attachment.format = depth->GetDescriptor().format;
+    attachment.usage = depth->GetDescriptor().usage;
+    attachment.clearValue = GfVec4f(0.25f, 0, 0, 0);
+    description.depthAttachmentDesc = attachment;
+    description.depthTexture = depth;
+    HgiGraphicsCmdsUniquePtr commands = hgi.CreateGraphicsCmds(description);
+    commands->SetViewport(GfVec4i(0, 0, colour->GetDescriptor().dimensions[0], colour->GetDescriptor().dimensions[1]));
+    hgi.SubmitCmds(commands.get());
+}
+
+struct Scene {
+    UsdStageRefPtr stage;
+    GfFrustum frustum;
+    GfMatrix4d camera;
+    SdfPathVector prims;
+};
+
+// Any of the three programs.
+class Host {
+public:
+    virtual ~Host() = default;
+    virtual void Draw() = 0;
+    virtual void SetView(GfMatrix4d const& view, GfMatrix4d const& projection) = 0;
+    virtual void SetSize(int width, int height) = 0;
+    virtual void SetOutput(TfToken const& name) = 0;
+    virtual void Set(TfToken const& name, VtValue const& value) = 0;
+    virtual VtDictionary Stats() const = 0;
+    virtual Hgi& GetHgi() = 0;
+    // The textures that the program shows; the depth's may be missing.
+    virtual HgiTextureHandle Texture(TfToken const& name) = 0;
+    virtual HdRenderBuffer* Buffer(TfToken const& name) = 0;
+    virtual bool Converged() = 0;
+    virtual void Select(SdfPathVector const&) { throw std::runtime_error("this program selects nothing"); }
+    virtual SdfPath Pick(GfFrustum const&) { throw std::runtime_error("this program picks nothing"); }
+    virtual void SetColorCorrection(TfToken const&) {}
+};
+
+// A program with UsdImagingGLEngine.
+class EngineHost final : public Host {
+public:
+    explicit EngineHost(Scene const& scene, bool interactive = true) : m_scene(scene)
+    {
+        // [docs: engine]
+        UsdImagingGLEngine::Parameters parameters;
+        parameters.rendererPluginId = TfToken("HdPrismRendererPlugin");
+        m_engine = std::make_unique<UsdImagingGLEngine>(parameters);
+        // [docs: end]
+        Require(m_engine->GetCurrentRendererId() == kPrism, "no PrismRT");
+        m_engine->SetEnablePresentation(false);
+        m_engine->SetRendererAovs({HdAovTokens->color});
+        if (!interactive) m_engine->SetRendererSetting(HdRenderSettingsTokens->enableInteractive, VtValue(false));
+        m_params.enableSceneMaterials = true;
+        // From the first draw on: HdxSelectionTracker finds no selection of a scene index otherwise.
+        m_params.highlight = true;
+        m_params.enableSceneLights = true;
+        m_engine->SetSelectionColor(GfVec4f(1, 1, 0, 0.5f));
+    }
+    void Draw() override { m_engine->Render(m_scene.stage->GetPseudoRoot(), m_params); }
+    void SetView(GfMatrix4d const& view, GfMatrix4d const& projection) override { m_engine->SetCameraState(view, projection); }
+    void SetSize(int width, int height) override { m_engine->SetRenderViewport(GfVec4d(0, 0, width, height)); }
+    void SetOutput(TfToken const& name) override { m_engine->SetRendererAov(name); }
+    void Set(TfToken const& name, VtValue const& value) override { m_engine->SetRendererSetting(name, value); }
+    VtDictionary Stats() const override { return m_engine->GetRenderStats(); }
+    Hgi& GetHgi() override { return *m_engine->GetHgi(); }
+    HgiTextureHandle Texture(TfToken const& name) override { return m_engine->GetAovTexture(name); }
+    HdRenderBuffer* Buffer(TfToken const& name) override { return m_engine->GetAovRenderBuffer(name); }
+    bool Converged() override { return m_engine->IsConverged(); }
+    void Select(SdfPathVector const& paths) override
+    {
+        m_engine->SetSelected(paths);
+    }
+    SdfPath Pick(GfFrustum const& pixel) override
+    {
+        GfVec3d point, normal;
+        SdfPath prim;
+        m_engine->TestIntersection(pixel.ComputeViewMatrix(), pixel.ComputeProjectionMatrix(),
+                                   m_scene.stage->GetPseudoRoot(), m_params, &point, &normal, &prim);
+        return prim;
+    }
+    void SetColorCorrection(TfToken const& mode) override { m_params.colorCorrectionMode = mode; }
+
+private:
+    Scene const& m_scene;
+    std::unique_ptr<UsdImagingGLEngine> m_engine;
+    UsdImagingGLRenderParams m_params;
+};
+
+// A program with its own render index: with HdxTaskController's tasks, or drawing itself.
+class IndexHost final : public Host {
+public:
+    enum class Draws { Tasks, Itself, ItselfFromMap };
+    IndexHost(Scene const& scene, Draws draws) : m_draws(draws)
+    {
+        // [docs: render index]
+        // The driver has to live as long as the render index, and the Hgi longer.
+        m_hgi = Hgi::CreateNamedHgi(HgiTokens->OpenGL);
+        m_driver = {HgiTokens->renderDriver, VtValue(m_hgi.get())};
+        m_delegate = HdRendererPluginRegistry::GetInstance().CreateRenderDelegate(TfToken("HdPrismRendererPlugin"));
+        m_index.reset(HdRenderIndex::New(m_delegate.Get(), {&m_driver}));
+        // [docs: end]
+        if (draws == Draws::ItselfFromMap) {
+            m_index.reset();
+            m_delegate = HdRendererPluginRegistry::GetInstance().CreateRenderDelegate(kPrism);
+            m_index.reset(HdRenderIndex::New(m_delegate.Get(), {}));
+        }
+        Require(m_index != nullptr, "no render index");
+        auto const scenes = UsdImagingCreateSceneIndices(UsdImagingCreateSceneIndicesInfo());
+        m_stage = scenes.stageSceneIndex;
+        m_index->InsertSceneIndex(scenes.finalSceneIndex, SdfPath::AbsoluteRootPath());
+        m_stage->SetStage(scene.stage);
+        m_stage->SetTime(UsdTimeCode::Default());
+        // Without a graphics API the controller makes the render tasks only.
+        m_controller = std::make_unique<HdxTaskController>(m_index.get(), SdfPath("/Tasks"), draws == Draws::Tasks);
+        m_controller->SetRenderOutputs({HdAovTokens->color});
+        m_controller->SetRenderTags({HdRenderTagTokens->geometry, HdRenderTagTokens->render});
+        m_controller->SetEnablePresentation(false);
+        m_controller->SetEnableSelection(true);
+        m_controller->SetSelectionColor(GfVec4f(1, 1, 0, 0.5f));
+        IndexHost::Select({});
+    }
+    ~IndexHost() override
+    {
+        for (auto* texture : {&m_uploadedColour, &m_uploadedDepth, &m_colour, &m_depth})
+            if (*texture) m_hgi->DestroyTexture(texture);
+        m_controller.reset();
+        m_index.reset();
+        m_stage.Reset();
+        m_delegate = HdPluginRenderDelegateUniqueHandle();
+    }
+    void Draw() override
+    {
+        m_stage->ApplyPendingUpdates();
+        HdTaskSharedPtrVector tasks = m_controller->GetRenderingTasks();
+        if (m_draws == Draws::Tasks) {
+            m_engine.Execute(m_index.get(), &tasks);
+            return;
+        }
+        m_hgi->StartFrame();
+        m_engine.Execute(m_index.get(), &tasks);
+        if (m_draws == Draws::Itself) Show();
+        else MapAll();
+        m_hgi->EndFrame();
+    }
+    void SetView(GfMatrix4d const& view, GfMatrix4d const& projection) override
+    {
+        m_controller->SetFreeCameraMatrices(view, projection);
+    }
+    void SetSize(int width, int height) override
+    {
+        m_controller->SetRenderBufferSize(GfVec2i(width, height));
+        m_controller->SetRenderViewport(GfVec4d(0, 0, width, height));
+    }
+    void SetOutput(TfToken const& name) override
+    {
+        m_output = name;
+        m_controller->SetRenderOutputs({name});
+        m_controller->SetViewportRenderOutput(name);
+    }
+    void Set(TfToken const& name, VtValue const& value) override { m_delegate->SetRenderSetting(name, value); }
+    VtDictionary Stats() const override { return m_delegate->GetRenderStats(); }
+    Hgi& GetHgi() override { return *m_hgi; }
+    HgiTextureHandle Texture(TfToken const& name) override
+    {
+        if (m_draws != Draws::Tasks) return name == HdAovTokens->depth ? m_depth : m_colour;
+        VtValue texture;
+        m_engine.GetTaskContextData(name, &texture);
+        return texture.GetWithDefault<HgiTextureHandle>();
+    }
+    HdRenderBuffer* Buffer(TfToken const& name) override { return m_controller->GetRenderOutput(name); }
+    bool Converged() override
+    {
+        for (HdTaskSharedPtr const& task : m_controller->GetRenderingTasks())
+            if (auto const render = std::dynamic_pointer_cast<HdxRenderTask>(task); render && !render->IsConverged())
+                return false;
+        return true;
+    }
+    void Select(SdfPathVector const& paths) override
+    {
+        auto selection = std::make_shared<HdSelection>();
+        for (SdfPath const& path : paths) selection->AddRprim(HdSelection::HighlightModeSelect, path);
+        m_tracker->SetSelection(selection);
+        m_engine.SetTaskContextData(HdxTokens->selectionState, VtValue(m_tracker));
+    }
+    SdfPath Pick(GfFrustum const& pixel) override
+    {
+        HdxPickHitVector hits;
+        HdxPickTaskContextParams params;
+        params.resolution = GfVec2i(1, 1);
+        params.pickTarget = HdxPickTokens->pickPrimsAndInstances;
+        params.resolveMode = HdxPickTokens->resolveNearestToCenter;
+        params.viewMatrix = pixel.ComputeViewMatrix();
+        params.projectionMatrix = pixel.ComputeProjectionMatrix();
+        params.collection = HdRprimCollection(HdTokens->geometry, HdReprSelector(HdReprTokens->smoothHull));
+        params.outHits = &hits;
+        m_engine.SetTaskContextData(HdxPickTokens->pickParams, VtValue(params));
+        HdTaskSharedPtrVector tasks = m_controller->GetPickingTasks();
+        m_engine.Execute(m_index.get(), &tasks);
+        return hits.empty() ? SdfPath() : hits.front().objectId;
+    }
+    void SetColorCorrection(TfToken const& mode) override
+    {
+        HdxColorCorrectionTaskParams params;
+        params.colorCorrectionMode = mode;
+        m_controller->SetColorCorrectionParams(params);
+    }
+
+private:
+    // [docs: own drawing]
+    // After each Execute, on the thread and in the OpenGL context that draw.
+    void Show()
+    {
+        HdRenderBuffer* const colour = m_controller->GetRenderOutput(m_output);
+        HdRenderBuffer* const depth = m_controller->GetRenderOutput(HdAovTokens->depth);
+        colour->Resolve();
+        if (depth) depth->Resolve();
+        const VtValue colourTexture = colour->GetResource(/*multiSampled=*/false);
+        const VtValue depthTexture = depth ? depth->GetResource(false) : VtValue();
+        if (colourTexture.IsHolding<HgiTextureHandle>()) {
+            // A preview on the graphics card. The textures are this program's to read, and to draw over,
+            // until the next GetResource.
+            Present(colourTexture.UncheckedGet<HgiTextureHandle>(), depthTexture.GetWithDefault<HgiTextureHandle>());
+            return;
+        }
+        // Everything else, as without prism:hydra:gpuPresentation.
+        Upload(colour, HgiFormatFloat32Vec4, HgiTextureUsageBitsColorTarget, &m_uploadedColour);
+        if (depth) Upload(depth, HgiFormatFloat32, HgiTextureUsageBitsDepthTarget, &m_uploadedDepth);
+        Present(m_uploadedColour, m_uploadedDepth);
+    }
+    // [docs: end]
+    // The program's own drawing: here it copies what it is given.
+    void Present(HgiTextureHandle const& colour, HgiTextureHandle const& depth)
+    {
+        Keep(colour, HgiTextureUsageBitsColorTarget, &m_colour);
+        if (depth) Keep(depth, HgiTextureUsageBitsDepthTarget, &m_depth);
+    }
+    void MapAll()
+    {
+        Upload(m_controller->GetRenderOutput(m_output), HgiFormatFloat32Vec4, HgiTextureUsageBitsColorTarget,
+               &m_uploadedColour);
+        Keep(m_uploadedColour, HgiTextureUsageBitsColorTarget, &m_colour);
+    }
+    void Keep(HgiTextureHandle const& from, HgiTextureUsageBits usage, HgiTextureHandle* to)
+    {
+        const Picture picture = ReadTexture(*m_hgi, from);
+        Make(from->GetDescriptor().dimensions, from->GetDescriptor().format, usage, picture.values.data(),
+             picture.values.size() * sizeof(float), to);
+    }
+    void Upload(HdRenderBuffer* buffer, HgiFormat format, HgiTextureUsageBits usage, HgiTextureHandle* texture)
+    {
+        const void* const pixels = buffer->Map();
+        const GfVec3i size(int(buffer->GetWidth()), int(buffer->GetHeight()), 1);
+        if (pixels) Make(size, format, usage, pixels, size_t(size[0]) * size[1] * HgiGetDataSizeOfFormat(format), texture);
+        buffer->Unmap();
+    }
+    void Make(GfVec3i const& size, HgiFormat format, HgiTextureUsageBits usage, void const* pixels, size_t bytes,
+              HgiTextureHandle* texture)
+    {
+        if (*texture) m_hgi->DestroyTexture(texture);
+        HgiTextureDesc description;
+        description.dimensions = size;
+        description.format = format;
+        description.usage = usage | HgiTextureUsageBitsShaderRead;
+        description.initialData = pixels;
+        description.pixelsByteSize = bytes;
+        *texture = m_hgi->CreateTexture(description);
+    }
+
+    const Draws m_draws;
+    HgiUniquePtr m_hgi;
+    HdDriver m_driver;
+    HdPluginRenderDelegateUniqueHandle m_delegate;
+    std::unique_ptr<HdRenderIndex> m_index;
+    UsdImagingStageSceneIndexRefPtr m_stage;
+    std::unique_ptr<HdxTaskController> m_controller;
+    HdEngine m_engine;
+    HdxSelectionTrackerSharedPtr m_tracker = std::make_shared<HdxSelectionTracker>();
+    TfToken m_output = HdAovTokens->color;
+    HgiTextureHandle m_uploadedColour, m_uploadedDepth, m_colour, m_depth;
+};
+
+// One of them, with a camera that turns.
+class View {
+public:
+    View(Scene const& scene, std::string const& kind, bool onCard, std::string const& device = "vulkan")
+        : m_scene(scene), m_kind(kind)
+    {
+        if (kind == "engine") m_host = std::make_unique<EngineHost>(scene);
+        else if (kind == "native") {
+            // PrismRT's own tasks, chosen when the engine makes its tasks.
+            TfSetenv("PRISM_HYDRA_NATIVE_TASKS", "1");
+            m_host = std::make_unique<EngineHost>(scene);
+            TfSetenv("PRISM_HYDRA_NATIVE_TASKS", "0");
+        } else if (kind == "batch") m_host = std::make_unique<EngineHost>(scene, false);
+        else m_host = std::make_unique<IndexHost>(scene, kind == "controller" ? IndexHost::Draws::Tasks
+                                                  : kind == "map"             ? IndexHost::Draws::ItselfFromMap
+                                                                              : IndexHost::Draws::Itself);
+        auto set = [&](char const* name, VtValue const& value) { m_host->Set(TfToken(name), value); };
+        set("prism:device:type", VtValue(TfToken(device)));
+        set("prism:sampling:samples", VtValue(4));
+        set("prism:sampling:seed", VtValue(1));
+        set("prism:sampling:adaptiveThreshold", VtValue(0.0f));
+        set("prism:denoise:enabled", VtValue(false));
+        set("prism:preview:adaptive", VtValue(false));
+        set("prism:preview:maxDimension", VtValue(200));
+        set("prism:hydra:nativeTasks", VtValue(kind == "native"));
+        Set(kPresentation, onCard);
+        Resize(480, 360);
+        Turn(0);
+    }
+    Host& operator*() { return *m_host; }
+    Host* operator->() { return m_host.get(); }
+    void Set(TfToken const& name, bool value)
+    {
+        m_host->Set(name, VtValue(value && !(g_featureOff && name == kPresentation)));
+    }
+    void Resize(int width, int height)
+    {
+        m_width = width;
+        m_height = height;
+        m_host->SetSize(width, height);
+    }
+    void Turn(double degrees)
+    {
+        m_view = (GfMatrix4d().SetRotate(GfRotation(GfVec3d::YAxis(), degrees)) * m_scene.camera).GetInverse();
+        m_host->SetView(m_view, m_scene.frustum.ComputeProjectionMatrix());
+    }
+    // Draws the next view of the move.
+    void Move()
+    {
+        Turn(4.0 * std::sin(0.2 * ++m_step));
+        m_host->Draw();
+    }
+    int64_t Number(char const* name) const
+    {
+        const VtDictionary stats = m_host->Stats();
+        auto const found = stats.find(name);
+        return found == stats.end() ? -1 : std::atoll(TfStringify(found->second).c_str());
+    }
+    std::string Text(char const* name) const
+    {
+        const VtDictionary stats = m_host->Stats();
+        auto const found = stats.find(name);
+        return found == stats.end() ? std::string() : TfStringify(found->second);
+    }
+    int64_t Textures() const { return Number("presentationTextures"); }
+    int64_t Copies() const { return Number("presentationCardCopies"); }
+    int64_t Reads() const { return Number("presentationCardReads"); }
+    std::string Path() const
+    {
+        return m_kind + ": " + Text("presentationPath") + " (" + Text("presentationFallbackReason") + "), " +
+            Text("presentationCardPreviews") + " kept, " + Text("presentationCardCopies") + " copied, " +
+            Text("presentationTextures") + " textures given, " + Text("presentationCardReads") + " read, none for " +
+            Text("presentationNoTextures") + ", on " + Text("prismDevice");
+    }
+    // The picture on show is of the camera that was set last.
+    bool Current() const
+    {
+        const std::string current = Text("displayedFrameCurrent");
+        return (current == "1" || current == "true") && Text("prismGpuPreview") != "1";
+    }
+    // Moves until `count` more previews were copied on the card.
+    void MoveOnCard(int count)
+    {
+        const int64_t before = Copies();
+        const auto limit = Limit(4min);
+        while (Copies() < before + count) {
+            Require(Clock::now() < limit, "no preview on the card: " + Path());
+            Move();
+        }
+    }
+    // As many draws in a move, none of which may leave the card. The first ones find the program's host reads
+    // of before.
+    void StayOnCard(int draws, std::string const& what, std::function<void()> const& eachDraw = {})
+    {
+        MoveOnCard(3);
+        const int64_t reads = Reads(), copies = Copies();
+        for (int i = 0; i < draws; ++i) {
+            Move();
+            if (eachDraw) eachDraw();
+            Require(Text("presentationPath") == "gpu", what + ": a preview left the card: " + Path());
+            std::this_thread::sleep_for(4ms);
+        }
+        Require(Reads() == reads, what + ": previews were read back: " + Path());
+        Require(Copies() >= copies + draws / 8, what + ": few previews were shown: " + Path());
+    }
+    // Draws one view until its preview is on show; the render waits longer than that, until Finish or two
+    // seconds later.
+    Picture Rest(double degrees, TfToken const& texture = HdAovTokens->color)
+    {
+        m_host->Set(TfToken("prism:preview:refinementDelayMs"), VtValue(2000));
+        // A preview, also when this view is on show already.
+        Turn(degrees + 1);
+        m_host->Draw();
+        Turn(degrees);
+        const auto start = Clock::now();
+        while (Clock::now() - start < 250ms || !Current()) {
+            Require(Clock::now() - start < 3min, "no picture of the view: " + Path());
+            m_host->Draw();
+            std::this_thread::sleep_for(2ms);
+        }
+        // It may have come after the last draw.
+        m_host->Draw();
+        return ReadTexture(m_host->GetHgi(), m_host->Texture(texture));
+    }
+    Picture Shown(TfToken const& texture = HdAovTokens->color)
+    {
+        return ReadTexture(m_host->GetHgi(), m_host->Texture(texture));
+    }
+    Picture Finish()
+    {
+        m_host->Set(TfToken("prism:preview:refinementDelayMs"), VtValue(30));
+        Turn(0);
+        const auto limit = Clock::now() + 5min;
+        do {
+            m_host->Draw();
+            Require(Clock::now() < limit, "the render did not converge");
+            std::this_thread::sleep_for(2ms);
+        } while (!m_host->Converged() || Text("devicePreparing") == "1" || Text("prismGpuPreview") == "1");
+        m_host->Draw();
+        return Shown();
+    }
+    // The prim under a pixel of the view that is drawn.
+    SdfPath PickAt(int x, int y)
+    {
+        GfFrustum frustum = m_scene.frustum;
+        const GfMatrix4d camera = m_view.GetInverse();
+        frustum.SetPositionAndRotationFromMatrix(camera);
+        return m_host->Pick(frustum.ComputeNarrowedFrustum(
+            GfVec2d((2.0 * x + 1) / m_width - 1, (2.0 * y + 1) / m_height - 1), GfVec2d(1.0 / m_width, 1.0 / m_height)));
+    }
+    int Width() const { return m_width; }
+    int Height() const { return m_height; }
+
+private:
+    Scene const& m_scene;
+    std::string m_kind;
+    std::unique_ptr<Host> m_host;
+    GfMatrix4d m_view{1.0};
+    int m_width = 0, m_height = 0, m_step = 0;
+};
+
+using Hosts = std::vector<std::string>;
+
+void Same(Picture const& card, Picture const& host, std::string const& what)
+{
+    const float largest = Largest(card, host);
+    if (largest > kLargest && card.channels == 4 && card.values.size() == host.values.size())
+        for (size_t i = 0, shown = 0; i < card.values.size() && shown < 12; i += 4)
+            if (std::abs(card.values[i + 1] - host.values[i + 1]) > kLargest) {
+                ++shown;
+                std::cout << "  pixel " << i / 4 % size_t(card.width) << ' ' << i / 4 / size_t(card.width) << ": ";
+                for (size_t c = 0; c < 4; ++c) std::cout << card.values[i + c] << ' ';
+                std::cout << "through host memory: ";
+                for (size_t c = 0; c < 4; ++c) std::cout << host.values[i + c] << ' ';
+                std::cout << '\n';
+            }
+    Require(largest <= kLargest, what + " differs by " + std::to_string(largest) + " from the one through host memory, in " +
+                (card.channels == 4 ? std::to_string(Different(card, host)) : std::string("some")) + " pixels");
+}
+
+// ---- parts -------------------------------------------------------------------------------------------
+
+// Each program shows the pictures of one that keeps no preview on the card, and gets them there.
+void Pictures(Scene const& scene, std::string const& kind)
+{
+    View card(scene, kind, true), host(scene, kind, false);
+    card.StayOnCard(60, "a move");
+    host.Finish();
+    Require(host.Textures() == 0 && host.Copies() == 0, "textures were given with the setting off: " + host.Path());
+    for (char const* correction : {"disabled", "sRGB"}) {
+        card->SetColorCorrection(TfToken(correction));
+        host->SetColorCorrection(TfToken(correction));
+        for (double degrees : {-3.0, 2.0, 5.0}) {
+            const int64_t given = card.Textures(), reads = card.Reads();
+            const Picture shown = card.Rest(degrees);
+            Require(card.Textures() > given && card.Reads() == reads, "a view at rest left the card: " + card.Path());
+            const std::string what = std::string("a preview (") + correction + ")";
+            Same(shown, host.Rest(degrees), what);
+            Same(card.Shown(HdAovTokens->depth), host.Shown(HdAovTokens->depth), what + ": its depth");
+            if (kind == "own") break;
+        }
+        Same(card.Finish(), host.Finish(), "the finished picture");
+        if (kind == "own") break;
+    }
+    std::cout << card.Path() << '\n';
+}
+
+// The program's tasks draw over what they were given: a picture shown again is the same.
+void ShownAgain(Scene const& scene, std::string const& kind)
+{
+    const bool native = kind == "native";
+    View card(scene, kind, true), host(scene, kind, false);
+    card.MoveOnCard(5);
+    for (bool selected : {false, true}) {
+        // The highlight of PrismRT's own task leaves the card.
+        if (selected && native) break;
+        for (View* view : {&card, &host}) (*view)->Select(selected ? SdfPathVector{scene.prims.front()} : SdfPathVector());
+        const Picture first = card.Rest(3.0);
+        const Picture depth = card.Shown(HdAovTokens->depth);
+        const int64_t given = card.Textures(), copies = card.Copies();
+        for (int i = 0; i < 100; ++i) {
+            DrawOver(card->GetHgi(), card->Texture(HdAovTokens->color), card->Texture(HdAovTokens->depth));
+            if (i == 0) {
+                Require(card.Shown().values[0] == 3 && card.Shown(HdAovTokens->depth).values[0] == 0.25f,
+                        "nothing was drawn over the textures");
+            }
+            card->Draw();
+        }
+        Require(card.Copies() == copies, "an unchanged picture was copied again");
+        Require(native ? card.Number("nativeTaskRuns") > 100 && given == 0 : card.Textures() == given + 100, "a picture shown again has no texture: " + card.Path());
+        Require(Largest(card.Shown(), first) == 0, "a picture shown again changes");
+        Require(Largest(card.Shown(HdAovTokens->depth), depth) == 0, "the depth of a picture shown again changes");
+        Same(first, host.Rest(3.0), selected ? "a preview with a highlight" : "a preview");
+        Same(depth, host.Shown(HdAovTokens->depth), "its depth");
+    }
+}
+
+// Hydra's own selection and picks while the view moves: on the card, without a read, and the same.
+void Selection(Scene const& scene, std::string const& kind)
+{
+    View card(scene, kind, true), host(scene, kind, false);
+    SdfPathVector const prims = scene.prims;
+    card.StayOnCard(10, "a move without a selection");
+    // The first preview after a selection has its highlight.
+    for (int round = 0; round < 4; ++round) {
+        card.MoveOnCard(2);
+        card->Select({prims[size_t(round) % prims.size()]});
+        const int64_t reads = card.Reads();
+        card.Move();
+        Require(card.Reads() == reads && card.Text("presentationPath") == "gpu",
+                "a new selection reads a preview: " + card.Path());
+        card->Select({});
+    }
+    int highlighted = 0;
+    for (SdfPath const& prim : prims) {
+        card->Select({});
+        host->Select({});
+        const Picture plain = host.Rest(2.0);
+        card->Select({prim});
+        host->Select({prim});
+        card.StayOnCard(20, "a move with a selection");
+        const Picture shown = card.Rest(2.0), expected = host.Rest(2.0);
+        Same(shown, expected, "the highlight of " + prim.GetString());
+        highlighted += Different(expected, plain);
+        // Right after a move, not only at rest.
+        card.Move();
+        Require(card.Text("presentationPath") == "gpu", "the highlight left the card: " + card.Path());
+    }
+    std::cout << highlighted << " highlighted pixels\n";
+    // As many as the prims have, without those behind others.
+    Require(highlighted > 100000, "too little was highlighted: " + std::to_string(highlighted) + " pixels");
+    // Resized while it moves, up to a size with two pictures only.
+    for (auto [width, height] : {std::pair{301, 203}, {800, 450}, {3840, 2160}, {480, 360}}) {
+        card.Resize(width, height);
+        card.StayOnCard(width > 2000 ? 40 : 15, "a selection in a view of " + std::to_string(width) + " pixels");
+    }
+    // A pick at every draw, as a program does under the pointer.
+    int found = 0;
+    card.StayOnCard(40, "a pick at every draw", [&] { found += !card.PickAt(card.Width() / 2, card.Height() / 3).IsEmpty(); });
+    Require(found == 40, "picks found nothing: " + std::to_string(found) + " of 40");
+    // At rest they select what those of the other program select.
+    card->Select({});
+    host->Select({});
+    (void)card.Rest(2.0);
+    (void)host.Rest(2.0);
+    int wrong = 0, prim = 0;
+    const int64_t reads = card.Reads();
+    for (int y = 20; y < card.Height(); y += 40)
+        for (int x = 20; x < card.Width(); x += 40) {
+            const SdfPath here = card.PickAt(x, y);
+            prim += !here.IsEmpty();
+            wrong += here != host.PickAt(x, y);
+        }
+    Require(card.Reads() == reads, "picks at rest read a preview");
+    Require(prim > 50 && wrong == 0, std::to_string(wrong) + " picks select another prim, " + std::to_string(prim) + " any");
+    std::cout << card.Path() << '\n';
+}
+
+// Other outputs than the colour, before and after it.
+void Outputs(Scene const& scene, std::string const& kind)
+{
+    View card(scene, kind, true), host(scene, kind, false);
+    for (char const* name : {"depth", "primId", "color", "depth", "color", "primId"}) {
+        const TfToken output(name);
+        card.MoveOnCard(output == HdAovTokens->color ? 1 : 0);
+        card->SetOutput(output);
+        host->SetOutput(output);
+        for (int i = 0; i < 5; ++i) card.Move(), host.Move();
+        const Picture shown = card.Rest(2.0), expected = host.Rest(2.0);
+        Require(shown.width == expected.width && !shown.values.empty() == !expected.values.empty(),
+                std::string("the output ") + name + " has another texture");
+        if (!expected.values.empty()) Same(shown, expected, std::string("the output ") + name);
+        if (output != HdAovTokens->color) {
+            card->SetOutput(HdAovTokens->color);
+            host->SetOutput(HdAovTokens->color);
+            card.StayOnCard(10, std::string("the colour after ") + name);
+        }
+    }
+    // The textures of the last draw hold until the next one, whatever became of the buffers.
+    for (int round = 0; round < 3; ++round) {
+        card.MoveOnCard(2);
+        const Picture before = card.Shown();
+        if (round == 0) card.Resize(640, 360);
+        if (round == 1) card->SetOutput(HdAovTokens->depth);
+        if (round == 2) card.Set(kPresentation, false);
+        Require(Largest(card.Shown(), before) == 0, "the shown texture changes before the next draw");
+        card->Draw();
+        card->SetOutput(HdAovTokens->color);
+        card.Set(kPresentation, true);
+        card.StayOnCard(5, "a move after the change");
+    }
+}
+
+// Views of all sizes, two at a time, the setting switched, and PrismRT's own tasks beside.
+void Changes(Scene const& scene, std::string const& kind)
+{
+    View card(scene, kind, true);
+    const Picture finished = View(scene, kind, false).Finish();
+    for (auto [width, height] : {std::pair{301, 203}, {64, 64}, {3840, 2160}, {150, 480}, {480, 360}}) {
+        card.Resize(width, height);
+        card.StayOnCard(10, "a view of " + std::to_string(width) + " pixels");
+    }
+    for (int round = 0; round < 3; ++round) {
+        card.Set(kPresentation, false);
+        for (int i = 0; i < 5; ++i) card.Move();
+        const int64_t given = card.Textures();
+        for (int i = 0; i < 10; ++i) card.Move();
+        Require(card.Textures() == given && card.Text("presentationPath") == "host",
+                "textures with the setting off: " + card.Path());
+        card.Set(kPresentation, true);
+        card.StayOnCard(10, "the setting on again");
+    }
+    Same(card.Finish(), finished, "the finished picture after the changes");
+    {
+        View second(scene, kind, true), native(scene, "native", true);
+        second.Resize(320, 200);
+        for (int i = 0; i < 4; ++i) {
+            card.MoveOnCard(3);
+            second.MoveOnCard(3);
+            native.MoveOnCard(3);
+        }
+        Require(native.Number("nativeTaskRuns") > 0 && native.Textures() == 0 && second.Textures() > 0, "PrismRT's own tasks took textures: " + native.Path());
+        Same(card.Finish(), finished, "the finished picture beside other views");
+        second.Resize(480, 360);
+        Same(second.Finish(), finished, "the finished picture of the second view");
+        Same(native.Finish(), finished, "the finished picture of PrismRT's own tasks");
+    }
+    // A host that reads every colour is better served by host memory, and gets the card again.
+    for (int i = 0; i < 40; ++i) {
+        card.Move();
+        std::this_thread::sleep_for(5ms);
+        card->Buffer(HdAovTokens->color)->Map();
+        card->Buffer(HdAovTokens->color)->Unmap();
+    }
+    Require(card.Text("presentationFallbackReason") == "the host reads the previews",
+            "a program that reads every preview keeps them on the card: " + card.Path());
+    card.StayOnCard(20, "a move after the reads");
+    Same(card.Finish(), finished, "the finished picture after the reads");
+}
+
+// Programs that are no viewport, or cannot take textures now.
+void Others(Scene const& scene, GlContext& context)
+{
+    const Picture finished = View(scene, "engine", false).Finish();
+    {
+        View map(scene, "map", true);
+        const uint64_t objects = HgiObjectsMade(&map->GetHgi(), [&] { for (int i = 0; i < 3; ++i) map.Move(); });
+        for (int i = 0; i < 60; ++i) map.Move();
+        Require(map.Copies() == 0 && map.Textures() == 0 && map.Number("presentationCardPreviews") == 0 &&
+                    map.Text("presentationNoTextures") == TfStringify(VtDictionary()),
+                "a program that maps is treated as one that asks for textures: " + map.Path());
+        const uint64_t later = HgiObjectsMade(&map->GetHgi(), [&] { for (int i = 0; i < 3; ++i) map.Move(); });
+        Require(later == objects, "objects were made in the Hgi of a program that maps");
+    }
+    {
+        View batch(scene, "batch", true);
+        Same(batch.Finish(), finished, "the picture of a program that writes files");
+        Require(batch.Textures() == 0, "a program that writes files gets previews: " + batch.Path());
+    }
+    for (std::string const kind : {"engine", "controller", "own"}) {
+        View card(scene, kind, true);
+        card.MoveOnCard(5);
+        // Another thread's context, or none, is no failure: nothing is given until it is back.
+        GlContext other([](unsigned char const*) { return true; });
+        Require(other.Current(true), "no second context");
+        const int64_t given = card.Textures();
+        for (int i = 0; i < 3; ++i) (void)card->Buffer(HdAovTokens->color)->GetResource(false);
+        Require(card.Textures() == given, "textures in another context: " + card.Path());
+        other.Current(false);
+        for (int i = 0; i < 3; ++i) (void)card->Buffer(HdAovTokens->color)->GetResource(false);
+        Require(card.Textures() == given, "textures without a context: " + card.Path());
+        Require(context.Current(true), "the context is gone");
+        card.StayOnCard(10, "the context is back");
+        // The program ends in the middle of a move, twice without its context.
+    }
+    for (int round = 0; round < 6; ++round) {
+        auto card = std::make_unique<View>(scene, round % 2 ? "controller" : "engine", true);
+        card->MoveOnCard(2 + round);
+        if (round >= 4) context.Current(false);
+        card.reset();
+        context.Current(true);
+        while (glGetError() != GL_NO_ERROR) {}
+    }
+}
+
+// A copy that goes wrong is found before it shows, and the previews go on through host memory.
+void Faults(Scene const& scene, std::string const& kind)
+{
+    const Picture finished = View(scene, kind, false).Finish();
+    for (std::string const fault : {"colour", "depth", "stale", "late"}) {
+        View card(scene, kind, true);
+        TfSetenv("PRISM_TEST_GPU_PRESENTATION_FAULT", fault);
+        const std::string reason = fault == "late" ? "late" : fault == "stale" ? "the depth" : "the " + fault;
+        const auto limit = Limit(2min);
+        while (card.Text("presentationFallbackReason").find(reason) == std::string::npos) {
+            Require(Clock::now() < limit, "the fault '" + fault + "' was not found: " + card.Path());
+            card.Move();
+        }
+        const int64_t given = card.Textures();
+        Require(fault == "stale" ? given >= 1 : given == 0, "textures with the fault '" + fault + "': " + card.Path());
+        for (int i = 0; i < 10; ++i) card.Move();
+        Require(card.Textures() == given, "textures after the fault '" + fault + "': " + card.Path());
+        TfSetenv("PRISM_TEST_GPU_PRESENTATION_FAULT", "");
+        Same(card.Finish(), finished, "the finished picture after the fault '" + fault + "'");
+        card.Set(kPresentation, false);
+        card.Move();
+        card.Set(kPresentation, true);
+        card.StayOnCard(5, "the setting on again after a fault");
+    }
+}
+
+// The device is lost in the middle of a move (PRISM_GPU_SIMULATE_DEVICE_LOST).
+void Lost(Scene const& scene)
+{
+    View card(scene, "engine", true, "auto");
+    const auto limit = Clock::now() + 3min;
+    while (card.Text("prismDevice").find("GPU device lost") == std::string::npos) {
+        Require(Clock::now() < limit, "the device was not lost: " + card.Path());
+        card.Move();
+    }
+    Require(card.Textures() > 0, "the device was lost before the first texture: " + card.Path());
+    for (int i = 0; i < 20; ++i) card.Move();
+    const int64_t given = card.Textures();
+    for (int i = 0; i < 20; ++i) card.Move();
+    Require(card.Textures() == given && card.Text("presentationPath") == "host", "textures of a lost device: " + card.Path());
+    Require(!card.Finish().values.empty(), "no picture without the device");
+}
+
+double ResidentMiB()
+{
+#if defined(__linux__)
+    malloc_trim(0);
+    long total = 0, resident = 0;
+    if (std::FILE* file = std::fopen("/proc/self/statm", "r")) {
+        if (std::fscanf(file, "%ld %ld", &total, &resident) != 2) resident = 0;
+        std::fclose(file);
+    }
+    return double(resident) * double(sysconf(_SC_PAGESIZE)) / (1 << 20);
+#else
+    return 0;
+#endif
+}
+
+// The card's free memory, of drivers that tell.
+int FreeCardMiB()
+{
+    GLint kilobytes = 0;
+    glGetIntegerv(0x9049 /* GL_GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX */, &kilobytes);
+    while (glGetError() != GL_NO_ERROR) kilobytes = 0;
+    return kilobytes / 1024;
+}
+
+// Some thousand draws with a selection and picks, and moves that stop: the memory and the Hgi objects,
+// against the same through host memory.
+struct Used {
+    double host = 0; // MiB, how much more than before
+    int card = 0;
+    uint64_t objects = 0; // the most in 400 draws
+};
+
+Used Work(View& view, SdfPath const& selected)
+{
+    constexpr int kWarmUp = 3, kRounds = 8;
+    // The first draw loads the scene, without which nothing can be selected.
+    (void)view.Finish();
+    const Picture plain = view.Rest(2.0);
+    view->Select({selected});
+    Require(Different(view.Rest(2.0), plain) > 1000, "nothing was highlighted");
+    Used used;
+    double resident = 0;
+    int free = 0;
+    for (int round = 0; round < kWarmUp + kRounds; ++round) {
+        if (round == kWarmUp) {
+            resident = ResidentMiB();
+            free = FreeCardMiB();
+        }
+        for (int i = 0; i < 20; ++i) view.Move();
+        const uint64_t objects = HgiObjectsMade(&view->GetHgi(), [&] {
+            for (int i = 0; i < 400; ++i) {
+                view.Move();
+                if (i % 10 == 0) (void)view.PickAt(100, 100);
+            }
+        });
+        // The draws after a move free the textures.
+        (void)view.Finish();
+        for (int i = 0; i < 12; ++i) view->Draw();
+        if (round < kWarmUp) continue;
+        used.objects = std::max(used.objects, objects);
+        used.host = ResidentMiB() - resident;
+        used.card = free - FreeCardMiB();
+        std::cout << "  " << (round - kWarmUp + 1) * 400 << " draws: " << used.host << " MiB, on the card " << used.card
+                  << " MiB, " << objects << " Hgi objects\n";
+    }
+    return used;
+}
+
+void Memory(Scene const& scene, std::string const& kind)
+{
+    Used card, host;
+    {
+        View view(scene, kind, true);
+        view.MoveOnCard(3);
+        card = Work(view, scene.prims.front());
+        std::cout << view.Path() << '\n';
+        // One for each move that ended: the first tiles of the picture lie over its last preview.
+        Require(view.Reads() <= 12, "previews were read back");
+    }
+    {
+        View view(scene, kind, false);
+        host = Work(view, scene.prims.front());
+        std::cout << view.Path() << std::endl;
+    }
+    Require(card.host < std::max(host.host, 0.0) + 64 && card.card < 64, "the memory grows");
+    Require(card.objects <= host.objects + 40, "each draw makes Hgi objects");
+}
+
+Scene Load(std::string const& file, std::string const& camera)
+{
+    Scene scene;
+    scene.stage = UsdStage::Open(file);
+    Require(bool(scene.stage), "cannot open the scene");
+    const GfCamera view = UsdGeomCamera(scene.stage->GetPrimAtPath(SdfPath(camera))).GetCamera(UsdTimeCode::EarliestTime());
+    scene.camera = view.GetTransform();
+    scene.frustum = view.GetFrustum();
+    // The scene's own range is so wide that every depth is 1.
+    scene.frustum.SetNearFar(GfRange1d(100, 3000));
+    for (UsdPrim const& prim : scene.stage->Traverse())
+        if (prim.IsA<UsdGeomGprim>()) scene.prims.push_back(prim.GetPath());
+    Require(!scene.prims.empty(), "nothing to select");
+    return scene;
+}
+
+void Run(std::string const& part, Scene const& scene, GlContext& context);
+
+// Every part that wants previews on the card fails without them.
+void Off(Scene const& scene, GlContext& context)
+{
+    for (char const* part : {"pictures:engine", "pictures:controller", "pictures:own", "again:engine",
+                             "again:controller", "again:native", "selection:engine", "selection:controller",
+                             "outputs:engine", "outputs:controller", "changes:engine", "changes:controller", "others",
+                             "faults:engine", "faults:own", "memory:engine", "memory:controller"}) {
+        g_featureOff = true;
+        std::string error;
+        try {
+            Run(part, scene, context);
+        } catch (std::exception const& e) {
+            error = e.what();
+        }
+        g_featureOff = false;
+        TfSetenv("PRISM_TEST_GPU_PRESENTATION_FAULT", "");
+        std::cout << part << " with the setting off: " << (error.empty() ? "passed" : error) << std::endl;
+        Require(error.find("no preview on the card") == 0 || error.find("the fault") == 0,
+                std::string(part) + " does not notice that the setting is off");
+    }
+}
+
+void Run(std::string const& part, Scene const& scene, GlContext& context)
+{
+    const size_t colon = part.find(':');
+    const std::string name = part.substr(0, colon), kind = colon == std::string::npos ? "engine" : part.substr(colon + 1);
+    if (name == "pictures") Pictures(scene, kind);
+    else if (name == "again") ShownAgain(scene, kind);
+    else if (name == "selection") Selection(scene, kind);
+    else if (name == "outputs") Outputs(scene, kind);
+    else if (name == "changes") Changes(scene, kind);
+    else if (name == "others") Others(scene, context);
+    else if (name == "faults") Faults(scene, kind);
+    else if (name == "off") Off(scene, context);
+    else if (name == "lost") Lost(scene);
+    else if (name == "memory") Memory(scene, kind);
+    else throw std::runtime_error("no such part");
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc != 5) return 2;
+    const std::string part = argv[1];
+    try {
+        TfSetenv("PRISM_CACHE_DIR", argv[4]);
+        const Scene scene = Load(argv[2], argv[3]);
+        // The graphics card that renders: the first whose OpenGL takes its previews.
+        for (int card = 0;; ++card) {
+            int seen = 0;
+            GlContext context([&](unsigned char const*) { return seen++ == card; });
+            if (!context.Current(true)) throw Skip("no OpenGL context on the graphics card that renders");
+            if (!GarchGLApiLoad()) throw std::runtime_error("no OpenGL functions");
+            if (part != "lost") {
+                View probe(scene, "engine", true);
+                const auto limit = Clock::now() + 5min;
+                while (probe.Copies() == 0 && probe.Text("presentationFallbackReason").find("graphics device") == std::string::npos) {
+                    const std::string device = probe.Text("prismDevice");
+                    if (device.find("llvmpipe") != std::string::npos || device.find("no Vulkan") != std::string::npos)
+                        throw Skip("no graphics card: " + device);
+                    Require(Clock::now() < limit, "no preview on the card: " + probe.Path());
+                    probe.Move();
+                }
+                if (probe.Copies() == 0) continue;
+            }
+            Run(part, scene, context);
+            std::cout << part << ": passed" << std::endl;
+            return 0;
+        }
+    } catch (Skip const& skip) {
+        std::cout << "skipped: " << skip.what() << '\n';
+        return kSkipped;
+    } catch (std::exception const& error) {
+        std::cout << "FAILED: " << part << ": " << error.what() << std::endl;
+        return 1;
+    }
+}
