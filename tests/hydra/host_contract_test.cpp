@@ -3292,7 +3292,12 @@ int main(int argc, char **argv){
         else if (mode == "settings-before-index") SettingsBeforeIndex(argv[2]);
         else if (mode == "converge-without-execute") ConvergeWithoutExecute(argv[2]);
         else if (mode == "repeated-execute") RepeatedExecute(argv[2]);
-        else if (mode == "preview-wait") { if (!PreviewWait(argv[2])) return 77; }
+        else if (mode == "preview-wait") {
+            if (!PreviewWait(argv[2])) {
+                std::cout.flush();
+                std::_Exit(77); // skipped; without static destruction, as below
+            }
+        }
         else if (mode == "two-delegates") TwoDelegates(argv[2]);
         else if (mode == "create-destroy")
             CreateDestroy(argv[2], argc > 3 ? std::atoi(argv[3])
