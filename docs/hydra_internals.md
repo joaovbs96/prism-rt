@@ -86,7 +86,7 @@ The program finds hdPrism through `PXR_PLUGINPATH_NAME`, as [Hydra render delega
 | Graphics API | Any, or none | The card that renders: HgiGL with the Vulkan device on Windows and Linux, HgiMetal with the Metal device on macOS |
 | How PrismRT gets the Hgi | Not needed | From the drivers of the render index (`HdRenderIndex::New`); `UsdImagingGLEngine` passes its own |
 | Outputs | All, in every format | The picture comes from the `color` output (four 32-bit floats), the depth from `depth` (one 32-bit float), if it is bound. Previews stay on the card only while every bound output is one of these or `primId`, `instanceId` or `elementId` as 32-bit integers. Another output, such as `normal`, takes them through host memory |
-| Which pictures | All | Approximate previews (`prism:preview:mode`). The first two pictures of a viewport, all passes and the finished picture always go through host memory |
+| Which pictures | All | Filtered previews (`prism:preview:mode`). The first two pictures of a viewport, all passes and the finished picture always go through host memory |
 | What OpenGL needs | Nothing | OpenGL 4.5 with `GL_EXT_memory_object` and `GL_EXT_semaphore`, and their `_fd` forms on Linux or `_win32` forms on Windows. Without them the reason is `the viewport's OpenGL cannot import memory` |
 | Thread and context | Any thread for `Map()` | The thread that draws. The `Execute` of the render task runs on this thread too. OpenGL: with its context current, and always the same context, which needs no window |
 
