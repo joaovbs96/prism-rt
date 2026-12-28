@@ -498,6 +498,12 @@ set_tests_properties(prism_cache_disk_guard_test PROPERTIES PASS_REGULAR_EXPRESS
 # They bound the time a write and a lock wait take: alone, so that other
 # tests do not slow them.
 set_tests_properties(prism_cache_store_test prism_cache_disk_guard_test PROPERTIES RUN_SERIAL TRUE)
+# Below the floor, no trim removes the files of a shader compile that runs.
+add_executable(prism_cache_compile_eviction_test tests/unit/cache/cache_compile_eviction.cpp)
+target_link_libraries(prism_cache_compile_eviction_test PRIVATE PrismRT::core OpenImageIO::OpenImageIO)
+add_test(NAME prism_cache_compile_eviction_test COMMAND prism_cache_compile_eviction_test)
+set_tests_properties(prism_cache_compile_eviction_test PROPERTIES
+    PASS_REGULAR_EXPRESSION "cache compile eviction: ok" FAIL_REGULAR_EXPRESSION "FAILED:")
 
 # The policy's settings in every front end: the environment variables, the
 # defaults, the names in the render settings table and in the documentation

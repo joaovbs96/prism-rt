@@ -3,6 +3,7 @@
 #include "spirv_shader_clock.h"
 #include "cache/cache.h"
 #include "cache/cache_formats.h"
+#include "cache/store.h"
 #include "core/df_table_filter.h"
 #include "core/exit_guard.h"
 #include "core/utf8_path.h"
@@ -456,12 +457,17 @@ bool CompileHlsl(std::string const& sourceText, HlslTarget target, std::filesyst
         if (error) *error = "no DXC found: set PRISM_DXC to the dxc executable, or put its folder on PATH";
         return false;
     }
-    // Unique per compile: a cancelled one's files are removed later (RunLimited).
+    // Unique per compile: a cancelled one's files are removed later (RunLimited),
+    // and thread ids repeat between processes that share the folder.
     static std::atomic<uint64_t> serial{0};
     const std::string stem = SourceDigest(source) +
-        std::format(".{}.{}", std::hash<std::thread::id>{}(std::this_thread::get_id()), ++serial);
+        std::format(".{}.{}.{}", prism::cache::CurrentProcessId(),
+                    std::hash<std::thread::id>{}(std::this_thread::get_id()), ++serial);
     const auto input = workDirectory / (stem + ".hlsl");
     const auto output = workDirectory / (stem + (target == HlslTarget::Dxil ? ".dxil" : ".spv"));
+    // Listed before they exist: a trim of any process, such as one for the
+    // free-space floor, could remove them while DXC runs.
+    prism::cache::Use(std::vector<std::filesystem::path>{input, output});
     std::ofstream(input, std::ios::binary).write(source.data(), std::streamsize(source.size()));
     const std::string targetOptions = TargetOptions(target);
 #ifdef __linux__
