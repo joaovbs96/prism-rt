@@ -42,7 +42,7 @@ public:
     // (PRISM_HAS_METAL_OIDN, docs/denoising.md), else OIDN's CPU device on
     // host copies.
     std::shared_ptr<Denoiser> CreateDenoiser(std::string* error = nullptr) override;
-    // The approximate preview's filter on the GPU (metal_preview_filter.h).
+    // The filtered preview's filter on the GPU (metal_preview_filter.h).
     bool FilterPreview(PreviewFilterRequest const& request) override;
     prism::material::DeviceMaterialCaps const* MaterialCaps() const override;
     // MDL programs.

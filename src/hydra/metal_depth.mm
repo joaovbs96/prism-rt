@@ -11,7 +11,7 @@ namespace prism::hydra {
 
 bool UploadMetalDepth(Hgi *hgi, HgiTextureHandle const &depth, void const *values)
 {
-    if (hgi->GetAPIName() != HgiTokens->Metal) return false;
+    if (!FillsMetalDepth(hgi)) return false;
     auto *metal = static_cast<HgiMetal *>(hgi);
     @autoreleasepool {
         id<MTLTexture> texture = static_cast<HgiMetalTexture *>(depth.Get())->GetTextureId();
@@ -37,6 +37,39 @@ bool UploadMetalDepth(Hgi *hgi, HgiTextureHandle const &depth, void const *value
         metal->ReleaseSecondaryCommandBuffer(commands);
     }
     return true;
+}
+
+bool CopyMetalDepth(Hgi *hgi, HgiTextureHandle const &from, HgiTextureHandle const &to)
+{
+    if (!FillsMetalDepth(hgi)) return false;
+    auto *metal = static_cast<HgiMetal *>(hgi);
+    @autoreleasepool {
+        id<MTLTexture> source = static_cast<HgiMetalTexture *>(from.Get())->GetTextureId();
+        id<MTLTexture> target = static_cast<HgiMetalTexture *>(to.Get())->GetTextureId();
+        // Committed before the primary command buffer, which has the draws that use the copy.
+        id<MTLCommandBuffer> commands = metal->GetSecondaryCommandBuffer();
+        id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
+        [encoder copyFromTexture:source
+                     sourceSlice:0
+                     sourceLevel:0
+                    sourceOrigin:MTLOriginMake(0, 0, 0)
+                      sourceSize:MTLSizeMake(source.width, source.height, 1)
+                       toTexture:target
+                destinationSlice:0
+                destinationLevel:0
+               destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [encoder endEncoding];
+        if (encoder) metal->CommitSecondaryCommandBuffer(commands, HgiMetal::CommitCommandBuffer_NoWait);
+        if (commands) metal->ReleaseSecondaryCommandBuffer(commands);
+        return encoder != nil;
+    }
+}
+
+void InAutoreleasePool(std::function<void()> const &work)
+{
+    @autoreleasepool {
+        work();
+    }
 }
 
 } // namespace prism::hydra

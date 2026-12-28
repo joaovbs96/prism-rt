@@ -37,7 +37,7 @@ int RunProgressiveIntegrationTests()
         // devices finish this plane too quickly. The protocol under test is
         // the same for every device.
         settings.device = prism::device::DevicePreference::Cpu;
-        // After a direct-light preview the first pass's tiles are held for a
+        // After a filtered preview the first pass's tiles are held for a
         // handover window, which a fast first pass can finish within: no
         // tile would be presented. The path-traced preview has no handover.
         settings.previewMode = decltype(settings.previewMode)::PathTraced;
@@ -99,8 +99,8 @@ int RunProgressiveIntegrationTests()
         Require(Stat(stats,"firstPassPrimaryScratchBytes") ==
                 static_cast<int64_t>(size)*size*sizeof(int),
                 "Prim-ID staging retained unused geometric attributes");
-        // Approximate mode (the interactive default) with a half-second hold
-        // (prism:preview:holdMs): after the direct-light preview the first
+        // Filtered mode (the interactive default) with a half-second hold
+        // (prism:preview:holdMs): after the preview the first
         // pass's tiles are held for a handover window that starts once the
         // preview is published. The preview stays
         // until the window ends or the pass does, whichever comes first.
@@ -113,7 +113,7 @@ int RunProgressiveIntegrationTests()
             auto heldSettings = held.bridge->GetSettings();
             heldSettings.samples = 2;
             heldSettings.device = prism::device::DevicePreference::Cpu;
-            heldSettings.previewMode = decltype(heldSettings.previewMode)::Approximate;
+            heldSettings.previewMode = decltype(heldSettings.previewMode)::Filtered;
             heldSettings.previewHoldMs = 500;
             // The pass starts right after the preview, inside the window.
             heldSettings.refinementDelayMs = 0;
@@ -135,7 +135,7 @@ int RunProgressiveIntegrationTests()
             using Clock = std::chrono::steady_clock;
             held.thread.StartRender();
             Wait([&] { return Stat(held.bridge->GetStats(),"previewPublishes") > 0; },
-                 "Approximate mode published no preview");
+                 "Filtered mode published no preview");
             const auto previewShown = Clock::now();
             const auto preview = held.color.Capture();
             // The clock is read after each capture, so a tile seen before

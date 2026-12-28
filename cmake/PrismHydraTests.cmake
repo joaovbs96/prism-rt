@@ -119,7 +119,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
         set_tests_properties(prism_hydra_cutout_medium_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_cutout_medium)
     endif()
-    # The approximate preview (a short path trace, filtered) under a constant
+    # The filtered preview (a short path trace, filtered) under a constant
     # dome against the path-traced render of the same run: a rough metal
     # sphere, a diffuse one, and a coloured diffuse one on a black ground
     # (shadows from below); the RMSE allows the filter's residual noise. The
@@ -133,26 +133,26 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
         list(GET _case 0 _name)
         list(GET _case 1 _rmse)
         list(GET _case 2 _mean)
-        set(_fixture "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/approximate_${_name}_dome.usda")
+        set(_fixture "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/filtered_${_name}_dome.usda")
         if(NOT EXISTS "${_fixture}")
             continue()
         endif()
-        add_test(NAME prism_hydra_approximate_${_name}_dome_render
+        add_test(NAME prism_hydra_filtered_${_name}_dome_render
             COMMAND prism_hydra_render "${_fixture}"
-                "/World/Camera" "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome.exr" 64 64 512
+                "/World/Camera" "${CMAKE_BINARY_DIR}/hydra/filtered_${_name}_dome.exr" 64 64 512
                 --enable-interactive true --progressive-textures --preview-sequence 1 --preview-min-scale 1
-                --preview-capture "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome_preview.exr"
+                --preview-capture "${CMAKE_BINARY_DIR}/hydra/filtered_${_name}_dome_preview.exr"
                 --default-dome false ${_prism_fixed_sampling})
-        add_test(NAME prism_hydra_approximate_${_name}_dome_test
+        add_test(NAME prism_hydra_filtered_${_name}_dome_test
             COMMAND prism_compare_images
-                "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome.exr"
-                "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome_preview.exr"
+                "${CMAKE_BINARY_DIR}/hydra/filtered_${_name}_dome.exr"
+                "${CMAKE_BINARY_DIR}/hydra/filtered_${_name}_dome_preview.exr"
                 --tolerance ${_rmse} --mean-tolerance ${_mean} --crop 16 16 48 48)
-        set_tests_properties(prism_hydra_approximate_${_name}_dome_render PROPERTIES
+        set_tests_properties(prism_hydra_filtered_${_name}_dome_render PROPERTIES
             ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu"
-            FIXTURES_SETUP prism_approximate_${_name}_dome)
-        set_tests_properties(prism_hydra_approximate_${_name}_dome_test PROPERTIES
-            ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_approximate_${_name}_dome)
+            FIXTURES_SETUP prism_filtered_${_name}_dome)
+        set_tests_properties(prism_hydra_filtered_${_name}_dome_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_filtered_${_name}_dome)
     endforeach()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/animated.usda")
         add_test(NAME prism_hydra_animation_exercise
@@ -377,43 +377,51 @@ add_test(NAME prism_hydra_doc_examples
         "${CMAKE_CURRENT_SOURCE_DIR}/docs/hydra_internals.md"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/stock_presentation_test.cpp")
 # The same in programs that keep Hydra's own tasks (prism:hydra:nativeTasks off) and draw with HgiGL, without
-# a display: UsdImagingGLEngine, HdxTaskController, and a program that asks the render buffers for their
-# textures. Each picture against that of a program with the setting off.
-if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND PRISM_ENABLE_VULKAN AND TARGET hgiGL AND TARGET usdImagingGL)
-    set(_prism_stock_gl)
+# a display, or HgiMetal, without a window: UsdImagingGLEngine, HdxTaskController, and a program that asks
+# the render buffers for their textures. Each picture against that of a program with the setting off.
+set(_prism_stock_hgi)
+set(_prism_stock_device vulkan)
+set(_prism_stock_environment "${_prism_test_environment};PRISM_HYDRA_NATIVE_TASKS=0")
+set(_prism_stock_parts pictures:engine pictures:controller pictures:own again:engine again:controller
+    again:native selection:engine selection:controller outputs:engine outputs:controller changes:engine
+    changes:controller others off faults:engine faults:own lost memory:engine memory:controller)
+if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND PRISM_ENABLE_VULKAN AND TARGET hgiGL)
     if(WIN32)
-        set(_prism_stock_gl opengl32 user32 gdi32)
+        set(_prism_stock_hgi opengl32 user32 gdi32 psapi)
     else()
         find_package(OpenGL COMPONENTS EGL OpenGL)
         if(TARGET OpenGL::EGL)
-            set(_prism_stock_gl OpenGL::EGL OpenGL::OpenGL)
+            set(_prism_stock_hgi OpenGL::EGL OpenGL::OpenGL)
         endif()
     endif()
-    if(_prism_stock_gl)
-        add_executable(prism_hydra_stock_presentation_test tests/hydra/stock_presentation_test.cpp)
-        target_include_directories(prism_hydra_stock_presentation_test PRIVATE ${PXR_INCLUDE_DIRS})
-        target_link_libraries(prism_hydra_stock_presentation_test PRIVATE
-            usdImagingGL hdx hgi garch hd ${PXR_LIBRARIES} ${_prism_stock_gl})
-        set_target_properties(prism_hydra_stock_presentation_test PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
-        add_dependencies(prism_hydra_stock_presentation_test hdPrism)
-        foreach(_part pictures:engine pictures:controller pictures:own again:engine again:controller
-                again:native selection:engine selection:controller outputs:engine outputs:controller
-                changes:engine changes:controller others off faults:engine faults:own lost memory:engine
-                memory:controller)
-            string(REPLACE ":" "_" _name "${_part}")
-            add_test(NAME prism_hydra_stock_presentation_${_name}_vulkan
-                COMMAND prism_hydra_stock_presentation_test ${_part}
-                    "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" /World/Camera
-                    "${CMAKE_BINARY_DIR}/card_presentation/cache")
-            set_tests_properties(prism_hydra_stock_presentation_${_name}_vulkan PROPERTIES
-                ENVIRONMENT "${_prism_test_environment};PRISM_HYDRA_NATIVE_TASKS=0"
-                LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77 TIMEOUT 900)
-        endforeach()
-        # The camera goes on moving on the CPU device.
-        set_property(TEST prism_hydra_stock_presentation_lost_vulkan APPEND PROPERTY
-            ENVIRONMENT PRISM_GPU_SIMULATE_DEVICE_LOST=25 PRISM_GPU_STRICT=0)
-    endif()
+elseif(PRISM_ENABLE_METAL AND TARGET hgiMetal)
+    set(_prism_stock_hgi hgiMetal)
+    set(_prism_stock_device metal)
+    list(APPEND _prism_stock_environment PRISM_DISABLE_VULKAN=1)
+    # The depth from the last preview to the finished picture, and draws without StartFrame.
+    list(APPEND _prism_stock_parts settled:engine settled:controller settled:native unframed)
+endif()
+if(_prism_stock_hgi AND TARGET usdImagingGL)
+    add_executable(prism_hydra_stock_presentation_test tests/hydra/stock_presentation_test.cpp)
+    target_include_directories(prism_hydra_stock_presentation_test PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_stock_presentation_test PRIVATE
+        usdImagingGL hdx hgi garch hd ${PXR_LIBRARIES} ${_prism_stock_hgi})
+    set_target_properties(prism_hydra_stock_presentation_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    add_dependencies(prism_hydra_stock_presentation_test hdPrism)
+    foreach(_part ${_prism_stock_parts})
+        string(REPLACE ":" "_" _name "${_part}")
+        add_test(NAME prism_hydra_stock_presentation_${_name}_${_prism_stock_device}
+            COMMAND prism_hydra_stock_presentation_test ${_part}
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" /World/Camera
+                "${CMAKE_BINARY_DIR}/card_presentation/cache")
+        set_tests_properties(prism_hydra_stock_presentation_${_name}_${_prism_stock_device} PROPERTIES
+            ENVIRONMENT "${_prism_stock_environment}"
+            LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77 TIMEOUT 900)
+    endforeach()
+    # The camera goes on moving on the CPU device.
+    set_property(TEST prism_hydra_stock_presentation_lost_${_prism_stock_device} APPEND PROPERTY
+        ENVIRONMENT PRISM_GPU_SIMULATE_DEVICE_LOST=25 PRISM_GPU_STRICT=0)
 endif()
 # The same in viewports that draw with HgiMetal, without a window: moves, resizes, switches of the setting,
 # the device and the renderer, a selection, two viewports, and faults of the copies.
@@ -432,6 +440,19 @@ if(PRISM_ENABLE_METAL AND TARGET hgiMetal)
     set_tests_properties(prism_hydra_card_presentation_metal PROPERTIES TIMEOUT 900
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_HYDRA_NATIVE_TASKS=1;PRISM_TEST_PRESENTATION=1"
         LABELS gpu RESOURCE_LOCK gpu)
+    # Depth uploads into HgiMetal's textures: the delegate's own must be exact, OpenUSD's are reported.
+    set(_prism_metal_depth_sources tests/hydra/metal_depth_test.mm src/hydra/metal_depth.mm)
+    set_source_files_properties(${_prism_metal_depth_sources} PROPERTIES
+        LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+    add_executable(prism_hydra_metal_depth_test ${_prism_metal_depth_sources})
+    target_compile_definitions(prism_hydra_metal_depth_test PRIVATE PRISM_HAS_HGI_METAL=1)
+    target_include_directories(prism_hydra_metal_depth_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_metal_depth_test PRIVATE
+        hgiMetal hgi ${PXR_LIBRARIES} "-framework Metal" "-framework Foundation")
+    add_test(NAME prism_hydra_metal_depth COMMAND prism_hydra_metal_depth_test)
+    set_tests_properties(prism_hydra_metal_depth PROPERTIES TIMEOUT 120
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77)
 endif()
 # Materials follow incremental edits of an open session (value edit, texture connected and disconnected,
 # topology): the image equals a fresh engine's after each edit. On Vulkan a structural edit plans a new
@@ -702,6 +723,8 @@ foreach(_mode alpha settings-before-index converge-without-execute repeated-exec
         COMMAND prism_hydra_host_contract_test ${_mode} "${_prism_host_scene}")
     set_tests_properties(prism_hydra_host_${_name} PROPERTIES ENVIRONMENT "${_prism_host_env}")
 endforeach()
+# Skipped where no preview takes a time that is waited for.
+set_tests_properties(prism_hydra_host_preview_wait PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME prism_hydra_host_working_spaces
     COMMAND prism_hydra_host_contract_test working-spaces
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/color_management.usda")
@@ -1222,11 +1245,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         COMMAND prism_hydra_scene_bridge_test coverage)
     set_tests_properties(prism_hydra_coverage_cpu PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
-    # The previews of interactive hosts (prism:preview:mode): the default
-    # approximate one (full size, the same image for every seed, nothing left
-    # in the accumulation; on a GPU against the CPU) and the direct one (size,
-    # agreement with a direct-light render, the accumulation after it,
-    # holdSamples and denoising).
+    # The previews of interactive hosts (prism:preview:mode): the sizes of both
+    # modes, the hand-over (holdSamples, holdMs), and the default filtered one
+    # (the same image for every seed, nothing left in the accumulation; on a
+    # GPU against the CPU).
     add_test(NAME prism_hydra_preview_mode_cpu
         COMMAND prism_hydra_scene_bridge_test preview-mode cpu)
     set_tests_properties(prism_hydra_preview_mode_cpu PROPERTIES TIMEOUT 600

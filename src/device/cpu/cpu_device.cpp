@@ -612,14 +612,10 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
     const bool through = request.writeThrough && scene.transparentBackground();
     if (through) *request.backgroundLight = state->lights->backgroundLight * settings.exposureScale;
     TraceOverrides overrides;
-    if (request.directOnly) {
-        overrides.depthLimit = 2;
-        overrides.noMnee = true;
-    }
-    if (request.approximate) {
+    if (request.filtered) {
         // A short path trace (direct light and the first bounces), filtered
-        // by the session (FilterApproximatePreview).
-        overrides.depthLimit = kApproximateDepth;
+        // by the session (FilterPreviewOnHost).
+        overrides.depthLimit = kFilteredPreviewDepth;
         overrides.noMnee = true;
     }
     tbb::parallel_for(

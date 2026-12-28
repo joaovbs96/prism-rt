@@ -157,6 +157,7 @@ nav:
           - Hydra render delegate: hydra.md
           - PrismRT Viewer (preview): viewer.md
           - The first GPU image: gpu_startup.md
+          - Previews while moving: previews.md
           - Curves and hair: curves.md
           - Volumes: volumes.md
           - Faster renders: performance_tuning.md

@@ -1,6 +1,6 @@
 #pragma once
 
-// Approximate previews that stay on a Vulkan device (device/card_picture.h): the traced colour
+// Filtered previews that stay on a Vulkan device (device/card_picture.h): the traced colour
 // and hits are filtered and finished there (shaders/gpu/preview_present.hlsl, after the Vulkan
 // file of that name), into memory that OpenGL or another Vulkan device imports. Windows and Linux.
 

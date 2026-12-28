@@ -83,22 +83,22 @@ The program finds hdPrism through `PXR_PLUGINPATH_NAME`, as [Hydra render delega
 | --- | --- | --- |
 | Who shows the picture | Any program that calls `Map()`, and Hydra's tasks | `HdxAovInputTask`, or a program that calls `GetResource(false)` itself |
 | Which way a preview takes | Card, host memory, upload to the viewport | A copy inside the card |
-| Graphics API | Any, or none | HgiGL on the card that renders, with the Vulkan device, on Windows and Linux |
+| Graphics API | Any, or none | The card that renders: HgiGL with the Vulkan device on Windows and Linux, HgiMetal with the Metal device on macOS |
 | How PrismRT gets the Hgi | Not needed | From the drivers of the render index (`HdRenderIndex::New`); `UsdImagingGLEngine` passes its own |
 | Outputs | All, in every format | The picture comes from the `color` output (four 32-bit floats), the depth from `depth` (one 32-bit float), if it is bound. Previews stay on the card only while every bound output is one of these or `primId`, `instanceId` or `elementId` as 32-bit integers. Another output, such as `normal`, takes them through host memory |
-| Which pictures | All | Approximate previews (`prism:preview:mode`). The first two pictures of a viewport, all passes and the finished picture always go through host memory |
+| Which pictures | All | Filtered previews (`prism:preview:mode`). The first two pictures of a viewport, all passes and the finished picture always go through host memory |
 | What OpenGL needs | Nothing | OpenGL 4.5 with `GL_EXT_memory_object` and `GL_EXT_semaphore`, and their `_fd` forms on Linux or `_win32` forms on Windows. Without them the reason is `the viewport's OpenGL cannot import memory` |
-| Thread and context | Any thread for `Map()` | The thread that draws, with its OpenGL context current, and always the same context. The `Execute` of the render task runs on this thread too. The context needs no window |
+| Thread and context | Any thread for `Map()` | The thread that draws. The `Execute` of the render task runs on this thread too. OpenGL: with its context current, and always the same context, which needs no window |
 
-**Order of the calls.** Resolve both buffers, then call `GetResource` of the colour, then of the depth, in the drawing context, at every draw. Both textures are valid until the next `GetResource` of the colour. An empty answer of the colour means that this picture is in host memory: map both buffers then. The depth gives a texture only right after the colour gave one.
+**Order of the calls.** Resolve both buffers, then call `GetResource` of the colour, then of the depth, on the thread that draws, at every draw. Both textures are valid until the next `GetResource` of the colour. An empty answer of the colour means that this picture is in host memory: map both buffers then. The depth gives a texture only right after the colour gave one.
 
-**What the textures hold.** The values that `Map()` gives: the colour premultiplied and linear, in the space of `prism:color:outputSpace` (the working space by default), without the viewport's background, as `HgiFormatFloat32Vec4`; the depth from 0 to 1 as `HgiFormatFloat32`, a depth texture. `Map()` can also give a depth below 0, for a surface in front of the near plane; the texture holds 0 there. The first row is the bottom one. Both have the size of the render buffers and one mip level. `HgiTexture::GetRawResource()` is the OpenGL name of a texture.
+**What the textures hold.** The values that `Map()` gives: the colour premultiplied and linear, in the space of `prism:color:outputSpace` (the working space by default), without the viewport's background, as `HgiFormatFloat32Vec4`; the depth from 0 to 1 as `HgiFormatFloat32`, a depth texture. `Map()` can also give a depth below 0, for a surface in front of the near plane; the texture holds 0 there with OpenGL, and the value itself with Metal. The first row is the bottom one. Both have the size of the render buffers and one mip level. `HgiTexture::GetRawResource()` is the OpenGL name of a texture, or with HgiMetal its `MTLTexture`. With HgiMetal the copies are committed to the queue of the Hgi (`HgiMetal::GetQueue()`) and `GetResource` does not wait for them: read the textures through the Hgi or in a command buffer committed to that queue afterwards. Work on another queue can see an older picture.
 
 **What the program may do with them.** They are copies for the program: it can read them and draw over them, as Hydra's tasks do. It may not
 
 - keep a handle over the next `GetResource` of the colour, or destroy it,
-- use a handle in another OpenGL context,
-- destroy its Hgi before the render index, or give the delegate another one later. Hydra's own tasks have the same rule. At the end, with the context current: the task controller, the render index, the delegate, the program's own textures, the Hgi.
+- use a handle in another OpenGL context, or on another Metal device,
+- destroy its Hgi before the render index, or give the delegate another one later. Hydra's own tasks have the same rule. At the end, with an OpenGL context current: the task controller, the render index, the delegate, the program's own textures, the Hgi.
 
 **Reading the pixels as well.** `Map()` works at any time. The ids and the depth cost no copy from the card, because their values come to host memory with each preview. The colour does: each read waits for the card. A program that reads most previews is better served by host memory, so they go that way until it stops (`presentationFallbackReason` is then `the host reads the previews`).
 
@@ -116,7 +116,7 @@ m_engine = std::make_unique<UsdImagingGLEngine>(parameters);
 
 ```cpp
 // The driver has to live as long as the render index, and the Hgi longer.
-m_hgi = Hgi::CreateNamedHgi(HgiTokens->OpenGL);
+m_hgi = Hgi::CreatePlatformDefaultHgi(); // HgiGL, on macOS HgiMetal
 m_driver = {HgiTokens->renderDriver, VtValue(m_hgi.get())};
 m_delegate = HdRendererPluginRegistry::GetInstance().CreateRenderDelegate(TfToken("HdPrismRendererPlugin"));
 m_index.reset(HdRenderIndex::New(m_delegate.Get(), {&m_driver}));
@@ -148,7 +148,7 @@ The scene comes in as with any delegate. For a USD stage that is OpenUSD's `UsdI
 **A program that draws itself** runs only the render task, which `HdxTaskController::GetRenderingTasks()` gives when the controller is made with `gpuEnabled` false, and asks the buffers. Its render index has the driver as above. `Upload` maps a buffer, copies the pixels into a texture of the program and unmaps it; `Present` draws the two textures. Both stand for what such a program has already. `HdxTaskController::IsConverged` says when the render is finished; execute and show once more then, because it may have ended after the buffers were read. A controller made with `gpuEnabled` true has more tasks and says so only if all of them run, so a program that runs only its render task asks that one (`HdxRenderTask::IsConverged`):
 
 ```cpp
-// After each Execute, on the thread and in the OpenGL context that draw.
+// After each Execute, on the thread that draws, with OpenGL in its context.
 void Show()
 {
     HdRenderBuffer* const colour = m_controller->GetRenderOutput(m_output);
@@ -174,7 +174,9 @@ void Show()
 
 **Turning it off.** Set `prism:hydra:gpuPresentation` to false, or `PRISM_HYDRA_GPU_PRESENTATION=0`. It works at the next draw, in both directions.
 
-**Where it is not possible** (the CPU device, another Hgi, the viewport on another graphics card, no OpenGL context), `GetResource` gives nothing and `Map()` the same pictures as before. A missing or other context is no failure: textures come again when the first context is current. If the graphics driver copies a picture wrongly, or three in a row too late, the previews go through host memory for the rest of the session, with one warning.
+**Where it is not possible** (the CPU device, another Hgi, the viewport on another graphics card, a thread without the OpenGL context), `GetResource` gives nothing and `Map()` the same pictures as before. With OpenGL, a missing or other context is no failure: textures come again when the first context is current. If the graphics driver copies a picture wrongly, or three in a row too late, the previews go through host memory for the rest of the session, with one warning.
+
+**Depth on macOS.** The depth texture of a preview has exactly the values that `Map()` gives. Everything that goes through host memory, such as the finished picture, is uploaded by OpenUSD, whose HgiMetal copies a depth between two pixel formats. On the one Mac tested (Apple silicon) the values arrive unchanged, but Metal's API validation (`MTL_DEBUG_LAYER=1`) refuses the copy and ends the program, with any renderer that gives Hydra's own tasks its depth from host memory. PrismRT's own tasks (`prism:hydra:nativeTasks`) are not affected.
 
 `prism_hydra_stock_presentation_test` runs the three programs, and these examples are parts of it.
 

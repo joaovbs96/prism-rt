@@ -197,7 +197,7 @@ In Hydra the default of `prism:denoise:enabled` follows Hydra's `enableInteracti
 
 ## Preview (`prism:preview:*`)
 
-The image a viewport shows while you move the camera, before the full render.
+The image a viewport shows while you move the camera, before the full render. [Previews while moving](previews.md) compares the modes.
 
 | Setting | Default | Range | CLI flag | Change | Meaning |
 | --- | --- | --- | --- | --- | --- |
@@ -206,17 +206,18 @@ The image a viewport shows while you move the camera, before the full render.
 | `prism:preview:targetMs` | 33 | 1 to 1000 | Hydra | None | Target time per preview, 1 to 1000 ms |
 | `prism:preview:maxDimension` | 0 | 0 to 1024 | Hydra | None | Longest edge, 16 to 1024 pixels; 0 is 96 on the CPU (up to 256 for the CPU preview that covers a GPU's preparation) and, on a GPU, the full resolution with adaptive previews (512 without) |
 | `prism:preview:refinementDelayMs` | 30 | 0 to 2000 | Hydra | None | Wait after a camera move, or after material values edited faster than this, before the full render, 0 to 2000 ms |
-| `prism:preview:mode` | `approximate` | | Hydra | None | `approximate`: a short path trace with an edge-aware filter, the same image for every frame of a still camera, at up to the viewport's resolution. `direct`: one sample per pixel of direct light only (the lights and emitters the camera sees, and the light that reaches the first surface it sees), noisy but unbiased. `pathTraced`: a reduced-resolution path trace (the full light transport). The default is `approximate` in interactive hosts and `pathTraced` when `enableInteractive` is false; a value set by the host or a prim wins |
-| `prism:preview:minScale` | 0.1 | 0.1 to 1 | Hydra | None | Approximate and direct previews: the smallest preview, as a fraction of the viewport's long edge, 0.1 to 1. Previews are sized to `targetMs` between this and the full viewport, and magnified bilinearly. The default is 0.1 in interactive hosts and 0.5 when `enableInteractive` is false; a value set by the host or a prim wins |
-| `prism:preview:denoise` | false | | Hydra | None | Direct previews: denoise with the albedo and normal guides at fast quality (on the GPU device's denoiser, or OIDN on the CPU). The raw preview shows while the denoiser's kernels build. Approximate previews are filtered already and are never denoised |
-| `prism:preview:holdSamples` | 0 | 0 and up | Hydra | None | After an approximate or direct preview, keeps it on display until the full render has this many samples (0: from the first pass). Ends after `holdMs`, so a slow render is never frozen |
-| `prism:preview:holdMs` | 0 (`PRISM_PREVIEW_HOLD_MS`) | 0 to 2000 | Hydra | None | The longest an approximate or direct preview stays on display after the full render starts, 0 to 2000 ms. Unset with `holdSamples` above 0: 500 ms |
+| `prism:preview:mode` | `filtered` | | Hydra | None | `filtered`: a short path trace with an edge-aware filter, the same image for every frame of a still camera, at up to the viewport's resolution. `pathTraced`: a reduced-resolution path trace (the full light transport). The default is `filtered` in interactive hosts and `pathTraced` when `enableInteractive` is false; a value set by the host or a prim wins |
+| `prism:preview:minScale` | 0.1 | 0.1 to 1 | Hydra | None | Filtered previews: the smallest preview, as a fraction of the viewport's long edge, 0.1 to 1. Previews are sized to `targetMs` between this and the full viewport, and magnified bilinearly. The default is 0.1 in interactive hosts and 0.5 when `enableInteractive` is false; a value set by the host or a prim wins |
+| `prism:preview:holdSamples` | 0 | 0 and up | Hydra | None | After a filtered preview, keeps it on display until the full render has this many samples (0: from the first pass). Ends after `holdMs`, so a slow render is never frozen |
+| `prism:preview:holdMs` | 0 (`PRISM_PREVIEW_HOLD_MS`) | 0 to 2000 | Hydra | None | The longest a filtered preview stays on display after the full render starts, 0 to 2000 ms. Unset with `holdSamples` above 0: 500 ms |
 
 Hydra's own `enableInteractive` setting (`HdRenderSettingsTokens`, true by default; batch hosts set it false) also turns the preview off: there is a preview only when both `enableInteractive` and `prism:preview:enabled` are true. `prism:preview:enabled` is for interactive hosts that stay interactive (progressive passes, tiles, camera changes) but want full-resolution frames, for example a host that captures stills from the viewport after a camera jump. The C++ and Python sessions have the same switch, `ProgressiveOptions::previewEnabled` (`preview_enabled`), also true by default.
 
-**Approximate previews.** In an interactive host the preview is approximate (`prism:preview:mode` `approximate`): one sample per pixel of a short path trace (direct light and the first bounces, up to five, or `prism:paths:maxDepth` when lower), through the pixel centres. An edge-aware filter then smooths it, guided by the surface each pixel's centre ray hits: its normal and its distance from the camera, so shadows stay soft and placed as in the render and silhouettes and creases stay sharp. Its noise does not depend on `prism:seed`, so a still camera shows the same image every frame. Fine shading detail is smoothed, and reflections and refractions in mirrors and glass are softened.
+**Filtered previews.** In an interactive host the preview is filtered (`prism:preview:mode` `filtered`): one sample per pixel of a short path trace (direct light and up to three more bounces, or `prism:paths:maxDepth` when lower), through the pixel centres. An edge-aware filter then smooths it, guided by the surface each pixel's centre ray hits: its normal and its distance from the camera, so shadows stay soft and placed as in the render and silhouettes and creases stay sharp. Its noise does not depend on `prism:seed`, so a still camera shows the same image every frame. Fine shading detail is smoothed, and reflections and refractions in mirrors and glass are softened.
 
-**Direct previews.** With `prism:preview:mode` `direct` the preview is direct light only: the camera's hit and one bounce towards the lights, with next-event estimation and the BSDF sample combined by multiple importance sampling as in the full render, and nothing after that bounce. It costs far less than a path trace, so it can be close to the viewport's resolution. Indirect light, glossy and glass reflections of lit surfaces, subsurface scattering, and light through a cutout (partial opacity) that takes the place of the bounce are missing, so a preview is darker than the render in places. The first full-resolution pass replaces it tile by tile as tiles finish; with `prism:preview:holdMs` above 0 it replaces it whole, for at most that long. Approximate and direct previews are sized to `prism:preview:targetMs` between `prism:preview:minScale` of the viewport and the full viewport (`prism:preview:maxDimension`, when set, caps them). A GPU's first preview is at most 1024 pixels. A camera move does not abandon an approximate or direct preview: it is finished and shown, then the next one starts from the new camera, so a camera that keeps moving still shows frames at the floor's size. The CPU preview that covers a GPU's preparation is approximate in `approximate` mode, so a viewport that opens a scene shows the approximate preview first, and path traced in `direct` mode. With `pathTraced`, a CPU preview is 96 pixels by default, coarse on a large viewport until the first pass. The C++ and Python sessions, the command line and batch Hydra hosts render as before: path-traced previews, or none.
+The first full-resolution pass replaces a filtered preview tile by tile as tiles finish; with `prism:preview:holdMs` above 0 it replaces it whole, for at most that long. Filtered previews are sized to `prism:preview:targetMs` between `prism:preview:minScale` of the viewport and the full viewport (`prism:preview:maxDimension`, when set, caps them). A GPU's first preview is at most 1024 pixels. A camera move does not abandon a filtered preview: it is finished and shown, then the next one starts from the new camera, so a camera that keeps moving still shows frames at the floor's size. The CPU preview that covers a GPU's preparation is filtered too, so a viewport that opens a scene shows a filtered preview first.
+
+**Path-traced previews.** With `prism:preview:mode` `pathTraced` the preview has the full light transport at a reduced resolution. A CPU preview is 96 pixels by default, coarse on a large viewport until the first pass. The C++ and Python sessions, the command line and batch Hydra hosts render as before: path-traced previews, or none.
 
 ## Selection (`prism:selection:*`)
 
@@ -248,7 +249,7 @@ See [Colour management](color_management.md).
 | Setting | Default | Range | CLI flag | Change | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | `prism:hydra:nativeTasks` | false (`PRISM_HYDRA_NATIVE_TASKS`; the usdview launchers set it to 1) | | Hydra | None | True: PrismRT's own tasks show the image, pick and highlight the selection in place of the host's stock Hydra tasks (`HdxAovInputTask`, `HdxPickFromRenderBufferTask`, `HdxColorizeSelectionTask`). False: the host keeps its stock tasks |
-| `prism:hydra:gpuPresentation` | true (`PRISM_HYDRA_GPU_PRESENTATION`) | | Hydra | None | Keeps the picture on the GPU: approximate previews are copied into the viewport's textures on the graphics card, where the viewport draws on the card that renders: the Vulkan device's with OpenGL (Windows and Linux), with PrismRT's own tasks (`prism:hydra:nativeTasks`) or the host's stock ones, and the Metal device's with Metal (macOS), with PrismRT's own tasks. A host with a viewport of its own finds what it needs in [For a program with its own viewport](hydra_internals.md#for-a-program-with-its-own-viewport). Everything else goes through host memory, and the statistic `presentationFallbackReason` names why. PrismRT checks the first pictures in each piece of shared memory; if the graphics driver copies one wrongly, or three in a row too late, the previews go through host memory for the rest of the session, with one warning. A single late picture goes through host memory alone. Switching the setting off and on again tries once more. False: every preview is read back from the card and uploaded to the viewport |
+| `prism:hydra:gpuPresentation` | true (`PRISM_HYDRA_GPU_PRESENTATION`) | | Hydra | None | Keeps the picture on the GPU: filtered previews are copied into the viewport's textures on the graphics card, where the viewport draws on the card that renders: the Vulkan device's with OpenGL (Windows and Linux) and the Metal device's with Metal (macOS), with PrismRT's own tasks (`prism:hydra:nativeTasks`) or the host's stock ones. A host with a viewport of its own finds what it needs in [For a program with its own viewport](hydra_internals.md#for-a-program-with-its-own-viewport). Everything else goes through host memory, and the statistic `presentationFallbackReason` names why. PrismRT checks the first pictures in each piece of shared memory; if the graphics driver copies one wrongly, or three in a row too late, the previews go through host memory for the rest of the session, with one warning. A single late picture goes through host memory alone. Switching the setting off and on again tries once more. False: every preview is read back from the card and uploaded to the viewport |
 | `prism:hydra:hostThreadPriority` | `auto` (`PRISM_HYDRA_HOST_THREAD_PRIORITY`) | | Hydra | None | `auto`, `above`, `highest` or `normal`: the priority of the host thread that runs the render pass while an interactive render is unconverged, on Windows. `auto` is one step above normal. `normal` leaves the thread alone |
 | `prism:hydra:keepPassScratch` | true in interactive hosts, false when `enableInteractive` is false (`PRISM_KEEP_PASS_SCRATCH`) | | Hydra | None | Keeps the render's working storage between camera moves at the same size, so a new render starts sooner. False frees it at each restart. The image is the same. The storage costs 20 bytes per pixel, 80 with denoising, per renderer (the `passScratchBytes` statistic reports it, [docs/hydra_internals.md](hydra_internals.md#memory-held-between-renders)); set it to false in hosts that render stills |
 | `prism:hydra:imageRevision` | read-only | | Hydra | None | The number of the `imageRevision` statistic, for hosts that read it often ([Skipping an `Execute`](hydra_internals.md#skipping-an-execute)) |
@@ -338,7 +339,6 @@ An image has one alpha per pixel, so it cannot hold everything that glass does t
 - The alpha includes what a surface reflects. A ball with a `UsdPreviewSurface` opacity of 0.1 has an alpha of 0.25 in the middle, not 0.19, because each of its two sides also reflects 4 % of the light.
 - Hair and other curves are opaque.
 - With the [studio backdrop](backdrop.md) on, glass shows the backdrop: it is the background.
-- The `direct` preview ends at the first glass surface, so solid glass is opaque in it until the full render starts.
 
 ## Pixel filter
 
@@ -351,7 +351,7 @@ Each ray counts for its own pixel only, so the noise of neighbouring pixels stay
 
 The colour, its alpha, the light AOVs and the denoiser's inputs are filtered alike, with the caustic pass too. Depth, normals, positions, ids, material AOVs, picking and the selection outline are not filtered: they are the surface at the pixel's centre.
 
-The `pathTraced` and `direct` previews use the filter too; the `approximate` preview renders pixel centres.
+The `pathTraced` preview uses the filter too; the `filtered` preview renders pixel centres.
 
 ## Adaptive sampling and time limit
 
@@ -412,7 +412,7 @@ Without the MaterialX libraries or the MDL SDK, no material compiles and every m
 PrismRT --scene scene.usda --camera /World/Camera --material-aov base_color --material-aov rough=specular_roughness --output out.exr
 ```
 
-- `SOURCE` is an input of the surface shader, or the path of a MaterialX element. For USD materials the path is the NodeGraph, the shader and the input: `NG/Mul/in2`. Without `SOURCE`, the name is used.
+- `SOURCE` is an input of the surface shader, or the path of a MaterialX element. For USD materials the path is the NodeGraph, the shader and the input: `NG/Mul/in2` ([more](#materials-built-from-bsdf-nodes)). Without `SOURCE`, the name is used.
 - Only EXR files get the layers. A Hydra host shows the same values as the AOVs `shader:<name>` ([Material AOVs](hydra.md#material-aovs)).
 - Values are taken once, at the first hit of each pixel centre, without colour conversion or denoising.
 - Pixels without the output are 0. A source that cannot be a value, such as a filename or a closure, gives NaN and a warning.
@@ -427,6 +427,41 @@ PrismRT --scene scene.usda --camera /World/Camera --material-aov base_color --ma
     <span data-k="Material">`standard_surface_wood_tiled.mtlx`, from the examples of the [MaterialX project](https://github.com/AcademySoftwareFoundation/MaterialX), Apache License 2.0; not included with PrismRT</span>
   </figcaption>
 </figure>
+
+### Materials built from BSDF nodes
+
+A material AOV is one value of the material's graph, read where the pixel's ray first hits. It is never worked out from the lobes. For one colour of the whole surface, whatever its lobes, use the [`albedo` AOV](hydra.md#aovs).
+
+`base_color` is an input of a ready-made surface shader, such as OpenPBR or Standard Surface. A material that mixes or layers its own lobes has no such input. There, give the path of the value instead:
+
+```
+NG (the node graph)
+├─ diffuse1   oren_nayar_diffuse_bsdf   color
+├─ metal1     conductor_bsdf            roughness
+└─ mix1       mix                       fg = metal1, bg = diffuse1, mix
+```
+
+| You want | `--material-aov` | Hydra AOV | Result |
+| --- | --- | --- | --- |
+| The colour of the diffuse lobe | `diffuse=NG/diffuse1/color` | `shader:NG/diffuse1/color` | The colour, also when a texture or other nodes feed it |
+| The roughness of the metal lobe | `rough=NG/metal1/roughness` | `shader:NG/metal1/roughness` | The two roughness values, `rough.X` and `rough.Y` in the EXR |
+| How much metal there is | `metal=NG/mix1/mix` | `shader:NG/mix1/mix` | The weight of `fg`, as the material gives it; `bg` has 1 minus it |
+| The base colour | `base_color` | `shader:base_color` | 0: this material's surface shader has no input of that name |
+| A lobe | `lobe=NG/mix1/fg` | `shader:NG/mix1/fg` | NaN and a warning (an error with `--strict`): a lobe depends on the light and the view, so it has no single value |
+
+**What you get**
+
+- Each AOV holds the value as it goes into its lobe, before any weight. For the share of a lobe in the material, write the weights as AOVs too and multiply them. The `mix` of a `mix` node and the `weight` of a lobe are such weights.
+- A `layer` node has no weight: how much of its base shows depends on the view. Read the inputs of its lobes instead.
+- A path finds only an input that the material sets, by a value or a connection. An input left at its default gives 0, not the default: set the value in the file.
+- A path counts only for the materials that have it; on the others the AOV is 0. A warning appears only when no material of the scene has it. To get one picture of a scene with several kinds of materials, write one AOV for each kind and add them up.
+
+**Which path to write**
+
+- In a USD file, put the shaders in a `NodeGraph` prim and give each shader of a material its own name. For shaders directly under the `Material` prim, the graph gets a name made from the material's, which differs from one material to the next.
+- All shaders of a USD material count as one graph. Keep them in one `NodeGraph` prim. With several, the graph has the name of the `NodeGraph` whose shader feeds the surface shader's first connected input, and the shaders of the others are found under that name too.
+- An output of a USD `NodeGraph` is not found: name the input of a shader.
+- In a `.mtlx` file given to `--material`, the path can also be an output of a node graph, such as `NG/my_mask`. Nodes outside a node graph have no graph in their path: `diffuse1/color`.
 
 ## Thread count
 

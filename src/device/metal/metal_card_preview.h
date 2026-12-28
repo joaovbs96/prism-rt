@@ -1,6 +1,6 @@
 #pragma once
 
-// Approximate previews that stay on the Metal device (device/card_picture.h): filtered and finished
+// Filtered previews that stay on the Metal device (device/card_picture.h): filtered and finished
 // there (shaders/gpu/metal/preview_present.hlsl), into a buffer that a host's Metal viewport on the
 // same device copies into its textures. Objective-C++.
 

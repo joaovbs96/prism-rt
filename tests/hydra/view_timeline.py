@@ -77,8 +77,7 @@ check([r["view"] for r in cameras] == list(range(cameras[0]["view"], cameras[0][
       len(cameras) > REPEATS * 5, f"each camera change has the next revision ({len(cameras)})")
 check(all(r["value"] == WIDTH << 32 | HEIGHT for r in cameras), "camera changes carry the picture's size")
 
-# A preview's own denoise belongs to the preview and has no sample count.
-previews, passes, denoises = of("preview"), of("pass"), [r for r in of("denoise") if r["value"]]
+previews, passes, denoises = of("preview"), of("pass"), of("denoise")
 owners = {r["picture"]: r for r in previews + passes + denoises}
 check(len(owners) == len(previews) + len(passes) + len(denoises) and 0 not in owners, "each picture has its own number")
 check(bool(denoises) == (denoise == "replace"), "denoises are recorded when the denoiser runs")

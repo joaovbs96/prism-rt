@@ -699,13 +699,10 @@ void SceneBridge::Render()
                        settings.mnee, settings.causticPass};
     progressive.transparentEscapes = snapshot->domeCount == 0 || !settings.domeLightCameraVisibility;
     progressive.previewEnabled = settings.previewEnabled && settings.enableInteractive;
-    progressive.previewMode = settings.previewMode == RenderSettings::PreviewMode::Approximate
-                                  ? prism::session::PreviewMode::Approximate
-                              : settings.previewMode == RenderSettings::PreviewMode::Direct
-                                  ? prism::session::PreviewMode::Direct
+    progressive.previewMode = settings.previewMode == RenderSettings::PreviewMode::Filtered
+                                  ? prism::session::PreviewMode::Filtered
                                   : prism::session::PreviewMode::PathTraced;
     progressive.previewMinScale = settings.previewMinScale;
-    progressive.previewDenoise = settings.previewDenoise;
     progressive.previewHoldSamples = settings.previewHoldSamples;
     progressive.previewHoldMs = settings.previewHoldMs;
     progressive.cpuReservedThreads = settings.cpuReservedThreads;
@@ -1237,13 +1234,9 @@ VtDictionary SceneBridge::GetStats() const
     result["previewWaitMilliseconds"] = VtValue(_impl->previewWaitMilliseconds);
     result["previewWidth"] = VtValue(static_cast<int64_t>(engineStats.previewWidth));
     result["previewHeight"] = VtValue(static_cast<int64_t>(engineStats.previewHeight));
-    // prism:preview:mode direct: the last preview was direct light only, and
-    // denoised (prism:preview:denoise) in previewDenoiseMilliseconds; direct
-    // previews over prism:preview:targetMs, and passes held back after one.
-    result["previewDirect"] = VtValue(engineStats.previewDirect);
+    // The last preview's mode (session::PreviewMode), filtered previews over
+    // prism:preview:targetMs, and passes held back after one.
     result["previewMode"] = VtValue(int64_t(engineStats.previewMode));
-    result["previewDenoised"] = VtValue(engineStats.previewDenoised);
-    result["previewDenoiseMilliseconds"] = VtValue(engineStats.previewDenoiseMilliseconds);
     result["previewOverTarget"] = VtValue(static_cast<int64_t>(engineStats.previewOverTarget));
     result["previewHeldPasses"] = VtValue(static_cast<int64_t>(engineStats.previewHeldPasses));
     result["instanceCount"] = VtValue(static_cast<int64_t>(

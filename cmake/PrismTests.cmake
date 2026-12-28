@@ -225,7 +225,7 @@ add_test(NAME prism_hair_program_loops_test COMMAND prism_hair_program_loops_tes
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/curves_hair.usda")
 set_tests_properties(prism_hair_program_loops_test PROPERTIES TIMEOUT 300
     ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/shader_compile/hair_loops")
-# The approximate preview's filter on each GPU device against the host's,
+# The filtered preview's filter on each GPU device against the host's,
 # bit for bit (exit code 77: no such device).
 if(PRISM_ENABLE_VULKAN OR PRISM_ENABLE_METAL)
     add_executable(prism_preview_filter_test tests/unit/devices/preview_filter_test.cpp)
@@ -1788,6 +1788,12 @@ add_test(NAME prism_cli_explicit_device_test
         "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_explicit_device.exr"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_explicit_device.cmake")
 set_tests_properties(prism_cli_explicit_device_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+add_test(NAME prism_cli_refused_curves_test
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/curves_refused.usda"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_refused_curves.exr"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_refused_curves.cmake")
+set_tests_properties(prism_cli_refused_curves_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
 # Folded class compiles keep the class compile's image (tests/unit/materials/fold_modes_images.cmake):
 # a UDIM texture read through a primvar reader, texture coordinate sets by name.
 if(TARGET prism_compare_images)

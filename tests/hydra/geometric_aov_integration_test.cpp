@@ -88,7 +88,7 @@ int RunGeometricAovIntegrationTests()
             subset.camera.focalLength = 50;
             subset.camera.focusDistance = 3;
             subset.bindings.resize(1);
-            // The path-traced preview mode: an approximate one previews a
+            // The path-traced preview mode: a filtered one previews a
             // geometric-only view before its pass (preview_mode_test).
             auto settings = subset.bridge->GetSettings(); settings.samples = 1;
             settings.previewMode = decltype(settings.previewMode)::PathTraced;

@@ -119,7 +119,6 @@ TfToken const _previewMaxDimension(prism::settings::key::previewMaxDimension);
 TfToken const _refinementDelayMs(prism::settings::key::refinementDelayMs);
 TfToken const _previewMode(prism::settings::key::previewMode);
 TfToken const _previewMinScale(prism::settings::key::previewMinScale);
-TfToken const _previewDenoise(prism::settings::key::previewDenoise);
 TfToken const _previewHoldSamples(prism::settings::key::previewHoldSamples);
 TfToken const _previewHoldMs(prism::settings::key::previewHoldMs);
 TfToken const _cpuWorkerPriority(prism::settings::key::cpuWorkerPriority);
@@ -242,8 +241,8 @@ bool _IsBadValue(TfToken const &key, VtValue const &value)
     return true;
 }
 
-// prism:preview:mode: the text approximate, direct or pathTraced; anything
-// else is not a mode.
+// prism:preview:mode: the text filtered or pathTraced; anything else is not a
+// mode.
 using PreviewMode = prism::hydra::RenderSettings::PreviewMode;
 
 std::optional<PreviewMode> _PreviewModeFrom(VtValue const &v)
@@ -252,15 +251,14 @@ std::optional<PreviewMode> _PreviewModeFrom(VtValue const &v)
     if (v.IsHolding<std::string>()) text = v.UncheckedGet<std::string>();
     else if (v.IsHolding<TfToken>()) text = v.UncheckedGet<TfToken>().GetString();
     else return std::nullopt;
-    if (text == "approximate") return PreviewMode::Approximate;
-    if (text == "direct") return PreviewMode::Direct;
+    if (text == "filtered") return PreviewMode::Filtered;
     if (text == "pathTraced") return PreviewMode::PathTraced;
     return std::nullopt;
 }
 
 char const *_PreviewModeName(PreviewMode mode)
 {
-    return mode == PreviewMode::Approximate ? "approximate" : mode == PreviewMode::Direct ? "direct" : "pathTraced";
+    return mode == PreviewMode::Filtered ? "filtered" : "pathTraced";
 }
 
 // prism:paths:mnee: a bool (true is on) or the text off, auto or on.
@@ -489,7 +487,6 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_refinementDelayMs, VtValue(d.refinementDelayMs)},
         {_previewMode, VtValue(std::string(_PreviewModeName(d.previewMode)))},
         {_previewMinScale, VtValue(d.previewMinScale)},
-        {_previewDenoise, VtValue(d.previewDenoise)},
         {_previewHoldSamples, VtValue(d.previewHoldSamples)},
         // Unset (-1) reads as 0 (holdSamples alone then holds half a second).
         {_previewHoldMs, VtValue(std::max(0, d.previewHoldMs))},
@@ -657,7 +654,6 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _refinementDelayMs) return VtValue(s.refinementDelayMs);
     if (key == _previewMode) return VtValue(std::string(_PreviewModeName(s.previewMode)));
     if (key == _previewMinScale) return VtValue(s.previewMinScale);
-    if (key == _previewDenoise) return VtValue(s.previewDenoise);
     if (key == _previewHoldSamples) return VtValue(s.previewHoldSamples);
     if (key == _previewHoldMs) return VtValue(std::max(0, s.previewHoldMs));
     if (key == _cpuWorkerPriority) return VtValue(std::string(prism::CpuWorkerPriorityName(s.cpuWorkerPriority)));
@@ -757,7 +753,7 @@ void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &valu
     // enableInteractive changes their defaults. A preview mode that is not
     // one is ignored and stays implicit.
     if (key == _previewMode && !_PreviewModeFrom(value)) {
-        TF_WARN("PrismRT: prism:preview:mode takes approximate, direct or pathTraced; retaining the previous value");
+        TF_WARN("PrismRT: prism:preview:mode takes filtered or pathTraced; retaining the previous value");
         return;
     }
     if (_IsBadValue(key, value)) return;  // nor is it an explicit value
@@ -967,13 +963,13 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         const std::string denoiseKey = _denoise.GetString();
         if (!_hostSettings.count(denoiseKey) && !_authoredSettings.count(denoiseKey))
             s.denoise = s.enableInteractive && prism::defaults::ViewportDenoise();
-        // The same for prism:preview:mode: approximate in an interactive host. (A
+        // The same for prism:preview:mode: filtered in an interactive host. (A
         // batch host has no preview; the mode only reports what it would be.)
         const std::string modeKey = _previewMode.GetString();
         const auto authoredMode = _authoredSettings.find(modeKey);
         const bool explicitMode = _hostSettings.count(modeKey) ||
             (authoredMode != _authoredSettings.end() && _PreviewModeFrom(authoredMode->second));
-        if (!explicitMode) s.previewMode = s.enableInteractive ? PreviewMode::Approximate : PreviewMode::PathTraced;
+        if (!explicitMode) s.previewMode = s.enableInteractive ? PreviewMode::Filtered : PreviewMode::PathTraced;
         // And prism:preview:minScale.
         const std::string scaleKey = _previewMinScale.GetString();
         if (!_hostSettings.count(scaleKey) && !_authoredSettings.count(scaleKey))
@@ -993,8 +989,6 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         const float scale = _Get(value, s.previewMinScale);
         s.previewMinScale = std::isfinite(scale) ? std::clamp(scale, 0.1f, 1.0f) : s.previewMinScale;
     }
-    else if (key == _previewDenoise)
-        s.previewDenoise = _Get(value, s.previewDenoise);
     else if (key == _previewHoldSamples)
         s.previewHoldSamples = std::max(0, _Get(value, s.previewHoldSamples));
     else if (key == _previewHoldMs) {
@@ -1240,7 +1234,7 @@ VtValue PrismTaskDelegate::_DefaultSetting(TfToken const &key) const
     if (key == _denoise)
         return VtValue(_CurrentSettings().enableInteractive && prism::defaults::ViewportDenoise());
     if (key == _previewMode)
-        return VtValue(std::string(_CurrentSettings().enableInteractive ? "approximate" : "pathTraced"));
+        return VtValue(std::string(_CurrentSettings().enableInteractive ? "filtered" : "pathTraced"));
     if (key == _previewMinScale)
         return VtValue(_CurrentSettings().enableInteractive ? prism::hydra::kInteractivePreviewMinScale
                                                             : prism::hydra::kBatchPreviewMinScale);

@@ -4,13 +4,13 @@
     metersPerUnit = 1
     upAxis = "Y"
     subLayers = [
-        @./approximate_glossy_dome.usda@
+        @./filtered_glossy_dome.usda@
     ]
 )
 
-# approximate_glossy_dome.usda's sphere made diffuse only: the approximate
-# preview's dome directions (median cut, diffuse only) against the
-# path-traced render under the constant dome.
+# filtered_glossy_dome.usda's sphere made diffuse only: the filtered
+# preview's diffuse light from the constant dome against the path-traced render
+# of the same frame.
 over "World"
 {
     over "Metal"

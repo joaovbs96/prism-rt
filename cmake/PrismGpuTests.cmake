@@ -418,6 +418,19 @@ if(_prism_card_preview_gl AND PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN)
     # The previews go on through host memory, on the CPU device.
     set_property(TEST prism_card_preview_lost_vulkan APPEND PROPERTY
         ENVIRONMENT PRISM_GPU_SIMULATE_DEVICE_LOST=5 PRISM_GPU_STRICT=0)
+elseif(PRISM_ENABLE_METAL AND PRISM_BUILD_HYDRA)
+    # The Metal device's; prism_hydra_stock_presentation_* has their copies into HgiMetal's textures.
+    add_executable(prism_card_preview_test tests/unit/devices/card_preview_test.cpp)
+    target_link_libraries(prism_card_preview_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
+    foreach(_case kept lost)
+        add_test(NAME prism_card_preview_${_case}_metal COMMAND prism_card_preview_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" ${_case})
+        set_tests_properties(prism_card_preview_${_case}_metal PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache"
+            LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endforeach()
+    set_property(TEST prism_card_preview_lost_metal APPEND PROPERTY
+        ENVIRONMENT PRISM_GPU_SIMULATE_DEVICE_LOST=5 PRISM_GPU_STRICT=0)
 endif()
 
 # MDL layout parity: one material set in the compute kernel and as callable

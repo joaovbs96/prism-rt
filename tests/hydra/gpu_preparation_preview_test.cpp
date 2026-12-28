@@ -150,9 +150,9 @@ int RunGpuPreparationPreviewTests()
             Require(StringStat(stats, "prismDevice") == "cpu (preview while the GPU prepares)",
                     "The preview did not name itself in the device statistic");
             // The first image of an interactive viewport, before the GPU is
-            // ready, is the approximate preview (the default mode).
-            Require(Stat(stats, "previewPublishes") >= 1 && Stat(stats, "previewMode") == 2,
-                    "The preview that covers the GPU's preparation was not approximate");
+            // ready, is the filtered preview (the default mode).
+            Require(Stat(stats, "previewPublishes") >= 1 && Stat(stats, "previewMode") == 1,
+                    "The preview that covers the GPU's preparation was not filtered");
             const auto previewSamples = Stat(stats, "completedSamples");
             const auto previewPixels = Colors(fixture);
             Require(std::any_of(previewPixels.begin(), previewPixels.end(),

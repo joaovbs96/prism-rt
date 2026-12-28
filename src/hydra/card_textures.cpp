@@ -3,6 +3,7 @@
 #include "card_presentation.h"
 #include "core/frame_timeline.h"
 #include "device/card_picture.h"
+#include "metal_depth.h"
 #include "screen_pass.h"
 
 #include <pxr/base/gf/vec4f.h>
@@ -36,14 +37,25 @@ std::unique_ptr<ScreenPass> MakeCompositor(Hgi *hgi)
     return std::make_unique<ScreenPass>(hgi, "Prism presentation", std::move(fragment), uint32_t(sizeof(GfVec4f)));
 }
 
-std::unique_ptr<ScreenPass> MakeDepthCopier(Hgi *hgi)
+DepthCopier::DepthCopier(Hgi *hgi) : _hgi(hgi)
 {
+    if (FillsMetalDepth(hgi)) return;
     HgiShaderFunctionDesc fragment;
     HgiShaderFunctionAddTexture(&fragment, "source", 0);
-    HgiShaderFunctionAddConstantParam(&fragment, "scale", "vec4");
-    fragment.shaderCode = "void main() { gl_FragDepth=HgiGet_source(uvOut).r*scale.x; }";
-    return std::make_unique<ScreenPass>(hgi, "Prism depth", std::move(fragment), uint32_t(sizeof(GfVec4f)),
-                                        HgiAttachmentDesc(), ScreenPass::Output::kDepth);
+    fragment.shaderCode = "void main() { gl_FragDepth=HgiGet_source(uvOut).r; }";
+    _pass = std::make_unique<ScreenPass>(hgi, "Prism depth", std::move(fragment), 0, HgiAttachmentDesc(),
+                                         ScreenPass::Output::kDepth);
+}
+
+DepthCopier::~DepthCopier() = default;
+
+bool DepthCopier::IsValid() const { return !_pass || _pass->IsValid(); }
+
+bool DepthCopier::Copy(HgiTextureHandle const &from, HgiTextureHandle const &to)
+{
+    if (!_pass) return CopyMetalDepth(_hgi, from, to);
+    _pass->Draw(from, to, nullptr, false);
+    return true;
 }
 
 HgiTextureHandle MakeViewportTexture(Hgi *hgi, unsigned width, unsigned height, HgiFormat format,
@@ -83,45 +95,27 @@ void CardTextures::Drop()
     _picture.reset();
 }
 
-bool CardTextures::Prepare(Hgi *hgi, std::shared_ptr<CardPresentation> const &presentation)
+bool CardTextures::Prepare(Hgi *hgi, std::shared_ptr<CardPresentation> const &presentation, std::string *reason)
 {
+    std::string why;
+    bool notNow = false;
     if (!_importer) {
         _hgi = hgi;
         _presentation = presentation;
-        std::string reason;
-        _importer = CardImporter::Create(hgi, &reason);
-        if (!_importer) {
-            presentation->Fail(std::move(reason));
-            return false;
-        }
+        _importer = CardImporter::Create(hgi, &why, &notNow);
+    } else if (reason && !_importer->InContext()) {
+        notNow = true;
+        why = "the viewport draws in another graphics context than before";
     }
-    Count(true);
-    _importer->Release();
-    return true;
-}
-
-bool CardTextures::PrepareStock(Hgi *hgi, std::shared_ptr<CardPresentation> const &presentation, std::string *reason,
-                                bool *notNow)
-{
-    *notNow = false;
-    if (!_importer) {
-        _hgi = hgi;
-        _presentation = presentation;
-        _importer = CardImporter::Create(hgi, reason, notNow);
-        if (!_importer) {
-            if (!*notNow) presentation->Fail(*reason);
-            return false;
-        }
+    if (_importer && !notNow) {
+        Count(true);
+        _importer->Release();
+        return true;
     }
-    if (!_importer->InContext()) {
-        Count(false);
-        *notNow = true;
-        *reason = "the viewport draws in another graphics context than before";
-        return false;
-    }
-    Count(true);
-    _importer->Release();
-    return true;
+    Count(false);
+    if (!reason || !notNow) presentation->Fail(why);
+    if (reason) *reason = std::move(why);
+    return false;
 }
 
 CardTextures::Shown CardTextures::Show(std::shared_ptr<prism::device::CardPicture> const &picture,

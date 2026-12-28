@@ -1,6 +1,6 @@
 // A scene with more lights than the GPU devices take (LightLimitError in
 // src/device/gpu/dispatch_parts.h): a session on the GPU fails and says why,
-// one on the automatic device renders on the CPU.
+// one that allows the fallback renders on the CPU.
 //   prism_gpu_light_limit_test <vulkan|metal>
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -50,12 +50,12 @@ int main(int argc, char** argv)
         }
         check(error.find("requested and cannot render the scene (" + reason + ")") != std::string::npos,
               "a session on the GPU: \"" + error + "\"");
-        options.device = prism::DevicePreference::Auto;
+        options.allowFallback = true;
         prism_test::ScopedCerrCapture capture;
         renderer.createSession(scene, options).render();
         const std::string log = capture.End();
         check(log.find("(" + reason + "); rendering it with the CPU device") != std::string::npos,
-              "the automatic device: \"" + log + "\"");
+              "with the fallback: \"" + log + "\"");
     } catch (std::exception const& e) {
         check(false, e.what());
     }

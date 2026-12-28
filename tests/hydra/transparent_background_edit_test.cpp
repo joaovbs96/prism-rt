@@ -1,5 +1,6 @@
 // Glass before a dome hidden live (CPU device): the image of a fresh render, without converting
-// the scene again, and back. An output without alpha and the denoised preview.
+// the scene again, and back. An output without alpha, the preview and
+// the denoiser.
 #include "integration_fixture.h"
 #include "device/denoiser.h"
 
@@ -62,31 +63,17 @@ void Populate(Fixture& fixture)
                              {SdfPath("/Dome"), HdPrimTypeTokens->domeLight, Dome()}});
 }
 
-// The spread of the alpha in the middle of the pane's preview.
-float PreviewSpread(Fixture& fixture, bool denoise)
+// The mean alpha in the middle of the pane's preview.
+float PreviewAlpha(Fixture& fixture)
 {
-    auto settings = fixture.bridge->GetSettings();
-    // Only a direct preview is denoised.
-    settings.previewMode = std::decay_t<decltype(settings)>::PreviewMode::Direct;
-    settings.previewDenoise = denoise;
-    fixture.bridge->SetSettings(settings);
     fixture.Preview();
-    const auto stats = fixture.bridge->GetStats();
-    const auto denoised = stats.find("previewDenoised");
-    Require(denoised != stats.end() && denoised->second == VtValue(denoise),
-            "The preview is not denoised as set");
     const auto image = Read<float>(fixture.color);
-    float sum = 0.0f, squares = 0.0f;
+    float sum = 0.0f;
     int count = 0;
     for (int y = Fixture::Size * 3 / 8; y < Fixture::Size * 5 / 8; ++y)
-        for (int x = Fixture::Size * 3 / 8; x < Fixture::Size * 5 / 8; ++x, ++count) {
-            const float alpha = image[(size_t(y) * Fixture::Size + x) * 4 + 3];
-            sum += alpha;
-            squares += alpha * alpha;
-        }
-    const float mean = sum / float(count);
-    Require(mean > 0.1f && mean < 0.9f, "The preview does not see through the pane");
-    return std::sqrt(std::max(squares / float(count) - mean * mean, 0.0f));
+        for (int x = Fixture::Size * 3 / 8; x < Fixture::Size * 5 / 8; ++x, ++count)
+            sum += image[(size_t(y) * Fixture::Size + x) * 4 + 3];
+    return sum / float(count);
 }
 
 } // namespace
@@ -141,13 +128,14 @@ int RunTransparentBackgroundEditTests()
         fixture.Render();
         Require(Read<float>(fixture.color) == opaque, "The dome shown again differs from the first render");
         Require(builds() == before, "The dome's visibility converted the scene again");
-        if (prism::device::DenoisingAvailable()) {
+        {
             Fixture pane;
             Populate(pane);
             HideDome(pane, true);
-            const float raw = PreviewSpread(pane, false), clean = PreviewSpread(pane, true);
-            Require(clean < 0.6f * raw, "The denoised preview's alpha is as noisy as the raw one's");
-
+            const float preview = PreviewAlpha(pane);
+            Require(preview > 0.1f && preview < 0.9f, "The preview does not see through the pane");
+        }
+        if (prism::device::DenoisingAvailable()) {
             // Other denoise settings denoise a finished image again, without another sample.
             const auto denoised = [](Fixture& target, bool prefilter) {
                 auto settings = target.bridge->GetSettings();

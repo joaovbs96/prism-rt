@@ -1305,8 +1305,8 @@ int main(int argc, char **argv)
     // (CPU device).
     if (argc == 2 && std::string(argv[1]) == "preview-publication")
         return RunPreviewPublicationTests();
-    // `preview-mode cpu|vulkan|metal` runs only the direct-light preview
-    // checks (prism:preview:mode) on that device.
+    // `preview-mode cpu|vulkan|metal` runs only the checks of the preview
+    // modes (prism:preview:mode) on that device.
     prism::device::DevicePreference previewDevice{};
     if (argc == 3 && std::string(argv[1]) == "preview-mode" &&
         prism::device::ParseDevicePreference(argv[2], &previewDevice))

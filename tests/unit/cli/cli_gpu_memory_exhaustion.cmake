@@ -3,6 +3,7 @@
 # The two hooks only simulate the shortage.
 # -DPRISMRT=<exe> -DSCENE=<usda> -DOUTPUT=<image> -DDEVICE=<vulkan|metal> [-DHYDRA_RENDER=<exe>]
 unset(ENV{PRISM_DEVICE})
+include("${CMAKE_CURRENT_LIST_DIR}/auto_takes_software_vulkan.cmake")
 unset(ENV{PRISM_GPU_FREE_MEMORY_MIB})
 # The fallback is part of what this test checks.
 set(ENV{PRISM_GPU_STRICT} 0)

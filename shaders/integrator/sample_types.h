@@ -119,8 +119,8 @@ static const uint kMaxAllLights = 3u;
 static const int kAllLightsDepth = 8;
 static const float kAllLightsSharpPdf = 100.0f;
 
-// The approximate preview (PreviewRequest::approximate): the path's depth limit.
-static const int kApproximateDepth = 5;
+// The filtered preview (PreviewRequest::filtered): the path's depth limit.
+static const int kFilteredPreviewDepth = 5;
 
 // Spatial light selection loops over the analytic lights: at most this many.
 static const uint kMaxSpatialLights = 64u;

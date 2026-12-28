@@ -1,5 +1,5 @@
-// The approximate preview's filter on Metal (src/device/metal/
-// metal_preview_filter.mm), after shaders/gpu/approximate_filter.hlsl: one
+// The filtered preview's filter on Metal (src/device/metal/
+// metal_preview_filter.mm), after shaders/gpu/preview_filter_common.hlsl: one
 // pixel per thread. Both shader paths compile this file. The SPIRV-Cross path
 // (SPIR-V) binds each buffer at the index of its binding; the shader
 // converter's reads them from a descriptor heap of the same order.

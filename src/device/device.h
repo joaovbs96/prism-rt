@@ -236,15 +236,9 @@ struct PreviewRequest {
     unsigned previewWidth = 0, previewHeight = 0;
     unsigned seed = 0;
     SampleShading shading;
-    // Direct light only (the interactive preview mode): light seen by the
-    // camera and light reaching the first surface. The path ends after the
-    // first scattering vertex's BSDF sample (a depth limit of 2), so both
-    // strategies of that vertex are kept with their MIS weights; manifold
-    // NEE and the caustic pass are off.
-    bool directOnly = false;
-    // The approximate preview: a short path trace that the session filters
-    // (FilterApproximatePreview).
-    bool approximate = false;
+    // The filtered preview: a short path trace without manifold NEE that the
+    // session filters (FilterPreviewOnHost).
+    bool filtered = false;
     bool tracePrimary = false;
     // False: no path is traced (a view of geometric outputs only); writePixel
     // gets black with no coverage and, with tracePrimary, the primary hit.
@@ -261,17 +255,17 @@ struct PreviewRequest {
     std::function<void(unsigned px, unsigned py, Color3 const& through)> writeThrough;
     float* backgroundLight = nullptr;
     std::atomic<uint64_t>* colorPixels = nullptr;
-    // An approximate preview that stays on the device (RenderDevice::KeepsPreviews): it is
+    // A filtered preview that stays on the device (RenderDevice::KeepsPreviews): it is
     // filtered and finished there, and writePixel is not called.
     CardPreview* card = nullptr;
     // Receives the time spent tracing, without scene preparation.
     double* traceMilliseconds = nullptr;
 };
 
-// The approximate preview's filter (session FilterApproximatePreview) on a
+// The filtered preview's filter (session FilterPreviewOnHost) on a
 // device: the same values bit for bit. `colour` (RGBA float, rows top-down)
 // is filtered in place, its coverage kept; `guides` holds the session's
-// ApproximateGuidePixel per pixel (4 four-byte words: the normal and the
+// PreviewGuidePixel per pixel (4 four-byte words: the normal and the
 // distance), already sanitised.
 struct PreviewFilterRequest {
     float* colour = nullptr;
@@ -426,7 +420,7 @@ public:
     // vk_oidn's and the Metal device OIDN's Metal device when they can run
     // (host images are copied to the GPU), else this default.
     virtual std::shared_ptr<Denoiser> CreateDenoiser(std::string* error = nullptr);
-    // Filters the approximate preview on the device (PreviewFilterRequest);
+    // Filters the filtered preview on the device (PreviewFilterRequest);
     // false when it has no such filter or it fails, and the host filters.
     virtual bool FilterPreview(PreviewFilterRequest const& request) { (void)request; return false; }
 
@@ -455,8 +449,21 @@ PRISM_INTERNAL_API bool ReportGpuPrograms(SceneManager& scene, std::ostream& out
 // Creates the preferred device. If it is unavailable, falls back to the CPU
 // device and explains why in *note (when non-null). `options` disable
 // devices and set their initial texture budget (the renderer's).
+// Auto takes no software Vulkan device (TakesSoftwareVulkan).
 PRISM_INTERNAL_API std::unique_ptr<RenderDevice> CreateDevice(DevicePreference preference, DeviceResources const& options,
                                            std::string* note = nullptr);
+
+// Whether `preference` may take a Vulkan driver that runs on the processor
+// (VK_PHYSICAL_DEVICE_TYPE_CPU, e.g. lavapipe). It is no GPU: only a choice on
+// purpose takes it, of the Vulkan device or, with the Vulkan loader's
+// variables, of the driver.
+PRISM_INTERNAL_API bool TakesSoftwareVulkan(DevicePreference preference);
+
+// Why Vulkan's best device cannot render, empty if it can. `best`: the name of
+// the best device with ray queries, empty without one; `software`: it runs on
+// the processor; `withoutRayQueries`: the names of the devices passed over.
+PRISM_INTERNAL_API std::string VulkanRefusal(std::string const& best, bool software, bool takesSoftware,
+                                             std::string const& withoutRayQueries);
 
 // Tells the texture service that a device of `preference` may render next,
 // before its scene loads: the Vulkan and Metal devices read GPU texture

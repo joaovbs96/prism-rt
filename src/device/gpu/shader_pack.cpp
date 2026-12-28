@@ -6,11 +6,13 @@
 #include <zstd.h>
 
 #include <algorithm>
-#include <cstring>
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <sstream>
 #include <string_view>
+#include <utility>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -28,11 +30,21 @@ namespace prism::device::gpu {
 
 namespace {
 
-// The file: the magic, the note, the number of entries, then per entry its
-// key, offset, packed and unpacked size; after them the entries, each a zstd
-// frame with a checksum. Sizes are little-endian, as on every supported system.
-constexpr std::string_view kMagic = "PRISMSHADERPACK1";
-constexpr uint32_t kMaxEntries = 65536, kMaxText = 65536, kMaxShaderBytes = 256u << 20;
+// The file: the magic with the format's version, the head's digest and size, the head, the frames. The head:
+// the note, the number of frames, per frame its offset after the head, packed and unpacked size; the number of
+// entries, per entry its key, frame, position in it and size. A frame is a group's shaders, one after the
+// other, as one zstd frame with a checksum. Sizes are little-endian, as on every supported system.
+constexpr std::string_view kMagicName = "PRISMSHADERPACK";
+constexpr char kVersion = '2';
+constexpr uint32_t kMaxEntries = 65536, kMaxText = 65536, kMaxFrameBytes = 256u << 20, kMaxHeadBytes = 64u << 20;
+
+// FNV-1a. Not SourceDigest: that one changes with the shader caches' format.
+uint64_t HeadDigest(std::string const& head)
+{
+    uint64_t digest = 1469598103934665603ull;
+    for (unsigned char c : head) digest = (digest ^ c) * 1099511628211ull;
+    return digest;
+}
 
 template<class T> void Put(std::string& out, T value)
 {
@@ -50,10 +62,10 @@ template<class T> bool Get(std::istream& in, T* value)
     return bool(in.read(reinterpret_cast<char*>(value), sizeof(*value)));
 }
 
-bool GetText(std::istream& in, std::string* text)
+bool GetText(std::istream& in, std::string* text, uint32_t most)
 {
     uint32_t size = 0;
-    if (!Get(in, &size) || size > kMaxText) return false;
+    if (!Get(in, &size) || size > most) return false;
     text->resize(size);
     return bool(in.read(text->data(), std::streamsize(size)));
 }
@@ -96,40 +108,62 @@ std::filesystem::path KeptShaderFile(std::filesystem::path const& work, std::str
 }
 
 bool WriteShaderPack(std::filesystem::path const& file, std::string const& note,
-                     std::vector<std::pair<std::string, std::vector<char>>> const& entries, std::string* error)
+                     std::vector<ShaderPackEntry> const& entries, std::string* error)
 {
-    std::vector<std::vector<char>> packed;
-    uint64_t offset = kMagic.size() + 4 + note.size() + 4;
-    for (auto const& [key, bytes] : entries) {
-        std::vector<char>& out = packed.emplace_back(ZSTD_compressBound(bytes.size()));
+    // The groups in the order of their first entry.
+    std::map<size_t, uint32_t> frameOf;
+    std::vector<std::vector<char>> frames;
+    std::vector<uint32_t> positions;
+    for (ShaderPackEntry const& entry : entries) {
+        auto const [group, added] = frameOf.try_emplace(entry.group, uint32_t(frames.size()));
+        if (added) frames.emplace_back();
+        std::vector<char>& frame = frames[group->second];
+        if (entry.bytes.size() > kMaxFrameBytes - frame.size()) {
+            *error = "a group of shaders is too large";
+            return false;
+        }
+        positions.push_back(uint32_t(frame.size()));
+        frame.insert(frame.end(), entry.bytes.begin(), entry.bytes.end());
+    }
+    std::string head;
+    PutText(head, note);
+    Put(head, uint32_t(frames.size()));
+    uint64_t offset = 0;
+    for (std::vector<char>& frame : frames) {
+        std::vector<char> packed(ZSTD_compressBound(frame.size()));
         ZSTD_CCtx* context = ZSTD_createCCtx();
         ZSTD_CCtx_setParameter(context, ZSTD_c_compressionLevel, 19);
         ZSTD_CCtx_setParameter(context, ZSTD_c_checksumFlag, 1);
-        const size_t size = ZSTD_compress2(context, out.data(), out.size(), bytes.data(), bytes.size());
+        const size_t size = ZSTD_compress2(context, packed.data(), packed.size(), frame.data(), frame.size());
         ZSTD_freeCCtx(context);
         if (ZSTD_isError(size)) {
-            *error = std::string("cannot compress a shader: ") + ZSTD_getErrorName(size);
+            *error = std::string("cannot compress the shaders: ") + ZSTD_getErrorName(size);
             return false;
         }
-        out.resize(size);
-        offset += 4 + key.size() + 8 + 4 + 4;
+        Put(head, offset);
+        Put(head, uint32_t(size));
+        Put(head, uint32_t(frame.size()));
+        offset += size;
+        packed.resize(size);
+        frame = std::move(packed);
     }
-    std::string head(kMagic);
-    PutText(head, note);
     Put(head, uint32_t(entries.size()));
     for (size_t i = 0; i < entries.size(); ++i) {
-        PutText(head, entries[i].first);
-        Put(head, offset);
-        Put(head, uint32_t(packed[i].size()));
-        Put(head, uint32_t(entries[i].second.size()));
-        offset += packed[i].size();
+        PutText(head, entries[i].key);
+        Put(head, frameOf.at(entries[i].group));
+        Put(head, positions[i]);
+        Put(head, uint32_t(entries[i].bytes.size()));
     }
+    std::string start(kMagicName);
+    start += kVersion;
+    Put(start, HeadDigest(head));
+    PutText(start, head);
     std::filesystem::path partial = file;
     partial += ".tmp";
     {
         std::ofstream out(partial, std::ios::binary);
-        out.write(head.data(), std::streamsize(head.size()));
-        for (auto const& bytes : packed) out.write(bytes.data(), std::streamsize(bytes.size()));
+        out.write(start.data(), std::streamsize(start.size()));
+        for (auto const& bytes : frames) out.write(bytes.data(), std::streamsize(bytes.size()));
         if (!out.flush()) {
             *error = "cannot write " + Utf8(partial);
             return false;
@@ -148,22 +182,56 @@ ShaderPack::ShaderPack(std::filesystem::path file) : m_file(std::move(file))
         m_error = "cannot read it";
         return;
     }
-    std::error_code ignored;
-    const uint64_t size = std::filesystem::file_size(m_file, ignored);
-    std::string magic(kMagic.size(), '\0');
+    // The size of the open file: another one may take its name meanwhile.
+    const std::streamoff end = in.seekg(0, std::ios::end).tellg();
+    if (end < 0 || !in.seekg(0)) {
+        m_error = "cannot read it";
+        return;
+    }
+    const uint64_t size = uint64_t(end);
+    uint64_t digest = 0;
+    std::string magic(kMagicName.size() + 1, '\0'), text;
+    const bool named = in.read(magic.data(), std::streamsize(magic.size())) && magic.starts_with(kMagicName);
+    if (named && magic.back() != kVersion && magic.back() >= '1' && magic.back() <= '9') {
+        m_error = std::string("its format is version ") + magic.back() + ", this PrismRT reads version " + kVersion;
+        return;
+    }
+    if (named && magic.back() == kVersion && Get(in, &digest) &&
+        GetText(in, &text, uint32_t(std::min<uint64_t>(size, kMaxHeadBytes))) && HeadDigest(text) == digest &&
+        readHead(text, uint64_t(in.tellg()), size))
+        return;
+    m_note.clear();
+    m_frames.clear();
+    m_entries.clear();
+    m_error = named ? "it is damaged" : "it is damaged or no shader pack";
+}
+
+bool ShaderPack::readHead(std::string const& text, uint64_t start, uint64_t fileBytes)
+{
+    std::istringstream head(text);
     uint32_t count = 0;
-    bool good = in.read(magic.data(), std::streamsize(magic.size())) && magic == kMagic && GetText(in, &m_note) &&
-        Get(in, &count) && count <= kMaxEntries;
-    for (uint32_t i = 0; good && i < count; ++i) {
+    if (!GetText(head, &m_note, kMaxText) || !Get(head, &count) || count > kMaxEntries) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        Frame frame;
+        if (!Get(head, &frame.offset) || !Get(head, &frame.packedBytes) || !Get(head, &frame.bytes) ||
+            frame.bytes > kMaxFrameBytes || frame.offset > fileBytes - start ||
+            frame.packedBytes > fileBytes - start - frame.offset)
+            return false;
+        frame.offset += start;
+        m_frames.push_back(frame);
+    }
+    if (!Get(head, &count) || count > kMaxEntries) return false;
+    for (uint32_t i = 0; i < count; ++i) {
         std::string key;
         Entry entry;
-        good = GetText(in, &key) && Get(in, &entry.offset) && Get(in, &entry.packedBytes) && Get(in, &entry.bytes) &&
-            entry.bytes <= kMaxShaderBytes && entry.offset <= size && entry.packedBytes <= size - entry.offset;
-        if (good) m_entries.emplace(std::move(key), entry);
+        if (!GetText(head, &key, kMaxText) || !Get(head, &entry.frame) || !Get(head, &entry.position) ||
+            !Get(head, &entry.bytes) || entry.frame >= m_frames.size() ||
+            entry.position > m_frames[entry.frame].bytes ||
+            entry.bytes > m_frames[entry.frame].bytes - entry.position)
+            return false;
+        m_entries.emplace(std::move(key), entry);
     }
-    if (good) return;
-    m_entries.clear();
-    m_error = "it is damaged or of another version";
+    return true;
 }
 
 std::string ShaderPack::problem() const
@@ -172,10 +240,20 @@ std::string ShaderPack::problem() const
     return m_note == PackCompiler() ? std::string() : "another version of DXC wrote it";
 }
 
+bool ShaderPack::unpack(Frame const& frame, std::vector<char>* bytes) const
+{
+    std::vector<char> packed(frame.packedBytes);
+    std::ifstream in(m_file, std::ios::binary);
+    if (!in.seekg(std::streamoff(frame.offset)) || !in.read(packed.data(), std::streamsize(packed.size()))) return false;
+    if (ZSTD_getFrameContentSize(packed.data(), packed.size()) != frame.bytes) return false;
+    bytes->resize(frame.bytes);
+    return ZSTD_decompress(bytes->data(), bytes->size(), packed.data(), packed.size()) == bytes->size();
+}
+
 bool ShaderPack::intact() const
 {
     std::vector<char> bytes;
-    return std::all_of(m_entries.begin(), m_entries.end(), [&](auto const& entry) { return find(entry.first, &bytes); });
+    return std::all_of(m_frames.begin(), m_frames.end(), [&](Frame const& frame) { return unpack(frame, &bytes); });
 }
 
 bool ShaderPack::find(std::string const& key, std::vector<char>* bytes, bool* damaged) const
@@ -184,18 +262,15 @@ bool ShaderPack::find(std::string const& key, std::vector<char>* bytes, bool* da
     auto const found = m_entries.find(key);
     if (found == m_entries.end()) return false;
     Entry const& entry = found->second;
-    if (damaged) *damaged = true;
-    std::vector<char> packed(entry.packedBytes);
-    std::ifstream in(m_file, std::ios::binary);
-    if (!in.seekg(std::streamoff(entry.offset)) || !in.read(packed.data(), std::streamsize(packed.size()))) return false;
-    bytes->resize(entry.bytes);
-    const size_t size = ZSTD_decompress(bytes->data(), bytes->size(), packed.data(), packed.size());
-    if (!ZSTD_isError(size) && size == bytes->size()) {
-        if (damaged) *damaged = false;
-        return true;
+    std::vector<char> frame;
+    if (!unpack(m_frames[entry.frame], &frame)) {
+        bytes->clear();
+        if (damaged) *damaged = true;
+        return false;
     }
-    bytes->clear();
-    return false;
+    const auto start = frame.begin() + std::ptrdiff_t(entry.position);
+    bytes->assign(start, start + std::ptrdiff_t(entry.bytes));
+    return true;
 }
 
 std::filesystem::path ShaderPackFile(char const* setting, char const* dxcOverride, char const* dxcPackaged,

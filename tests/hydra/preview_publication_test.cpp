@@ -13,7 +13,7 @@
 //   card, and its picks and selections the ids and the depth of that one;
 // - a later publication replaces a deferred preview that nobody read;
 // - a preview with the last one's values keeps its pixels with a new frame;
-// - an approximate preview magnifies no id output unless it is read, and
+// - a filtered preview magnifies no id output unless it is read, and
 //   reports the others as published;
 // - whichever output a host reads after each preview of a camera move (as
 //   it would display it), it holds that preview;
@@ -925,7 +925,7 @@ void PreviewsPublishWhatIsRead()
     auto settings = fixture.bridge->GetSettings();
     settings.device = prism::device::DevicePreference::Cpu;
     settings.samples = 4;
-    settings.previewMode = RenderSettings::PreviewMode::Approximate;
+    settings.previewMode = RenderSettings::PreviewMode::Filtered;
     fixture.bridge->SetSettings(settings);
     fixture.scene->AddPrims({{SdfPath("/Plane"), HdPrimTypeTokens->mesh, Plane()},
                              {SdfPath("/Back"), HdPrimTypeTokens->mesh, Plane(0.9f)},
@@ -939,7 +939,7 @@ void PreviewsPublishWhatIsRead()
     for (auto *buffer : ids) expansions.push_back(buffer->GetDeferredExpansions());
     fixture.Preview();
     auto stats = fixture.bridge->GetStats();
-    Require(Stat(stats, "previewMode") == 2, "the preview was not approximate");
+    Require(Stat(stats, "previewMode") == 1, "the preview was not filtered");
     Require(Stat(stats, "previewWidth") == 16, "the preview is not smaller than the view");
     Require(Stat(stats, "previewBoundAovCount") == int64_t(all.size()), "the preview did not trace every output");
     const int64_t publishedBytes = int64_t(size) * size * sizeof(float) * (4 + 1 + 3 + 1);

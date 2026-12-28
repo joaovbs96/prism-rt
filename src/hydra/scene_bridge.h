@@ -163,20 +163,19 @@ struct RenderSettings {
     // adaptive previews, else 512).
     int previewMaxDimension = 0;
     int refinementDelayMs = 30;
-    // prism:preview:mode: approximate (the default of interactive hosts;
+    // prism:preview:mode: filtered (the default of interactive hosts;
     // enableInteractive false makes it pathTraced unless the host or a prim
-    // sets it), direct or pathTraced.
-    enum class PreviewMode { PathTraced, Direct, Approximate };
-    PreviewMode previewMode = PreviewMode::Approximate;
-    // prism:preview:minScale, prism:preview:denoise, prism:preview:holdSamples
+    // sets it) or pathTraced.
+    enum class PreviewMode { PathTraced, Filtered };
+    PreviewMode previewMode = PreviewMode::Filtered;
+    // prism:preview:minScale and prism:preview:holdSamples
     // (session::ProgressiveSettings). minScale is 0.1 in an interactive host
     // (the preview follows a camera move at a tenth of the view when it must)
     // and 0.5 with enableInteractive false, unless the host or a prim sets it.
     float previewMinScale = kInteractivePreviewMinScale;
-    bool previewDenoise = prism::defaults::ViewportPreviewDenoise();
     int previewHoldSamples = 0;
     // prism:preview:holdMs (0-2000, default PRISM_PREVIEW_HOLD_MS): how long
-    // the full render may keep an approximate or direct preview on display.
+    // the full render may keep a filtered preview on display.
     // -1 while unset: half a second with previewHoldSamples, else none.
     int previewHoldMs = prism::defaults::FromEnvironment().previewHoldMs;
     // The CPU device's passes (prism:device:cpuReservedThreads and

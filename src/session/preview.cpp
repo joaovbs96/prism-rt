@@ -4,7 +4,6 @@
 #include "preview.h"
 
 #include "background_tint.h"
-#include "denoise_worker.h"
 #include "progressive_engine.h"
 
 #include "camera/camera_ray_diagnostics.h"
@@ -109,16 +108,15 @@ int AdaptivePreviewDimension(PreviewMeasurement const &last, int targetMilliseco
     return ScaledPreviewDimension(last, targetMilliseconds, maxDimension, floor);
 }
 
-int AdaptiveDirectPreviewDimension(PreviewMeasurement const &last, int targetMilliseconds, int maxDimension,
-                                   int floorDimension, bool gpu)
+int AdaptiveFilteredPreviewDimension(PreviewMeasurement const &last, int targetMilliseconds, int maxDimension,
+                                     int floorDimension, bool gpu)
 {
     maxDimension = std::max(maxDimension, 16);
     const int floor = std::clamp(floorDimension, 16, maxDimension);
-    // A GPU starts at the full size (a direct preview is cheap there) up to
-    // kFirstGpuDirectPreview, the CPU at the floor; both then follow the
-    // target.
+    // A GPU starts at the full size up to kFirstGpuFilteredPreview, the CPU at
+    // the floor; both then follow the target.
     if (!last.valid || last.gpu != gpu || last.width == 0 || last.height == 0)
-        return gpu ? std::min(maxDimension, kFirstGpuDirectPreview) : floor;
+        return gpu ? std::min(maxDimension, kFirstGpuFilteredPreview) : floor;
     return ScaledPreviewDimension(last, targetMilliseconds, maxDimension, floor);
 }
 
@@ -126,7 +124,7 @@ namespace {
 
 // Non-finite guides (a degenerate normal) would weigh nothing, even against
 // themselves: they become "no surface" (zero normal) at distance 0.
-void SanitizeGuide(ApproximateGuidePixel &guide)
+void SanitizeGuide(PreviewGuidePixel &guide)
 {
     bool finite = std::isfinite(guide.distance);
     for (int c = 0; c < 3; ++c) finite = finite && std::isfinite(guide.normal[c]);
@@ -139,7 +137,7 @@ void SanitizeGuide(ApproximateGuidePixel &guide)
 // The filter flushes subnormal floats to zero (a zero of the same sign), its
 // inputs and the result of every operation, so that every device gives the
 // same values bit for bit: GPUs flush subnormals or keep them as their
-// drivers choose (shaders/gpu/approximate_filter.hlsl flushes each result by
+// drivers choose (shaders/gpu/preview_filter_common.hlsl flushes each result by
 // its bits). Inputs and the per-pixel steps flush by the bits (FlushBits);
 // the neighbourhood loops run with the FPU's flush modes on x86-64 (FTZ and
 // DAZ in MXCSR: no cost per operation), set and restored around each loop
@@ -202,7 +200,7 @@ inline float Cos8(float const *a, float const *b)
 // pixels find neighbours, and the difference of the distances relative to
 // p's, which tells an object from what lies behind it: its term is added to
 // `exponent` (`step`: the pass's, 1 / (0.02 step)).
-inline float GuideTerm(ApproximateFilterGuide const &gp, float step, ApproximateFilterGuide const &gq,
+inline float GuideTerm(PreviewFilterGuide const &gp, float step, PreviewFilterGuide const &gq,
                        float &exponent)
 {
     if (gp.none | gq.none) return (gp.none & gq.none) ? 1.0f : 0.0f;
@@ -212,13 +210,13 @@ inline float GuideTerm(ApproximateFilterGuide const &gp, float step, Approximate
     return weight;
 }
 
-// The a-trous passes of the approximate preview (FilterApproximatePreview): RGB
+// The a-trous passes of the filtered preview (FilterPreviewOnHost): RGB
 // with 4 floats per pixel in `value` (the 4th takes the variance), filtered
-// by kApproximatePasses a-trous passes; the result is returned in the same
+// by kPreviewFilterPasses a-trous passes; the result is returned in the same
 // layout. Luminance differences against the local noise weigh too (shadow
 // edges).
-void FilterApproximateComponent(std::vector<float> &value, std::vector<float> &other,
-                                ApproximateFilterGuide const *guides, int w, int h)
+void FilterPreviewComponent(std::vector<float> &value, std::vector<float> &other,
+                            PreviewFilterGuide const *guides, int w, int h)
 {
     const size_t count = size_t(w) * h;
     auto luminance = [](float const *c) {
@@ -250,7 +248,7 @@ void FilterApproximateComponent(std::vector<float> &value, std::vector<float> &o
     tbb::parallel_for(size_t(0), count, [&](size_t i) { value[i * 4 + 3] = other[i * 4 + 3]; });
     static constexpr float kKernel[5] = {1.0f / 16.0f, 1.0f / 4.0f, 3.0f / 8.0f, 1.0f / 4.0f, 1.0f / 16.0f};
     static constexpr float kLuminanceSigma = 4.0f;
-    for (int pass = 0; pass < kApproximatePasses; ++pass) {
+    for (int pass = 0; pass < kPreviewFilterPasses; ++pass) {
         const int step = 1 << pass;
         const float stepScale = 1.0f / (0.02f * float(step));
         std::vector<float> const &from = value;
@@ -260,7 +258,7 @@ void FilterApproximateComponent(std::vector<float> &value, std::vector<float> &o
             for (int x = 0; x < w; ++x) {
                 const size_t p = size_t(y) * w + x;
                 float const *cp = from.data() + p * 4;
-                ApproximateFilterGuide const &gp = guides[p];
+                PreviewFilterGuide const &gp = guides[p];
                 const float lp = luminance(cp);
                 const float stop =
                     Flush(1.0f / Flush(Flush(kLuminanceSigma * Flush(std::sqrt(cp[3]))) + 1e-4f));
@@ -302,13 +300,13 @@ void FilterApproximateComponent(std::vector<float> &value, std::vector<float> &o
 }
 
 // The guides as the weights read them (unit normals).
-void PrepareFilterGuides(ApproximateGuidePixel const *guides, size_t count, std::vector<ApproximateFilterGuide> &out)
+void PrepareFilterGuides(PreviewGuidePixel const *guides, size_t count, std::vector<PreviewFilterGuide> &out)
 {
     out.resize(count);
     tbb::parallel_for(size_t(0), count, [&](size_t i) {
         const SubnormalFlush flush;
-        ApproximateGuidePixel const &from = guides[i];
-        ApproximateFilterGuide &to = out[i];
+        PreviewGuidePixel const &from = guides[i];
+        PreviewFilterGuide &to = out[i];
         auto unit = [](float const *from, float *dst) {
             const float n[3] = {FlushBits(from[0]), FlushBits(from[1]), FlushBits(from[2])};
             const float length = Dot(n, n);
@@ -324,8 +322,8 @@ void PrepareFilterGuides(ApproximateGuidePixel const *guides, size_t count, std:
 
 } // namespace
 
-void FilterApproximatePreview(float *colour, ApproximateGuidePixel const *guides, unsigned width, unsigned height,
-                              ApproximateFilterScratch &scratch)
+void FilterPreviewOnHost(float *colour, PreviewGuidePixel const *guides, unsigned width, unsigned height,
+                         PreviewFilterScratch &scratch)
 {
     if (width == 0 || height == 0) return;
     const size_t count = static_cast<size_t>(width) * height;
@@ -367,7 +365,7 @@ void FilterApproximatePreview(float *colour, ApproximateGuidePixel const *guides
         for (int c = 0; c < 3; ++c) value[i * 4 + c] = FlushBits(value[i * 4 + c] * work[i]);
     });
     PrepareFilterGuides(guides, count, scratch.guides);
-    FilterApproximateComponent(value, work, scratch.guides.data(), w, h);
+    FilterPreviewComponent(value, work, scratch.guides.data(), w, h);
     tbb::parallel_for(size_t(0), count, [&](size_t i) {
         for (int c = 0; c < 3; ++c) colour[i * 4 + c] = FlushBits(value[i * 4 + c]);
     });
@@ -399,20 +397,20 @@ static void SleepMilliseconds(double milliseconds)
         std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(milliseconds));
 }
 
-static_assert(sizeof(ApproximateGuidePixel) == 16, "the device filters read the guides as 4 words");
+static_assert(sizeof(PreviewGuidePixel) == 16, "the device filters read the guides as 4 words");
 
-// The approximate preview's a-trous filter on the render device
+// The filtered preview's a-trous filter on the render device
 // (RenderDevice::FilterPreview), which gives the host filter's values bit for
 // bit; false when the device has none, and the host filters.
 static bool FilterPreviewOnDevice(device::RenderDevice &renderDevice, float *colour,
-                                  ApproximateGuidePixel const *guides, unsigned width, unsigned height)
+                                  PreviewGuidePixel const *guides, unsigned width, unsigned height)
 {
     device::PreviewFilterRequest request;
     request.colour = colour;
     request.guides = guides;
     request.width = width;
     request.height = height;
-    request.passes = kApproximatePasses;
+    request.passes = kPreviewFilterPasses;
     request.wait = false;
     return renderDevice.FilterPreview(request);
 }
@@ -451,7 +449,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     std::vector<Target> targets;
     bool needPrimary = false, needMaterial = false, needLight = false;
     device::CardPreview card;
-    const bool onCard = options.approximate && options.card && renderDevice.KeepsPreviews() &&
+    const bool onCard = options.filtered && options.card && renderDevice.KeepsPreviews() &&
                         target.PrepareCardPreview(card);
     const size_t pixels = static_cast<size_t>(result.width) * result.height;
     // Storage from the previous preview (its capacity; the values are reset).
@@ -518,20 +516,13 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     if (targets.empty()) return result;
     const bool hasColor = std::any_of(targets.begin(), targets.end(),
                                       [](Target const &t) { return output::ColorAov(t.kind); });
-    // Denoising reads the albedo and normal guides of the light AOVs.
-    std::vector<float> localDenoise;
-    std::vector<float> &denoiseInput = scratch ? scratch->denoise : localDenoise;
-    // An approximate preview is never denoised: it is filtered
-    // (FilterApproximatePreview), guided by its primary hits.
-    const bool denoise = options.denoise && hasColor && !options.approximate;
-    if (denoise) denoiseInput.assign(pixels * kDenoiseFloats, 0.0f);
-    const bool filter = options.approximate && hasColor;
-    std::vector<ApproximateGuidePixel> localGuides;
-    std::vector<ApproximateGuidePixel> &guides = scratch ? scratch->guides : localGuides;
-    if (filter && !onCard) guides.assign(pixels, ApproximateGuidePixel{});
+    // The filter (FilterPreviewOnHost) is guided by the primary hits.
+    const bool filter = options.filtered && hasColor;
+    std::vector<PreviewGuidePixel> localGuides;
+    std::vector<PreviewGuidePixel> &guides = scratch ? scratch->guides : localGuides;
+    if (filter && !onCard) guides.assign(pixels, PreviewGuidePixel{});
     // Glass before a transparent background (background_tint.h).
     const bool glass = (hasColor || needLight) && scene.transparentBackground();
-    std::vector<Color3> through(glass && denoise ? pixels : 0);
     float backgroundLight = 0.0f;
     result.tracedPixels = pixels;
     result.boundAovCount = targets.size();
@@ -546,47 +537,40 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     request.height = height;
     request.previewWidth = result.width;
     request.previewHeight = result.height;
-    // An approximate preview's noise is the same for every seed (its
+    // A filtered preview's noise is the same for every seed (its
     // filtered image is a fixed function of the view).
-    request.seed = options.approximate ? 0u : static_cast<unsigned int>(settings.seed);
+    request.seed = options.filtered ? 0u : static_cast<unsigned int>(settings.seed);
     request.shading.sampleClamp = settings.sampleClamp;
     request.shading.directClamp = settings.directClamp;
     request.shading.indirectClamp = settings.indirectClamp;
-    // An approximate preview's camera rays leave through the pixel centres:
+    // A filtered preview's camera rays leave through the pixel centres:
     // jittered single samples would leave noisy silhouettes, which its
     // filter keeps (it does not mix across edges).
-    request.shading.pixelCenters = settings.pixelCenters || options.approximate;
+    request.shading.pixelCenters = settings.pixelCenters || options.filtered;
     request.shading.pixelFilter = settings.pixelFilter;
     request.shading.nee = settings.nee;
     request.shading.exposureScale = view.exposureScale;
     request.shading.transparentEscapes = settings.transparentEscapes;
-    request.directOnly = options.direct && !options.approximate;
-    request.approximate = options.approximate;
+    request.filtered = options.filtered;
     request.tracePrimary = needPrimary || filter;
     // Geometric outputs alone need no path: the primary rays only.
     request.traceColor = hasColor || needLight;
     request.colorPixels = &colorTracedPixels;
-    // A direct-light or approximate preview is finished rather than
-    // abandoned when the camera moves: it is no smaller than its floor, and a
-    // camera that keeps moving would otherwise never show one. A path-traced
-    // preview stops at once (the next, at most 96 pixels on the CPU, follows),
-    // on a GPU only if it is slow.
-    if (!options.direct) request.stopRequested = [&target] { return target.StopRequested(); };
+    // A filtered preview is finished rather than abandoned when the camera
+    // moves: it is no smaller than its floor, and a camera that keeps moving
+    // would otherwise never show one. A path-traced preview stops at once (the
+    // next, at most 96 pixels on the CPU, follows), on a GPU only if it is slow.
+    if (!options.filtered) request.stopRequested = [&target] { return target.StopRequested(); };
     request.traceMilliseconds = &result.traceMilliseconds;
     request.writePixel = [&](unsigned int px, unsigned int py, Color3 const &color, float coverage,
                              RayHit const *primary) {
         coverage = std::clamp(coverage, 0.0f, 1.0f); // shadow catchers: one sample's shadow may leave [0, 1]
         const size_t pixel = (static_cast<size_t>(result.height - 1 - py) * result.width + px);
         if (filter && primary && primary->geomid != RTC_INVALID_GEOMETRY_ID) {
-            ApproximateGuidePixel &dst = guides[pixel];
+            PreviewGuidePixel &dst = guides[pixel];
             dst.normal[0] = primary->n.x(); dst.normal[1] = primary->n.y(); dst.normal[2] = primary->n.z();
             dst.distance = primary->t;
             SanitizeGuide(dst);
-        }
-        if (denoise) {
-            float *dst = denoiseInput.data() + pixel * kDenoiseFloats;
-            dst[0] = color.x(); dst[1] = color.y();
-            dst[2] = color.z(); dst[3] = coverage;
         }
         for (Target &t : targets) {
             if (output::ColorAov(t.kind)) {
@@ -601,16 +585,9 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
                 t.ints.empty() ? nullptr : t.ints.data() + pixel);
         }
     };
-    if (needLight || denoise)
+    if (needLight)
         request.writeLightAovs = [&](unsigned int px, unsigned int py, device::LightAovPixel const &aovs) {
             const size_t pixel = (static_cast<size_t>(result.height - 1 - py) * result.width + px);
-            if (denoise) {
-                float *dst = denoiseInput.data() + pixel * kDenoiseFloats;
-                for (int c = 0; c < 3; ++c) {
-                    dst[4 + c] = aovs.albedo[c];
-                    dst[7 + c] = aovs.normal[c];
-                }
-            }
             for (Target &t : targets) {
                 if (!output::LightAov(t.kind)) continue;
                 Color3 const &value = LightAovValue(aovs, t.kind);
@@ -622,7 +599,6 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         request.backgroundLight = &backgroundLight;
         request.writeThrough = [&](unsigned int px, unsigned int py, Color3 const &value) {
             const size_t pixel = (static_cast<size_t>(result.height - 1 - py) * result.width + px);
-            if (denoise) through[pixel] = value;
             const BackgroundTint tint = TintOf(value, backgroundLight);
             for (Target &t : targets) {
                 if (!output::ColorAov(t.kind) && t.kind != AovKind::Specular) continue;
@@ -633,7 +609,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         };
     }
     if (onCard) {
-        card.filterPasses = kApproximatePasses;
+        card.filterPasses = kPreviewFilterPasses;
         request.card = &card;
     }
     frame_timeline::Scope traceSpan(frame_timeline::Event::Trace);
@@ -672,8 +648,8 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     if (filter && !onCard) {
         const frame_timeline::Scope filterSpan(frame_timeline::Event::Filter);
         // Each colour output shows the filtered RGB and the raw coverage.
-        ApproximateFilterScratch localWork;
-        ApproximateFilterScratch &work = scratch ? scratch->filter : localWork;
+        PreviewFilterScratch localWork;
+        PreviewFilterScratch &work = scratch ? scratch->filter : localWork;
         float const *filtered = nullptr;
         for (Target &t : targets) {
             if (!output::ColorAov(t.kind) || t.floats.size() < pixels * 4) continue;
@@ -682,7 +658,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
                 continue;
             }
             if (!FilterPreviewOnDevice(renderDevice, t.floats.data(), guides.data(), result.width, result.height))
-                FilterApproximatePreview(t.floats.data(), guides.data(), result.width, result.height, work);
+                FilterPreviewOnHost(t.floats.data(), guides.data(), result.width, result.height, work);
             filtered = t.floats.data();
         }
     }
@@ -693,50 +669,6 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         result.traceMilliseconds += extra;
     }
     result.traceMilliseconds += setupMilliseconds;
-    if (denoise) {
-        // The device's denoiser (a GPU device's own, else OIDN on the CPU), at
-        // fast quality without the guides' prefilter: a preview has a frame's
-        // time. Each colour output shows the denoised RGB and the raw coverage
-        // (glass before a transparent background: the denoised alpha).
-        auto const denoiseStart = std::chrono::steady_clock::now();
-        const frame_timeline::Scope denoiseSpan(frame_timeline::Event::Denoise);
-        std::string error;
-        if (auto denoiser = renderDevice.CreateDenoiser(&error)) {
-            std::vector<float> localDenoised;
-            std::vector<float> &denoised = scratch ? scratch->denoised : localDenoised;
-            denoised.resize(pixels * 4);
-            device::DenoiseRequest denoiseRequest;
-            denoiseRequest.width = result.width;
-            denoiseRequest.height = result.height;
-            denoiseRequest.color = {denoiseInput.data(), unsigned(kDenoiseFloats)};
-            denoiseRequest.albedo = {denoiseInput.data() + 4, unsigned(kDenoiseFloats)};
-            denoiseRequest.normal = {denoiseInput.data() + 7, unsigned(kDenoiseFloats)};
-            denoiseRequest.output = denoised.data();
-            denoiseRequest.outputStride = 4;
-            denoiseRequest.settings.quality = device::DenoiseQuality::Fast;
-            denoiseRequest.settings.prefilter = false;
-            try {
-                denoiser->Denoise(denoiseRequest);
-                if (glass)
-                    TintDenoised(denoiser.get(), denoiseRequest, denoiseInput.data(), kDenoiseFloats, &through[0][0],
-                                 backgroundLight, denoised.data(), 4, denoised.data() + 3, 4);
-                else
-                    device::LimitDenoisedToCoverage(denoiseInput.data(), kDenoiseFloats, denoised.data(), 4, pixels);
-                for (Target &t : targets) {
-                    if (!output::ColorAov(t.kind)) continue;
-                    tbb::parallel_for(size_t(0), pixels, [&](size_t pixel) {
-                        std::copy_n(denoised.data() + pixel * 4, glass ? 4 : 3, t.floats.data() + pixel * 4);
-                    });
-                }
-                result.denoised = true;
-            } catch (std::exception const &) {
-                // The raw preview is shown.
-            }
-        }
-        result.denoiseMilliseconds = 1000.0 * std::chrono::duration<double>(
-            std::chrono::steady_clock::now() - denoiseStart).count();
-        result.traceMilliseconds += result.denoiseMilliseconds;
-    }
     auto const publicationStart = std::chrono::steady_clock::now();
     const frame_timeline::Scope publishSpan(frame_timeline::Event::Publish, result.publishedBytes);
     SleepMilliseconds(delay.publication);

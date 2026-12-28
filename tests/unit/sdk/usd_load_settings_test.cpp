@@ -4,18 +4,23 @@
 // - usd::LoadOptions::cameras adds the stage's cameras to the scene and
 //   returns them by prim path (Python's usd.load(cameras=)); false adds none;
 // - usd::LoadOptions::cameraShutters reads motion over the cameras' authored
-//   shutters (Python's usd.load(camera_shutters=)).
+//   shutters (Python's usd.load(camera_shutters=));
+// - curves that cannot be drawn are named and do not count as placements.
 #include <prism/renderer.h>
 #include <prism/scene.h>
 #include <prism/usd.h>
 
+#include "../../hydra/cerr_capture.h"
+
 #include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usdGeom/basisCurves.h>
 #include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdGeom/sphere.h>
 #include <pxr/usd/usdGeom/xform.h>
 
 #include <iostream>
 #include <string>
+#include <tuple>
 
 namespace {
 
@@ -105,6 +110,27 @@ void LoadOptions()
         const prism::usd::LoadResult result = prism::usd::Load(scene, stage, options);
         check(result.cameras.empty(), "cameras = false adds none");
         check(result.renderablePlacements() == 1, "the sphere loads either way");
+    }
+    // Curves that are refused are no placements: the reason names them.
+    const pxr::VtVec3fArray apart{{0, 0, 0}, {1, 0, 0}, {2, 0, 0}}, coincident(4, pxr::GfVec3f(1, 2, 3));
+    for (auto const& [counts, points, reason] :
+         {std::tuple{pxr::VtIntArray{3}, apart, "invalid vertex count (3)"},
+          std::tuple{pxr::VtIntArray{4}, apart, "add up to 4"},
+          std::tuple{pxr::VtIntArray{4}, coincident, "has no length"}}) {
+        auto curvesStage = pxr::UsdStage::CreateInMemory();
+        auto curves = pxr::UsdGeomBasisCurves::Define(curvesStage, pxr::SdfPath("/Refused"));
+        curves.GetCurveVertexCountsAttr().Set(counts);
+        curves.GetPointsAttr().Set(points);
+        prism::Scene scene = renderer.createScene();
+        prism_test::ScopedCerrCapture capture;
+        const prism::usd::LoadResult result = prism::usd::Load(scene, curvesStage);
+        const std::string log = capture.End();
+        check(result.renderablePlacements() == 0, "refused curves do not count as placements");
+        check(log.find("curves </Refused> are skipped") != std::string::npos && log.find(reason) != std::string::npos,
+              "refused curves are named with the reason: " + log);
+        pxr::UsdGeomSphere::Define(curvesStage, pxr::SdfPath("/Ball"));
+        prism::Scene both = renderer.createScene();
+        check(prism::usd::Load(both, curvesStage).renderablePlacements() == 1, "the rest of the stage loads");
     }
     prism::usd::LoadOptions options;
     options.time = pxr::UsdTimeCode(1.0);

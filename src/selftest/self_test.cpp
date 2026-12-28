@@ -737,7 +737,7 @@ void denoise(Renderer const& renderer, Case const& test, DevicePreference device
     if (why != log.lines.rend()) result.message += ": " + *why;
 }
 
-// The filter of an approximate preview on the device, compared with the CPU's: `image` over two surfaces and an
+// The filter of a filtered preview on the device, compared with the CPU's: `image` over two surfaces and an
 // empty part. An application's camera moves use it, no render does.
 void filterPreview(DevicePreference preference, DeviceOptions const& options, Pixels const& image,
                    TestResult& result)
@@ -746,7 +746,7 @@ void filterPreview(DevicePreference preference, DeviceOptions const& options, Pi
     const auto gpu = device::CreateDevice(preference, options, &note);
     if (!gpu || gpu->Info().kind == DeviceKind::Cpu) throw std::runtime_error(note);
     std::vector<float> cpu;
-    std::vector<session::ApproximateGuidePixel> guides(size_t(kWidth) * kHeight);
+    std::vector<session::PreviewGuidePixel> guides(size_t(kWidth) * kHeight);
     for (size_t i = 0; i < guides.size(); ++i) {
         cpu.insert(cpu.end(), {image[i * 3], image[i * 3 + 1], image[i * 3 + 2], 1.0f});
         const size_t x = i % kWidth, y = i / kWidth;
@@ -755,14 +755,14 @@ void filterPreview(DevicePreference preference, DeviceOptions const& options, Pi
         guides[i].distance = 4.0f + 0.01f * float(y);
     }
     std::vector<float> filtered = cpu;
-    session::ApproximateFilterScratch scratch;
-    session::FilterApproximatePreview(cpu.data(), guides.data(), kWidth, kHeight, scratch);
+    session::PreviewFilterScratch scratch;
+    session::FilterPreviewOnHost(cpu.data(), guides.data(), kWidth, kHeight, scratch);
     device::PreviewFilterRequest request;
     request.colour = filtered.data();
     request.guides = guides.data();
     request.width = kWidth;
     request.height = kHeight;
-    request.passes = session::kApproximatePasses;
+    request.passes = session::kPreviewFilterPasses;
     if (!gpu->FilterPreview(request)) {
         result.status = Status::Warning;
         result.message = "the preview's filter ran on the CPU, not on the GPU";

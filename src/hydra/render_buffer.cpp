@@ -710,7 +710,7 @@ void PrismRenderBuffer::PublishPreviewFloat(
     _workingPixels.resize(static_cast<size_t>(_width) * _height * stride);
     uint8_t *const pixels = _workingPixels.data();
     if (previewWidth == _width && previewHeight == _height) {
-        // A full-resolution preview (the direct-light preview): encoded in
+        // A full-resolution preview (a filtered one can be): encoded in
         // place, the bytes the magnification paths would write at this size.
         tbb::parallel_for(0u, _height, [&](unsigned int y) {
             const float *src = values.data() + static_cast<size_t>(y) * _width * components;

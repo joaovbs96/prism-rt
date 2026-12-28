@@ -4,15 +4,14 @@
     metersPerUnit = 1
     upAxis = "Y"
     subLayers = [
-        @./approximate_diffuse_dome.usda@
+        @./filtered_diffuse_dome.usda@
     ]
 )
 
-# approximate_diffuse_dome.usda's diffuse sphere, coloured, resting on a black
+# filtered_diffuse_dome.usda's diffuse sphere, coloured, resting on a black
 # ground that hides the lower half of the dome from it and reflects nothing:
-# the path-traced render is direct light alone, which the approximate preview
-# must match in colour and brightness (the ground shadows its dome
-# directions).
+# the path-traced render is direct light alone, which the filtered preview
+# must match in colour and brightness (the ground shadows the dome).
 over "World"
 {
     over "Metal"

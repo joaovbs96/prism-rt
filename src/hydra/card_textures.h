@@ -19,8 +19,20 @@ class ScreenPass;
 
 // Draws a colour over the background that its constant (vec4) gives; alpha 0 leaves every value as it is.
 std::unique_ptr<ScreenPass> MakeCompositor(pxr::Hgi *hgi);
-// Draws a depth texture into another one.
-std::unique_ptr<ScreenPass> MakeDepthCopier(pxr::Hgi *hgi);
+// Copies a depth texture into another one of its size, for later tasks to draw into: a draw, or on
+// HgiMetal a copy that keeps every bit.
+class DepthCopier final {
+public:
+    explicit DepthCopier(pxr::Hgi *hgi);
+    ~DepthCopier();
+    // False when the shader does not compile.
+    bool IsValid() const;
+    bool Copy(pxr::HgiTextureHandle const &from, pxr::HgiTextureHandle const &to);
+
+private:
+    pxr::Hgi *_hgi;
+    std::unique_ptr<ScreenPass> _pass; // null on HgiMetal
+};
 
 pxr::HgiTextureHandle MakeViewportTexture(pxr::Hgi *hgi, unsigned width, unsigned height, pxr::HgiFormat format,
                                           pxr::HgiTextureUsageBits usage, void const *pixels = nullptr,
@@ -37,12 +49,10 @@ public:
     CardTextures(CardTextures const &) = delete;
     CardTextures &operator=(CardTextures const &) = delete;
 
-    // Makes the importer. A failure ends the previews on the card (CardPresentation::Fail).
-    bool Prepare(pxr::Hgi *hgi, std::shared_ptr<CardPresentation> const &presentation);
-    // The same for a host's own tasks. Without a context, in another one or with another graphics API,
-    // the viewport takes no previews for now: false with `notNow`, and nothing has failed.
-    bool PrepareStock(pxr::Hgi *hgi, std::shared_ptr<CardPresentation> const &presentation, std::string *reason,
-                      bool *notNow);
+    // Makes the importer. A failure ends the previews on the card (CardPresentation::Fail). With `reason`,
+    // for a host's own tasks, it is none that the thread has no or another graphics context, or `hgi` is
+    // another API's: the viewport takes no previews for now.
+    bool Prepare(pxr::Hgi *hgi, std::shared_ptr<CardPresentation> const &presentation, std::string *reason = nullptr);
 
     enum class Shown {
         New,  // the textures hold the picture since now

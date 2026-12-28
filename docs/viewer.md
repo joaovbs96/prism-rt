@@ -138,7 +138,7 @@ The **Render settings** menu:
 | Resolution | Fill window, Fit window, From file, 1280 x 720 to 3840 x 2160, or Custom ([The picture's size](#the-pictures-size)) |
 | View | The views of the display in force, from the OpenColorIO config |
 | Exposure | -5 to 5 stops, or a typed number; a double click on the slider goes back to how the scene opened |
-| Preview while moving | Approximate, Direct or Path traced ([preview settings](hydra_settings.md#preview-prismpreview)) |
+| Preview while moving | Filtered or Path traced ([preview settings](hydra_settings.md#preview-prismpreview)) |
 | Preview minimum size | 0.1 to 1 of the window |
 | Backdrop | On or off; style, shape and turn ([Studio backdrop](backdrop.md)) |
 | Theme | Follow the system, dark or light |

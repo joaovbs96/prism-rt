@@ -1,19 +1,21 @@
 // Previews that stay on the graphics card (device/card_picture.h) against those through host memory,
 // and their copies into OpenGL textures (hydra/vulkan_to_gl.h) in a window that is never
-// shown (Windows) or without one (EGL).
+// shown (Windows) or without one (EGL). On macOS the Metal device's, without copies.
 // prism_card_preview_test <scene.usd> [kept|opengl|lost], lost with PRISM_GPU_SIMULATE_DEVICE_LOST.
 #include "camera/camera_projection.h"
 #include "device/card_picture.h"
 #include "device/device.h"
 #include "device/device_teardown.h"
-#include "hydra/vulkan_to_gl.h"
 #include "session/progressive_target.h"
 #include "../scene_api_test_util.h"
+#if !defined(__APPLE__)
+#include "hydra/vulkan_to_gl.h"
 #include "../../gl_context.h"
 
 #include <pxr/imaging/garch/glApi.h>
 #include <pxr/imaging/hgi/hgi.h>
 #include <pxr/imaging/hgi/tokens.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -39,9 +41,14 @@ namespace {
 using namespace prism::device;
 using Picture = std::shared_ptr<CardPicture>;
 
-using prism::hydra::CardImporter;
 using namespace std::chrono_literals;
 
+#if defined(__APPLE__)
+constexpr bool kMetal = true;
+#else
+constexpr bool kMetal = false;
+using prism::hydra::CardImporter;
+#endif
 constexpr int kSkipped = 77;
 int failures = 0;
 void check(bool condition, std::string const& message)
@@ -61,11 +68,15 @@ void SetVariable(const char* name, const char* value)
 #endif
 }
 
-// The files this process has open: each handle of shared memory is one on Linux.
-long OpenFiles()
+// The files or, on Windows, the handles this process has open: each handle of shared memory is one.
+[[maybe_unused]] long OpenFiles()
 {
 #if defined(__linux__)
     return long(std::distance(std::filesystem::directory_iterator("/proc/self/fd"), {}));
+#elif defined(_WIN32)
+    DWORD handles = 0;
+    if (!GetProcessHandleCount(GetCurrentProcess(), &handles)) throw std::runtime_error("cannot count the handles");
+    return long(handles);
 #else
     return 0;
 #endif
@@ -87,7 +98,7 @@ CardPreview Finish(bool transform)
     how.transform = transform;
     const float matrix[9] = {0.5f, 0.25f, 0.25f, 0.0f, 1.0f, 0.0f, 0.125f, 0.0f, 0.875f};
     std::copy_n(matrix, 9, how.matrix);
-    how.filterPasses = prism::session::kApproximatePasses;
+    how.filterPasses = prism::session::kPreviewFilterPasses;
     return how;
 }
 
@@ -108,7 +119,7 @@ struct Previews {
         request.previewWidth = previewWidth;
         request.previewHeight = previewHeight;
         request.shading.pixelCenters = true;
-        request.approximate = request.tracePrimary = true;
+        request.filtered = request.tracePrimary = true;
         return request;
     }
     Picture Card(bool transform = false, std::string* reason = nullptr)
@@ -130,7 +141,7 @@ struct Previews {
         pixels.colour.resize(4 * count);
         pixels.depth.assign(count, 1.0f);
         pixels.hits.assign(2 * count, ~0u);
-        std::vector<prism::session::ApproximateGuidePixel> guides(count);
+        std::vector<prism::session::PreviewGuidePixel> guides(count);
         PreviewRequest request = Request();
         request.writePixel = [&](unsigned x, unsigned y, Color3 const& color, float coverage, RayHit const* hit) {
             const size_t i = size_t(previewHeight - 1 - y) * previewWidth + x;
@@ -146,8 +157,8 @@ struct Previews {
             pixels.hits[2 * i + 1] = uint32_t(hit->primid);
         };
         if (!device.RenderPreview(scene, request)) throw std::runtime_error("the preview through host memory failed");
-        prism::session::ApproximateFilterScratch scratch;
-        prism::session::FilterApproximatePreview(pixels.colour.data(), guides.data(), previewWidth, previewHeight, scratch);
+        prism::session::PreviewFilterScratch scratch;
+        prism::session::FilterPreviewOnHost(pixels.colour.data(), guides.data(), previewWidth, previewHeight, scratch);
         return pixels;
     }
 };
@@ -237,8 +248,13 @@ void CheckMemory(Previews& previews)
 
     SharedHandle memory, semaphore;
     std::string error;
-    check(held[0]->ExportHandles(&memory, &semaphore, &error) && memory && semaphore, "the handles: " + error);
-    check(held[0]->TakeSignal() && !held[0]->TakeSignal(), "one caller takes the signal");
+    if (kMetal) {
+        check(held[0]->MetalBuffer() && !held[0]->ExportHandles(&memory, &semaphore, &error), "the memory is Metal's own");
+        check(held[0]->TakeSignal() && held[0]->TakeSignal(), "every caller may copy the picture");
+    } else {
+        check(held[0]->ExportHandles(&memory, &semaphore, &error) && memory && semaphore, "the handles: " + error);
+        check(held[0]->TakeSignal() && !held[0]->TakeSignal(), "one caller takes the signal");
+    }
 
     // Memory that a picture uses stays, whoever asks.
     check(!device.TrimPreviews(1h), "memory in recent use stays");
@@ -285,7 +301,8 @@ void CheckGeometry(Previews previews)
     previews.width = 640;
     previews.height = 400;
     kept.push_back(KeepGeometry(previews));
-    check(!previews.device.TrimPreviews(0ms), "hits that nobody has read yet stay");
+    // Metal's memory for them belongs to whoever keeps them, not to the device.
+    check(previews.device.TrimPreviews(0ms) == kMetal, "hits that nobody has read yet stay");
     bool same = true, differ = true;
     for (size_t i = 0; i < kept.size(); ++i) {
         same = same && kept[i].Same();
@@ -348,13 +365,14 @@ void CheckLimits(Previews& previews)
     previews.width = before.width;
     previews.height = before.height;
     SetVariable("PRISM_GPU_FREE_MEMORY_MIB", "1");
-    check(!previews.Card(false, &reason) && reason == "too little device memory is free",
+    check(!previews.Card(false, &reason) && (kMetal ? !reason.empty() : reason == "too little device memory is free"),
           "without free memory a preview is refused: " + reason);
     SetVariable("PRISM_GPU_FREE_MEMORY_MIB", "");
     check(bool(previews.Card()), "with free memory again it is kept");
     check(previews.device.KeepsPreviews(), "the device keeps previews to the end");
 }
 
+#if !defined(__APPLE__)
 // Such a context with OpenUSD's functions for it.
 class Context {
 public:
@@ -532,7 +550,13 @@ void CheckOpenGl(Previews& previews)
     }
     previews.height = previews.previewHeight = height;
     const long filesResized = rest();
-    check(filesResized <= filesBefore, "100 sizes leave files open: " + std::to_string(filesBefore) + " before, " +
+    // On Windows threads and the driver have handles too; a size that keeps its own would leave 200.
+#if defined(_WIN32)
+    constexpr long kOthers = 50;
+#else
+    constexpr long kOthers = 0;
+#endif
+    check(filesResized <= filesBefore + kOthers, "100 sizes leave files open: " + std::to_string(filesBefore) + " before, " +
           std::to_string(filesResized) + " after");
 
     // Each fault of a driver is found, before anything is shown.
@@ -626,6 +650,31 @@ void CheckLost(Previews& previews)
     viewport.importer->Trim();
     check(glGetError() == GL_NO_ERROR, "no OpenGL error is left");
 }
+#else
+void CheckOpenGl(Previews&) { throw Skip("no copies into OpenGL textures"); }
+
+// The device ends while a host holds its pictures, whose memory is the program's.
+void CheckLost(Previews& previews)
+{
+    std::string error;
+    Picture held;
+    int kept = 0;
+    for (Picture picture = previews.Card(false, &error); picture && kept < 16; picture = previews.Card(false, &error)) {
+        held = std::move(picture);
+        ++kept;
+        previews.Move();
+    }
+    check(!previews.device.KeepsPreviews() && kept > 0 && kept < 16, "the device is lost after " + std::to_string(kept) + " pictures");
+    const auto geometry = held ? held->Geometry()->Read() : nullptr;
+    const auto pixels = held ? held->Read(&error) : nullptr;
+    check(geometry && pixels && geometry->depth == pixels->depth && geometry->hits == pixels->hits &&
+              std::set<float>(geometry->depth.begin(), geometry->depth.end()).size() > 100,
+          "a lost device leaves its last picture");
+    held.reset();
+    check(previews.device.TrimPreviews(0ms), "a lost device has nothing to give back");
+    check(!previews.Host().colour.empty(), "the previews go on through host memory");
+}
+#endif
 
 } // namespace
 
@@ -644,16 +693,22 @@ int main(int argc, char** argv)
         framing.height = framing.dataHeight = 200;
         std::string note;
         std::unique_ptr<RenderDevice> device =
-            CreateDevice(DevicePreference::Vulkan, renderer.context()->deviceOptions(), &note);
-        if (device->Info().kind != DeviceKind::Vulkan) throw std::runtime_error("no Vulkan device: " + note);
+            CreateDevice(kMetal ? DevicePreference::Metal : DevicePreference::Vulkan, renderer.context()->deviceOptions(), &note);
+        if (device->Info().kind != (kMetal ? DeviceKind::Metal : DeviceKind::Vulkan))
+            throw std::runtime_error("no graphics device: " + note);
         device->SceneChanged(manager);
         device->Prepare(manager);
         if (!device->KeepsPreviews()) {
-            std::cout << "this Vulkan device does not share its memory\n";
+            std::cout << "this device does not share its memory\n";
             return kSkipped;
         }
         Previews previews{*device, manager, prism::camera::RayParameters(camera, framing)};
         std::string error;
+        // Metal keeps the first previews in host memory, while the shaders for them compile.
+        const auto limit = std::chrono::steady_clock::now() + 2min;
+        while (kMetal && !previews.Card(false, &error) && error.find("compiled") != std::string::npos &&
+               std::chrono::steady_clock::now() < limit)
+            std::this_thread::sleep_for(5ms);
         if (part == "lost") {
             CheckLost(previews);
         } else if (part == "opengl") {
@@ -672,7 +727,8 @@ int main(int argc, char** argv)
             // The device ends on a thread of its own.
             check(prism::device::WaitForReleasedMemory(30s), "the device gives its memory back");
             SharedHandle memory, semaphore;
-            check(kept && !kept->Read(&error) && !kept->TakeSignal() && !kept->ExportHandles(&memory, &semaphore, &error),
+            check(kept && bool(kept->Read(&error)) == kMetal && kept->TakeSignal() == kMetal &&
+                      !kept->ExportHandles(&memory, &semaphore, &error),
                   "a picture outlives its device");
             check(read.Same() && unread.Same(), "hits and depth outlive their device, read before or not");
             const auto geometry = kept ? kept->Geometry()->Read() : nullptr;
