@@ -356,6 +356,37 @@ void TestData()
     mixed.counts = {4, 5};
     const auto m = prism::curves::Convert(mixed.build(), 1.0);
     check(m.curves == 1 && m.droppedCurves == 1 && !m.warnings.empty(), "invalid count: dropped");
+    check(prism::curves::RefusalReason(mixed.build()).empty(), "a valid curve beside an invalid one: not refused");
+    mixed.counts = {2, 7};
+    mixed.desc.basis = Basis::Bezier;
+    check(prism::curves::RefusalReason(mixed.build()).empty(), "a valid second curve: not refused");
+    Curves refused;
+    refused.points = {0, 0, 0, 1, 0, 0, 2, 0, 0};
+    refused.counts = {3};
+    check(prism::curves::RefusalReason(refused.build()).find("invalid vertex count (3)") != std::string::npos,
+          "only invalid counts: refused with the reason");
+    refused.counts = {4};
+    check(prism::curves::RefusalReason(refused.build()).find("add up to 4") != std::string::npos,
+          "counts that do not fit the points: refused with the reason");
+    // Points that all coincide: nothing is converted, so the check refuses them, for every kind.
+    Curves still;
+    for (int i = 0; i < 8; ++i) still.points.insert(still.points.end(), {0.1f, -2.3f, 7.7f});
+    still.counts = {4, 4};
+    for (auto type : {prism::CurvesDesc::Type::Linear, prism::CurvesDesc::Type::Cubic})
+        for (auto basis : {Basis::Bezier, Basis::Bspline, Basis::CatmullRom})
+            for (auto wrap : {prism::CurvesDesc::Wrap::Nonperiodic, prism::CurvesDesc::Wrap::Pinned}) {
+                still.desc.type = type;
+                still.desc.basis = basis;
+                still.desc.wrap = wrap;
+                check(prism::curves::Convert(still.build(), 1.0).curves == 0, "coincident points: no curve");
+                check(prism::curves::RefusalReason(still.build()).find("curve 0 has no length") != std::string::npos,
+                      "coincident points: refused with the reason");
+                Curves moved = still;
+                moved.points.back() += 1.0f;
+                check(prism::curves::Convert(moved.build(), 1.0).curves == 1 &&
+                          prism::curves::RefusalReason(moved.build()).empty(),
+                      "one point apart in the second curve: not refused");
+            }
 
     // Negative and non-finite widths count as 0, with one warning. A curve
     // without any width above 0 is dropped; a tip of 0 is silent.

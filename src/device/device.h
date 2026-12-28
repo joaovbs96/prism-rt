@@ -449,8 +449,21 @@ PRISM_INTERNAL_API bool ReportGpuPrograms(SceneManager& scene, std::ostream& out
 // Creates the preferred device. If it is unavailable, falls back to the CPU
 // device and explains why in *note (when non-null). `options` disable
 // devices and set their initial texture budget (the renderer's).
+// Auto takes no software Vulkan device (TakesSoftwareVulkan).
 PRISM_INTERNAL_API std::unique_ptr<RenderDevice> CreateDevice(DevicePreference preference, DeviceResources const& options,
                                            std::string* note = nullptr);
+
+// Whether `preference` may take a Vulkan driver that runs on the processor
+// (VK_PHYSICAL_DEVICE_TYPE_CPU, e.g. lavapipe). It is no GPU: only a choice on
+// purpose takes it, of the Vulkan device or, with the Vulkan loader's
+// variables, of the driver.
+PRISM_INTERNAL_API bool TakesSoftwareVulkan(DevicePreference preference);
+
+// Why Vulkan's best device cannot render, empty if it can. `best`: the name of
+// the best device with ray queries, empty without one; `software`: it runs on
+// the processor; `withoutRayQueries`: the names of the devices passed over.
+PRISM_INTERNAL_API std::string VulkanRefusal(std::string const& best, bool software, bool takesSoftware,
+                                             std::string const& withoutRayQueries);
 
 // Tells the texture service that a device of `preference` may render next,
 // before its scene loads: the Vulkan and Metal devices read GPU texture

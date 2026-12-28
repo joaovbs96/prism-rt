@@ -26,6 +26,8 @@ FILES = [
     ("OpenUSD-NOTICE", "usd", "openusd", "NOTICE.txt"),
     ("MaterialX", "mtlx", "materialx", "LICENSE"),
     ("MDL-SDK", "mdl", "mdl-sdk", "LICENSE.md"),
+    ("MDL-SDK-LICENSE_THIRDPARTY", "mdl", "mdl-sdk", "LICENSE_THIRDPARTY.md"),
+    ("MDL-SDK-LICENSE_IMAGES", "mdl", "mdl-sdk", "LICENSE_IMAGES.md"),
     ("oneTBB", "tbb", "onetbb", "LICENSE.txt"),
 ]
 

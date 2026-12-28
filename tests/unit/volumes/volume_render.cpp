@@ -580,8 +580,8 @@ void Instances(prism::Renderer const& renderer)
     expect(1, "moving");
 }
 
-// A GPU device that cannot render the volumes: the automatic device renders the
-// CPU device's image and notes why, the device asked for is an error.
+// A GPU device that cannot render the volumes: a session that allows the
+// fallback renders the CPU device's image and notes why, another is an error.
 void Fallback(prism::Renderer const& renderer, std::vector<std::string> const& reasons)
 {
     auto saysWhy = [&](std::string const& text) {
@@ -610,11 +610,12 @@ void Fallback(prism::Renderer const& renderer, std::vector<std::string> const& r
         return std::vector<float>(color.floats(), color.floats() + size_t(16 * 16) * color.channels());
     };
     prism::Session cpu = renderer.createSession(scene, options);
-    options.device = prism::DevicePreference::Auto;
-    prism::Session automatic = renderer.createSession(scene, options);
-    Check(pixels(automatic) == pixels(cpu), "the automatic device renders the CPU device's image");
-    Check(saysWhy(automatic.deviceNote()), "the automatic device notes why: " + automatic.deviceNote());
     options.device = device;
+    options.allowFallback = true;
+    prism::Session allowed = renderer.createSession(scene, options);
+    Check(pixels(allowed) == pixels(cpu), "the fallback renders the CPU device's image");
+    Check(saysWhy(allowed.deviceNote()), "the fallback notes why: " + allowed.deviceNote());
+    options.allowFallback = false;
     std::string message;
     try {
         prism::Session required = renderer.createSession(scene, options);

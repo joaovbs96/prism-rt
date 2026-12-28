@@ -446,7 +446,7 @@ def prefix_licenses(usd_root: Path, materialx: Path, mdl_root: Path, tbb_root: P
             ("MaterialX", installed_license(materialx, "materialx", "THIRD-PARTY.md"), False),
             ("MDL-SDK", tuple(path for name in ("LICENSE.md", "LICENSE.txt", "LICENSE")
                               for path in installed_license(mdl_root, "mdl-sdk", name)), True),
-            *((f"MDL-SDK-{Path(name).stem}", installed_license(mdl_root, "mdl-sdk", name), False)
+            *((f"MDL-SDK-{Path(name).stem}", installed_license(mdl_root, "mdl-sdk", name), True)
               for name in ("LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md")),
             ("oneTBB", installed_license(tbb_root, "onetbb", "LICENSE.txt", *ONETBB_LICENSE_FOLDERS), True),
             ("oneTBB", installed_license(tbb_root, "onetbb", "third-party-programs.txt", "", "doc"), False)]

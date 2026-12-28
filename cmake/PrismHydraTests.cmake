@@ -723,6 +723,8 @@ foreach(_mode alpha settings-before-index converge-without-execute repeated-exec
         COMMAND prism_hydra_host_contract_test ${_mode} "${_prism_host_scene}")
     set_tests_properties(prism_hydra_host_${_name} PROPERTIES ENVIRONMENT "${_prism_host_env}")
 endforeach()
+# Skipped where no preview takes a time that is waited for.
+set_tests_properties(prism_hydra_host_preview_wait PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME prism_hydra_host_working_spaces
     COMMAND prism_hydra_host_contract_test working-spaces
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/color_management.usda")
