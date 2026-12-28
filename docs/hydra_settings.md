@@ -197,7 +197,7 @@ In Hydra the default of `prism:denoise:enabled` follows Hydra's `enableInteracti
 
 ## Preview (`prism:preview:*`)
 
-The image a viewport shows while you move the camera, before the full render.
+The image a viewport shows while you move the camera, before the full render. [Previews while moving](previews.md) compares the modes.
 
 | Setting | Default | Range | CLI flag | Change | Meaning |
 | --- | --- | --- | --- | --- | --- |
