@@ -9,8 +9,8 @@
 )
 
 # filtered_glossy_dome.usda's sphere made diffuse only: the filtered
-# preview's dome directions (median cut, diffuse only) against the
-# path-traced render under the constant dome.
+# preview's diffuse light from the constant dome against the path-traced render
+# of the same frame.
 over "World"
 {
     over "Metal"
