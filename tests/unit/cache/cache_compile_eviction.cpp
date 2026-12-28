@@ -1,7 +1,7 @@
 // Files that a trim for the free-space floor (src/cache/disk_guard.h) must
 // leave while they are in use, though they are no cache entries yet: the
-// source and the output of a shader compile, and a converted document before
-// its rename. PRISM_CACHE_MIN_FREE_GB puts the floor above any disk's free
+// source and the output of a shader compile, a converted document and the
+// tiles of a UDIM texture before their rename. PRISM_CACHE_MIN_FREE_GB puts the floor above any disk's free
 // space. This program stands in for DXC, so the trims run at a known point of
 // the compile: one of this process, then one of another process that shares
 // the cache. Both still remove what an ended process left.
@@ -13,18 +13,23 @@
 #include "cache/cache.h"
 #include "cache/disk_guard.h"
 #include "cache/store.h"
+#include "cache/trim_engine.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "material/materialx/cached_document.h"
+#include "material/materialx/material_udim.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -90,6 +95,46 @@ std::vector<fs::path> Sources(fs::path const& folder)
     for (auto const& entry : fs::directory_iterator(folder))
         if (entry.path().extension() == ".hlsl") found.push_back(entry.path());
     return found;
+}
+
+// Tiles published while trims for the floor follow each other without a
+// pause. They are large, so that a trim falls into each copy, and none has
+// the number of a running process, which a trim could take for its owner.
+void CheckUdimTiles(fs::path const& sources)
+{
+    fs::create_directories(sources);
+    std::vector<std::pair<int, std::shared_ptr<const prism::materialx::ResolvedMaterialResource>>> tiles;
+    for (int tile = 1001; tile < 2000 && tiles.size() < 4; ++tile) {
+        bool running = false;
+        (void)prism::cache::ProcessStartTicks(uint64_t(tile), &running);
+        if (running) continue;
+        auto resource = std::make_shared<prism::materialx::ResolvedMaterialResource>();
+        resource->path = sources / (std::to_string(tile) + ".png");
+        resource->fingerprint = "tile" + std::to_string(tile);
+        std::ofstream out(resource->path, std::ios::binary);
+        const std::vector<char> block(size_t(1) << 20, char(tile));
+        for (int i = 0; i < 48; ++i) out.write(block.data(), std::streamsize(block.size()));
+        tiles.emplace_back(tile, std::move(resource));
+    }
+    check(tiles.size() == 4, "four tile numbers that are no process");
+
+    const fs::path materials = prism::cache::Root() / "materials";
+    fs::create_directories(materials);
+    std::atomic<bool> stop{false};
+    std::atomic<int> trims{0};
+    std::thread trimmer([&] {
+        while (!stop) {
+            prism::cache::EvictForSpace(materials / "x.png", uint64_t(1) << 30);
+            ++trims;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+    while (!trims) std::this_thread::yield();
+    const auto published = prism::materialx::PublishMaterialUdim(tiles, materials);
+    stop = true;
+    trimmer.join();
+    check(!published.mdlPath.empty() && published.tiles.size() == tiles.size(),
+          "every tile is published while the cache is trimmed");
 }
 
 } // namespace
@@ -161,6 +206,8 @@ int main(int argc, char** argv)
     prism::materialx::PublishMaterialXDocument("<materialx version=\"1.39\"/>\n", prism::cache::Root() / "materials");
     prism::cache::testing::SetUseHook({});
     check(stagingListed, "a converted document is listed before its rename");
+
+    CheckUdimTiles(cache.path() / "tiles");
 
     prism::cache::ReleaseSessions();
     if (failures) return 1;

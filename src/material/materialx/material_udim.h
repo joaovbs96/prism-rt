@@ -5,6 +5,7 @@
 // Independent of the resolver the tiles are read through (udim_resource.h: USD's).
 
 #include "material_resource.h"
+#include "cache/store.h"
 
 #include <tbb/parallel_for.h>
 
@@ -120,7 +121,8 @@ inline MaterialUdimResult PublishMaterialUdim(
         } else {
             // The source is already an immutable, verified publication. Copy
             // through a sibling temporary and validate by size/content.
-            const auto temporary = Utf8Path(Utf8(destination) + ".tmp");
+            // Not "<digest>.<tile>.<extension>.tmp": a trim takes the tile's number for the id of a process.
+            const auto temporary = prism::cache::TemporaryPath(destination);
             const auto tileBytes = std::filesystem::file_size(resource->path, error);
             auto ticket = prism::cache::BeginListedWrite(destination, error ? 0 : tileBytes,
                                                          prism::cache::WriteClass::Required);
