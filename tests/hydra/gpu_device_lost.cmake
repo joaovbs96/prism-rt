@@ -1,6 +1,5 @@
 # A lost GPU device (VK_ERROR_DEVICE_LOST, a Metal command buffer error)
-# during a Hydra render with the
-# automatic device: the delegate discards the GPU's samples and renders the
+# during a Hydra render: the delegate discards the GPU's samples and renders the
 # frame on the CPU device from its first sample. The render stats say so
 # (prismDevice), and the image equals a render with the CPU device. Strict
 # mode (PRISM_GPU_STRICT=1) ends the process with exit code 3.
@@ -8,10 +7,11 @@
 # kernel command buffer (Metal) as a lost device: the first is the preview's,
 # later ones are the passes'.
 # -DRENDER=<prism_hydra_render> -DCOMPARE=<prism_compare_images> -DSCENE=<usda> -DOUT=<directory>
-# [-DBACKEND=Vulkan|Metal, the automatic device's, default Vulkan]
+# [-DBACKEND=Vulkan|Metal, default Vulkan]
 if(NOT BACKEND)
     set(BACKEND Vulkan)
 endif()
+string(TOLOWER "${BACKEND}" gpu)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 
@@ -34,7 +34,7 @@ if(NOT result EQUAL 0 OR NOT EXISTS "${OUT}/cpu.exr")
 endif()
 
 foreach(lost 1 3)
-    render(auto ${lost} 0 "${OUT}/lost_${lost}.exr")
+    render(${gpu} ${lost} 0 "${OUT}/lost_${lost}.exr")
     if(NOT result EQUAL 0 OR NOT EXISTS "${OUT}/lost_${lost}.exr")
         message(FATAL_ERROR "a lost device must fall back to the CPU (${result}, wait ${lost}):\n${log}")
     endif()
@@ -57,7 +57,7 @@ endforeach()
 # The same after a submission that timed out (Vulkan).
 if(BACKEND STREQUAL Vulkan)
     set(ENV{PRISM_GPU_SIMULATE_TIMEOUT} 1)
-    render(auto 0 0 "${OUT}/timeout.exr")
+    render(${gpu} 0 0 "${OUT}/timeout.exr")
     unset(ENV{PRISM_GPU_SIMULATE_TIMEOUT})
     if(NOT result EQUAL 0 OR NOT log MATCHES "did not finish a submission")
         message(FATAL_ERROR "a GPU timeout must fall back to the CPU (${result}):\n${log}")
@@ -69,7 +69,7 @@ if(BACKEND STREQUAL Vulkan)
     endif()
 endif()
 
-render(auto 1 1 "${OUT}/strict.exr")
+render(${gpu} 1 1 "${OUT}/strict.exr")
 if(NOT result EQUAL 3 OR NOT log MATCHES "PRISM_GPU_STRICT: ending the process")
     message(FATAL_ERROR "strict mode must end the process with exit code 3 (${result}):\n${log}")
 endif()

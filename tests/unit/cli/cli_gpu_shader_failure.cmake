@@ -7,6 +7,7 @@
 file(REMOVE_RECURSE "${CACHE}")
 set(ENV{PRISM_CACHE_DIR} "${CACHE}")
 unset(ENV{PRISM_DEVICE})
+include("${CMAKE_CURRENT_LIST_DIR}/auto_takes_software_vulkan.cmake")
 set(ENV{PRISM_TEST_BROKEN_SHADER} 1)
 set(common --scene "${SCENE}" --camera /World/Camera --width 16 --height 16 --spp 1 --adaptive-threshold 0
     --denoise none --no-progress --output "${OUTPUT}")

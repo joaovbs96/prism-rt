@@ -20,6 +20,8 @@ Instances work: native instances and `PointInstancer`. So do light and shadow li
 
 **Shape.** Cubic curves are traced as curves, not as straight pieces: they stay smooth at any distance. Linear segments longer than 100 times their radius are traced in up to 16 equal parts, for precision; the shape, the widths and the primvars stay the same.
 
+**Curves that cannot be drawn.** A curve with a vertex count its basis does not allow, an invalid point or index, no width above 0, or points that all coincide is skipped with a message. If no curve of a prim can be drawn, the message names the prim and the reason, and the prim does not count as geometry.
+
 **Memory and speed.** `--curve-acceleration`, `prism:geometry:curveAcceleration`, or `curveAcceleration` in C++ (`curve_acceleration` in Python) sets the acceleration structure of cubic curves. The curves keep their shape: the picture is the same up to rounding.
 
 | Against `balanced` | `compact` | `balanced` (default) | `fast` |

@@ -316,7 +316,7 @@ for (prism::usd::RenderProductSpec const& product : file.products) {
 
 `SessionOptions` sets the image size, the camera, the AOVs, the device, denoising and the `RenderSettings`. [Render settings](hydra_settings.md) describes each setting.
 
-- `device` is `Auto`, `Cpu`, `Vulkan` or `Metal`. `Auto` uses the GPU if it can, else the CPU.
+- `device` is `Auto`, `Cpu`, `Vulkan` or `Metal`. `Auto` uses the GPU if it can, else the CPU. It does not count a [software Vulkan device](devices.md) as a GPU, which `Vulkan` accepts.
 - A device that is not available throws `Unsupported`. With `allowFallback`, the CPU replaces it and `deviceNote()` gives the reason. `deviceNote()` also says when a GPU device renders the current scene on the CPU because its shaders failed; the failure itself goes to the log sink (category `gpu`, see [GPU shader failures](devices.md#gpu-shader-failures)).
 - `Renderer::devices()` lists the devices. See [Render devices](devices.md).
 - `Renderer::prepareDevice(device)` starts creating the device and returns at once. Call it before you load the scene: a GPU device then compiles shaders while the materials load, as the command line does. The next `createSession` with the same `device` takes it. Images are unchanged.
