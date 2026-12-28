@@ -176,6 +176,18 @@ bool TakesSoftwareVulkan(DevicePreference preference)
     return false;
 }
 
+std::string VulkanRefusal(std::string const& best, bool software, bool takesSoftware,
+                          std::string const& withoutRayQueries)
+{
+    if (best.empty())
+        return withoutRayQueries.empty() ? "no Vulkan device"
+                                         : "no Vulkan device supports ray queries (" + withoutRayQueries + ")";
+    if (!software || takesSoftware) return {};
+    // The machine's card first: it is what the user expects to render on.
+    return (withoutRayQueries.empty() ? "" : "no GPU supports ray queries (" + withoutRayQueries + "); ") + best +
+           " is a software device, not a GPU; name the vulkan device to use it";
+}
+
 uint64_t DeviceCreationsRunning() { return gCreationsRunning.load(); }
 
 void RequestTextureCopiesFor(DevicePreference preference)
