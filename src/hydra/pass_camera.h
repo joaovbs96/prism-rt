@@ -4,6 +4,7 @@
 #include "camera/clipping_range.h"
 #include <pxr/base/gf/range1f.h>
 #include <pxr/base/gf/vec2i.h>
+#include <pxr/imaging/cameraUtil/framing.h>
 #include <pxr/imaging/hd/camera.h>
 #include <pxr/imaging/hd/renderPassState.h>
 #include <algorithm>
@@ -18,6 +19,13 @@ inline void RepairUnboundedFarClip(CameraState &camera)
     prism::camera::RepairClippingRange(camera.nearClip, camera.farClip, camera.orthographic, &camera.projection);
 }
 
+// A far plane that is not finite gives NaN depth terms, which the matrix products of a framing spread to
+// the terms of the image plane and of w.
+inline bool FramingSpreadDepth(PXR_NS::GfMatrix4d const &projection, PXR_NS::CameraUtilFraming const &framing)
+{
+    return framing.IsValid() && (!std::isfinite(projection[2][3]) || !std::isfinite(projection[3][3]));
+}
+
 inline CameraState CameraFromPass(PXR_NS::HdRenderPassState const &state)
 {
     CameraState camera;
@@ -26,6 +34,12 @@ inline CameraState CameraFromPass(PXR_NS::HdRenderPassState const &state)
     // CameraUtilFraming again would crop and shift the camera twice.
     camera.projection = state.GetProjectionMatrix();
     if (auto const *source = state.GetCamera()) {
+        if (FramingSpreadDepth(camera.projection, state.GetFraming())) {
+            // Any finite depth terms: RepairUnboundedFarClip sets the right ones.
+            auto projection = source->ComputeProjectionMatrix();
+            projection[2][2] = projection[3][2] = 0.0;
+            camera.projection = state.GetFraming().ApplyToProjectionMatrix(projection, state.GetWindowPolicy());
+        }
         camera.orthographic = source->GetProjection() == PXR_NS::HdCamera::Orthographic;
         camera.nearClip = std::max(0.0f, source->GetClippingRange().GetMin());
         camera.farClip = source->GetClippingRange().GetMax();

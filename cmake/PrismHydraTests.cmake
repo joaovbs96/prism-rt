@@ -732,6 +732,18 @@ foreach(_host engine classic)
     add_test(NAME prism_hydra_aov_switch_${_host} COMMAND prism_hydra_aov_switch_test ${_host})
     set_tests_properties(prism_hydra_aov_switch_${_host} PROPERTIES ENVIRONMENT "${_prism_host_env}")
 endforeach()
+# A free camera whose far plane its projection matrix cannot hold, with and without a framing.
+add_executable(prism_hydra_framed_camera_test tests/hydra/framed_camera_test.cpp)
+target_include_directories(prism_hydra_framed_camera_test PRIVATE ${PXR_INCLUDE_DIRS})
+target_link_libraries(prism_hydra_framed_camera_test PRIVATE PrismRT::core usdImagingGL usdImaging hdx hd ${PXR_LIBRARIES})
+set_target_properties(prism_hydra_framed_camera_test PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+add_dependencies(prism_hydra_framed_camera_test hdPrism)
+foreach(_part pass engine controller)
+    add_test(NAME prism_hydra_framed_camera_${_part} COMMAND prism_hydra_framed_camera_test ${_part}
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/parity.usda")
+    set_tests_properties(prism_hydra_framed_camera_${_part} PROPERTIES ENVIRONMENT "${_prism_host_env}")
+endforeach()
 # The scene-index path's task switch (prism:hydra:nativeTasks): tasks created
 # with it off stay the stock ones; with it on, Prism's pick task or the host's
 # stock one, switched between frames.
