@@ -465,6 +465,12 @@ PRISM_INTERNAL_API std::unique_ptr<RenderDevice> CreateDevice(DevicePreference p
 // variables, of the driver.
 PRISM_INTERNAL_API bool TakesSoftwareVulkan(DevicePreference preference);
 
+// Why Vulkan's best device cannot render, empty if it can. `best`: the name of
+// the best device with ray queries, empty without one; `software`: it runs on
+// the processor; `withoutRayQueries`: the names of the devices passed over.
+PRISM_INTERNAL_API std::string VulkanRefusal(std::string const& best, bool software, bool takesSoftware,
+                                             std::string const& withoutRayQueries);
+
 // Tells the texture service that a device of `preference` may render next,
 // before its scene loads: the Vulkan and Metal devices read GPU texture
 // copies, which cold preparations then write from the same decode

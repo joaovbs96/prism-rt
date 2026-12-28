@@ -74,6 +74,33 @@ void SoftwareVulkan()
         check(!TakesSoftwareVulkan(DevicePreference::Auto), std::string("an empty ") + name + " names no driver");
         SetVariable(name, nullptr);
     }
+
+    const std::string software = VulkanRefusal("llvmpipe", true, false, "");
+    check(software.starts_with("llvmpipe is a software device"), "a software device is refused: " + software);
+    const std::string both = VulkanRefusal("llvmpipe", true, false, "Old Card");
+    check(both.find("ray queries (Old Card)") != std::string::npos && both.find(software) != std::string::npos,
+          "the card without ray queries is named beside the software device: " + both);
+    check(VulkanRefusal("llvmpipe", true, true, "Old Card").empty(), "a software device that is asked for is taken");
+    check(VulkanRefusal("Card", false, false, "Old Card").empty(), "a GPU is taken");
+    check(VulkanRefusal("", false, true, "Old Card") == "no Vulkan device supports ray queries (Old Card)",
+          "only a card without ray queries: named");
+    check(VulkanRefusal("", false, true, "") == "no Vulkan device", "no device");
+
+    // On a machine whose best Vulkan device is a software one: auto leaves it.
+    const auto options = prism::RendererOptions::FromEnvironment();
+    auto vulkan = CreateDevice(DevicePreference::Vulkan, options.devices);
+    if (vulkan && vulkan->Info().kind == DeviceKind::Vulkan && !vulkan->Info().hardwareRayTracing) {
+        vulkan.reset();
+        std::string note;
+        auto automatic = CreateDevice(DevicePreference::Auto, options.devices, &note);
+        check(automatic && automatic->Info().kind != DeviceKind::Vulkan, "auto does not take the software device");
+        check(!automatic || automatic->Info().kind != DeviceKind::Cpu ||
+                  note.find("is a software device") != std::string::npos,
+              "the note names the software device: " + note);
+    } else {
+        std::cout << "no software Vulkan device: auto's refusal of one is not checked on a device\n";
+    }
+
     for (size_t i = 0; i < before.size(); ++i)
         if (before[i]) SetVariable(variables[i], before[i]->c_str());
 }

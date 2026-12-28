@@ -435,11 +435,9 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
         // Prefer discrete GPUs.
         if (physical == candidate && properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) break;
     }
-    if (!physical)
-        return fail(devices.empty() ? "no Vulkan device"
-                                    : "no Vulkan device supports ray queries (" + rejected + ")");
-    if (softwareDevice && !takesSoftwareDevice)
-        return fail(name + " is a software device, not a GPU; name the vulkan device to use it");
+    if (std::string refusal = VulkanRefusal(physical ? name : "", softwareDevice, takesSoftwareDevice, rejected);
+        !refusal.empty())
+        return fail(std::move(refusal));
     if (softwareDevice) {
         vulkan::NoteSoftwareDevice();
         std::cerr << "PrismRT Vulkan: " << name << " is a CPU implementation: back-face culling in the shader\n";
