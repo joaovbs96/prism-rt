@@ -6,6 +6,9 @@ PrismRT.
 
 Start it
 --------
+Installed with the setup program: PrismRT Viewer is in the Start menu.
+
+From the zip:
 1. Extract the whole zip first: right-click it and choose Extract All. The
    viewer cannot start from inside the zip.
 2. Open the new folder, then the folder prismrt-viewer-<version> in it, and
@@ -40,7 +43,9 @@ When something goes wrong
 
 Remove it
 ---------
-Delete the folder. Nothing was installed. Prepared materials and shaders are in
+Installed with the setup program: Settings > Apps > Installed apps, PrismRT
+Viewer, Uninstall. From the zip: delete the folder. Prepared materials and
+shaders stay in
 %LOCALAPPDATA%\PrismRT\cache, and the logs of runs with an error in
 %TEMP%\prismrt-viewer. You can delete both at any time.
 

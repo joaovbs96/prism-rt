@@ -12,9 +12,13 @@ or tools/package_macos.py makes, and --viewer-root (default PRISM_VIEWER_ROOT)
 the prefix of tools/build_viewer.py. The archive goes to --out, else beside the
 PrismRT package:
 
-    prismrt-viewer-<version>-windows-x86_64.zip   prismrt-viewer-<version>/PrismRT Viewer.exe
-    prismrt-viewer-<version>-linux-x86_64.tar.gz  prismrt-viewer-<version>/prism_viewer.sh
-    prismrt-viewer-<version>-macos-arm64.zip      PrismRT Viewer.app and README.txt
+    prismrt-viewer-<version>-windows-x86_64.zip        prismrt-viewer-<version>/PrismRT Viewer.exe
+    prismrt-viewer-<version>-windows-x86_64-setup.exe  the same folder in a setup program
+    prismrt-viewer-<version>-linux-x86_64.tar.gz       prismrt-viewer-<version>/prism_viewer.sh
+    prismrt-viewer-<version>-macos-arm64.dmg           PrismRT Viewer.app
+
+The setup program is made by Inno Setup 6 (tools/package/viewer/setup.iss) and the disk
+image by tools/disk_image.py. Both have the pictures of tools/package/viewer/artwork.
 
 <version> is the one that names the PrismRT package (tools/ci/package_version.py);
 CI passes it with --package-version. RULES says which files are taken, and
@@ -24,7 +28,8 @@ and the macOS app is signed ad hoc.
 
 The finished folder is checked before it is archived, on the CPU and without a
 window. --check does only that, for an extracted archive: <folder> is
-prismrt-viewer-<version>, or on macOS the folder with the app in it.
+prismrt-viewer-<version>, the folder that the setup program installed to, or on macOS
+the folder with the app in it, such as the attached disk image.
 """
 
 from __future__ import annotations
@@ -35,8 +40,6 @@ import os
 import plistlib
 import re
 import shutil
-import stat
-import struct
 import subprocess
 import sys
 import tarfile
@@ -46,6 +49,7 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "ci")]
+import disk_image  # noqa: E402
 import package_version  # noqa: E402
 from build_viewer import DESKTOP_ENTRY, ICON, LICENSES  # noqa: E402
 from build_wheel import (FILE_FORMAT_FIXTURES, HYDRA_CHECK, LIBRARY_LICENSES, MSVC_RUNTIME,  # noqa: E402
@@ -54,7 +58,10 @@ from build_wheel import (FILE_FORMAT_FIXTURES, HYDRA_CHECK, LIBRARY_LICENSES, MS
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES = ROOT / "tools/package/viewer"
-APP = "PrismRT Viewer.app"
+NAME = "PrismRT Viewer"
+APP = f"{NAME}.app"
+SETUP_SCRIPT = TEMPLATES / "setup.iss"
+SETUP = "windows-x86_64-setup.exe"  # the end of its name
 # The oldest macOS that the app starts on, as PrismRT's own libraries (CMakeLists.txt).
 MINIMUM_MACOS = "14.0"
 
@@ -76,7 +83,7 @@ WINDOWS = System("windows", "windows-x86_64.zip", "PrismRT Viewer.exe", "PrismRT
                  "python/prism_python.exe", "bin", "*.dll", ".bat", ".exe")
 LINUX = System("linux", "linux-x86_64.tar.gz", "prism_viewer.sh", "bin/prismrt-viewer", ".",
                "python/bin/python3", "lib", "*.so*", ".sh", "")
-MACOS = System("macos", "macos-arm64.zip", f"{APP}/Contents/MacOS/prismrt-viewer",
+MACOS = System("macos", "macos-arm64.dmg", f"{APP}/Contents/MacOS/prismrt-viewer",
                f"{APP}/Contents/MacOS/prismrt-viewer", f"{APP}/Contents/Resources",
                "python/bin/python3", "lib", "*.dylib", ".sh", "")
 SYSTEM = {"win32": WINDOWS, "darwin": MACOS}.get(sys.platform, LINUX)
@@ -257,7 +264,8 @@ def own_files(system: System, prefix: Path = Path()) -> dict[str, Path]:
     files.update({str(tree / "licenses" / name): prefix / LICENSES / name for name in VIEWER_LICENSES})
     if system is LINUX:
         files.update({name: prefix / name for name in (DESKTOP_ENTRY, ICON)})
-    files.update({template.name: template for template in (TEMPLATES / system.name).iterdir()})
+    if system is not MACOS:  # the disk image's window has the text
+        files.update({template.name: template for template in (TEMPLATES / system.name).iterdir()})
     return files
 
 
@@ -288,8 +296,7 @@ def assemble(package: Path, prefix: Path, folder: Path, system: System) -> None:
     """Copies the viewer's part of the PrismRT package and the viewer into the new folder."""
     tree, files = folder / system.tree, files_of(package)
     own = own_files(system, prefix)
-    sources = [*own.values(), prefix / ICON] if system is MACOS else own.values()   # write_app draws the app's icon from it
-    absent = [str(source) for source in sources if not source.is_file()]
+    absent = [str(source) for source in own.values() if not source.is_file()]
     if absent:
         raise SystemExit("PrismRT Viewer's prefix (tools/build_viewer.py) lacks " + ", ".join(absent))
     taken = select(files, system)
@@ -335,15 +342,14 @@ def relocate_macos(folder: Path) -> None:
         wheel_macos.relink(program, program.resolve(), bundled, walker)
 
 
-def write_app(app: Path, icon: Path, version: str) -> None:
+def numbers(version: str) -> str:
+    """The version without a suffix."""
+    return re.match(r"\d+(\.\d+)*", version)[0]
+
+
+def write_app(app: Path, version: str) -> None:
     """What makes a folder a macOS app: the property list and the icon."""
-    picture = icon.read_bytes()
-    if picture[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", picture[16:24]) != (256, 256):
-        raise SystemExit(f"{icon} is not a picture of 256 by 256 pixels")
-    # 256 points, and 128 points on a display with double resolution.
-    images = b"".join(kind + struct.pack(">I", 8 + len(picture)) + picture for kind in (b"ic08", b"ic13"))
-    (app / "Contents/Resources/prismrt-viewer.icns").write_bytes(b"icns" + struct.pack(">I", 8 + len(images)) + images)
-    numbers = re.match(r"\d+(\.\d+)*", version)[0]
+    shutil.copyfile(disk_image.ARTWORK / "prismrt-viewer.icns", app / "Contents/Resources/prismrt-viewer.icns")
     # macOS shows the reason when it asks for the first file of a scene in such a folder.
     reason = "PrismRT Viewer reads the scene that you open and the files that it uses."
     with (app / "Contents/Info.plist").open("wb") as file:
@@ -356,8 +362,8 @@ def write_app(app: Path, icon: Path, version: str) -> None:
             "CFBundleInfoDictionaryVersion": "6.0",
             "CFBundleName": "PrismRT Viewer",
             "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": numbers,
-            "CFBundleVersion": numbers,
+            "CFBundleShortVersionString": numbers(version),
+            "CFBundleVersion": numbers(version),
             "LSApplicationCategoryType": "public.app-category.graphics-design",
             "LSMinimumSystemVersion": MINIMUM_MACOS,
             "NSHighResolutionCapable": True,
@@ -402,7 +408,8 @@ def content_problems(folder: Path, system: System) -> list[str]:
 def absent_dlls(folder: Path, system_folder: Path) -> list[str]:
     """What the package's programs and libraries import that neither the package nor Windows has. The viewer finds only
     Windows' own, and no PC has to have the C runtime or the Vulkan loader."""
-    files = [folder / file for file in files_of(folder)]
+    # Inno Setup's uninstaller is no file of the package.
+    files = [folder / file for file in files_of(folder) if not re.fullmatch(r"unins\d{3}\.exe", file)]
     package = {file.name.lower() for file in files}
     problems = []
     for file in (file for file in files if file.suffix.lower() in (".exe", ".dll", ".pyd")):
@@ -520,12 +527,14 @@ def check(folder: Path, system: System) -> None:
 
 
 def write_archive(folder: Path, archive: Path, system: System) -> None:
-    """The folder as an archive, with links and permissions. The app is on top of its archive with the README, since
-    macOS then extracts both into a folder with the archive's name."""
-    names = {folder / file: (Path() if system is MACOS else Path(folder.name)) / file for file in files_of(folder)}
+    """The folder as an archive with links and permissions, or the app as a disk image."""
+    names = {folder / file: Path(folder.name) / file for file in files_of(folder)}
     part = archive.with_name(archive.name + ".part")
     try:
-        write_entries(names, part, system)
+        if system is MACOS:
+            disk_image.write(folder / APP, part, NAME)
+        else:
+            write_entries(names, part, system)
         part.replace(archive)
     finally:
         part.unlink(missing_ok=True)
@@ -540,13 +549,30 @@ def write_entries(names: dict[Path, Path], part: Path, system: System) -> None:
     else:
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=6, strict_timestamps=False) as packed:
             for file, name in names.items():
-                if file.is_symlink():
-                    link = zipfile.ZipInfo(name.as_posix())
-                    link.create_system = 3   # Unix, whose file types and permissions follow
-                    link.external_attr = (stat.S_IFLNK | 0o755) << 16
-                    packed.writestr(link, os.readlink(file))
-                else:
-                    packed.write(file, name.as_posix())
+                packed.write(file, name.as_posix())
+
+
+def inno_setup() -> str:
+    """Inno Setup's compiler, which its installer does not put on PATH."""
+    folders = [Path(os.environ[name]) / place for name, place in (
+        ("ProgramFiles(x86)", "Inno Setup 6"), ("ProgramFiles", "Inno Setup 6"), ("LOCALAPPDATA", "Programs/Inno Setup 6"))
+        if name in os.environ]
+    found = next((str(folder / "ISCC.exe") for folder in folders if (folder / "ISCC.exe").is_file()), None)
+    if found is None:
+        raise SystemExit("Inno Setup 6 (ISCC.exe) not found: install it from https://jrsoftware.org/isdl.php, "
+                         "or make only the folder with --skip-archive")
+    return found
+
+
+def write_setup(folder: Path, setup: Path, label: str) -> None:
+    """The folder as a setup program for Windows."""
+    # The version in the program's own properties has numbers only.
+    result = subprocess.run([inno_setup(), "/Qp", f"/DPackage={folder}", f"/DLabel={label}", f"/DNumbers={numbers(label)}",
+                             f"/O{setup.parent}", f"/F{setup.stem}", str(SETUP_SCRIPT)],
+                            capture_output=True, text=True, errors="replace")
+    if result.returncode or not setup.is_file():
+        setup.unlink(missing_ok=True)
+        raise SystemExit(f"Inno Setup did not make {setup}, exit code {result.returncode}:\n{result.stdout}{result.stderr}")
 
 
 def main() -> int:
@@ -577,7 +603,11 @@ def main() -> int:
     folder, archive = out / f"prismrt-viewer-{label}", out / f"prismrt-viewer-{label}-{SYSTEM.archive}"
     if folder.is_relative_to(package):
         raise SystemExit(f"--out {out} is in the PrismRT package")
-    archive.unlink(missing_ok=True)
+    setup = out / f"prismrt-viewer-{label}-{SETUP}"
+    for old in (archive, setup):
+        old.unlink(missing_ok=True)
+    if SYSTEM is WINDOWS and not args.skip_archive:
+        inno_setup()
     if folder.exists():
         shutil.rmtree(folder)
     assemble(package, prefix, folder, SYSTEM)
@@ -587,7 +617,7 @@ def main() -> int:
         relocate_linux(folder)
     else:
         relocate_macos(folder)
-        write_app(folder / APP, prefix / ICON, version)
+        write_app(folder / APP, version)
         # The programs and libraries in it are signed already; this signature covers every file.
         subprocess.run(["codesign", "--force", "--sign", "-", str(folder / APP)], check=True)
     check(folder, SYSTEM)
@@ -596,7 +626,12 @@ def main() -> int:
     print(f"package: {folder} ({size / 2**20:.0f} MiB)")
     if not args.skip_archive:
         write_archive(folder, archive, SYSTEM)
-        print(f"archive: {archive} ({archive.stat().st_size / 2**20:.0f} MiB)")
+        made = [archive]
+        if SYSTEM is WINDOWS:
+            write_setup(folder, setup, label)
+            made.append(setup)
+        for file in made:
+            print(f"archive: {file} ({file.stat().st_size / 2**20:.0f} MiB)")
     return 0
 
 

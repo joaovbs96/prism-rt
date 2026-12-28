@@ -260,9 +260,10 @@ def test_package(base: Path, system) -> Path:
            "linux": ["prism_viewer.sh", "add_to_menu.sh", "bin/prismrt-viewer", "bin/hydra_viewport_host",
                      "share/applications/prismrt-viewer.desktop", "share/icons/prismrt-viewer.png"],
            "macos": ["PrismRT Viewer.app/Contents/MacOS/prismrt-viewer", f"{top}bin/hydra_viewport_host"]}[system.name]
-    own += ["README.txt", *(f"{top}licenses/PrismRT-Viewer-{name}" for name in (
+    own += [f"{top}licenses/PrismRT-Viewer-{name}" for name in (
         "LICENSE.txt", "NOTICE.txt", "Rust-COPYRIGHT-library.html", "host-LICENSE.txt", "host-NOTICE.txt",
-        "third-party-notices.txt"))]
+        "third-party-notices.txt")]
+    own += [] if system is viewer.MACOS else ["README.txt"]
     licenses = signs(system, LICENSES)
     links = ["python/bin/python"] if POSIX and system is not viewer.WINDOWS else []
     expected = sorted(own + [top + file for file in named(signs(system)) + links]
@@ -272,9 +273,10 @@ def test_package(base: Path, system) -> Path:
     check(all((folder / top / file).is_symlink() for file in links), f"{system.name}: links stay links")
     modes = [stat.S_IMODE((folder / top / file).stat().st_mode) for file in (f"bin/PrismRT{system.exe}", "VERSION.txt")]
     check(not POSIX or modes == [0o755, 0o644], f"{system.name}: files keep their permissions: {modes}")
-    readme = (folder / "README.txt").read_bytes()
-    check(readme.count(b"\r\n") == (readme.count(b"\n") if system is viewer.WINDOWS else 0),
-          f"{system.name}: the line ends of the README")
+    if system is not viewer.MACOS:
+        readme = (folder / "README.txt").read_bytes()
+        check(readme.count(b"\r\n") == (readme.count(b"\n") if system is viewer.WINDOWS else 0),
+              f"{system.name}: the line ends of the README")
     notices = (folder / top / "licenses/THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
     check("OpenUSD" in notices and "PySide6" not in notices, f"{system.name}: the notices are the viewer's")
 
@@ -339,10 +341,9 @@ def test_check(folder: Path, system) -> None:
             setattr(viewer, name, original)
 
 
-def test_app(folder: Path, base: Path) -> None:
-    app, icon = folder / viewer.APP, base / "icon.png"
-    write(icon, PICTURE)
-    viewer.write_app(app, icon, "1.2.3rc1")
+def test_app(folder: Path) -> None:
+    app = folder / viewer.APP
+    viewer.write_app(app, "1.2.3rc1")
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     program = app / "Contents/MacOS" / info["CFBundleExecutable"]
     check(program == folder / viewer.MACOS.viewer and program.is_file(), "the app names its program")
@@ -353,21 +354,14 @@ def test_app(folder: Path, base: Path) -> None:
     check(all(info[f"NS{place}UsageDescription"] for place in ("DesktopFolder", "DocumentsFolder", "DownloadsFolder")),
           "the app says why it reads the user's folders")
     icns = (app / f"Contents/Resources/{info['CFBundleIconFile']}.icns").read_bytes()
-    kind, size = struct.unpack(">4sI", icns[:8])
-    check((kind, size) == (b"icns", len(icns)), "the icon's header")
-    kinds, place = [], 8
-    while place < len(icns):
-        kind, size = struct.unpack(">4sI", icns[place:place + 8])
-        check(icns[place + 8:place + size] == PICTURE, f"the icon's picture {kind}")
-        kinds.append(kind)
-        place += size
-    check(kinds == [b"ic08", b"ic13"], f"the icon's pictures: {kinds}")
-    write(icon, PICTURE.replace(struct.pack(">I", 256), struct.pack(">I", 128)))
-    check("256 by 256" in stops(viewer.write_app, app, icon, VERSION), "a picture of another size stops")
+    check(icns == (ROOT / "tools/package/viewer/artwork/prismrt-viewer.icns").read_bytes(), "the app's icon")
 
 
 def test_archive(folder: Path, base: Path, system) -> None:
     archive = base / f"prismrt-viewer-{VERSION}-{system.archive}"
+    if system is viewer.MACOS:
+        test_disk_image(folder, archive)
+        return
     viewer.write_archive(folder, archive, system)
     check(not list(base.glob("*.part")), f"{system.name}: no part of an archive is left")
     entries = {}  # the name: the content or the target of the link, and the permissions
@@ -381,10 +375,8 @@ def test_archive(folder: Path, base: Path, system) -> None:
             for member in packed.infolist():
                 mode, content = member.external_attr >> 16, packed.read(member)
                 entries[member.filename] = content.decode() if stat.S_ISLNK(mode) else content, stat.S_IMODE(mode)
-    tops = {"windows": {folder.name}, "linux": {folder.name}, "macos": {"PrismRT Viewer.app", "README.txt"}}
-    check({name.split("/")[0] for name in entries} == tops[system.name], f"{system.name}: the top of the archive")
     for file in viewer.files_of(folder):
-        path, name = folder / file, file if system is viewer.MACOS else f"{folder.name}/{file}"
+        path, name = folder / file, f"{folder.name}/{file}"
         content, mode = entries.pop(name)
         if path.is_symlink():
             check(content == os.readlink(path), f"{system.name}: the link {name} in the archive: {content}")
@@ -402,6 +394,91 @@ def test_archive(folder: Path, base: Path, system) -> None:
         check(not list(archive.parent.glob(archive.name + "*")), f"{system.name}: half an archive stays")
     finally:
         viewer.files_of = original
+
+
+def test_disk_image(folder: Path, archive: Path) -> None:
+    """The app goes into the disk image (disk_image_test.py), and nothing stays of one that was not made."""
+    calls, original = [], viewer.disk_image.write
+    try:
+        viewer.disk_image.write = lambda app, image, volume: calls.append((app, volume)) or write(image, "image")
+        viewer.write_archive(folder, archive, viewer.MACOS)
+        check(calls == [(folder / viewer.APP, "PrismRT Viewer")], f"the disk image's app and name: {calls}")
+        check(archive.read_bytes() == b"image" and not list(archive.parent.glob("*.part")), "the disk image has its name")
+        archive.unlink()
+
+        def fail(app: Path, image: Path, volume: str) -> None:
+            write(image, "half")
+            raise SystemExit("hdiutil")
+
+        viewer.disk_image.write = fail
+        check(stops(viewer.write_archive, folder, archive, viewer.MACOS) == "hdiutil", "an image that is not made stops")
+        check(not list(archive.parent.glob(archive.name + "*")), "half an image stays")
+    finally:
+        viewer.disk_image.write = original
+
+
+def test_setup(base: Path) -> None:
+    """The setup program: Inno Setup's command, with a stand-in for the compiler, and what the script promises."""
+    folder, out, found = base / "the folder é", base / "out", base / "Inno Setup 6/ISCC.exe"
+    setup = out / f"prismrt-viewer-1.2.3rc1-{viewer.SETUP}"
+    kept, original = dict(os.environ), viewer.subprocess
+    calls, codes = [], [0]
+
+    def compile_setup(command: list[str], **_) -> types.SimpleNamespace:
+        calls.append(command)
+        write(setup, "MZ")
+        return types.SimpleNamespace(returncode=codes[0], stdout="a mistake in line 7", stderr="")
+
+    try:
+        for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            os.environ.pop(name, None)
+            os.environ.pop(name.upper(), None)
+        os.environ["ProgramFiles(x86)"] = str(base)
+        check("ISCC.exe" in stops(viewer.inno_setup), "a PC without Inno Setup stops")
+        write(found)
+        viewer.subprocess = types.SimpleNamespace(run=compile_setup)
+        viewer.write_setup(folder, setup, "1.2.3rc1")
+        script = ROOT / "tools/package/viewer/setup.iss"
+        expected = [str(found), "/Qp", f"/DPackage={folder}", "/DLabel=1.2.3rc1", "/DNumbers=1.2.3", f"/O{out}",
+                    "/Fprismrt-viewer-1.2.3rc1-windows-x86_64-setup", str(script)]
+        check(calls == [expected], f"Inno Setup's command: {calls}")
+        codes[0] = 2
+        said = stops(viewer.write_setup, folder, setup, "1.2.3")
+        check("a mistake in line 7" in said and not setup.exists(), f"a script with a mistake stops: '{said}'")
+    finally:
+        viewer.subprocess = original
+        os.environ.clear()
+        os.environ.update(kept)
+
+    text = script.read_text(encoding="ascii")
+    settings = dict(re.findall(r"^(\w+)=(.*)$", text, re.MULTILINE))
+    # An installed viewer is only updated and removed by a program with the same number.
+    check('#define Id "{B4B8FA6B-7875-4482-AB34-4C6A4C7B3C1A}"' in text and settings["AppId"] == "{{#Id}", "the program's number")
+    for name, value in {"PrivilegesRequired": "lowest", "ArchitecturesAllowed": "x64os", "MinVersion": "10.0",
+                        "AppPublisher": "PrismRT", "WizardStyle": "modern dynamic"}.items():
+        check(settings.get(name) == value, f"setup.iss: {name}={settings.get(name)}")
+    check("SignTool" not in settings and "InstallDelete" not in text and "UninstallDelete" not in text,
+          "the setup program removes nothing but what it installed")
+    # A default value of a file type's key would take the type from its program.
+    for line in re.findall(r'^Root: .*Classes\\\{#Types.*$', text, re.MULTILINE):
+        check("ValueType" not in line or 'OpenWithProgids"; ValueType: string; ValueName: "{#FileClass}"; ValueData: ""' in line,
+              f"setup.iss changes a file type: {line}")
+    limit = re.search(r"fewer than (\d+) characters", (ROOT / "tools/package/viewer/windows/README.txt").read_text())[1]
+    check(f"Length(Folder) < {limit};" in text and f"fewer than {limit} characters" in text, "the longest path of the folder")
+    artwork = ROOT / "tools/package/viewer/artwork"
+    # The help of Inno Setup 6.7 for WizardImageFile and WizardSmallImageFile, 100% to 250%.
+    sizes = {"wizard": [(202, 386), (269, 515), (336, 643), (403, 772), (430, 824), (498, 953), (534, 1022)],
+             "small": [(size, size) for size in (58, 77, 97, 116, 124, 143, 159)]}
+    for name, expected in sizes.items():
+        check(settings["WizardImageFile" if name == "wizard" else "WizardSmallImageFile"] == f"artwork\\{name}-*.png", name)
+        pictures = sorted(struct.unpack(">II", path.read_bytes()[16:24]) for path in artwork.glob(f"{name}-*.png"))
+        check(pictures == expected, f"the setup program's pictures: {name}: {pictures}")
+    icon = (artwork / "prismrt-viewer.ico").read_bytes()
+    count = struct.unpack("<3H", icon[:6])[2]
+    check({icon[6 + 16 * number] or 256 for number in range(count)} >= {16, 32, 48, 256}, "the setup program's icon")
+    for number in range(count):
+        length, place = struct.unpack("<II", icon[14 + 16 * number:22 + 16 * number])
+        check(place + length <= len(icon), f"the icon's picture {number} is cut off")
 
 
 def test_dlls(base: Path) -> None:
@@ -422,6 +499,10 @@ def test_dlls(base: Path) -> None:
             found = viewer.absent_dlls(folder, system32)
             check(found == [f"{program}: {name} not found"], f"{program} with {name}: {found}")
             imports[program].pop()
+        # The uninstaller of an installed package is Inno Setup's.
+        imports["unins000.exe"] = ["other.dll"]
+        write(folder / "unins000.exe")
+        check(viewer.absent_dlls(folder, system32) == [], "the uninstaller's libraries are its own")
         for name, program in (("MSVCP140.dll", "bin/PrismRT.exe"), ("vulkan-1.dll", "bin/prism.dll")):
             (folder / "bin" / name.lower()).unlink()
             found = viewer.absent_dlls(folder, system32)
@@ -534,15 +615,23 @@ def test_main(base: Path, system) -> None:
     label = f"{VERSION}-dev-gabcdef1"
     folder, archive = out / f"prismrt-viewer-{label}", out / f"prismrt-viewer-{label}-{system.archive}"
     write(folder / "old file")
+    setup = out / f"prismrt-viewer-{label}-windows-x86_64-setup.exe"
     write(archive, "old")
+    write(setup, "old")
     steps, originals = [], {name: getattr(viewer, name) for name in (
-        "SYSTEM", "check", "relocate_linux", "relocate_macos", "subprocess")}
+        "SYSTEM", "check", "relocate_linux", "relocate_macos", "subprocess", "inno_setup", "write_setup", "disk_image")}
     viewer.SYSTEM, viewer.check = system, lambda *args: steps.append(("check", *args))
     viewer.relocate_linux = viewer.relocate_macos = lambda folder: steps.append(("run paths", folder))
     viewer.subprocess = types.SimpleNamespace(run=lambda command, check: steps.append(tuple(command)))
-    expected = {"windows": [], "linux": [("run paths", folder)],
+    viewer.inno_setup = lambda: steps.append(("Inno Setup is there",))
+    viewer.write_setup = lambda folder, setup, label: steps.append(("setup", folder, label)) or write(setup, "new")
+    viewer.disk_image = types.SimpleNamespace(
+        ARTWORK=viewer.disk_image.ARTWORK, write=lambda app, image, volume: write(image, str(viewer.files_of(app))))
+    expected = {"windows": [("Inno Setup is there",)], "linux": [("run paths", folder)],
                 "macos": [("run paths", folder), ("codesign", "--force", "--sign", "-", str(folder / viewer.APP))]
                 }[system.name] + [("check", folder, system)]
+    # The setup program is made from the folder that was checked.
+    expected += [("setup", folder, label)] if system is viewer.WINDOWS else []
 
     def run(*words: str) -> str:
         sys.argv = ["package_viewer.py", *words]
@@ -555,7 +644,11 @@ def test_main(base: Path, system) -> None:
         check("in the PrismRT package" in run(*options, label, "--out", str(package / "out")), "--out in the package stops")
         check(run(*options, label) == "" and steps == expected, f"{system.name}: a run: {steps}")
         check(archive.stat().st_size > 100 and not (folder / "old file").exists(), f"{system.name}: the old files are gone")
-        check(run(*options, label, "--skip-archive") == "" and not archive.exists(), "--skip-archive")
+        check(setup.exists() == (system is viewer.WINDOWS) and (not setup.exists() or setup.read_bytes() == b"new"),
+              f"{system.name}: the setup program")
+        steps.clear()
+        check(run(*options, label, "--skip-archive") == "" and not archive.exists() and not setup.exists(), "--skip-archive")
+        check(steps == [step for step in expected if step[0] not in ("Inno Setup is there", "setup")], f"--skip-archive: {steps}")
         steps.clear()
         check(run("--check", str(folder)) == "" and steps == [("check", folder, system)], "--check")
         os.environ.pop("PRISM_VIEWER_ROOT", None)
@@ -563,7 +656,7 @@ def test_main(base: Path, system) -> None:
         write(prefix / f"bin/prismrt-viewer{system.exe}", f"built in {prefix}")
         said = run(*options, label)
         check("folders of the build machine" in said and not archive.exists(), f"{system.name}: a local path: '{said}'")
-        if system is not viewer.WINDOWS:
+        if system is viewer.LINUX:
             (prefix / viewer.ICON).unlink()
             check(f"lacks {prefix / viewer.ICON}" in run(*options, label), f"{system.name}: a prefix without the icon")
     finally:
@@ -578,6 +671,7 @@ def test_main(base: Path, system) -> None:
 
 def test_texts() -> None:
     archives = {f"prismrt-viewer-{{}}-{system.archive}" for system in (viewer.WINDOWS, viewer.LINUX, viewer.MACOS)}
+    archives.add(f"prismrt-viewer-{{}}-{viewer.SETUP}")
     check(archives == {name for name in release_assets.PACKAGES if "viewer" in name}, f"the release's names: {archives}")
     notices = viewer.viewer_notices((ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"))
     for name in ("PySide6", "PyOpenGL", "NumPy", "nanobind"):
@@ -585,10 +679,9 @@ def test_texts() -> None:
     for name in ("[OpenUSD]", "[Python]", "[Rune]", "## Assets", "Independent JPEG Group"):
         check(name in notices, f"the viewer's notices do not name {name}")
     check("0 parts" in stops(viewer.viewer_notices, "## Assets\n"), "notices without the part of the others stop")
-    for system in (viewer.WINDOWS, viewer.LINUX, viewer.MACOS):
+    for system in (viewer.WINDOWS, viewer.LINUX):
         text = (ROOT / "tools/package/viewer" / system.name / "README.txt").read_text(encoding="ascii")
-        start = "PrismRT Viewer" if system is viewer.MACOS else system.start
-        check(start in text and max(map(len, text.splitlines())) <= 80, f"{system.name}: the README")
+        check(system.start in text and max(map(len, text.splitlines())) <= 80, f"{system.name}: the README")
     for text, found in ((f"abcdef1\nversion {VERSION}\n", True), (f"unknown\nversion {VERSION}\n", False),
                         ("abcdef1\n", False), ("", False)):
         with tempfile.TemporaryDirectory() as directory:
@@ -606,9 +699,10 @@ def main() -> int:
             folder = test_package(base / system.name, system)
             test_check(folder, system)
             if system is viewer.MACOS:
-                test_app(folder, base)
+                test_app(folder)
             test_archive(folder, base / system.name, system)
         test_dlls(base)
+        test_setup(base / "setup")
         test_main(base / "windows run", viewer.WINDOWS)
         test_main(base / "linux run", viewer.LINUX)
         test_main(base / "macos run", viewer.MACOS)
