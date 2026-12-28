@@ -372,6 +372,45 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.cpp")
         set_property(TEST prism_hydra_card_presentation_lost_vulkan APPEND PROPERTY ENVIRONMENT PRISM_GPU_STRICT=0)
     endif()
 endif()
+# The same in programs that keep Hydra's own tasks (prism:hydra:nativeTasks off) and draw with HgiGL, without
+# a display: UsdImagingGLEngine, HdxTaskController, and a program that asks the render buffers for their
+# textures. Each picture against that of a program with the setting off.
+if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND PRISM_ENABLE_VULKAN AND TARGET hgiGL AND TARGET usdImagingGL)
+    set(_prism_stock_gl)
+    if(WIN32)
+        set(_prism_stock_gl opengl32 user32 gdi32)
+    else()
+        find_package(OpenGL COMPONENTS EGL OpenGL)
+        if(TARGET OpenGL::EGL)
+            set(_prism_stock_gl OpenGL::EGL OpenGL::OpenGL)
+        endif()
+    endif()
+    if(_prism_stock_gl)
+        add_executable(prism_hydra_stock_presentation_test tests/hydra/stock_presentation_test.cpp)
+        target_include_directories(prism_hydra_stock_presentation_test PRIVATE ${PXR_INCLUDE_DIRS})
+        target_link_libraries(prism_hydra_stock_presentation_test PRIVATE
+            usdImagingGL hdx hgi garch hd ${PXR_LIBRARIES} ${_prism_stock_gl})
+        set_target_properties(prism_hydra_stock_presentation_test PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+        add_dependencies(prism_hydra_stock_presentation_test hdPrism)
+        foreach(_part pictures:engine pictures:controller pictures:own again:engine again:controller
+                again:native selection:engine selection:controller outputs:engine outputs:controller
+                changes:engine changes:controller others off faults:engine faults:own lost memory:engine
+                memory:controller)
+            string(REPLACE ":" "_" _name "${_part}")
+            add_test(NAME prism_hydra_stock_presentation_${_name}_vulkan
+                COMMAND prism_hydra_stock_presentation_test ${_part}
+                    "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" /World/Camera
+                    "${CMAKE_BINARY_DIR}/card_presentation/cache")
+            set_tests_properties(prism_hydra_stock_presentation_${_name}_vulkan PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_HYDRA_NATIVE_TASKS=0"
+                LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77 TIMEOUT 900)
+        endforeach()
+        # The camera goes on moving on the CPU device.
+        set_property(TEST prism_hydra_stock_presentation_lost_vulkan APPEND PROPERTY
+            ENVIRONMENT PRISM_GPU_SIMULATE_DEVICE_LOST=25 PRISM_GPU_STRICT=0)
+    endif()
+endif()
 # The same in viewports that draw with HgiMetal, without a window: moves, resizes, switches of the setting,
 # the device and the renderer, a selection, two viewports, and faults of the copies.
 if(PRISM_ENABLE_METAL AND TARGET hgiMetal)
