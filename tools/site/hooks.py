@@ -73,7 +73,8 @@ class _Product(NamedTuple):
     name: str
     start: str       # of its packages' file names
     holds: str       # what a button says is in them
-    packages: tuple  # (OS key for the script and the icon, name, file suffix)
+    packages: tuple  # (OS key for the script and the icon, name, file suffix), one for each system
+    others: tuple = ()  # (text, file suffix, what to use it for)
 
 
 _PRISMRT = _Product("PrismRT", "prismrt", "usdview + CLI", (
@@ -82,9 +83,10 @@ _PRISMRT = _Product("PrismRT", "prismrt", "usdview + CLI", (
     ("macos", "macOS", "macos-arm64.tar.gz"),
 ))
 _VIEWER = _Product("PrismRT Viewer", "prismrt-viewer", "viewer (preview)", (
-    *_PRISMRT.packages[:2],
-    ("macos", "macOS", "macos-arm64.zip"),
-))
+    ("windows", "Windows", "windows-x86_64-setup.exe"),
+    ("linux", "Linux", "linux-x86_64.tar.gz"),
+    ("macos", "macOS", "macos-arm64.dmg"),
+), (("Windows zip", "windows-x86_64.zip", "to run it without installing"),))
 _ICONS = {"windows": "brand-windows", "linux": "brand-linux", "macos": "brand-apple"}
 
 
@@ -114,7 +116,7 @@ def _files(version, product):
 
 
 def buttons_html(version, root, product):
-    """One button per system."""
+    """One button per system, and a line for each other file."""
     out = ['<ul class="pr-downloads__main">']
     for key, name, suffix in product.packages:
         label = _label(version, product, key, name, suffix)
@@ -124,6 +126,9 @@ def buttons_html(version, root, product):
                    % (_files(version, product), suffix, key, label, label, _icon(root, _ICONS[key]), name,
                       _SHORT_ARCH[key], product.holds, _file_type(suffix)))
     out.append("</ul>")
+    for text, suffix, use in product.others:
+        out.append('<p class="pr-downloads__row"><a class="pr-sb" href="%s%s" aria-label="%s %s %s">%s</a> %s</p>'
+                   % (_files(version, product), suffix, product.name, version, text, text, use))
     return "\n".join(out)
 
 

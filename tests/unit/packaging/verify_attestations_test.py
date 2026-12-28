@@ -16,10 +16,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = {
     "windows.yml": ("prismrt-1.2.3-windows-x86_64.zip", "prismrt-viewer-1.2.3-windows-x86_64.zip",
+                    "prismrt-viewer-1.2.3-windows-x86_64-setup.exe",
                     "prismrt-1.2.3-cp312-abi3-win_amd64.whl", "prismrt_mdl-1.2.3-py3-none-win_amd64.whl"),
     "linux.yml": ("prismrt-1.2.3-linux-x86_64.tar.gz", "prismrt-viewer-1.2.3-linux-x86_64.tar.gz",
                   "prismrt-1.2.3-cp312-abi3-manylinux_2_28_x86_64.whl"),
-    "macos.yml": ("prismrt-1.2.3-macos-arm64.tar.gz", "prismrt-viewer-1.2.3-macos-arm64.zip",
+    "macos.yml": ("prismrt-1.2.3-macos-arm64.tar.gz", "prismrt-viewer-1.2.3-macos-arm64.dmg",
                   "prismrt-1.2.3-cp312-abi3-macosx_14_0_arm64.whl"),
 }
 GH = """#!/bin/sh

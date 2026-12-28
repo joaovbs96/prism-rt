@@ -8,9 +8,9 @@ The assets:
   prismrt-<version>:
   prismrt-<version>-windows-x86_64.zip, prismrt-<version>-linux-x86_64.tar.gz and
   prismrt-<version>-macos-arm64.tar.gz;
-- PrismRT Viewer's three (tools/package_viewer.py), as built too:
-  prismrt-viewer-<version>-windows-x86_64.zip, prismrt-viewer-<version>-linux-x86_64.tar.gz and
-  prismrt-viewer-<version>-macos-arm64.zip;
+- PrismRT Viewer's four (tools/package_viewer.py), as built too:
+  prismrt-viewer-<version>-windows-x86_64-setup.exe, prismrt-viewer-<version>-windows-x86_64.zip,
+  prismrt-viewer-<version>-linux-x86_64.tar.gz and prismrt-viewer-<version>-macos-arm64.dmg;
 - the four wheels of each platform in one zip, prismrt-<version>-python-<os>-<arch>.zip, whose
   top-level folder, prismrt-<version> as in the packages, holds the wheels (their PyPI names
   unchanged);
@@ -33,9 +33,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from build_wheel import ships_file_formats  # noqa: E402
 
 # The library of the glTF and OBJ plugins, in every package where tools/deps.json ships them.
-FILE_FORMATS_LIBRARY = r"(Contents/Resources/)?(bin|lib)/(lib)?fileformatUtils\.[a-z]+"
+FILE_FORMATS_LIBRARY = r"(bin|lib)/(lib)?fileformatUtils\.[a-z]+"
 # The packages, and files that each one has (regular expressions of the paths under its top-level folder): those of
 # build options, without which a package is made all the same and works without the feature, and the viewer's programs.
+# The setup program and the disk image cannot be read everywhere: CI installs and attaches them where it makes them, and
+# here only their form is checked.
 PACKAGES = {
     "prismrt-{}-windows-x86_64.zip": (r"bin/openvdb\.dll", r"bin/prism_shaders\.pack"),
     "prismrt-{}-linux-x86_64.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack"),
@@ -43,7 +45,8 @@ PACKAGES = {
     "prismrt-viewer-{}-windows-x86_64.zip": (r"PrismRT Viewer\.exe", r"bin/hydra_viewport_host\.exe"),
     "prismrt-viewer-{}-linux-x86_64.tar.gz": (r"prism_viewer\.sh", r"add_to_menu\.sh", r"bin/prismrt-viewer",
                                               r"bin/hydra_viewport_host"),
-    "prismrt-viewer-{}-macos-arm64.zip": (r"Contents/MacOS/prismrt-viewer", r"Contents/Resources/bin/hydra_viewport_host"),
+    "prismrt-viewer-{}-windows-x86_64-setup.exe": (),
+    "prismrt-viewer-{}-macos-arm64.dmg": (),
 }
 # Bundle name: the wheel platform tag (tools/ci/check_dists.py PLATFORMS).
 WHEEL_PLATFORMS = {"windows-x86_64": "win_amd64", "linux-x86_64": "manylinux_2_28_x86_64",
@@ -59,6 +62,12 @@ def sha256(path: Path) -> str:
         for block in iter(lambda: file.read(1 << 20), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def is_whole(package: Path) -> bool:
+    """Whether a setup program starts as one, and a disk image has the block that ends it."""
+    data = package.read_bytes()
+    return data[:2] == b"MZ" if package.suffix == ".exe" else data[-512:-508] == b"koly"
 
 
 def missing_files(package: Path, patterns: tuple[str, ...]) -> list[str]:
@@ -84,8 +93,11 @@ def make(version: str, packages: Path, wheels: Path, out: Path) -> list[str]:
     file_formats = (FILE_FORMATS_LIBRARY,) if ships_file_formats() else ()
     for name in sorted(expected.keys() & present):
         try:
-            errors += [f"package {name}: holds no {pattern}"
-                       for pattern in missing_files(packages / name, expected[name] + file_formats)]
+            if name.endswith((".exe", ".dmg")):
+                errors += [] if is_whole(packages / name) else [f"package {name}: not a whole file of its type"]
+            else:
+                errors += [f"package {name}: holds no {pattern}"
+                           for pattern in missing_files(packages / name, expected[name] + file_formats)]
         except (OSError, EOFError, tarfile.TarError, zipfile.BadZipFile) as error:
             errors.append(f"package {name}: {error}")
         shutil.copyfile(packages / name, out / name)

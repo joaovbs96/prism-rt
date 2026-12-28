@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests tools/ci/release_assets.py on made-up packages and wheels: the release
-has the three packages of PrismRT and the three of PrismRT Viewer, the wheel zips
+has the three packages of PrismRT and the four of PrismRT Viewer, the wheel zips
 hold their platform's four wheels in the folder prismrt-<version>, SHA256SUMS
 covers every other asset, and a missing, extra or misnamed file fails, as does a
 package without a file of CI's build options or without the viewer's programs.
@@ -46,15 +46,15 @@ FILES = {
         "prismrt-viewer-1.2.3/prism_viewer.sh", "prismrt-viewer-1.2.3/add_to_menu.sh",
         "prismrt-viewer-1.2.3/bin/prismrt-viewer", "prismrt-viewer-1.2.3/bin/hydra_viewport_host",
         "prismrt-viewer-1.2.3/lib/libfileformatUtils.so"],
-    "prismrt-viewer-1.2.3-macos-arm64.zip": [
-        "README.txt", "PrismRT Viewer.app/Contents/MacOS/prismrt-viewer",
-        "PrismRT Viewer.app/Contents/Resources/bin/hydra_viewport_host",
-        "PrismRT Viewer.app/Contents/Resources/lib/libfileformatUtils.dylib"],
 }
-ASSETS = [*FILES, "prismrt-1.2.3-python-windows-x86_64.zip", "prismrt-1.2.3-python-linux-x86_64.zip",
+# The files of other types, as short as they can be.
+WHOLE = {"prismrt-viewer-1.2.3-windows-x86_64-setup.exe": b"MZ and the rest",
+         "prismrt-viewer-1.2.3-macos-arm64.dmg": b"the app" + b"koly".ljust(512, b"\0")}
+ASSETS = [*FILES, *WHOLE, "prismrt-1.2.3-python-windows-x86_64.zip", "prismrt-1.2.3-python-linux-x86_64.zip",
           "prismrt-1.2.3-python-macos-arm64.zip", "prismrt-1.2.3-SHA256SUMS.txt"]
+VIEWER = [name for name in ASSETS if "viewer" in name]
 # A file that a package has to have, by a part of its name.
-NEEDED = ("openvdb", "prism_shaders.pack", "PrismRT Viewer.exe", "bin/prismrt-viewer", "MacOS/prismrt-viewer",
+NEEDED = ("openvdb", "prism_shaders.pack", "PrismRT Viewer.exe", "bin/prismrt-viewer",
           "hydra_viewport_host", "prism_viewer.sh", "add_to_menu.sh")
 
 
@@ -77,6 +77,8 @@ def populate(base: Path) -> tuple[Path, Path]:
     wheels.mkdir()
     for name, files in FILES.items():
         write_package(packages / name, files)
+    for name, content in WHOLE.items():
+        (packages / name).write_bytes(content)
     for platform in release_assets.WHEEL_PLATFORMS.values():
         for distribution in release_assets.DISTRIBUTIONS:
             tag = "cp312-abi3" if distribution == "prismrt" else "py3-none"
@@ -121,7 +123,8 @@ def main() -> int:
             ("command-line package", lambda p, w: write_package(
                 p / f"prismrt-{VERSION}-linux-x86_64-cli.tar.gz", FILES[f"prismrt-{VERSION}-linux-x86_64.tar.gz"])),
             ("cut-off package", lambda p, w: (p / f"prismrt-{VERSION}-macos-arm64.tar.gz").write_bytes(b"\x1f\x8b"))]
-        cases += [(f"no {name}", lambda p, w, name=name: (p / name).unlink()) for name in FILES]
+        cases += [(f"no {name}", lambda p, w, name=name: (p / name).unlink()) for name in [*FILES, *WHOLE]]
+        cases += [(f"cut-off {name}", lambda p, w, name=name: (p / name).write_bytes(WHOLE[name][1:-1])) for name in WHOLE]
         cases += [(f"{name} without {file}", lambda p, w, name=name, file=file: write_package(
                       p / name, [other for other in FILES[name] if other != file]))
                   for name, files in FILES.items() for file in files if any(part in file for part in NEEDED)]
@@ -145,9 +148,9 @@ def main() -> int:
                 failures.append(f"packages without the glTF and OBJ plugins, which ship: {ships}: {errors}")
 
     pages = {"install": (hooks.downloads_html(VERSION, ROOT), ASSETS),
-             "viewer's": (hooks.downloads_html(VERSION, ROOT, viewer_only=True), [*ASSETS[3:6], ASSETS[-1]]),
+             "viewer's": (hooks.downloads_html(VERSION, ROOT, viewer_only=True), [*VIEWER, ASSETS[-1]]),
              "home": (hooks.download_button_html(VERSION, ROOT, "install", "viewer")
-                      + hooks.buttons_html(VERSION, ROOT, hooks._VIEWER), ASSETS[:6])}
+                      + hooks.buttons_html(VERSION, ROOT, hooks._VIEWER), [*ASSETS[:3], *VIEWER])}
     for page, (html, files) in pages.items():
         links = re.findall(rf'"https://github\.com/joaovbs96/prism-rt/releases/download/v{VERSION}/([^"]*)"', html)
         if sorted(links) != sorted(files):

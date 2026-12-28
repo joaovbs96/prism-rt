@@ -31,7 +31,7 @@ name: Release
 # prismrt pins them.
 #
 # The assets are named prismrt-<version>-<os>-<arch> and, for the viewer,
-# prismrt-viewer-<version>-<os>-<arch>: the six
+# prismrt-viewer-<version>-<os>-<arch>: the seven
 # packages as main's run built them (a build of main or of the tag is named by
 # the version, top-level folder included; tools/ci/package_version.py), the
 # four wheels of each platform in one zip, prismrt-<version>-python-<os>-<arch>
@@ -302,10 +302,10 @@ jobs:
           merge-multiple: true
           run-id: ${{ needs.version.outputs.run-id }}
           github-token: ${{ github.token }}
-      - name: Six packages
+      - name: Seven packages
         run: |
           ls -l packages
-          [ "$(find packages -type f | wc -l)" -eq 6 ] || { echo "::error::expected 6 packages"; exit 1; }
+          [ "$(find packages -type f | wc -l)" -eq 7 ] || { echo "::error::expected 7 packages"; exit 1; }
       - name: Build provenance of the packages and wheels
         env:
           GH_TOKEN: ${{ github.token }}
