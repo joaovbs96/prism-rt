@@ -155,6 +155,8 @@ void PrismRenderBuffer::_PinPublished(std::unique_lock<std::recursive_mutex> &lo
 void PrismRenderBuffer::_DropCardPublication()
 {
     _cardPublication.reset();
+    _shownPixels.reset();
+    _shownSource.reset();
 }
 
 // The ids of a preview from the card cost no read of the card, nor does the depth. What a host reads
@@ -167,6 +169,45 @@ void PrismRenderBuffer::_NoteHostRead() const
     if (read) _presentation->HostRead();
 }
 
+std::shared_ptr<const prism::hydra::CardPublication> PrismRenderBuffer::_ShownPreview() const
+{
+    if (!_cardPublication || _cardRole == CardRole::Colour) return nullptr;
+    auto const stock = _colourStock.lock();
+    if (!stock || !stock->Enabled() || !_presentation->Stock()) return nullptr;
+    auto shown = stock->shown.Get();
+    if (!shown || shown == _cardPublication || !shown->geometry || !shown->Of(this)) return nullptr;
+    // The outputs of a preview are published one after the other, and the next one may be there already.
+    const uint64_t own = _cardPublication->serial;
+    if (shown->serial + 1 < own || own + 1 < shown->serial) return nullptr;
+    if (shown->serial < own) stock->shown.NoteOldRead();
+    return shown;
+}
+
+bool PrismRenderBuffer::_PinShown(std::shared_ptr<const prism::hydra::CardPublication> const &shown)
+{
+    if (!_shownPixels || _shownSource.lock() != shown) {
+        auto const geometry = shown->geometry->Read();
+        if (!geometry) return false;
+        // A new pointer, as _TakeStorage gives: the translated ids are told apart by it.
+        auto pixels = _shownPixels.use_count() == 1
+            ? std::make_shared<std::vector<uint8_t>>(std::move(*_shownPixels))
+            : std::make_shared<std::vector<uint8_t>>();
+        pixels->resize(static_cast<size_t>(_width) * _height * HdDataSizeOfFormat(_format));
+        tbb::this_task_arena::isolate([&] {
+            _EncodeCard(shown->Of(this)->values, *geometry, pixels->data());
+        });
+        _shownPixels = std::move(pixels);
+        _shownSource = shown;
+    }
+    _mappers.fetch_add(1);
+    _mappedPixels = _shownPixels;
+    _mappedFrame = shown->frame;
+    _mappedWidth=_width; _mappedHeight=_height; _mappedFormat=_format;
+    _mappedLabels=_labels;
+    _mappedView.reset();
+    return true;
+}
+
 void PrismRenderBuffer::Pin()
 {
     auto lock = _LockForMap();
@@ -176,8 +217,12 @@ void PrismRenderBuffer::Pin()
 void *PrismRenderBuffer::Map()
 {
     auto lock = _LockForMap();
-    if (_mappers.load() == 0 && !std::exchange(_ownMap, false)) _NoteHostRead();
-    _PinPublished(lock);
+    std::shared_ptr<const prism::hydra::CardPublication> shown;
+    if (_mappers.load() == 0 && !std::exchange(_ownMap, false)) {
+        _NoteHostRead();
+        shown = _ShownPreview();
+    }
+    if (!shown || !_PinShown(shown)) _PinPublished(lock);
     // Built once per pinned publication, so nested mappers share the pixels.
     // PrismRT's own tasks only pin (Pin), so the viewport does not pay for
     // the tile copy, which it uploads tile by tile instead.
