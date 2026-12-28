@@ -44,7 +44,7 @@ SolidCompression=yes
 LZMAUseSeparateProcess=yes
 WizardStyle=modern dynamic
 SetupIconFile=artwork\prismrt-viewer.ico
-; One picture for each scaling of Windows, from 100% to 250%. The dark panel suits the light and the dark mode.
+; One picture for each scaling of Windows, from 100% to 250%. They suit the light and the dark mode.
 WizardImageFile=artwork\wizard-*.png
 WizardImageFileDynamicDark=artwork\wizard-*.png
 WizardSmallImageFile=artwork\small-*.png

@@ -30,6 +30,7 @@ The marble document is included unmodified.
 | `scenes/*_sky.exr` | Unchanged: not covered by the CC BY 4.0 grant below. |
 | `materials/open_pbr_car_paint.mtlx` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2025-2026 João Vítor Silva. Created with AI assistance and reviewed and edited by the author. The legal code is at <https://creativecommons.org/licenses/by/4.0/legalcode>. |
 | `examples/python/03_turntable/turntable.webp`, `examples/python/05_progressive_preview/progressive.webp`, `examples/python/20_simulation_motion_blur/simulation_motion_blur.webp` | PrismRT renders of the InOneWeekend scene and of the example's simulation: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2025-2026 João Vítor Silva. |
+| `tools/package/viewer/artwork/wizard-*.png` | The render `scenes/YarnSpiral/wide.jpg`, cropped and darkened, with the PrismRT logo: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2026 João Vítor Silva. |
 
 The source code is licensed under the Apache License 2.0 (see [LICENSE](../LICENSE)).
 

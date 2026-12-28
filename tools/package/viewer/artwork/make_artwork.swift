@@ -1,4 +1,5 @@
-// Draws the pictures of PrismRT Viewer's installers from the logo, assets/logo/PrismRT_logo.svg:
+// Draws the pictures of PrismRT Viewer's installers from the logo, assets/logo/PrismRT_logo.svg,
+// and a render, assets/scenes/YarnSpiral/wide.jpg:
 //
 //     swift tools/package/viewer/artwork/make_artwork.swift [folder]
 //
@@ -81,9 +82,9 @@ func drawLogo(_ context: CGContext, in box: CGRect, short: Bool = false) {
 // ---- Drawing and files
 
 /// A picture of the given size in points, with the origin at the top left.
-func draw(_ width: CGFloat, _ height: CGFloat, scale: CGFloat = 1, _ content: (CGContext) -> Void) -> CGImage {
+func draw(_ width: CGFloat, _ height: CGFloat, scale: CGFloat = 1, opaque: Bool = false, _ content: (CGContext) -> Void) -> CGImage {
     let context = CGContext(data: nil, width: Int(width * scale), height: Int(height * scale), bitsPerComponent: 8,
-                            bytesPerRow: 0, space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                            bytesPerRow: 0, space: sRGB, bitmapInfo: (opaque ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast).rawValue)!
     context.translateBy(x: 0, y: height * scale)
     context.scaleBy(x: scale, y: -scale)
     context.interpolationQuality = .high
@@ -218,14 +219,30 @@ func background(_ scale: CGFloat) -> CGImage {
 
 // ---- The setup program's pages
 
-/// The panel beside the first and the last page.
+let yarn = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(
+    root.appendingPathComponent("assets/scenes/YarnSpiral/wide.jpg") as CFURL, nil)!, 0, nil)!
+
+/// The panel beside the first and the last page: the full height of a render, with the logo on a dark foot.
 func panel(_ width: CGFloat, _ height: CGFloat) -> CGImage {
-    draw(width, height) { context in
-        context.setFillColor(page)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        drawLogo(context, in: CGRect(x: width * 0.12, y: 0, width: width * 0.76, height: height * 0.9))
+    draw(width, height, opaque: true) { context in
+        // The hole of the ball is above the middle, with all colours of the yarn around it.
+        let left: CGFloat = 880
+        let scale = height / CGFloat(yarn.height)
+        context.saveGState()
+        context.translateBy(x: -left * scale, y: height)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(yarn, in: CGRect(x: 0, y: 0, width: CGFloat(yarn.width) * scale, height: height))
+        context.restoreGState()
+        let foot = CGGradient(colorsSpace: sRGB, colors: [color(0x0b0c10, 0), color(0x0b0c10, 0.5), color(0x0b0c10, 0.88),
+                                                          color(0x0b0c10, 0.96)] as CFArray, locations: [0, 0.35, 0.68, 1])!
+        context.drawLinearGradient(foot, start: CGPoint(x: 0, y: height * 0.6), end: CGPoint(x: 0, y: height), options: [])
+        drawLogo(context, in: CGRect(x: width * 0.1, y: height * 0.8, width: width * 0.8, height: height * 0.14))
         let rule = max(2, (3 * width / 202).rounded())
         drawSpectrum(context, CGRect(x: 0, y: height - rule, width: width, height: rule))
+        // Multiples of 3: no value moves by more than 1, and the files are a fifth smaller.
+        let count = context.bytesPerRow * context.height
+        let bytes = context.data!.bindMemory(to: UInt8.self, capacity: count)
+        for index in 0..<count { bytes[index] = (bytes[index] + (bytes[index] == 255 ? 0 : 1)) / 3 * 3 }
     }
 }
 
