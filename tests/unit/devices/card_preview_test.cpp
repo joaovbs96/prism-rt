@@ -68,11 +68,15 @@ void SetVariable(const char* name, const char* value)
 #endif
 }
 
-// The files this process has open: each handle of shared memory is one on Linux.
+// The files or, on Windows, the handles this process has open: each handle of shared memory is one.
 [[maybe_unused]] long OpenFiles()
 {
 #if defined(__linux__)
     return long(std::distance(std::filesystem::directory_iterator("/proc/self/fd"), {}));
+#elif defined(_WIN32)
+    DWORD handles = 0;
+    if (!GetProcessHandleCount(GetCurrentProcess(), &handles)) throw std::runtime_error("cannot count the handles");
+    return long(handles);
 #else
     return 0;
 #endif
@@ -546,7 +550,13 @@ void CheckOpenGl(Previews& previews)
     }
     previews.height = previews.previewHeight = height;
     const long filesResized = rest();
-    check(filesResized <= filesBefore, "100 sizes leave files open: " + std::to_string(filesBefore) + " before, " +
+    // On Windows threads and the driver have handles too; a size that keeps its own would leave 200.
+#if defined(_WIN32)
+    constexpr long kOthers = 50;
+#else
+    constexpr long kOthers = 0;
+#endif
+    check(filesResized <= filesBefore + kOthers, "100 sizes leave files open: " + std::to_string(filesBefore) + " before, " +
           std::to_string(filesResized) + " after");
 
     // Each fault of a driver is found, before anything is shown.
