@@ -59,11 +59,9 @@ public:
     void Unmap() override;
     bool IsMapped() const override { return _mappers.load() != 0; }
     void Resolve() override;
-    // A texture (HgiTextureHandle) while the publication is a preview that lies on the graphics
-    // card (prism:hydra:gpuPresentation), for a host that asks as HdxAovInputTask does: Resolve of
-    // the colour and the depth, then GetResource of the colour and of the depth, on the thread and
-    // in the context that draw. The depth's belongs to the same picture. Empty otherwise: the host
-    // maps the pixels. The handle holds until the next call.
+    // A texture while the publication is a preview on the graphics card, for a host that asks as
+    // HdxAovInputTask does; empty otherwise (docs/hydra_internals.md, "For a program with its own
+    // viewport").
     VtValue GetResource(bool multiSampled) const override;
     bool IsConverged() const override { return _converged.load(); }
 
@@ -169,6 +167,9 @@ public:
     using CardValues = std::function<void(prism::device::CardPixels const &, std::vector<float> *,
                                           std::vector<int> *)>;
     enum class CardRole { Colour, Depth, Id };
+    // What this buffer is in the previews from the card, before the first output of one is
+    // published: a host may ask for the colour and the depth in between.
+    void JoinCard(prism::hydra::CardPublication const &publication);
     // Publishes such a preview deferred: the first reader takes it from the card, into the pixels
     // an immediate publication would hold. `publication` lists this buffer.
     void PublishCard(std::shared_ptr<prism::device::CardPicture> picture,
@@ -413,6 +414,9 @@ private:
     std::weak_ptr<prism::hydra::StockOutput> _colourStock;
     std::shared_ptr<prism::hydra::CardPresentation> _presentation;
     CardRole _cardRole = CardRole::Colour;
+    // A host's read of this output waits for the card: it is the colour, or the device gives the
+    // ids and the depth no other way.
+    bool _readsCard = true;
     // The publication is a preview, from the card or not.
     std::atomic<bool> _isPreview{false};
     // GetResource gave nothing: the next Map is the asking task's own upload.

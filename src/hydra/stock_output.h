@@ -87,8 +87,8 @@ public:
     virtual ~StockOutput() = default;
     virtual pxr::VtValue Colour(pxr::PrismRenderBuffer const &buffer) = 0;
     virtual pxr::VtValue Depth(pxr::PrismRenderBuffer const &buffer) = 0;
-    // Gives back the pictures that the card has finished copying. A large view has two: call it before
-    // the next preview may start.
+    // Gives back the pictures that the card has finished copying. A large view has two: the render pass
+    // calls it at each Execute, before the next preview may start, so on the thread that draws.
     virtual void Release() {}
     // The setting is still on.
     virtual bool Enabled() const = 0;

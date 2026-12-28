@@ -159,13 +159,12 @@ void PrismRenderBuffer::_DropCardPublication()
     _shownSource.reset();
 }
 
-// The ids of a preview from the card cost no read of the card, nor does the depth. What a host reads
-// of finished pictures says nothing about its previews.
+// The ids and the depth cost no read of the card where the device gives them apart from the colour.
+// What a host reads of finished pictures says nothing about its previews.
 void PrismRenderBuffer::_NoteHostRead() const
 {
-    if (!_presentation || _cardRole == CardRole::Id) return;
-    const bool read = _presentation->Stock() ? _cardRole == CardRole::Colour && _isPreview.load()
-                                             : _deferred && _deferred->card;
+    if (!_presentation || !_readsCard) return;
+    const bool read = _presentation->Stock() ? _isPreview.load() : _deferred && _deferred->card;
     if (read) _presentation->HostRead();
 }
 
@@ -836,6 +835,7 @@ void PrismRenderBuffer::PublishPreviewInt(
         values.size() < static_cast<size_t>(previewWidth) * previewHeight *
                             components) return;
     if (_width == 0 || _height == 0 || _format == HdFormatInvalid) return;
+    _isPreview.store(true);
     const size_t arity = HdGetComponentCount(_format);
     const size_t stride = HdDataSizeOfFormat(_format);
     if (deferred) {
@@ -911,6 +911,15 @@ void PrismRenderBuffer::_ExpandInto(uint8_t *pixels, unsigned int previewWidth, 
     });
 }
 
+void PrismRenderBuffer::JoinCard(prism::hydra::CardPublication const &publication)
+{
+    std::lock_guard lock(_mutex);
+    _cardRole = publication.Of(this)->role;
+    _readsCard = _cardRole == CardRole::Colour || !publication.geometry;
+    _colourStock = publication.colour;
+    _presentation = publication.presentation;
+}
+
 void PrismRenderBuffer::PublishCard(std::shared_ptr<prism::device::CardPicture> picture,
                                     std::shared_ptr<const prism::hydra::CardPublication> publication)
 {
@@ -957,9 +966,7 @@ void PrismRenderBuffer::_PublishDeferred(DeferredPreview preview, Frame frame)
         }
         if (preview.card) {
             _cardPublication = preview.publication;
-            _cardRole = _cardPublication->Of(this)->role;
-            _colourStock = _cardPublication->colour;
-            _presentation = _cardPublication->presentation;
+            JoinCard(*_cardPublication);
         } else _DropCardPublication();
         _deferred = std::make_shared<DeferredPreview>(std::move(preview));
         _frame = std::move(frame);

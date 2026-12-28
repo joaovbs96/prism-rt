@@ -550,6 +550,8 @@ void SceneBridge::Render()
                 publication->outputs.push_back({buffers[i], role, std::move(values)});
             }
             for (CardPublication::Output const &output : publication->outputs)
+                output.buffer->JoinCard(*publication);
+            for (CardPublication::Output const &output : publication->outputs)
                 output.buffer->PublishCard(picture, publication);
             impl.cardPresentation->NotePreview(true);
         }

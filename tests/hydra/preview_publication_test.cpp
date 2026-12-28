@@ -566,6 +566,79 @@ void StockTasksGetOnePicture()
     Require(!colour.GetResource(false).IsEmpty(), "a colour gives no texture after its pin");
 }
 
+// Outputs whose first preview is on its way, and a device that gives the ids and the depth only with a read.
+void OutputsJoinAPreview()
+{
+    using prism::device::CardPixels;
+    using Role = PrismRenderBuffer::CardRole;
+    auto pixels = std::make_shared<CardPixels>();
+    pixels->width = 4;
+    pixels->height = 2;
+    pixels->colour.assign(32, 1.0f);
+    pixels->depth.assign(8, 1.0f);
+    pixels->hits.assign(16, 1u);
+    for (bool geometry : {true, false}) {
+        auto const presentation = std::make_shared<CardPresentation>();
+        presentation->Enable(true);
+        presentation->AddViewport(1);
+        presentation->SetStock(true);
+        auto const output = std::make_shared<CountedOutput>(presentation);
+        PrismRenderBuffer colour(SdfPath("/colour"), nullptr, nullptr, output), depth(SdfPath("/depth"), nullptr),
+            ids(SdfPath("/ids"), nullptr);
+        colour.Allocate(GfVec3i(8, 4, 1), HdFormatFloat32Vec4, false);
+        depth.Allocate(GfVec3i(8, 4, 1), HdFormatFloat32, false);
+        ids.Allocate(GfVec3i(8, 4, 1), HdFormatInt32, false);
+        auto publish = [&](bool all) {
+            auto const picture = std::make_shared<HostPicture>(pixels, 0, geometry);
+            auto publication = std::make_shared<CardPublication>();
+            publication->serial = presentation->NextSerial();
+            publication->frame = std::make_shared<const PublishedFrame>();
+            publication->geometry = picture->Geometry();
+            publication->presentation = presentation;
+            publication->colour = output;
+            publication->outputs = {
+                {&colour, Role::Colour, [](CardPixels const &read, std::vector<float> *floats, std::vector<int> *) { *floats = read.colour; }},
+                {&depth, Role::Depth, [](CardPixels const &read, std::vector<float> *floats, std::vector<int> *) { *floats = read.depth; }},
+                {&ids, Role::Id, [](CardPixels const &read, std::vector<float> *, std::vector<int> *ints) {
+                     ints->assign(read.hits.size() / 2, int(read.hits[0]));
+                 }}};
+            for (PrismRenderBuffer *buffer : {&colour, &depth, &ids}) buffer->JoinCard(*publication);
+            for (PrismRenderBuffer *buffer : {&colour, &depth, &ids})
+                if (all || buffer == &colour) buffer->PublishCard(picture, publication);
+        };
+        publish(false);
+        colour.Resolve();
+        depth.Resolve();
+        Require(!colour.GetResource(false).IsEmpty() && !depth.GetResource(false).IsEmpty(),
+                "a new depth buffer gives no texture while its first preview is on its way");
+        // Maps at every preview: without a read of the card they may go on, with one they may not.
+        for (PrismRenderBuffer *buffer : {&ids, &depth}) {
+            for (int i = 0; i < 12; ++i) {
+                publish(true);
+                presentation->NotePreview(true);
+                Require(buffer->Map() != nullptr, "an output has no pixels");
+                buffer->Unmap();
+            }
+            Require(presentation->NextPreview() == geometry,
+                    geometry ? "maps that read nothing from the card end the previews there"
+                             : "maps that read the card each time keep the previews there");
+            // In host memory as well they go on being counted.
+            for (int i = 0; !geometry && i < 12; ++i) {
+                const std::vector<int> values(8, 1);
+                const std::vector<float> distances(8, 1.0f);
+                if (buffer == &ids) ids.PublishPreviewInt(4, 2, values, 1);
+                else depth.PublishPreviewFloat(4, 2, distances, 1);
+                presentation->NotePreview(false);
+                buffer->Map();
+                buffer->Unmap();
+                Require(!presentation->NextPreview(), "a host that maps each preview gets the card back");
+            }
+            for (int i = 0; i < 12; ++i) presentation->NotePreview(false);
+            Require(presentation->NextPreview(), "a host that maps no more does not get the card back");
+        }
+    }
+}
+
 // A viewport draws and picks while the render thread publishes. Each map gives one whole picture, and
 // never an older one than the map before.
 void DrawsRunAgainstPublications()
@@ -956,6 +1029,7 @@ int RunPreviewPublicationTests()
         CardPreviewsMatchImmediate();
         ReadsAreScored();
         StockTasksGetOnePicture();
+        OutputsJoinAPreview();
         DrawsRunAgainstPublications();
         CopiesAreChecked();
         PreviewsChangeTheirWay();
