@@ -13,21 +13,21 @@ There are three kinds of preview, chosen with `prism:preview:mode`. Approximate 
   </figcaption>
 </figure>
 
-This scene is light, so all three modes move smoothly. In a heavy scene, the path-traced preview can fall to a few pictures per second, while the other two get coarser instead.
+This scene is light, so all three modes follow the camera smoothly. In a heavy scene the approximate and the direct preview get coarser to keep up. On a GPU the path-traced one cannot get that small, so it starts to stutter.
 
 | | Approximate (default) | Direct | Path traced |
 | --- | --- | --- | --- |
 | `prism:preview:mode` | `approximate` | `direct` | `pathTraced` |
 | Light | Direct light and up to three more bounces | Lights and emitters seen by the camera, and the light that reaches the first surface directly | All of it, as in the full render |
 | Noise | Filtered; soft patches can remain | Grainy; `prism:preview:denoise` cleans it | Grainy, most of all in indirect light |
-| Resolution | Fitted to the time budget, down to a tenth of the view | The same; it costs the least, so it is often the sharpest | Fitted to the time budget, but on a GPU never below a quarter of the view (or 480 pixels, if that is less). At most 96 pixels on the CPU by default |
-| Missing or changed | Fine detail is smoothed | No bounced light: glass, mirrors that reflect lit objects, and subsurface scattering look dark or black | Nothing; only the resolution is lower |
+| Resolution | Fitted to the time budget, between the full view and a tenth of it (`prism:preview:minScale`) | The same; it costs the least, so it is often the sharpest | Fitted to the time budget. On a GPU never below a quarter of the view (or 480 pixels, if that is less). On the CPU at most 96 pixels by default |
+| Missing or changed | Fine detail and reflections are smoothed; light after many bounces is missing | No bounced light: glass, mirrors that reflect lit objects, and subsurface scattering look dark or black | Nothing; only the resolution is lower |
 | Good for | Most work: framing, lights and materials | Placing lights, and heavy scenes | Checking the light in glass and mirrors, in light scenes on a fast GPU |
 
 ## How the approximate preview works
 
 1. **Pick a size.** The preview is sized to fit a time budget (`prism:preview:targetMs`), from the time the last one took. A smaller preview is enlarged to fill the view.
-2. **Trace one path per pixel.** Each path is at most 5 long in the units of `prism:paths:maxDepth` (direct light and three more bounces), or as long as that setting when it is lower.
+2. **Trace one path per pixel.** Each path brings direct light and up to three more bounces: a length of 5 as `prism:paths:maxDepth` counts it, or that setting when it is lower.
 3. **Filter the noise.** Each pixel is averaged with its neighbours on the same surface. The surface's normal and its distance from the camera tell the filter where to stop, so outlines and creases stay sharp. A step in brightness larger than the noise stops it too, so shadow edges stay in place.
 
 The noise pattern is the same for every frame, so a still view does not flicker.
