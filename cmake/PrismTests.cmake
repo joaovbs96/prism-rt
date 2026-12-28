@@ -2303,6 +2303,10 @@ set_tests_properties(prism_package_licences_test PROPERTIES PASS_REGULAR_EXPRESS
 add_test(NAME prism_package_viewer_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_viewer_test.py")
 set_tests_properties(prism_package_viewer_test PROPERTIES PASS_REGULAR_EXPRESSION "package viewer: ok")
+# The disk image of the viewer for macOS (tools/disk_image.py); macOS itself reads one back.
+add_test(NAME prism_disk_image_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/disk_image_test.py")
+set_tests_properties(prism_disk_image_test PROPERTIES PASS_REGULAR_EXPRESSION "disk image: ok")
 # The viewer builds from clones at the commits of tools/deps.json, or from checkouts at these commits.
 add_test(NAME prism_viewer_sources_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/viewer_sources_test.py")
