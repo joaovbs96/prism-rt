@@ -904,8 +904,9 @@ jobs:
             --out "$env:OUT\pictures" --allow-not-run "desktop/*" @noViewer
           if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
 
-      # The same programs with a software graphics driver (Mesa): its OpenGL lies beside the programs of a
-      # second copy of the package, its Vulkan device is named by the loader's variable.
+      # The same programs with a software graphics driver (Mesa): its OpenGL lies beside usdview's Python in a
+      # second copy of the package, and nowhere else: PyOpenGL takes the first on PATH, which must be the
+      # one that the window uses. Its Vulkan device is named by the loader's variable.
       - name: Get a software graphics driver
         run: |
           $mesa = "$env:RUNNER_TEMP\mesa"
@@ -922,8 +923,7 @@ jobs:
           }
           $copy = "$env:RUNNER_TEMP\package with driver"
           Copy-Item "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER" $copy -Recurse
-          Get-ChildItem $copy -Recurse -Filter *.exe | ForEach-Object DirectoryName | Select-Object -Unique |
-            ForEach-Object { Copy-Item "$mesa\opengl32.dll" $_; "OpenGL beside the programs in $_" }
+          Copy-Item "$mesa\opengl32.dll" "$copy\python"
       - name: Check the pictures with the software driver
         timeout-minutes: 40
         run: |
