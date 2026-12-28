@@ -33,8 +33,10 @@ set_tests_properties(prism_generated_mdl_fresh_process_test PROPERTIES
 add_test(NAME prism_generated_mdl_albedo_key_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/materials/generated_mdl_albedo_key.py"
         $<TARGET_FILE:prism_material_generation_cache_test>)
+# Its processes read entries of ended ones, which a trim for the free-space
+# floor may remove: the floor is out of reach.
 set_tests_properties(prism_generated_mdl_albedo_key_test PROPERTIES
-    ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_MIN_FREE_GB=0.001" SKIP_RETURN_CODE 77)
 add_test(NAME prism_generated_mdl_concurrent_process_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/materials/generated_mdl_concurrent_process.py"
         $<TARGET_FILE:prism_generated_mdl_cache_test>)
