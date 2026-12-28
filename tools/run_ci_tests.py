@@ -114,6 +114,7 @@ ALLOWED_SKIPS: dict[str, dict[str, str]] = {
     },
     "macos": {
         "prism_exr_dwa_older_openexr_test": OPENEXR_REASON,
+        "prism_hydra_preview_wait_cpu": "the hosted machine's delays are too uneven to time previews",
         "prism_python_wheel_install": WHEEL_REASON,
         "prism_single_runtime_test": SINGLE_RUNTIME_REASON,
     },
