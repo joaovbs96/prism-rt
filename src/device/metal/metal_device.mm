@@ -506,7 +506,7 @@ bool ReadFile(std::filesystem::path const& path, std::vector<char>* bytes)
 void WriteFileAtomically(std::filesystem::path const& path, const void* data, size_t size)
 {
     prism::cache::Use(path);
-    const auto staging = path.string() + std::format(".{}.tmp", std::hash<std::thread::id>{}(std::this_thread::get_id()));
+    const auto staging = prism::cache::TemporaryPath(path);
     {
         std::ofstream file(staging, std::ios::binary);
         file.write(static_cast<const char*>(data), std::streamsize(size));
