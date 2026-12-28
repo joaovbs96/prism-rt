@@ -939,16 +939,6 @@ std::vector<uint8_t> PrismRenderBuffer::ReadCard(CardView const &view) const
     return pixels;
 }
 
-std::vector<uint8_t> PrismRenderBuffer::ReadGeometry(prism::hydra::CardPublication const &publication) const
-{
-    auto const *output = publication.Of(this);
-    auto const geometry = output && publication.geometry ? publication.geometry->Read() : nullptr;
-    if (!geometry) return {};
-    std::vector<uint8_t> pixels(size_t(_width) * _height * HdDataSizeOfFormat(_format));
-    _EncodeCard(output->values, *geometry, pixels.data());
-    return pixels;
-}
-
 PrismRenderBuffer::Frame PrismRenderBuffer::_WithoutScene(Frame const &frame)
 {
     return frame && frame->withoutScene ? frame->withoutScene : frame;

@@ -11,7 +11,6 @@
 #include <pxr/base/tf/diagnostic.h>
 
 #include <array>
-#include <cstdio>
 #include <string>
 #include <utility>
 #include <vector>
@@ -82,12 +81,11 @@ public:
         presentation->StockAnswered();
         _idle = 0;
         if (shown.Show(view.publication)) buffer.NoteImageChange();
-        if (ComparesTextures()) Compare("colour", _workingColour, buffer.ReadCard(view), false);
         prism::frame_timeline::Mark(prism::frame_timeline::Event::Served, 4, view.labels);
         return VtValue(_workingColour);
     }
 
-    VtValue Depth(PrismRenderBuffer const &buffer) override
+    VtValue Depth(PrismRenderBuffer const &) override
     {
         if (!shown.TakeDepth()) return {};
         auto const &size = _depth->GetDescriptor().dimensions;
@@ -96,9 +94,6 @@ public:
         const GfVec4f one(1.0f);
         _cards->Depths()->Draw(_depth, _workingDepth, one.data(), false);
         _cards->GetPresentation()->stockDraws.fetch_add(1, std::memory_order_relaxed);
-        if (ComparesTextures())
-            if (auto const publication = shown.Get())
-                Compare("depth", _workingDepth, buffer.ReadGeometry(*publication), true);
         return VtValue(_workingDepth);
     }
 
@@ -124,17 +119,6 @@ private:
         for (HgiTextureHandle *texture : All())
             if (*texture) _cards->GetHgi()->DestroyTexture(texture);
         _textures.Forget();
-    }
-    // PRISM_TEST_PRESENTATION: the texture that the host gets against what Map would have given.
-    void Compare(char const *what, HgiTextureHandle const &texture, std::vector<uint8_t> const &mapped, bool depth)
-    {
-        std::vector<float> colours, depths;
-        _textures.Importer()->ReadBack(depth ? _workingColour : texture, depth ? texture : HgiTextureHandle(),
-                                       &colours, &depths);
-        const TextureDifference difference = CompareTexture(depth ? depths : colours, mapped, depth);
-        auto const &size = texture->GetDescriptor().dimensions;
-        std::fprintf(stderr, "stock preview %dx%d: largest difference %g (%zu above) %s\n", size[0], size[1],
-                     difference.largest, difference.above, what);
     }
 
     std::shared_ptr<StockCards> _cards;
