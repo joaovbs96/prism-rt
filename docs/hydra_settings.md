@@ -412,7 +412,7 @@ Without the MaterialX libraries or the MDL SDK, no material compiles and every m
 PrismRT --scene scene.usda --camera /World/Camera --material-aov base_color --material-aov rough=specular_roughness --output out.exr
 ```
 
-- `SOURCE` is an input of the surface shader, or the path of a MaterialX element. For USD materials the path is the NodeGraph, the shader and the input: `NG/Mul/in2`. Without `SOURCE`, the name is used.
+- `SOURCE` is an input of the surface shader, or the path of a MaterialX element. For USD materials the path is the NodeGraph, the shader and the input: `NG/Mul/in2` ([more](#materials-built-from-bsdf-nodes)). Without `SOURCE`, the name is used.
 - Only EXR files get the layers. A Hydra host shows the same values as the AOVs `shader:<name>` ([Material AOVs](hydra.md#material-aovs)).
 - Values are taken once, at the first hit of each pixel centre, without colour conversion or denoising.
 - Pixels without the output are 0. A source that cannot be a value, such as a filename or a closure, gives NaN and a warning.
@@ -428,9 +428,9 @@ PrismRT --scene scene.usda --camera /World/Camera --material-aov base_color --ma
   </figcaption>
 </figure>
 
-### Materials with lobes of their own
+### Materials built from BSDF nodes
 
-A material AOV is one value of the material's graph, read where the pixel's ray first hits. PrismRT does not work out a colour or a roughness from the lobes of a material.
+A material AOV is one value of the material's graph, read where the pixel's ray first hits. It is never worked out from the lobes. For one colour of the whole surface, whatever its lobes, use the [`albedo` AOV](hydra.md#aovs).
 
 `base_color` is an input of a ready-made surface shader, such as OpenPBR or Standard Surface. A material that mixes or layers its own lobes has no such input. There, give the path of the value instead:
 
@@ -438,20 +438,30 @@ A material AOV is one value of the material's graph, read where the pixel's ray 
 NG (the node graph)
 ├─ diffuse1   oren_nayar_diffuse_bsdf   color
 ├─ metal1     conductor_bsdf            roughness
-└─ mix1       mix of the two            mix
+└─ mix1       mix                       fg = metal1, bg = diffuse1, mix
 ```
 
 | You want | `--material-aov` | Hydra AOV | Result |
 | --- | --- | --- | --- |
 | The colour of the diffuse lobe | `diffuse=NG/diffuse1/color` | `shader:NG/diffuse1/color` | The colour, also when a texture or other nodes feed it |
-| The roughness of the metal lobe | `rough=NG/metal1/roughness` | `shader:NG/metal1/roughness` | The two roughness values |
-| How much metal there is | `metal=NG/mix1/mix` | `shader:NG/mix1/mix` | The weight, 0 to 1 |
-| The base colour | `base_color` | `shader:base_color` | 0: this material has no input of that name |
-| A lobe | `lobe=NG/mix1/fg` | `shader:NG/mix1/fg` | NaN and a warning: a lobe depends on the light and the view, so it has no single value |
+| The roughness of the metal lobe | `rough=NG/metal1/roughness` | `shader:NG/metal1/roughness` | The two roughness values, `rough.X` and `rough.Y` in the EXR |
+| How much metal there is | `metal=NG/mix1/mix` | `shader:NG/mix1/mix` | The weight of `fg`, as the material gives it; `bg` has 1 minus it |
+| The base colour | `base_color` | `shader:base_color` | 0: this material's surface shader has no input of that name |
+| A lobe | `lobe=NG/mix1/fg` | `shader:NG/mix1/fg` | NaN and a warning (an error with `--strict`): a lobe depends on the light and the view, so it has no single value |
 
-- Each AOV holds the value as it goes into its lobe, before any weight. For the share of a lobe in the material, write the weights as AOVs too and multiply them.
-- A path counts only for the materials that have it; on the others the AOV is 0. To get one picture of a scene with several kinds of materials, write one AOV for each kind and add them up.
-- In a `.mtlx` file, the path can also be an output of a node graph, such as `NG/base_color`. In a USD file, name the input of a node.
+**What you get**
+
+- Each AOV holds the value as it goes into its lobe, before any weight. For the share of a lobe in the material, write the weights as AOVs too and multiply them. The `mix` of a `mix` node and the `weight` of a lobe are such weights.
+- A `layer` node has no weight: how much of its base shows depends on the view. Read the inputs of its lobes instead.
+- A path finds only an input that the material sets, by a value or a connection. An input left at its default gives 0, not the default: set the value in the file.
+- A path counts only for the materials that have it; on the others the AOV is 0. A warning appears only when no material of the scene has it. To get one picture of a scene with several kinds of materials, write one AOV for each kind and add them up.
+
+**Which path to write**
+
+- In a USD file, put the shaders in a `NodeGraph` prim and give each shader of a material its own name. For shaders directly under the `Material` prim, the graph gets a name made from the material's, which differs from one material to the next.
+- All shaders of a USD material count as one graph. With several `NodeGraph` prims, that is the one connected to the surface shader; the shaders of the others are found under its name too.
+- An output of a USD `NodeGraph` is not found: name the input of a shader.
+- In a `.mtlx` file given to `--material`, the path can also be an output of a node graph, such as `NG/my_mask`. Nodes outside a node graph have no graph in their path: `diffuse1/color`.
 
 ## Thread count
 
