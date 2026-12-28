@@ -29,7 +29,7 @@ public:
 
     // `fragment` has the texture and the constants of the shader, whose input is uvOut and whose output
     // is hd_FragColor, or gl_FragDepth into a depth texture (`kDepth`). `blending` is read for its blend
-    // state only.
+    // state only. Without constants, `constantBytes` is 0 and the draws take null.
     enum class Output { kColour, kDepth };
     ScreenPass(pxr::Hgi *hgi, std::string name, pxr::HgiShaderFunctionDesc fragment, uint32_t constantBytes,
                pxr::HgiAttachmentDesc const &blending = {}, Output output = Output::kColour);

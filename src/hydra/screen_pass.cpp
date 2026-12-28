@@ -184,8 +184,9 @@ void ScreenPass::Submit(HgiTextureHandle const &source, HgiTextureHandle const &
     commands->BindPipeline(pipeline);
     commands->SetViewport(GfVec4i(0, 0, size[0], size[1]));
     commands->BindResources(_bindings);
-    commands->SetConstantValues(pipeline, HgiShaderStageFragment, 0, _description.shaderConstantsDesc.byteSize,
-                                constants);
+    if (constants)
+        commands->SetConstantValues(pipeline, HgiShaderStageFragment, 0, _description.shaderConstantsDesc.byteSize,
+                                    constants);
     commands->BindVertexBuffers({{vertices, 0, 0}});
     commands->Draw(uint32_t(count), 0, 1, 0);
     commands->PopDebugGroup();

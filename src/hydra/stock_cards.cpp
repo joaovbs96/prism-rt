@@ -75,8 +75,7 @@ private:
             if (_seen < 2) return Empty("the host has just begun to draw", true);
         }
         std::string reason;
-        bool notNow = false;
-        if (!_textures.PrepareStock(hgi, presentation, &reason, &notNow)) return Empty(reason, true);
+        if (!_textures.Prepare(hgi, presentation, &reason)) return Empty(reason, true);
         presentation->SetStock(true);
         if (!view.picture) return Empty("no preview on the card", false);
         const prism::frame_timeline::LabelScope labels(view.labels);
