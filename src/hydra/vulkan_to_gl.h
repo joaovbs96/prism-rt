@@ -18,9 +18,13 @@ namespace prism::hydra {
 // Used on the thread that draws the viewport (OpenGL: whose context is the viewport's).
 class CardImporter {
 public:
-    // Null with the reason when nothing can be imported into textures of `hgi`.
-    static std::unique_ptr<CardImporter> Create(pxr::Hgi *hgi, std::string *reason);
+    // Null with the reason when nothing can be imported into textures of `hgi`. `notNow` (may be
+    // null): whether that is because this thread has no graphics context, or `hgi` is another API's.
+    static std::unique_ptr<CardImporter> Create(pxr::Hgi *hgi, std::string *reason, bool *notNow = nullptr);
     virtual ~CardImporter() = default;
+
+    // The thread's graphics context is the one that the importer was made in.
+    virtual bool InContext() const { return true; }
 
     enum class Result {
         Copied,

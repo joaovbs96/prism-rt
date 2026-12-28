@@ -38,6 +38,7 @@ src/device/vulkan/vulkan_device.h -> src/device/cpu/cpu_device.h  # device_vulka
 src/device/vulkan/vulkan_material_calls.h -> src/renderer/logger.h  # device_vulkan includes the higher layer session
 src/hydra/bridge/lights.cpp -> src/device/light_table.h  # hydra must not include device
 src/hydra/card_copy_check.h -> src/device/card_picture.h  # hydra must not include device
+src/hydra/card_textures.cpp -> src/device/card_picture.h  # hydra must not include device
 src/hydra/metal_to_hgi.mm -> src/device/card_picture.h  # hydra must not include device
 src/hydra/presentation_tasks.cpp -> src/device/card_picture.h  # hydra must not include device
 src/hydra/render_buffer.cpp -> src/device/card_picture.h  # hydra must not include device
