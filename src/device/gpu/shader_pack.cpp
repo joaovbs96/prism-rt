@@ -30,13 +30,21 @@ namespace prism::device::gpu {
 
 namespace {
 
-// The file: the magic with the format's version, the head's digest, the head, the frames. The head: the note,
-// the number of frames, per frame its offset after the head, packed and unpacked size; the number of entries,
-// per entry its key, frame, position in it and size. A frame is a group's shaders, one after the other, as one
-// zstd frame with a checksum. Sizes are little-endian, as on every supported system.
+// The file: the magic with the format's version, the head's digest and size, the head, the frames. The head:
+// the note, the number of frames, per frame its offset after the head, packed and unpacked size; the number of
+// entries, per entry its key, frame, position in it and size. A frame is a group's shaders, one after the
+// other, as one zstd frame with a checksum. Sizes are little-endian, as on every supported system.
 constexpr std::string_view kMagicName = "PRISMSHADERPACK";
 constexpr char kVersion = '2';
 constexpr uint32_t kMaxEntries = 65536, kMaxText = 65536, kMaxFrameBytes = 256u << 20, kMaxHeadBytes = 64u << 20;
+
+// FNV-1a. Not SourceDigest: that one changes with the shader caches' format.
+uint64_t HeadDigest(std::string const& head)
+{
+    uint64_t digest = 1469598103934665603ull;
+    for (unsigned char c : head) digest = (digest ^ c) * 1099511628211ull;
+    return digest;
+}
 
 template<class T> void Put(std::string& out, T value)
 {
@@ -148,7 +156,7 @@ bool WriteShaderPack(std::filesystem::path const& file, std::string const& note,
     }
     std::string start(kMagicName);
     start += kVersion;
-    PutText(start, SourceDigest(head));
+    Put(start, HeadDigest(head));
     PutText(start, head);
     std::filesystem::path partial = file;
     partial += ".tmp";
@@ -174,16 +182,23 @@ ShaderPack::ShaderPack(std::filesystem::path file) : m_file(std::move(file))
         m_error = "cannot read it";
         return;
     }
-    std::error_code ignored;
-    const uint64_t size = std::filesystem::file_size(m_file, ignored);
-    std::string magic(kMagicName.size() + 1, '\0'), digest, text;
+    // The size of the open file: another one may take its name meanwhile.
+    const std::streamoff end = in.seekg(0, std::ios::end).tellg();
+    if (end < 0 || !in.seekg(0)) {
+        m_error = "cannot read it";
+        return;
+    }
+    const uint64_t size = uint64_t(end);
+    uint64_t digest = 0;
+    std::string magic(kMagicName.size() + 1, '\0'), text;
     const bool named = in.read(magic.data(), std::streamsize(magic.size())) && magic.starts_with(kMagicName);
-    if (named && magic.back() != kVersion) {
+    if (named && magic.back() != kVersion && magic.back() >= '1' && magic.back() <= '9') {
         m_error = std::string("its format is version ") + magic.back() + ", this PrismRT reads version " + kVersion;
         return;
     }
-    if (named && GetText(in, &digest, kMaxText) && GetText(in, &text, uint32_t(std::min<uint64_t>(size, kMaxHeadBytes))) &&
-        SourceDigest(text) == digest && readHead(text, uint64_t(in.tellg()), size))
+    if (named && magic.back() == kVersion && Get(in, &digest) &&
+        GetText(in, &text, uint32_t(std::min<uint64_t>(size, kMaxHeadBytes))) && HeadDigest(text) == digest &&
+        readHead(text, uint64_t(in.tellg()), size))
         return;
     m_note.clear();
     m_frames.clear();

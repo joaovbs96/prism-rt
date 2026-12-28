@@ -44,7 +44,7 @@ PRISM_INTERNAL_API bool WriteShaderPack(std::filesystem::path const& file, std::
 
 class PRISM_INTERNAL_API ShaderPack {
 public:
-    // An unreadable or damaged file gives an empty pack and an error().
+    // An unreadable or damaged file, or one of another format, gives an empty pack and an error().
     explicit ShaderPack(std::filesystem::path file);
 
     // False: no such entry, or a damaged one (`damaged`). Safe from several threads. Unpacks the entry's
