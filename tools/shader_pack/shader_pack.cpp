@@ -29,7 +29,6 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <utility>
 #include <vector>
 
 namespace {
@@ -86,14 +85,15 @@ int main(int argc, char** argv)
     std::error_code ignored;
     fs::create_directories(work, ignored);
     if (jobs <= 0) jobs = int(std::clamp<unsigned>(std::thread::hardware_concurrency() / 2, 1u, 8u));
-    std::vector<std::pair<std::string, std::vector<char>>> entries(sources.size());
+    std::vector<ShaderPackEntry> entries(sources.size());
     std::mutex outputMutex;
     std::atomic<size_t> compiled{0}, failed{0};
     tbb::task_arena arena(jobs);
     arena.execute([&] {
         tbb::parallel_for(size_t(0), sources.size(), [&](size_t i) {
             auto const& shader = sources[i];
-            auto& [key, bytes] = entries[i];
+            auto& [key, bytes, group] = entries[i];
+            group = shader.group;
             key = HlslPackKey(shader.source, HlslTarget::Spirv, shader.stage);
             const fs::path kept = KeptShaderFile(work, key, shader.stage);
             bytes = ReadFile(kept);
@@ -121,7 +121,7 @@ int main(int argc, char** argv)
         return 1;
     }
     size_t bytes = 0;
-    for (auto const& entry : entries) bytes += entry.second.size();
+    for (auto const& entry : entries) bytes += entry.bytes.size();
     std::cout << std::format("prism_shader_pack: {} shaders ({} compiled), {} KB of SPIR-V in {} KB, {:.1f} s\n",
                              entries.size(), compiled.load(), bytes / 1024, fs::file_size(output, ignored) / 1024,
                              std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
