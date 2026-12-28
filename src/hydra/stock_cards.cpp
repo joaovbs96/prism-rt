@@ -136,6 +136,11 @@ StockCards::StockCards() = default;
 
 StockCards::~StockCards() { Sweep(); }
 
+void StockCards::SetHgi(Hgi *hgi)
+{
+    if (TF_VERIFY(!_hgi || hgi == _hgi, "another Hgi than the textures were made with")) _hgi = hgi;
+}
+
 std::shared_ptr<StockOutput> StockCards::MakeOutput()
 {
     return std::make_shared<StockCardOutput>(shared_from_this());
