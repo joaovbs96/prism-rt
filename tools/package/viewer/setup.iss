@@ -52,7 +52,7 @@ WizardSmallImageFileDynamicDark=artwork\small-*.png
 
 [Messages]
 WinVersionTooLowError={#Name} needs Windows 11, or Windows 10. This Windows is older.
-WindowsVersionNotSupported={#Name} needs Windows on an Intel or AMD processor with 64 bits (x64). This PC has another processor or a 32-bit Windows.
+WindowsVersionNotSupported={#Name} needs a 64-bit Windows 10 or later on an Intel or AMD processor (x64).
 WelcomeLabel2=This installs [name/ver] for your user account. It needs no administrator.%n%nPrismRT Viewer is a small window that shows a USD scene or a MaterialX material, rendered by PrismRT. It is a preview.
 ConfirmUninstall=Do you want to remove %1?%n%nPrepared materials and shaders stay in AppData\Local\PrismRT, and the logs of runs with an error in AppData\Local\Temp\prismrt-viewer, both in your user folder. You can delete them at any time.
 
