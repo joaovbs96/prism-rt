@@ -66,8 +66,12 @@ struct ConvertedCurves {
 
 // Throws prism::Error(InvalidArgument) for a description that is not
 // consistent (counts and points of different sizes, widths of the wrong size).
-// `checkOnly`: only these checks, nothing converted.
+// `checkOnly`: only these checks and those of the curves up to the first one
+// that can be drawn, which `curves` counts; nothing converted.
 PRISM_INTERNAL_API ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkOnly = false,
                                            CurveAcceleration acceleration = CurveAcceleration::Balanced);
+
+// Why nothing of the description can be drawn; empty if a curve can.
+PRISM_INTERNAL_API std::string RefusalReason(CurvesDesc const& desc);
 
 } // namespace prism::curves

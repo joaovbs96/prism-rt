@@ -1,0 +1,25 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Curves alone, none of which can be drawn: a cubic curve needs 4 points.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double3 xformOp:translate = (0, 0, 8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def BasisCurves "Refused"
+    {
+        uniform token type = "cubic"
+        uniform token basis = "bezier"
+        int[] curveVertexCounts = [3]
+        point3f[] points = [(-2, 0, 0), (0, 1, 0), (2, 0, 0)]
+        float[] widths = [0.2] (interpolation = "constant")
+    }
+}
