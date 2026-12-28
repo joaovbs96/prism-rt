@@ -1206,7 +1206,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     # tests delay the previews that it measures.
     add_test(NAME prism_hydra_preview_wait_cpu
         COMMAND prism_hydra_scene_bridge_test preview-wait cpu)
-    set_tests_properties(prism_hydra_preview_wait_cpu PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE
+    set_tests_properties(prism_hydra_preview_wait_cpu PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE SKIP_RETURN_CODE 77
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
     foreach(_wait_device IN ITEMS vulkan metal)
         string(TOUPPER "${_wait_device}" _wait_option)

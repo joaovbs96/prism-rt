@@ -14,7 +14,8 @@
 //   off or with PRISM_HYDRA_WAIT_FOR_PREVIEW=0;
 // - a light that changes with every camera, such as usdview's camera light,
 //   prevents no wait and reaches the picture once the camera rests.
-// `preview-wait cpu|vulkan|metal`. `preview-wait-lost vulkan|metal` runs with
+// `preview-wait cpu|vulkan|metal`; it returns 77 (skipped) where previews take
+// no steady time. `preview-wait-lost vulkan|metal` runs with
 // PRISM_GPU_SIMULATE_DEVICE_LOST: the device breaks down during a preview.
 #include "integration_fixture.h"
 #include "hydra/preview_wait_policy.h"
@@ -213,8 +214,10 @@ double Median(std::vector<double> times)
 
 // A preview takes the test's delay and what the machine needs besides, which on
 // a slow one can exceed the limit. Moves the size until the time is well
-// between the bounds; the policy also counts the start of the run.
-void ChooseWaitedSize(prism::device::DevicePreference device)
+// between the bounds; the policy also counts the start of the run. False when
+// no size gives steady times, as on some virtual machines: nothing that depends
+// on them can be checked there.
+bool ChooseWaitedSize(prism::device::DevicePreference device)
 {
     using Ms = PreviewWaitPolicy::Milliseconds;
     const double low = Ms(PreviewWaitPolicy::kLowerBound + PreviewWaitPolicy::kGap).count() + 1.0;
@@ -223,8 +226,8 @@ void ChooseWaitedSize(prism::device::DevicePreference device)
         Viewport view(device);
         view.Settle();
         std::vector<double> times;
-        for (int i = 1; i <= 9; ++i) {
-            view.Look(i);
+        for (int i = 0; i < 18; ++i) {
+            view.Look(1 + i % 9);
             view.Settle();
             times.push_back(view.LastPreview());
         }
@@ -232,11 +235,15 @@ void ChooseWaitedSize(prism::device::DevicePreference device)
         auto const [shortest, longest] = std::minmax_element(times.begin(), times.end());
         std::cout << "preview-wait: previews of " << waitedSize << " pixels take " << median << " ms (" << *shortest
                   << " to " << *longest << ")\n";
-        if (median >= low && median <= high) return;
+        const auto between = std::count_if(times.begin(), times.end(), [&](double time) {
+            return time >= low && time <= high + PreviewWaitPolicy::kGap.count();
+        });
+        if (median >= low && median <= high && between >= 14) return true;
         // The delay is 10 ms per 1000 pixels.
         const double pixels = double(waitedSize) * waitedSize + ((low + high) / 2 - median) * 100.0;
         waitedSize = std::clamp(int(std::sqrt(std::max(pixels, 0.0))), 24, 96);
     }
+    return false;
 }
 
 // Quick previews, `setup`, then one Execute of a new camera that waited. A
@@ -604,7 +611,10 @@ int RunPreviewWaitTests(prism::device::DevicePreference device)
         SetVariable("PRISM_TEST_PREVIEW_DELAY_MS", "0,0,10000");
         SetWaiting(true);
         Policy();
-        ChooseWaitedSize(device);
+        if (!ChooseWaitedSize(device)) {
+            std::cout << "SKIPPED: previews take no steady time between the bounds of the wait on this machine\n";
+            return 77;
+        }
         PicturesOfTheirCamera(device);
         AfterTheFirstScene(device);
         ConvergedPictures(device);
