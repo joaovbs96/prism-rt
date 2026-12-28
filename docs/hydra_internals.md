@@ -116,7 +116,7 @@ m_engine = std::make_unique<UsdImagingGLEngine>(parameters);
 
 ```cpp
 // The driver has to live as long as the render index, and the Hgi longer.
-m_hgi = Hgi::CreateNamedHgi(HgiTokens->OpenGL);
+m_hgi = Hgi::CreatePlatformDefaultHgi(); // HgiGL, on macOS HgiMetal
 m_driver = {HgiTokens->renderDriver, VtValue(m_hgi.get())};
 m_delegate = HdRendererPluginRegistry::GetInstance().CreateRenderDelegate(TfToken("HdPrismRendererPlugin"));
 m_index.reset(HdRenderIndex::New(m_delegate.Get(), {&m_driver}));
@@ -148,7 +148,7 @@ The scene comes in as with any delegate. For a USD stage that is OpenUSD's `UsdI
 **A program that draws itself** runs only the render task, which `HdxTaskController::GetRenderingTasks()` gives when the controller is made with `gpuEnabled` false, and asks the buffers. Its render index has the driver as above. `Upload` maps a buffer, copies the pixels into a texture of the program and unmaps it; `Present` draws the two textures. Both stand for what such a program has already. `HdxTaskController::IsConverged` says when the render is finished; execute and show once more then, because it may have ended after the buffers were read. A controller made with `gpuEnabled` true has more tasks and says so only if all of them run, so a program that runs only its render task asks that one (`HdxRenderTask::IsConverged`):
 
 ```cpp
-// After each Execute, on the thread and in the OpenGL context that draw.
+// After each Execute, on the thread that draws, with OpenGL in its context.
 void Show()
 {
     HdRenderBuffer* const colour = m_controller->GetRenderOutput(m_output);
