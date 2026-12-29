@@ -70,7 +70,7 @@ This renders a red ball on a grey floor and needs no files. `prism.preview_mater
 
 ## Try it in PrismRT Viewer
 
-[PrismRT Viewer](https://joaovbs96.github.io/prism-rt/viewer/#get-it) is a small window for USD scenes and MaterialX materials, as a preview. It is a download of its own: a setup program for Windows, a disk image for macOS and an archive for Linux.
+[PrismRT Viewer](https://joaovbs96.github.io/prism-rt/viewer/#get-it) is a small window for USD scenes and MaterialX materials, as a preview. It is a download of its own: a setup program or a zip for Windows, a disk image for macOS and an archive for Linux.
 
 ## Try it in usdview
 

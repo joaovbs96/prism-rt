@@ -18,7 +18,7 @@ The PrismRT packages install nothing and need no environment variables. They con
 
 <!-- downloads -->
 
-A package is a download of about 200 to 400 MB. The files of every version are on the [Releases page](https://github.com/joaovbs96/prism-rt/releases). `prismrt-<version>-SHA256SUMS.txt` there lists the checksum of every file (`sha256sum --ignore-missing -c` on Linux, `shasum -a 256 --ignore-missing -c` on macOS).
+A package is a download of about 200 to 400 MB. The files of every version are on the [Releases page](https://github.com/joaovbs96/prism-rt/releases). `prismrt-<version>-SHA256SUMS.txt` there lists the checksum of every file (`sha256sum --ignore-missing -c prismrt-<version>-SHA256SUMS.txt` on Linux, `shasum -a 256 --ignore-missing -c prismrt-<version>-SHA256SUMS.txt` on macOS).
 
 To check where a package comes from, use the [GitHub CLI](https://cli.github.com/):
 
