@@ -33,7 +33,7 @@ def git(folder: Path, *args: str) -> str:
 
 def commit(folder: Path, text: str) -> str:
     (folder / "scenes/Cloud").mkdir(parents=True, exist_ok=True)
-    (folder / "scenes/Cloud.usda").write_text(text)
+    (folder / "scenes/Cloud/Cloud.usda").write_text(text)
     (folder / "scenes/Cloud/fog.vdb").write_text(text)
     git(folder, "add", ".")
     git(folder, "commit", "--quiet", "-m", "files")
@@ -70,7 +70,7 @@ def main() -> int:
         fails("git fetch", checkout.ensure)  # the url of the lock file
         os.environ[VARIABLE] = str(source)
         check(checkout.ensure(), "it fetches after a fetch that failed")
-        check((dest / "scenes/Cloud.usda").read_text() == "one", "the pinned commit, not the newest")
+        check((dest / "scenes/Cloud/Cloud.usda").read_text() == "one", "the pinned commit, not the newest")
         os.environ[VARIABLE] = str(base / "gone")
         check(not checkout.ensure() and not checkout.ensure(check_only=True), "a second run needs no source")
 
@@ -81,8 +81,8 @@ def main() -> int:
         fails("local changes", checkout.ensure)
         check(git(dest, "rev-parse", "HEAD") == first and (dest / "mine.txt").is_file(), "local changes stay")
         (dest / "mine.txt").unlink()
-        check(checkout.ensure() and (dest / "scenes/Cloud.usda").read_text() == "two", "it moves to another pin")
-        (dest / "scenes/Cloud.usda").write_text("an edit")
+        check(checkout.ensure() and (dest / "scenes/Cloud/Cloud.usda").read_text() == "two", "it moves to another pin")
+        (dest / "scenes/Cloud/Cloud.usda").write_text("an edit")
         fails("local changes", checkout.ensure, check_only=True)
         git(dest, "checkout", "--quiet", ".")
 
@@ -94,15 +94,25 @@ def main() -> int:
             check([file.name for file in folder.iterdir()] == ["file.txt"], "other files stay as they are")
 
         assets = base / "assets"
-        fails("scenes/Cloud.usda, scenes/Cloud/fog.vdb", fetch_samples.check_installed, assets, dest)
+        fails("scenes/Cloud/Cloud.usda, scenes/Cloud/fog.vdb", fetch_samples.check_installed, assets, dest)
         (assets / "scenes/Cloud").mkdir(parents=True)
-        for name in ("Cloud.usda", "Cloud/fog.vdb"):
+        for name in ("Cloud/Cloud.usda", "Cloud/fog.vdb"):
             (assets / "scenes" / name).write_text("installed")
         fetch_samples.check_installed(assets, dest)
         fails("the sample scenes", fetch_samples.check_installed, assets, base / "gone")
+        (assets / "scenes/Cloud.usda").write_text("installed")
+        fails("outside the folders of the scenes: Cloud.usda", fetch_samples.check_installed, assets, dest)
 
-    names = [scene.stem for scene in fetch_samples.scenes()]
-    check("CornellBox" in names and len(set(names)) == len(names), f"every scene once: {names}")
+        root = base / "root"
+        kept, fetched = root / "assets/scenes/Box.usda", root / "external/samples/scenes/Box/Box.usda"
+        for file in (kept, fetched, fetched.with_name("Part.usda"), fetched.parent / "layers/Box.usda"):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("a scene")
+        check(fetch_samples.scenes(root) == [fetched], f"every scene once: {fetch_samples.scenes(root)}")
+        fetched.unlink()
+        check(fetch_samples.scenes(root) == [kept], "the kept copies without the fetched scenes")
+
+    check("CornellBox" in [scene.stem for scene in fetch_samples.scenes()], "the repository's scenes")
     print("fetch samples: ok")
     return 0
 

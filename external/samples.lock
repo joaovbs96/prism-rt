@@ -1,4 +1,4 @@
-# The larger sample scenes: tools/fetch_samples.py checks out this commit of
+# The sample scenes: tools/fetch_samples.py checks out this commit of
 # the samples repository into external/samples/.
 url = https://github.com/joaovbs96/prism-rt-samples.git
-commit = 9b7ecff2ce26a1ae59f9cedfc93d4abe94822cf1
+commit = 7a9e59680b6281d38df383749ad8fb2f782ea7b3

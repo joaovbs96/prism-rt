@@ -18,11 +18,16 @@ mkdir -p "$out"
 args=(--camera /World/Camera --width 64 --height 64 --spp 4 --adaptive-threshold 0 --seed 1
       --denoise none --device cpu)
 
+# The sample scenes are installed in folders, and without them the copies of assets/scenes are.
+name=$(basename "$scene")
+installed=$out/install/bin/assets/scenes/${name%.*}/$name
+[ -f "$installed" ] || installed=$out/install/bin/assets/scenes/$name
+
 env -i HOME="$HOME" PATH=/usr/bin:/bin PRISM_CACHE_DIR="$out/cache-installed" \
     ${PRISM_PIXEL_FILTER:+PRISM_PIXEL_FILTER="$PRISM_PIXEL_FILTER"} /bin/bash -c '
     . "$1/bin/prism_env.sh" || exit 1
     shift
-    exec "$@"' _ "$out/install" "$out/install/bin/PrismRT" --scene "$out/install/bin/assets/scenes/$(basename "$scene")" \
+    exec "$@"' _ "$out/install" "$out/install/bin/PrismRT" --scene "$installed" \
     "${args[@]}" --output "$out/installed.exr" > "$out/installed.log" 2>&1
 rc=$?
 if [ $rc -ne 0 ] || [ ! -f "$out/installed.exr" ]; then
