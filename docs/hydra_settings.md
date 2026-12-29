@@ -353,7 +353,7 @@ The colour is premultiplied: to lay the image over a photo, add the photo times 
   ![Two glass balls laid over a picture of coloured spheres: the glass shows only a pale sky and hides the spheres](images/guides/glass_over_opaque.jpg){ loading=lazy data-label="Opaque glass" }
   ![The same balls: the spheres show through the clear and the green glass, and the reflections stay](images/guides/glass_over_new.jpg){ loading=lazy data-label="See-through" }
   <figcaption markdown="span">Two thin-walled glass balls, laid over another render (`assets/scenes/InOneWeekend.usda`). "Opaque glass" has an alpha of 1 and the dome behind the glass, as in PrismRT 1.0. "See-through" is the alpha of 1.1.
-    <span data-k="Device">CPU, 512 samples per pixel</span>
+    <span data-k="Device">CPU, up to 512 samples per pixel</span>
     <span data-k="Author">PrismRT</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
   </figcaption>

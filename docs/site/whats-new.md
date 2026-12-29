@@ -28,7 +28,7 @@ The changes of 1.1 that you are likely to notice, grouped by what you do. If you
   <figcaption markdown="span">**[See-through glass](../hydra_settings.md#transparent-background)**
     <span data-k="Author">PrismRT</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
-    <span data-k="Device">CPU, 512 samples per pixel</span>
+    <span data-k="Device">CPU, up to 512 samples per pixel</span>
     <span data-k="About">Two glass balls, laid over another render</span>
   </figcaption>
 </figure>
