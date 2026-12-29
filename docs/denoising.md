@@ -72,6 +72,7 @@ Open Image Denoise, on the CPU and with Metal, denoises an image that needs more
 - 0 is no limit. Open Image Denoise then splits only images of more than 4.7 million pixels.
 - 512 is the smallest limit that has an effect: 1 to 511 count as 512, because the smallest tiles need nearly as much.
 - The limit is the denoiser's own working memory, not that of the whole process. The images themselves and the memory of the system's libraries come on top.
+- With Metal, graphics memory that Open Image Denoise does not count comes on top, several times as much, for the colour and for each prefiltered guide. A session keeps it until it ends. The default therefore does not lower the memory of a 1920x1080 image. For less memory, set the limit to 512 or turn `prism:denoise:prefilter` off. An image denoised in tiles can differ slightly.
 - In a viewport a new limit applies to the next denoise. The render goes on.
 
 vk_oidn does not read this setting. At 1920x1080 it needs about 1.5 GiB of GPU memory with `--denoise-prefilter` (the default), or 385 MiB without it. When PrismRT denoises a Vulkan render on the CPU, the limit applies.
