@@ -20,12 +20,16 @@ The site reuses docs/ in place. Six things need help:
 * Images get their width and height and a link to the image file (the viewer in
   prism.js opens it); comparison images (.pr-compare) get their label instead,
   and long identifiers in tables get break points.
-* The gallery page shows thumbnails (at most THUMB_WIDTH pixels wide, made from
+* The gallery, What's new and images that a page shows small (`width` up to half
+  of THUMB_WIDTH) use thumbnails (at most THUMB_WIDTH pixels wide, made from
   the fetched images into build/site-thumbs/ and published under
   images/thumbs/); the link, and so the viewer, keeps the full image.
+* Videos get controls, and a missing video or poster is a warning, which stops
+  the strict build.
 """
 
 import importlib.util
+import logging
 import os
 import posixpath
 import re
@@ -39,10 +43,13 @@ GITHUB = "https://github.com/joaovbs96/prism-rt"
 BRANCH = "main"
 
 _included = set()
-_thumbs = {}  # site URL of a full image -> site URL of its gallery thumbnail
+_thumbs = {}  # site URL of a full image -> site URL of its thumbnail
 THUMB_WIDTH = 800
-GALLERY_PAGE = "site/gallery.md"
-_GALLERY_IMAGE = re.compile(r"\]\(\.\./(images/[A-Za-z0-9_./-]+\.(?:jpg|png|webp))\)")
+# Pages that show all their images small.
+_GALLERY_PAGES = ("site/gallery.md", "site/whats-new.md")
+_log = logging.getLogger("mkdocs.hooks.prism")  # below "mkdocs": a warning stops the strict build
+# A fetched image in a page's source, with its attributes.
+_PAGE_IMAGE = re.compile(r"\]\(((?:\.\./)*images/[A-Za-z0-9_./-]+\.(?:jpg|png|webp))\)(\{[^}]*\})?")
 _tracked = None
 _sources = {}
 _repo_root = ""
@@ -291,18 +298,25 @@ def on_files(files, config):
     return files
 
 
+def _shown_small(attrs):
+    """Whether an image's attributes (Markdown or HTML) give it a width that a thumbnail covers."""
+    width = re.search(r'\swidth="?(\d+)', attrs)
+    return bool(width) and int(width.group(1)) * 2 <= THUMB_WIDTH
+
+
 def _add_thumbnails(files, config):
-    """Make (when missing or stale) and publish the gallery page's thumbnails."""
+    """Make (when missing or stale) and publish the thumbnails of images that pages show small."""
     from PIL import Image
 
     _thumbs.clear()
-    page = files.get_file_from_path(GALLERY_PAGE)
-    if page is None:
-        return
-    with open(page.abs_src_path, encoding="utf-8") as fh:
-        wanted = sorted(set(_GALLERY_IMAGE.findall(fh.read())))
+    wanted = set()
+    for page in files.documentation_pages():
+        with open(page.abs_src_path, encoding="utf-8") as fh:
+            for src, attrs in _PAGE_IMAGE.findall(fh.read()):
+                if page.src_uri in _GALLERY_PAGES or _shown_small(attrs):
+                    wanted.add(posixpath.normpath(posixpath.join(posixpath.dirname(page.src_uri), src)))
     cache = os.path.join(_repo_root, "build", "site-thumbs")
-    for rel in wanted:
+    for rel in sorted(wanted):
         full = files.get_file_from_path(rel)
         if full is None:
             continue  # the strict build reports the missing image
@@ -443,6 +457,8 @@ def _image_size(path):
 
 _IMG = re.compile(r"<img\b[^>]*>")
 _VIDEO = re.compile(r"<video\b[^>]*>")
+_SOURCE = re.compile(r"<source\b[^>]*>")
+_VIDEO_ELEMENT = re.compile(r"<video\b[^>]*>.*?</video>", re.S)
 # An image that is not yet a link: not in a link, not a comparison image (the
 # slider has its own control), and a picture file.
 _LOOSE_IMG = re.compile(r'<a\b[^>]*>.*?</a>|<span class="pr-compare__item"><img\b[^>]*>|<img\b[^>]*>', re.S)
@@ -461,6 +477,13 @@ def _ratio(img):
     return "%.4f" % (int(width) / int(height)) if width and height else "1.7778"
 
 
+def _with_thumb(tag, page_url):
+    """The image tag with its thumbnail, if there is one. The link around it opens the full image."""
+    src = _attr(tag, "src")
+    thumb = _thumbs.get(posixpath.normpath(posixpath.join(page_url or ".", src)))
+    return tag.replace(' src="%s"' % src, ' src="%s"' % posixpath.relpath(thumb, page_url or "."), 1) if thumb else tag
+
+
 def _figure(m, page_url=None):
     attrs, body = m.group("attrs"), m.group("body")
     images = _IMG.findall(body)
@@ -477,11 +500,9 @@ def _figure(m, page_url=None):
         body = _IMG.sub(item, body)
     else:
         def link(im):
-            # The page shows the thumbnail; the link (the viewer) opens the full image.
             tag, src = im.group(0), _attr(im.group(0), "src")
-            thumb = _thumbs.get(posixpath.normpath(posixpath.join(page_url or ".", src))) if page_url is not None else None
-            if thumb:
-                tag = tag.replace(' src="%s"' % src, ' src="%s"' % posixpath.relpath(thumb, page_url or "."), 1)
+            if page_url is not None:
+                tag = _with_thumb(tag, page_url)
             return '<a class="pr-gallery__open" href="%s">%s</a>' % (src, tag)
         body = _IMG.sub(link, body)
     body = re.sub(r"<br />\s*(?=<figcaption)", "", body)  # left by md_in_html
@@ -507,13 +528,27 @@ def _breakable(m):
     return m.group(1) + text + m.group(3)
 
 
-def _open_link(m):
+def _open_link(m, page_url):
     # Every picture in a page opens full size in the viewer (prism.js).
     tag = m.group(0)
     src = _attr(tag, "src") if tag.startswith("<img") else None
     if not src or not re.search(r"\.(?:png|jpe?g|webp)$", src, re.I):
         return tag
+    if _shown_small(tag):
+        tag = _with_thumb(tag, page_url)
     return '<a class="pr-gallery__open" href="%s">%s</a>' % (src, tag)
+
+
+def _video(m, page):
+    """A video of a page with controls; warns about files that the site does not have."""
+    tag = m.group(0)
+    video = _VIDEO.match(tag).group(0)
+    for src in [_attr(video, "poster"), _attr(video, "src")] + [_attr(t, "src") for t in _SOURCE.findall(tag)]:
+        if src and posixpath.normpath(posixpath.join(page.url or ".", src)) not in _sources:
+            _log.warning("%s shows the video file %s, which the site does not have", page.file.src_uri, src)
+    if not re.search(r"\scontrols\b", video):
+        tag = tag.replace("<video", "<video controls", 1)
+    return tag
 
 
 def on_page_content(html, page, config, files):
@@ -523,10 +558,15 @@ def on_page_content(html, page, config, files):
                             '<h2 id="download">Download <span class="pr-version">v%s</span>' % config.extra["version"], 1)
     def size(m):
         tag = m.group(0)
-        if _attr(tag, "width") or _attr(tag, "height"):
+        width, height = _attr(tag, "width"), _attr(tag, "height")
+        if height:
             return tag
         url = posixpath.normpath(posixpath.join(page.url or ".", _attr(tag, "src") or ""))
         found = _image_size(_sources[url]) if url in _sources else None
+        if width:
+            # Shown at a width of its own: the height keeps its place on the page, and the viewer needs the file's size.
+            return tag if not found else tag[:4] + ' height="%d" data-size="%dx%d"' % (
+                (round(int(width) * found[1] / found[0]),) + tuple(found)) + tag[4:]
         return tag[:4] + ' width="%d" height="%d"' % found + tag[4:] if found else tag
 
     html = _IMG.sub(size, html)
@@ -536,5 +576,6 @@ def on_page_content(html, page, config, files):
         html = _FIGURE.sub(lambda m: _figure(m, page.url), html)
     else:
         html = _FIGURE.sub(lambda m: _figure(m) if "pr-compare" in m.group("attrs") else m.group(0), html)
-    html = _LOOSE_IMG.sub(_open_link, html)
+    html = _LOOSE_IMG.sub(lambda m: _open_link(m, page.url), html)
+    html = _VIDEO_ELEMENT.sub(lambda m: _video(m, page), html)
     return _TABLE.sub(lambda m: _CODE.sub(_breakable, m.group(0)), html)
