@@ -455,6 +455,14 @@ int runStandaloneCli(int argc, char** argv) {
         // Before anything loads: materials, lights and textures convert into
         // the working space as they are read.
         const prism::ColorInfo color = renderer.color();
+        // A display or view the config lacks falls back to a default, with a warning that lists
+        // the known ones: right for a scene's settings, not for a mistyped option.
+        if (o.given.count("--display") && !o.color.display.empty() && color.display != o.color.display)
+            throw std::runtime_error("--display: the OpenColorIO config has no display '" + o.color.display +
+                                     "' (its displays are listed above)");
+        if (o.given.count("--view") && !o.color.view.empty() && color.view != o.color.view)
+            throw std::runtime_error("--view: the display '" + color.display + "' has no view '" + o.color.view +
+                                     "' (its views are listed above)");
         if (o.banner) prism::cli::WriteBanner(prism::cli::BannerColorBlock(color));
         const double stageSeconds = seconds();
         for (auto const& view : views) {

@@ -50,6 +50,8 @@ def RenderSettings "Final" {
 
 With `--dome-camera-visibility false`, `--output` now writes an alpha channel. A format without alpha keeps the image over black, with a warning.
 
+A `--display` or `--view` that the OpenColorIO config does not have now stops the run with exit status 1. 1.0 warned and used the default. A name from the scene's render settings still only warns.
+
 ## Linux command-line package
 
 A release no longer has `prismrt-<version>-linux-x86_64-cli.tar.gz`. Use one of these instead:

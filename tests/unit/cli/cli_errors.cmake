@@ -1,6 +1,7 @@
 # Command lines that cannot be rendered end with exit status 1, no image and a message that names
 # the option, its value and what is possible, before the scene loads.
 # -DPRISMRT=<exe> -DASSETS=<assets/scenes> -DTESTS=<tests> -DOUTPUT=<dir>
+unset(ENV{OCIO})
 file(REMOVE_RECURSE "${OUTPUT}")
 file(MAKE_DIRECTORY "${OUTPUT}/folder.png")
 file(WRITE "${OUTPUT}/file" "not a folder")
@@ -67,3 +68,7 @@ fails(looking_down "give another one, such as --camera-up 0,0,-1"
 fails(looking_along_z "give another one, such as --camera-up 0,1,0"
     ${quad} --camera-position 0,0,4 --camera-target 0,0,0 --camera-up 0,0,1)
 fails(no_camera_path "--camera takes a prim path: my camera (its cameras: /World/Camera)" ${quad} --camera "my camera")
+
+# A display or view that the config lacks
+fails(wrong_view "--view: the display 'sRGB - Display' has no view 'Nope'" ${quad} ${camera} --view Nope)
+fails(wrong_display "--display: the OpenColorIO config has no display 'Nope'" ${quad} ${camera} --display Nope)
