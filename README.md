@@ -111,7 +111,7 @@ The `cpu` device runs on all three. PrismRT uses the GPU if it can, else the CPU
 ## Licence and credits
 
 - The code is licensed under the Apache License, Version 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
-- The project's own renders, images and materials are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- The project's own sample scenes, renders, images and materials are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - Third-party assets keep their own licences. [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) lists the bundled assets and the scenes of the header image, which are not included; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the third-party libraries.
 - The material preview uses the USD Working Group's [Standard Shader Ball](https://github.com/usd-wg/assets/tree/main/full_assets/StandardShaderBall), unchanged, under CC BY 4.0 ([attribution](resources/shaderball/ATTRIBUTION.md)).
 
