@@ -60,10 +60,10 @@ body[data-md-color-scheme="slate"] {
   --pr-link-hover: var(--pr-blue-200);
   --pr-link-active: var(--pr-blue-100);
   --pr-focus: var(--pr-blue-300);
-  /* The page's far background, and text on a filled button. */
+  /* Text on a filled button. */
   --pr-on-link: #0b0c10;
 
-  --md-default-bg-color: var(--pr-on-link);
+  --md-default-bg-color: var(--pr-bg);
   --md-default-fg-color: var(--pr-text);
   --md-default-fg-color--light: var(--pr-muted);
   --md-default-fg-color--lighter: #6f7686;
@@ -112,7 +112,7 @@ body[data-md-color-scheme="default"] {
   --pr-focus: var(--pr-blue-700);
   --pr-on-link: #ffffff;
 
-  --md-default-bg-color: var(--pr-on-link);
+  --md-default-bg-color: var(--pr-bg);
   --md-default-fg-color: var(--pr-text);
   --md-default-fg-color--light: var(--pr-muted);
   --md-default-fg-color--lighter: #6a7186;
@@ -577,6 +577,10 @@ body[data-md-color-scheme="default"] .md-header__button.md-logo .pr-logo--on-lig
   text-align: left;
   max-width: none;
   margin: 0.4rem 0 0;
+}
+/* A picture column keeps its pictures large enough to see. */
+.md-typeset td img[width] {
+  min-width: 5rem;
 }
 /* A caption's credit fields (Device, Author, Licence, Source, ...) are
    labelled lines under the sentence that says what the figure shows; the
@@ -1264,6 +1268,14 @@ body:has(.pr-home) .md-main {
 }
 .pr-home .pr-credit a:hover {
   color: var(--pr-on-image);
+}
+
+.pr-home .pr-hero__new {
+  max-width: 27rem;
+  margin: 1.2rem 0 0;
+}
+.pr-home .pr-hero__new a {
+  color: inherit;
 }
 
 /* The two buttons and the install box share one height. */
