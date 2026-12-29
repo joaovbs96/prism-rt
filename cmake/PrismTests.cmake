@@ -1907,6 +1907,11 @@ add_test(NAME prism_cli_cpu_threads
         "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_cpu_threads" ${_prism_cpu_threads_compare}
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_cpu_threads.cmake")
 set_tests_properties(prism_cli_cpu_threads PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+add_test(NAME prism_cli_errors
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DASSETS=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes" "-DTESTS=${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_errors" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_errors.cmake")
+set_tests_properties(prism_cli_errors PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
 add_executable(prism_strict_mode_test tests/unit/scene/strict_mode_test.cpp)
 target_link_libraries(prism_strict_mode_test PRIVATE prism)
 add_test(NAME prism_strict_mode_test COMMAND prism_strict_mode_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/strict")

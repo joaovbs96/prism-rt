@@ -59,12 +59,18 @@
 #include <set>
 #include <tuple>
 #include <type_traits>
+#include <OpenImageIO/imageio.h>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
 #include "core/progress.h"
 #include "core/utf8_path.h"
 #include "core/render_profile.h"
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 PXR_NAMESPACE_USING_DIRECTIVE
 
 using namespace cli;
@@ -92,6 +98,44 @@ SdfPath FindGltfStageCamera(UsdStageRefPtr const& stage, std::string const& name
         infos.push_back(camera.info);
     }
     return cameras[size_t(&prism::gltf::FindCamera(infos, name) - infos.data())].path;
+}
+
+// Whether the process may write the file or the folder. On Windows only a file's read-only
+// attribute counts: its access rights show when the image is written.
+bool MayWrite(std::filesystem::path const& path)
+{
+#ifdef _WIN32
+    return _waccess(path.c_str(), 2) == 0;
+#else
+    return access(path.c_str(), W_OK) == 0;
+#endif
+}
+
+// Throws when an image cannot be written to `output`: its extension names no format, or the
+// file or the nearest folder that exists cannot be written. The missing folders are made when
+// the image is written.
+void CheckOutput(std::string const& output)
+{
+    const std::filesystem::path path = prism::Utf8Path(output);
+    auto fail = [&](std::string const& why) { throw std::runtime_error("Cannot write image " + output + ": " + why); };
+    std::error_code error;
+    if (std::filesystem::is_directory(path, error)) fail("it is a folder");
+    if (!OIIO::ImageOutput::create(output)) {
+        (void)OIIO::geterror();
+        const std::string extension = prism::Utf8(path.extension());
+        std::string formats;
+        for (auto const& format : prism::cli::ImageOutputFormats()) formats += (formats.empty() ? "" : ", ") + format;
+        fail((extension.empty() ? "the name has no extension" : "'" + extension + "' is not an image format it can write") +
+             " (formats: " + formats + ")");
+    }
+    if (std::filesystem::exists(path, error)) {
+        if (!MayWrite(path)) fail("the file cannot be written");
+        return;
+    }
+    std::filesystem::path folder = std::filesystem::absolute(path, error).parent_path();
+    while (!std::filesystem::exists(folder, error) && folder.has_relative_path()) folder = folder.parent_path();
+    if (!std::filesystem::is_directory(folder, error)) fail(prism::Utf8(folder) + " is not a folder");
+    if (!MayWrite(folder)) fail("the folder " + prism::Utf8(folder) + " cannot be written");
 }
 
 }
@@ -328,6 +372,11 @@ int runStandaloneCli(int argc, char** argv) {
             const std::string clipped = prism::output::ClipDataWindowToImage(view);
             if (!clipped.empty()) std::cerr << "PrismRT: " << clipped << '\n';
         }
+        // Before the scene loads: a render whose image cannot be written is lost. The GPU program
+        // report writes none.
+        const char* programReport = std::getenv("PRISM_GPU_PROGRAM_REPORT");
+        if (!(programReport && *programReport == '1'))
+            for (auto const& view : views) CheckOutput(view.output);
         const UsdTimeCode time = o.time ? UsdTimeCode(*o.time) : UsdTimeCode::Default();
         // Colour options from the flags and render settings; the config
         // defaults to the renderer's ($OCIO).
@@ -453,7 +502,6 @@ int runStandaloneCli(int argc, char** argv) {
         }
         // Before the scene loads its textures (GPU texture copies).
         prism::device::RequestTextureCopiesFor(o.device);
-        const char* programReport = std::getenv("PRISM_GPU_PROGRAM_REPORT");
         const char* earlySetting = std::getenv("PRISM_CLI_EARLY_DEVICE");
         // A GPU device is created while the scene loads: it then compiles
         // shaders as the materials compile. PRISM_CLI_EARLY_DEVICE=0 and the
