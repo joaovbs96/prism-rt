@@ -717,7 +717,7 @@ set(_prism_host_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/host_con
 add_dependencies(prism_hydra_host_contract_test hdPrism)
 set(_prism_host_env ${_prism_test_environment} "PRISM_DISABLE_VULKAN=1")
 foreach(_mode alpha settings-before-index converge-without-execute repeated-execute
-        preview-wait two-delegates create-destroy)
+        preview-wait two-delegates create-destroy quiet-lights)
     string(REPLACE "-" "_" _name "${_mode}")
     add_test(NAME prism_hydra_host_${_name}
         COMMAND prism_hydra_host_contract_test ${_mode} "${_prism_host_scene}")

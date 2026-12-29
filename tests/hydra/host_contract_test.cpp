@@ -1750,6 +1750,34 @@ void AuthoredBackdrop(std::string const &scene)
         require(first ? "the first stage again" : "another stage", host.Color(), first ? lit : plain);
     }
 }
+// A light or mesh light without info:implementationSource, as most scenes author them, gives no warning of
+// OpenUSD: the delegate does not read a light's shader network.
+void QuietLights(std::string const &scene)
+{
+    const auto stage = Open(scene);
+    stage->SetEditTarget(stage->GetSessionLayer());
+    UsdPrim panel = stage->DefinePrim(SdfPath("/QuietLightsPanel"), TfToken("Mesh"));
+    panel.AddAppliedSchema(TfToken("MeshLightAPI"));
+    panel.CreateAttribute(TfToken("faceVertexCounts"), SdfValueTypeNames->IntArray).Set(VtIntArray{4});
+    panel.CreateAttribute(TfToken("faceVertexIndices"), SdfValueTypeNames->IntArray).Set(VtIntArray{0, 1, 2, 3});
+    panel.CreateAttribute(TfToken("points"), SdfValueTypeNames->Point3fArray).Set(
+        VtVec3fArray{{-1, 2, -1}, {1, 2, -1}, {1, 2, 1}, {-1, 2, 1}});
+    const WarningCapture capture;
+    Options options; options.spp = 1;
+    Host host(stage, options);
+    host.RenderToConvergence();
+    const auto color = host.Color();
+    Require(std::any_of(color.begin(), color.end(), [](float v) { return v > 0.0f; }), "Nothing rendered");
+    size_t found = 0;
+    for (std::string const &warning : capture.Warnings()) {
+        if (warning.find("implementationSource") == std::string::npos) continue;
+        std::cout << "  " << warning << "\n";
+        ++found;
+    }
+    std::cout << "quiet-lights: " << found << " warnings about info:implementationSource\n";
+    Require(found == 0, "A light's shader network was read");
+}
+
 // A delegate's state as a host queries it: the settings version moves with
 // every change of a setting's value only, the pause and stop states follow
 // the render thread (no render yet: stopped), and the version statistics are
@@ -3289,6 +3317,7 @@ int main(int argc, char **argv){
         if (const char *cache = std::getenv("PRISM_TEST_CACHE_DIR")) SetEnvironment("PRISM_CACHE_DIR", cache);
         NewShaders();
         if (mode == "alpha") Alpha(argv[2]);
+        else if (mode == "quiet-lights") QuietLights(argv[2]);
         else if (mode == "settings-before-index") SettingsBeforeIndex(argv[2]);
         else if (mode == "converge-without-execute") ConvergeWithoutExecute(argv[2]);
         else if (mode == "repeated-execute") RepeatedExecute(argv[2]);
