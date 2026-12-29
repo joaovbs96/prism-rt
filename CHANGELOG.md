@@ -156,6 +156,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Command line: an image that cannot be written.** An `--output` or render product with an unknown extension, or in a folder that cannot be written, now stops the run before the scene loads. The error came after the whole render, which was lost. It lists the formats.
 - **Command line: clearer errors.** A scene without a camera to render lists its cameras and the ways to give one, and an unknown option at the end of the line is named as unknown. An error about a value names the option, a wrong camera path lists the cameras, and a view along `--camera-up` says so.
 - **Command line: a mistyped `--view` or `--display`.** A name that the OpenColorIO config does not have now ends the run with exit status 1. The image was rendered through the default view, with a warning.
+- **Command line: `--cache-dir` with `PRISM_CACHE_DIR` set.** Now and then the variable won over the option, depending on which thread asked for the folder first.
 
 ## 1.0.1 - 2026-12-17
 
