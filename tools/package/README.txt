@@ -95,9 +95,9 @@ Known limits
     Scenes with more images than the Vulkan device can bind (very large
     production scenes) should be rendered with PRISM_DEVICE=cpu.
   - The first render of a new scene can pause while shaders compile.
-  - Paths: the package must be extracted to a folder of at most about 139
-    characters for usdview (160 for the command line); a deeply nested
-    folder makes materials fail to load.
+  - Paths: the package must be extracted to a folder whose path has at most
+    139 characters; a deeply nested folder makes materials fail to load.
+    The path must not have the characters ^, % or ;.
   - Windows may warn about the unsigned programs and .bat files the first
     time they run (SmartScreen); choose More info > Run anyway.
   - Please report issues on GitHub:

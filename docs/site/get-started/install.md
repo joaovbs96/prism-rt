@@ -20,6 +20,14 @@ The PrismRT packages install nothing and need no environment variables. They con
 
 A package is a download of about 200 to 400 MB. The files of every version are on the [Releases page](https://github.com/joaovbs96/prism-rt/releases). `prismrt-<version>-SHA256SUMS.txt` there lists the checksum of every file (`sha256sum --ignore-missing -c` on Linux, `shasum -a 256 --ignore-missing -c` on macOS).
 
+To check where a package comes from, use the [GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify <package> --repo joaovbs96/prism-rt
+```
+
+It passes only for a file that a workflow of PrismRT's repository on GitHub built, unchanged since. This works for the packages and for each wheel, not for the zips of wheels or the checksum file.
+
 ## Requirements
 
 | | Windows | Linux | macOS |
@@ -46,7 +54,7 @@ Other AMD GPUs, AMD on Linux and Intel GPUs are not tested yet. Results are welc
 ## Windows
 
 1. Download `prismrt-<version>-windows-x86_64.zip`.
-2. Extract it to a short folder, such as the root of a drive. The folder name can have any characters from Windows 10 version 1903 on.
+2. Extract it to a short folder, such as the root of a drive. Its path must not have the characters `^`, `%` or `;`: the launchers do not work there. Spaces, accents and other scripts work from Windows 10 version 1903 on.
 3. In the `prismrt-<version>` folder, run `prism_render.bat`. It writes `cornell_box.png`.
 
 To look at your own scenes, run `usdview.bat`.
@@ -55,7 +63,7 @@ Windows can warn about the programs, because they are not signed. Select **More 
 
 ### Keep the path short
 
-Windows limits paths to 260 characters. Extract the package to a folder of at most 139 characters, or 160 if you use only the command line. If the path is too long, PrismRT stops and tells you.
+Windows limits paths to 260 characters. Extract the package to a folder whose path has at most 139 characters. If the path is too long, PrismRT stops and tells you.
 
 To remove the limit, run this in PowerShell as an administrator and restart:
 
