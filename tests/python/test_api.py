@@ -62,6 +62,95 @@ def test_exceptions_map_to_classes(renderer, tmp_path):
         prism.LightDesc(colour=(1, 1, 1))
 
 
+@pytest.mark.parametrize("add", [lambda s, **k: s.add_light("rect", **k), lambda s, **k: s.add_environment("dome", **k),
+                                 lambda s, **k: s.add_environment("lat_long", **k)], ids=["light", "dome", "lat_long"])
+def test_missing_light_texture(renderer, tmp_path, add):
+    scene = quad_scene(renderer)
+    revision = scene.commit().revision
+    add(scene, texture=str(tmp_path / "missing.exr"), name="textured")
+    for _ in range(2):
+        with pytest.raises(prism.NotFoundError, match=r"missing\.exr"):
+            scene.commit()
+    assert scene.revision == revision
+    scene.remove("textured")
+    assert scene.commit().revision == revision + 1
+
+
+def test_malformed_mesh_is_named(renderer):
+    points = np.array([[-1, -1, 0], [1, -1, 0], [1, 1, 0]], np.float32)
+    scene = quad_scene(renderer)
+    scene.add_mesh(points, indices=[0, 1, 7], counts=[3], name="wrong")
+    scene.add_instance("wrong")
+    scene.add_mesh(points, indices=[0, 1, 2], counts=[4])
+    scene.add_instance("mesh0")
+    scene.commit()
+    messages = [d.message for d in scene.diagnostics() if d.level == prism.DiagnosticLevel.Error]
+    assert len(messages) == 2 and "mesh <wrong>" in messages[0] and "mesh <mesh0>" in messages[1]
+    # A triangle list's bad index is an error, which names the mesh too.
+    other = renderer.create_scene()
+    other.add_mesh(points, indices=[0, 1, 7], name="list")
+    other.add_instance("list")
+    with pytest.raises(prism.InvalidArgumentError, match="^mesh <list>: triangle 0 has a vertex index out of range"):
+        other.commit()
+    # The name is the dictionary's key, not a field.
+    assert "name" not in scene.to_dict()["meshes"]["wrong"]
+    scene.update_mesh("wrong", face_vertex_indices=[0, 1, 2])
+    scene.remove("instance1")
+    scene.commit()
+    assert not [d for d in scene.diagnostics() if d.level == prism.DiagnosticLevel.Error]
+
+
+def test_wrong_type_names_the_field(renderer):
+    scene = quad_scene(renderer)
+    with pytest.raises(TypeError, match=r"^LightDesc\.intensity: expected float, got str$"):
+        scene.add_light("rect", intensity="bright")
+    with pytest.raises(TypeError, match=r"^LightDesc\.radius: expected float, got str$"):
+        scene.update_light("key", radius="1")
+    with pytest.raises(TypeError, match=r"^RenderSettings\.samples: expected int, got str$"):
+        prism.RenderSettings(samples="8")
+    with pytest.raises(TypeError, match=r"samples: expected int, got str$"):
+        cpu_session(renderer, scene, samples="8")
+    with pytest.raises(TypeError, match=r"^MeshDesc\.instanced: expected bool, got NoneType$"):
+        scene.add_mesh(np.zeros((3, 3), np.float32), indices=[0, 1, 2], instanced=None)
+    with pytest.raises(TypeError, match=r"^CameraDesc\.focal_length: "):
+        scene.add_camera(focal_length="wide")
+    with pytest.raises(TypeError, match="focus: expected float, got str$"):
+        prism.LightShaping(focus="narrow")
+
+
+def test_repr_counts(renderer):
+    scene = quad_scene(renderer)
+    scene.add_spheres(np.zeros((1, 3), np.float32), np.ones(1, np.float32))
+    text = repr(scene)
+    assert "meshes=1" in text and "spheres=1" in text and "materials=1" in text and "meshs" not in text
+
+
+def test_write_errors(renderer, tmp_path):
+    scene = quad_scene(renderer)
+    scene.commit()
+    result = cpu_session(renderer, scene, width=4, height=4, samples=1).render()
+    # A folder that is missing is made.
+    assert prism.io.write(tmp_path / "new" / "image.exr", result, renderer) == []
+    assert (tmp_path / "new" / "image.exr").exists()
+    # One that cannot be (a file is in its place).
+    (tmp_path / "file").write_text("")
+    for multi_part in (False, True):
+        with pytest.raises(prism.NotFoundError, match="folder"):
+            prism.io.write(tmp_path / "file" / "image.exr", result, renderer, multi_part=multi_part)
+    for name in ("image.unknown", "image"):
+        with pytest.raises(prism.InvalidArgumentError, match="Cannot write image"):
+            prism.io.write(tmp_path / "other" / name, result, renderer)
+    assert not (tmp_path / "other").exists()
+
+
+def test_descriptions():
+    for cls in (prism.CurvesDesc, prism.VolumeFieldDesc, prism.ProgressiveOptions, prism.RenderSettings):
+        assert (cls.__doc__ or "").strip(), cls
+        for field in cls._fields:
+            # Without a description the text is the getter's signature.
+            assert not (getattr(cls, field).__doc__ or "(self)").startswith("(self)"), f"{cls.__name__}.{field}"
+
+
 def test_zero_copy_mesh_inputs(renderer):
     scene = renderer.create_scene()
     points = np.array([[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], np.float32)

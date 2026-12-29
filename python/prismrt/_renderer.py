@@ -117,7 +117,7 @@ class Renderer:
                             ("cache_recent_use_hours", cache_recent_use_hours),
                             ("cache_min_free_gb", cache_min_free_gb)):
             if value is not None:
-                setattr(options.limits, name, value)
+                _prism._set_field(options.limits, name, value)
         if compile_mode is not None:
             modes = {"auto": _prism.CompileMode.Auto, "class": _prism.CompileMode.Class,
                      "shared": _prism.CompileMode.Shared}

@@ -3117,6 +3117,12 @@
    "readonly": false,
    "type": "bool"
   },
+  "prismrt.MeshDesc.name": {
+   "default": "",
+   "kind": "property",
+   "readonly": false,
+   "type": "str"
+  },
   "prismrt.MeshDesc.normal_samples": {
    "default": [],
    "kind": "property",

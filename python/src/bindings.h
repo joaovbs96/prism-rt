@@ -237,6 +237,9 @@ nb::list SampledTo(Sampled<T> const& samples)
 // array without a copy; the view holds a reference to the array.
 using InputArray = nb::ndarray<nb::ro, nb::c_contig, nb::device::cpu>;
 
+// object.name = value; a value of the wrong type is a TypeError that names the field.
+void SetField(nb::handle object, nb::handle name, nb::handle value);
+
 // ── Kwargs constructors and a generic repr for the bound structs.
 template <class T>
 struct Struct {
@@ -326,9 +329,9 @@ struct Struct {
                                                  .c_str());
                     // An explicit `active` wins over the activation by the other fields.
                     if (field == "active") continue;
-                    nb::setattr(temporary, key, value);
+                    SetField(temporary, key, value);
                 }
-                if (kwargs.contains("active")) nb::setattr(temporary, "active", kwargs["active"]);
+                if (kwargs.contains("active")) SetField(temporary, nb::str("active"), kwargs["active"]);
                 new (self) T(nb::cast<T const&>(temporary));
             });
         nb::list fields;

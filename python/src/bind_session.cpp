@@ -48,31 +48,48 @@ void BindSessionSettings(nb::module_& m)
                                   "(as RenderSettings()).");
     renderSettings.cls.def_static("built_in", &RenderSettings::BuiltIn,
                                   "The built-in defaults, without the environment variables.");
-    renderSettings.rw("samples", &RenderSettings::samples)
-        .rw("adaptive_threshold", &RenderSettings::adaptiveThreshold)
-        .rw("adaptive_min_samples", &RenderSettings::adaptiveMinSamples)
-        .rw("time_limit_seconds", &RenderSettings::timeLimitSeconds)
-        .rw("max_depth", &RenderSettings::maxDepth)
-        .rw("roulette_depth", &RenderSettings::rouletteDepth)
-        .rw("max_volume_depth", &RenderSettings::maxVolumeDepth)
-        .rw("seed", &RenderSettings::seed)
-        .rw("indirect_clamp", &RenderSettings::indirectClamp)
-        .rw("direct_clamp", &RenderSettings::directClamp)
-        .rw("sample_clamp", &RenderSettings::sampleClamp)
-        .en("pixel_sampling", &RenderSettings::pixelSampling)
-        .en("pixel_filter", &RenderSettings::pixelFilter)
-        .rw("exposure", &RenderSettings::exposure)
-        .rw("environment_mis", &RenderSettings::environmentMis)
-        .en("texture_filtering", &RenderSettings::textureFiltering)
-        .rw("honor_double_sided", &RenderSettings::honorDoubleSided)
-        .rw("dome_camera_visibility", &RenderSettings::domeCameraVisibility)
-        .rw("nee", &RenderSettings::nee)
-        .rw("texture_streaming", &RenderSettings::textureStreaming)
-        .rw("gpu_texture_budget_mib", &RenderSettings::gpuTextureBudgetMiB)
-        .rw("gpu_texture_precision", &RenderSettings::gpuTexturePrecision)
-        .en("gpu_texture_filter", &RenderSettings::gpuTextureFilter)
-        .rw("debug_contributions", &RenderSettings::debugContributions)
-        .rw("shutter", &RenderSettings::shutter)
+    renderSettings.rw("samples", &RenderSettings::samples,
+        "Samples per pixel; with adaptive sampling the maximum per pixel.")
+        .rw("adaptive_threshold", &RenderSettings::adaptiveThreshold,
+            "A pixel stops once its error estimate is below this; 0: every pixel gets all samples.")
+        .rw("adaptive_min_samples", &RenderSettings::adaptiveMinSamples,
+            "Samples before adaptive sampling first checks a pixel.")
+        .rw("time_limit_seconds", &RenderSettings::timeLimitSeconds,
+            "Limit of the sampling time in seconds, without the preparation; 0: none.")
+        .rw("max_depth", &RenderSettings::maxDepth, "Maximum path length: 1 is emission only, 2 adds direct light, 3 the first indirect bounce.")
+        .rw("roulette_depth", &RenderSettings::rouletteDepth, "Path length at which Russian roulette starts.")
+        .rw("max_volume_depth", &RenderSettings::maxVolumeDepth,
+            "Scattering events in volumes per path; 0: volumes only attenuate, 1: single scattering.")
+        .rw("seed", &RenderSettings::seed, "Seed of the random numbers.")
+        .rw("indirect_clamp", &RenderSettings::indirectClamp,
+            "Limit of a light contribution seen through a bounce; 0: off. A clamp loses energy.")
+        .rw("direct_clamp", &RenderSettings::directClamp,
+            "Limit of a light contribution seen directly or at the first hit; 0: off.")
+        .rw("sample_clamp", &RenderSettings::sampleClamp, "Limit of a whole camera sample; 0: off.")
+        .en("pixel_sampling", &RenderSettings::pixelSampling,
+            "Where camera rays cross the pixel: random, or every sample at its center.")
+        .en("pixel_filter", &RenderSettings::pixelFilter, "How random samples are spread around the pixel.")
+        .rw("exposure", &RenderSettings::exposure, "Exposure in stops, on top of the camera's.")
+        .rw("environment_mis", &RenderSettings::environmentMis,
+            "Multiple importance sampling of environments; False: BSDF sampling only.")
+        .en("texture_filtering", &RenderSettings::textureFiltering, "Texture lookups: filtered by the ray's footprint, or bilinear at full resolution.")
+        .rw("honor_double_sided", &RenderSettings::honorDoubleSided,
+            "True: back faces of single-sided meshes are not hit, unless their material transmits.")
+        .rw("dome_camera_visibility", &RenderSettings::domeCameraVisibility,
+            "False: the camera sees transparent black instead of the domes, which still light the scene.")
+        .rw("nee", &RenderSettings::nee, "Settings of the light sampling (NeeSettings).")
+        .rw("texture_streaming", &RenderSettings::textureStreaming,
+            "GPU devices load only the mip levels that shading asks for; False: whole textures.")
+        .rw("gpu_texture_budget_mib", &RenderSettings::gpuTextureBudgetMiB,
+            "GPU texture budget in MiB; 0: 45% of the device memory.")
+        .rw("gpu_texture_precision", &RenderSettings::gpuTexturePrecision,
+            "Bits per component (8 or 16) of the GPU images of 8-bit textures with mip levels.")
+        .en("gpu_texture_filter", &RenderSettings::gpuTextureFilter,
+            "The GPU's texture sampler, or the CPU's filter in software (reference; slower).")
+        .rw("debug_contributions", &RenderSettings::debugContributions,
+            "Light contributions kept: 1 visible, 2 direct, 4 indirect; 7: all.")
+        .rw("shutter", &RenderSettings::shutter,
+            "The shutter interval of motion blur; closed (the default): none. A camera's own overrides it.")
         .finish();
     Struct<Window>(m, "Window", "A rectangle of pixels, top row first.")
         .rw("x", &Window::x)
@@ -80,18 +97,29 @@ void BindSessionSettings(nb::module_& m)
         .rw("width", &Window::width)
         .rw("height", &Window::height)
         .finish();
-    Struct<ProgressiveOptions>(m, "ProgressiveOptions")
-        .rw("adaptive_preview", &ProgressiveOptions::adaptivePreview)
-        .rw("preview_target_ms", &ProgressiveOptions::previewTargetMs)
-        .rw("preview_max_dimension", &ProgressiveOptions::previewMaxDimension)
-        .rw("refinement_delay_ms", &ProgressiveOptions::refinementDelayMs)
-        .rw("denoise_interval", &ProgressiveOptions::denoiseInterval)
-        .rw("gpu_preparation_preview", &ProgressiveOptions::gpuPreparationPreview)
-        .rw("gpu_preparation_preview_max_mib", &ProgressiveOptions::gpuPreparationPreviewMaxMiB)
-        .rw("preview_enabled", &ProgressiveOptions::previewEnabled)
-        .rw("cpu_reserved_threads", &ProgressiveOptions::cpuReservedThreads)
-        .en("cpu_worker_priority", &ProgressiveOptions::cpuWorkerPriority)
-        .rw("keep_pass_scratch", &ProgressiveOptions::keepPassScratch)
+    Struct<ProgressiveOptions>(m, "ProgressiveOptions",
+                               "How a progressive session (Session.start) previews and refines an image.")
+        .rw("adaptive_preview", &ProgressiveOptions::adaptivePreview,
+            "Sizes the preview by the time the previous one took (preview_target_ms).")
+        .rw("preview_target_ms", &ProgressiveOptions::previewTargetMs,
+            "How long a preview should take, in milliseconds.")
+        .rw("preview_max_dimension", &ProgressiveOptions::previewMaxDimension,
+            "The preview's longest edge in pixels at most; 0: chosen by device.")
+        .rw("refinement_delay_ms", &ProgressiveOptions::refinementDelayMs,
+            "Wait between the preview and the full-resolution passes, in milliseconds.")
+        .rw("denoise_interval", &ProgressiveOptions::denoiseInterval,
+            "With denoising: passes between two denoised images.")
+        .rw("gpu_preparation_preview", &ProgressiveOptions::gpuPreparationPreview,
+            "The CPU renders while a GPU device prepares the scene.")
+        .rw("gpu_preparation_preview_max_mib", &ProgressiveOptions::gpuPreparationPreviewMaxMiB,
+            "Not for scenes whose geometry takes more MiB than this; 0: any size.")
+        .rw("preview_enabled", &ProgressiveOptions::previewEnabled,
+            "False: no preview; the first image is the first full-resolution pass.")
+        .rw("cpu_reserved_threads", &ProgressiveOptions::cpuReservedThreads,
+            "Hardware threads the CPU passes leave free.")
+        .en("cpu_worker_priority", &ProgressiveOptions::cpuWorkerPriority, "Priority of the CPU passes' threads: normal, or below normal (Windows only).")
+        .rw("keep_pass_scratch", &ProgressiveOptions::keepPassScratch,
+            "Keeps the pass storage between accumulations of the same size; images are unchanged.")
         .finish();
     Struct<UvLayout>(m, "UvLayout",
                      "A film of surface points instead of a camera (texture baking): the texel centres of an "

@@ -43,22 +43,28 @@ void BindDescriptions(nb::module_& m)
         .rw("double_sided", &MeshDesc::doubleSided)
         .rw("single_sided_faces", &MeshDesc::singleSidedFaces)
         .rw("instanced", &MeshDesc::instanced)
+        .rw("name", &MeshDesc::name, "Names the mesh in diagnostics (add_mesh sets it).")
         .finish();
     Struct<SpheresDesc>(m, "SpheresDesc", "Analytic spheres in their own space.")
         .transform("centers", &SpheresDesc::centers)
         .rw("radii", &SpheresDesc::radii)
         .finish();
     Struct<CurvesDesc>(m, "CurvesDesc", "BasisCurves in their own space, rendered as round tubes.")
-        .en("type", &CurvesDesc::type)
-        .en("basis", &CurvesDesc::basis)
-        .en("wrap", &CurvesDesc::wrap)
-        .rw("curve_vertex_counts", &CurvesDesc::curveVertexCounts)
-        .rw("curve_indices", &CurvesDesc::curveIndices)
-        .transform("points", &CurvesDesc::points)
-        .rw("widths", &CurvesDesc::widths)
-        .en("widths_interpolation", &CurvesDesc::widthsInterpolation)
-        .rw("normals", &CurvesDesc::normals)
-        .rw("primvars", &CurvesDesc::primvars)
+        .en("type", &CurvesDesc::type, "Cubic (the default) or linear.")
+        .en("basis", &CurvesDesc::basis, "Of cubic curves: Bezier (the default), Bspline or CatmullRom.")
+        .en("wrap", &CurvesDesc::wrap, "Nonperiodic (the default), periodic or pinned.")
+        .rw("curve_vertex_counts", &CurvesDesc::curveVertexCounts, "Int32 per curve: its number of vertices.")
+        .rw("curve_indices", &CurvesDesc::curveIndices,
+            "Int32 or UInt32 into the points; empty: the points in order.")
+        .transform("points", &CurvesDesc::points,
+            "3 Float32 or Float64 per point; of several time samples the one nearest to time 0 renders.")
+        .rw("widths", &CurvesDesc::widths, "Float32 diameters; empty: SceneOptions.default_curve_width.")
+        .en("widths_interpolation", &CurvesDesc::widthsInterpolation,
+            "How the widths map to the curves (the default: one per vertex).")
+        .rw("normals", &CurvesDesc::normals,
+            "Ribbon orientation; not supported yet: the curves render as tubes, with a warning.")
+        .rw("primvars", &CurvesDesc::primvars,
+            "Constant, uniform (per curve), varying (per segment end) or vertex values.")
         .finish();
     Struct<InstanceDesc>(m, "InstanceDesc", "A placement of a mesh, spheres, curves or a volume.")
         .rw("prototype", &InstanceDesc::prototype)
@@ -111,13 +117,15 @@ void BindDescriptions(nb::module_& m)
     Struct<VolumeFieldDesc>(m, "VolumeFieldDesc",
                             "A volume's field: a grid of an OpenVDB file (`file`, `grid_name`, else `grid_index`) or a "
                             "dense Float32 grid (`dims`, `values`, `index_to_object`).")
-        .rw("name", &VolumeFieldDesc::name)
-        .rw("file", &VolumeFieldDesc::file)
-        .rw("grid_name", &VolumeFieldDesc::gridName)
-        .rw("grid_index", &VolumeFieldDesc::gridIndex)
-        .rw("dims", &VolumeFieldDesc::dims)
-        .rw("values", &VolumeFieldDesc::values)
-        .rw("index_to_object", &VolumeFieldDesc::indexToObject)
+        .rw("name", &VolumeFieldDesc::name, "The field's name; the default volume reads 'density'.")
+        .rw("file", &VolumeFieldDesc::file, "An OpenVDB file (.vdb); empty: the dense grid of dims and values.")
+        .rw("grid_name", &VolumeFieldDesc::gridName, "The grid of the file; empty: grid_index.")
+        .rw("grid_index", &VolumeFieldDesc::gridIndex,
+            "The grid's number in the file; -1: its first float, double or half grid.")
+        .rw("dims", &VolumeFieldDesc::dims, "The dense grid's voxels along x, y and z.")
+        .rw("values", &VolumeFieldDesc::values, "The dense grid's Float32 values, x fastest.")
+        .rw("index_to_object", &VolumeFieldDesc::indexToObject,
+            "Maps voxel (i, j, k) at the point (i, j, k) into the volume's own space.")
         .finish();
     Struct<VolumeDesc>(m, "VolumeDesc",
                        "A heterogeneous volume in its own space (add_instance places it, with a MaterialX "

@@ -182,6 +182,7 @@ struct MeshDesc {
     // each like `normals` (same count and interpolation); empty: `normals`
     // at every time.
     Sampled<BufferView> normalSamples;
+    std::string name;             // UTF-8; names the mesh in diagnostics (empty: they give its handle)
 };
 
 // Analytic spheres in their own space.
@@ -191,7 +192,8 @@ struct SpheresDesc {
 };
 
 // UsdGeomBasisCurves in their own (prototype) space, rendered as round tubes.
-// Cubic curves are refined into linear rounded cones at commit.
+// Linear curves are rounded cones. Cubic curves stay curves: a commit converts
+// them to Bezier segments, which rays intersect as they are.
 struct CurvesDesc {
     enum class Type { Linear, Cubic };
     enum class Basis { Bezier, Bspline, CatmullRom };

@@ -333,6 +333,9 @@ struct Scene::Impl {
     struct MeshEntry {
         MeshDesc desc;
         uint64_t version = 0;
+        // The faces the conversion leaves out (mesh::MalformedFaceCount), counted once per version.
+        uint64_t facesChecked = 0;
+        size_t malformedFaces = 0;
     };
     struct SpheresEntry {
         SpheresDesc desc;

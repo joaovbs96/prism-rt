@@ -90,9 +90,9 @@ def _set_fields(desc, fields: Mapping[str, Any], what: str):
         if key not in type(desc)._fields:
             raise TypeError(f"{what}: unexpected keyword argument '{key}'")
         if key != "active":
-            setattr(desc, key, value)
+            _prism._set_field(desc, key, value)
     if "active" in fields:  # explicit, so it wins over what the other fields activate
-        desc.active = fields["active"]
+        _prism._set_field(desc, "active", fields["active"])
     return desc
 
 

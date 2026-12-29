@@ -247,6 +247,23 @@ static SceneManager::PlacementMaterialBinding BindingOf(ShapeStorage* shape, std
     return binding;
 }
 
+// A mesh in messages: its name, or its handle without one.
+static std::string MeshLabel(MeshDesc const& desc, uint64_t handle)
+{
+    return "mesh <" + (desc.name.empty() ? "MeshId " + std::to_string(handle) : desc.name) + ">";
+}
+
+// The image file of a light or dome. A missing one fails the commit, which
+// keeps the committed revision and the edits: the next commit tries again.
+static std::filesystem::path TextureFile(const char* user, std::string const& texture)
+{
+    const std::filesystem::path path = Utf8Path(texture);
+    std::error_code error;
+    if (!std::filesystem::exists(path, error))
+        Throw(ErrorCode::NotFound, std::string(user) + " texture does not exist: " + texture);
+    return path;
+}
+
 // Environments, in order; several add up.
 std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
     std::shared_ptr<const color::ColorManagement> const& colorManagement)
@@ -292,7 +309,8 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
             // As the delegate's domes: over the cache's importance tables.
             std::shared_ptr<Texture<Color3>> texture = whiteEnvironment;
             if (!desc.texture.empty())
-                texture = std::make_shared<ImageTexture<Color3>>(Utf8Path(desc.texture), desc.textureColorSpace, colorManagement);
+                texture = std::make_shared<ImageTexture<Color3>>(TextureFile("Dome", desc.texture), desc.textureColorSpace,
+                                                                 colorManagement);
             const Color3 multiplier = toWorking(desc.color, desc.colorSpace) * (desc.intensity * std::exp2(desc.exposure));
             const Matrix4d inverse = Nearest(desc.transform).inverse();
             std::array<float, 9> linear;
@@ -485,7 +503,9 @@ std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement co
         light.shadowLinkBit = bit(storage->shadowCategories, desc.shadowLinkCategory);
         if (desc.shape == LightDesc::Shape::Rect && !desc.texture.empty()) {
             auto& image = images[{desc.texture, desc.textureColorSpace}];
-            if (!image) image = std::make_shared<ImageTexture<Color3>>(Utf8Path(desc.texture), desc.textureColorSpace, textures);
+            if (!image)
+                image = std::make_shared<ImageTexture<Color3>>(TextureFile("Light", desc.texture), desc.textureColorSpace,
+                                                               textures);
             light.texture = image;
         }
         storage->lights.push_back(std::move(light));
@@ -1400,9 +1420,43 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             if (shape->error.empty()) continue;
             // A failed conversion is not a pool entry.
             for (Shape* other : pending) other->storage.reset();
-            Throw(ErrorCode::InvalidArgument, shape->error);
+            Throw(ErrorCode::InvalidArgument, MeshLabel(shape->entry->desc, shape->mesh) + ": " + shape->error);
         }
         result.meshesConverted = pending.size() + convertedAhead;
+        // The faces the conversions left out, per mesh. Printed once per description; a diagnostic of
+        // every commit that plans the shapes.
+        struct PolygonMesh {
+            MeshEntry* entry = nullptr;
+            Shape const* shape = nullptr;
+            bool rendered = false;
+            bool counted = false;
+        };
+        std::vector<PolygonMesh> polygonMeshes;
+        std::unordered_map<uint64_t, size_t> polygonMeshOf;
+        for (auto const& shape : shapes) {
+            if (shape->verbatim) continue;
+            auto const [found, added] = polygonMeshOf.try_emplace(shape->mesh, polygonMeshes.size());
+            if (added) polygonMeshes.push_back({&meshes.get(shape->mesh, "mesh"), shape.get()});
+            polygonMeshes[found->second].rendered |= bool(shape->storage->mesh);
+        }
+        tbb::parallel_for(size_t(0), polygonMeshes.size(), [&](size_t i) {
+            PolygonMesh& polygons = polygonMeshes[i];
+            if (polygons.entry->facesChecked == polygons.entry->version) return;
+            const mesh::MeshSource source = SourceOf(polygons.entry->desc, polygons.shape->counts);
+            polygons.entry->malformedFaces = mesh::MalformedFaceCount(
+                source.faceVertexCounts, source.faceVertexIndices, source.holeIndices, source.points.size);
+            polygons.entry->facesChecked = polygons.entry->version;
+            polygons.counted = true;
+        });
+        for (PolygonMesh const& polygons : polygonMeshes) {
+            if (!polygons.entry->malformedFaces) continue;
+            // Worded as mesh::MalformedFacesWarning.
+            std::string message = MeshLabel(polygons.entry->desc, polygons.shape->mesh) + " skipped " +
+                                  std::to_string(polygons.entry->malformedFaces) + " malformed faces";
+            if (!polygons.rendered) message += "; it has no other faces and is not rendered";
+            diagnose(polygons.rendered ? DiagnosticLevel::Warning : DiagnosticLevel::Error, "geometry",
+                     std::move(message), polygons.counted);
+        }
         if (!ahead.shapes.empty())
             prism::load_profile::Mark("scene.commit.shapes_ahead",
                                       "converted=" + std::to_string(ahead.shapes.size()) +
@@ -1742,7 +1796,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 dome->colorManagement = colorManagement;
                 dome->path = domeTexture;
                 dome->texture = std::make_unique<ImageTexture<Color3>>(
-                    Utf8Path(domeTexture), color::UntaggedColorSpaceName(color::UntaggedColorInput::LightTexture),
+                    TextureFile("Default dome", domeTexture),
+                    color::UntaggedColorSpaceName(color::UntaggedColorInput::LightTexture),
                     colorManagement);
                 dome->dome = std::make_unique<TransformedEnvironmentMap>(
                     dome->texture.get(), Color3(1.0f), std::array<float, 9>{1, 0, 0, 0, 1, 0, 0, 0, 1}, *colorManagement);
