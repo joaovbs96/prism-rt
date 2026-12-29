@@ -182,16 +182,16 @@ nav:
   - Home: site/index.md
   - Get started:
       - Install: site/get-started/install.md
+      - Quickstart: site/quickstart.md
+      - PrismRT Viewer (preview): viewer.md
+      - Concepts: site/tutorials/concepts.md
       - What's new in 1.1: site/whats-new.md
       - Upgrading from 1.0: site/upgrading.md
-      - Quickstart: site/quickstart.md
-      - Concepts: site/tutorials/concepts.md
       - FAQ: site/faq.md
       - Known limitations: site/roadmap.md
   - Guides:
       - Rendering:
           - Hydra render delegate: hydra.md
-          - PrismRT Viewer (preview): viewer.md
           - The first GPU image: gpu_startup.md
           - Previews while moving: previews.md
           - Curves and hair: curves.md
