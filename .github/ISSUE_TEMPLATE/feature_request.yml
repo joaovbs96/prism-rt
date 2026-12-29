@@ -26,6 +26,7 @@ body:
       options:
         - Command line (PrismRT)
         - usdview or another Hydra host (hdPrism)
+        - PrismRT Viewer
         - C++ (prism library)
         - Python (prismrt)
         - cpu device
