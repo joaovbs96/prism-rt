@@ -6,10 +6,10 @@
   Installs PrismRT from an existing build, copies the runtime dependencies
   (OpenUSD with the pbrt-v4 and Mitsuba 3 scene plugins, and the glTF and OBJ
   plugins where tools/deps.json ships them, MaterialX libraries, oneTBB, Embree,
-  Open Image Denoise, MDL SDK, the image libraries' DLLs, DXC, the MSVC runtime) and PrismRT Viewer
-  (tools/build_viewer.py), bundles a private Python with PySide6, PyOpenGL and
-  numpy (versions from tools/deps.json), writes the launcher .bat files and
-  README, and zips the result.
+  Open Image Denoise, MDL SDK, the image libraries' DLLs, DXC, the MSVC runtime),
+  bundles a private Python with PySide6, PyOpenGL and numpy (versions from
+  tools/deps.json), writes the launcher .bat files and README, and zips the
+  result. tools/package_viewer.py makes PrismRT Viewer's package from the folder.
 
   Dependency locations default from the PRISM_* variables used by
   prism_env.ps1, then from an ignored prism_local_env.ps1, then from the
@@ -46,9 +46,6 @@ param(
     # ships them; -SkipFileFormats then makes a test package without them.
     [string] $UsdFileformatsRoot = "",
     [switch] $SkipFileFormats,
-    # PrismRT Viewer's prefix (tools/build_viewer.py); -SkipViewer makes a test package without it.
-    [string] $ViewerRoot = "",
-    [switch] $SkipViewer,
     # The commit the zip and VERSION.txt name (any revision git rev-parse
     # accepts); default HEAD. The package is always built from the working tree
     # and the existing build: pass the commit that build corresponds to, e.g.
@@ -133,8 +130,6 @@ $PythonRoot = Pick $PythonRoot @("PRISM_PYTHON_ROOT") $runtime.pythonRoot
 $UsdPbrtRoot = Pick $UsdPbrtRoot @("PRISM_USD_PBRT_ROOT") (Cache-Value "PRISM_USD_PBRT_ROOT")
 $UsdMitsubaRoot = Pick $UsdMitsubaRoot @("PRISM_USD_MITSUBA_ROOT") (Cache-Value "PRISM_USD_MITSUBA_ROOT")
 $UsdFileformatsRoot = Pick $UsdFileformatsRoot @("PRISM_USD_FILEFORMATS_ROOT") (Cache-Value "PRISM_USD_FILEFORMATS_ROOT")
-$ViewerRoot = Pick $ViewerRoot @("PRISM_VIEWER_ROOT") ""
-$viewerPrograms = @("prismrt-viewer.exe", "hydra_viewport_host.exe")
 $scenePlugins = @(@("usdPbrt", $UsdPbrtRoot), @("usdMitsuba", $UsdMitsubaRoot))
 $fileFormats = @(@("usdGltf", $UsdFileformatsRoot), @("usdObj", $UsdFileformatsRoot))
 if (-not $shipFileFormats) { $fileFormats = @() }
@@ -178,10 +173,6 @@ if ($shipFileFormats) {
     foreach ($file in @("plugin\usd\usdGltf.dll", "plugin\usd\usdObj.dll", "bin\fileformatUtils.dll")) {
         Require-Path "the glTF and OBJ plugins' $file" (Join-Path $UsdFileformatsRoot $file)
     }
-}
-if (-not $SkipViewer) {
-    Require-Path "PrismRT Viewer (-ViewerRoot, tools/build_viewer.py; -SkipViewer: without it)" $ViewerRoot
-    foreach ($program in $viewerPrograms) { Require-Path "PrismRT Viewer's $program" (Join-Path $ViewerRoot "bin\$program") }
 }
 $embedPaths = Select-String -LiteralPath (Join-Path $BuildDir "CMakeCache.txt") -Pattern "^PRISM_EMBED_BUILD_PATHS:[A-Z]+=(.+)$" |
     Select-Object -First 1 -ExpandProperty Matches
@@ -291,6 +282,8 @@ $stage = Join-Path $OutputDir "_install_stage"
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 & cmake --install $BuildDir --config $Configuration --prefix $stage | Out-Null
 if ($LASTEXITCODE) { throw "cmake --install failed: $LASTEXITCODE" }
+& (Join-Path $PythonRoot "python.exe") -I (Join-Path $PSScriptRoot "fetch_samples.py") --installed (Join-Path $stage "bin\assets")
+if ($LASTEXITCODE) { throw "The package needs the sample scenes (python tools\fetch_samples.py)" }
 New-Item -ItemType Directory -Path (Join-Path $pkg "bin") | Out-Null
 Copy-Item -LiteralPath (Join-Path $stage "bin\PrismRT.exe") -Destination (Join-Path $pkg "bin")
 # The shared core and USD module, used by PrismRT.exe and hdPrism.dll alike.
@@ -390,10 +383,6 @@ foreach ($plugin in $scenePlugins + $fileFormats) {
 # The library that usdGltf.dll and usdObj.dll link.
 if ($shipFileFormats) { Copy-Item -LiteralPath (Join-Path $UsdFileformatsRoot "bin\fileformatUtils.dll") -Destination $binDir }
 Copy-IfExists $UsdviewScript $pkg "usdview.py"
-# PrismRT Viewer and its Hydra host: the viewer finds the package and the host from its own folder.
-if (-not $SkipViewer) {
-    foreach ($program in $viewerPrograms) { Copy-Item -LiteralPath (Join-Path $ViewerRoot "bin\$program") -Destination $binDir }
-}
 
 # MaterialX standard libraries (incl. libraries\mdl).
 Copy-Tree (Join-Path $MaterialXRoot "libraries") (Join-Path $pkg "materialx\libraries") @("*.pdb")
@@ -560,7 +549,6 @@ if ($tbbCopies.Count -ne 1) {
 
 # 4. Launchers and README (CRLF so cmd.exe is happy whatever the checkout's EOLs).
 $templateNames = @("usdview.bat", "prism_render.bat", "prism_python.bat", "list_devices.bat", "env_setup.bat", "README.txt")
-if (-not $SkipViewer) { $templateNames += "prism_viewer.bat" }
 foreach ($name in $templateNames) {
     $text = [IO.File]::ReadAllText((Join-Path $templates $name))
     $versions = @(
@@ -572,8 +560,6 @@ foreach ($name in $templateNames) {
         "  OpenImageIO $(Get-PrismImageDepVersion openimageio), OpenColorIO $ocioVersion, Python $($deps.python.version), PySide6 $PySideVersion"
     ) -join "`n"
     $text = $text.Replace("@PRISM_DEPENDENCY_VERSIONS@", $versions) -replace "`r?`n", "`r`n"
-    # The README's list items about the viewer.
-    if ($SkipViewer) { $text = $text -replace "(?m)^  (- PrismRT Viewer|prism_viewer\.bat) .*\n(    .*\n)*", "" }
     [IO.File]::WriteAllText((Join-Path $pkg $name), $text, (New-Object Text.UTF8Encoding($false)))
 }
 "$sha`r`nversion $version`r`n" | Set-Content -LiteralPath (Join-Path $pkg "VERSION.txt") -NoNewline -Encoding ascii
@@ -606,13 +592,6 @@ if ($shipFileFormats) {
         $files = @(Get-ChildItem -Path (Join-Path $UsdFileformatsRoot "share\licenses\$name\LICENSE*") -File)
         if (-not $files) { throw "Licence of $name not found in $UsdFileformatsRoot" }
         foreach ($file in $files) { Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $lic "$name-$($file.Name)") }
-    }
-}
-if (-not $SkipViewer) {
-    $viewerLicenses = Join-Path $ViewerRoot "share\licenses\prism-viewer"
-    foreach ($n in @("PrismRT-Viewer-LICENSE.txt", "PrismRT-Viewer-NOTICE.txt", "PrismRT-Viewer-third-party-notices.txt",
-            "PrismRT-Viewer-Rust-COPYRIGHT-library.html", "PrismRT-Viewer-host-LICENSE.txt", "PrismRT-Viewer-host-NOTICE.txt")) {
-        Copy-License "PrismRT Viewer ($n)" @((Join-Path $viewerLicenses $n)) $lic $n
     }
 }
 Copy-License "MaterialX" @(Installed-License $MaterialXRoot "materialx" "LICENSE") $lic "MaterialX-LICENSE.txt"
@@ -777,7 +756,7 @@ $savedCache = $env:PRISM_CACHE_DIR
 $env:PRISM_CACHE_DIR = Join-Path $checkDir "cache"
 $savedPreference = $ErrorActionPreference; $ErrorActionPreference = "Continue"
 try {
-    & (Join-Path $pkg "prism_render.bat") --scene (Join-Path $pkg "bin\assets\scenes\CornellBox.usda") `
+    & (Join-Path $pkg "prism_render.bat") --scene (Join-Path $pkg "bin\assets\scenes\CornellBox\CornellBox.usda") `
         --camera /World/Camera --device cpu --width 32 --height 32 --spp 1 --denoise none `
         --output (Join-Path $checkDir "check.exr") *> $checkLog
     $checkExit = $LASTEXITCODE
@@ -811,19 +790,7 @@ if (Test-Path -LiteralPath (Join-Path $pkg "bin\prism_shaders.pack")) {
 Get-ChildItem -LiteralPath $pkg -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 Get-ChildItem -LiteralPath $pkg -Recurse -File -Filter "*.pyc" | Remove-Item -Force
 
-# 5e. The viewer has this version, and its host loads the package's libraries and lists PrismRT.
-if (-not $SkipViewer) {
-    $viewerVersion = (& (Join-Path $binDir "prismrt-viewer.exe") --version | Out-String).Trim()
-    if ($viewerVersion -cne "PrismRT Viewer $version (preview)") { throw "the packaged viewer is '$viewerVersion', expected version $version" }
-    $renderers = & cmd /d /c "call `"$pkg\env_setup.bat`" && `"$binDir\hydra_viewport_host.exe`" --list-renderers" | Out-String
-    if ($LASTEXITCODE -or $renderers -notmatch "PrismRT") { throw "the packaged viewer host does not list PrismRT ($LASTEXITCODE): $renderers" }
-    # Its About window shows every licence file as text.
-    foreach ($file in Get-ChildItem -LiteralPath $lic -Recurse -File) {
-        if ([Array]::IndexOf([IO.File]::ReadAllBytes($file.FullName), [byte]0) -ge 0) { throw "licenses\$($file.Name) is not a text file" }
-    }
-}
-
-# 5f. No file names the staging or the build folder of this machine (ASCII or
+# 5e. No file names the staging or the build folder of this machine (ASCII or
 #     UTF-16, either slash): the zip would ship that path.
 $latin1 = [Text.Encoding]::GetEncoding(28591)
 $needles = @()

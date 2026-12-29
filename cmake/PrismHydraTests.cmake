@@ -717,7 +717,7 @@ set(_prism_host_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/host_con
 add_dependencies(prism_hydra_host_contract_test hdPrism)
 set(_prism_host_env ${_prism_test_environment} "PRISM_DISABLE_VULKAN=1")
 foreach(_mode alpha settings-before-index converge-without-execute repeated-execute
-        preview-wait two-delegates create-destroy)
+        preview-wait two-delegates create-destroy quiet-lights cpu-presentation)
     string(REPLACE "-" "_" _name "${_mode}")
     add_test(NAME prism_hydra_host_${_name}
         COMMAND prism_hydra_host_contract_test ${_mode} "${_prism_host_scene}")
@@ -1166,6 +1166,13 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     add_test(NAME prism_hydra_media_units_setting_env COMMAND prism_hydra_scene_bridge_test media-units-setting)
     set_tests_properties(prism_hydra_media_units_setting_env PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_MEDIA_UNITS=auto")
+    # prism:denoise:memoryBudgetMiB: the variable > the built-in default, settings over it (the variable unset and set).
+    add_test(NAME prism_hydra_denoise_memory_setting COMMAND prism_hydra_scene_bridge_test denoise-memory-setting)
+    set_tests_properties(prism_hydra_denoise_memory_setting PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+    add_test(NAME prism_hydra_denoise_memory_setting_env COMMAND prism_hydra_scene_bridge_test denoise-memory-setting)
+    set_tests_properties(prism_hydra_denoise_memory_setting_env PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DENOISE_MEMORY_BUDGET_MIB=2048")
     # prism:hydra:gpuPresentation: PRISM_HYDRA_GPU_PRESENTATION > on, settings over it (the variable unset and set).
     add_test(NAME prism_hydra_gpu_presentation_setting
         COMMAND prism_hydra_scene_bridge_test gpu-presentation-setting)
@@ -1185,7 +1192,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_PIXEL_FILTER=")
     add_test(NAME prism_defaults_drift_env COMMAND prism_hydra_scene_bridge_test defaults-drift)
     set_tests_properties(prism_defaults_drift_env PROPERTIES
-        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu;PRISM_PIXEL_CENTERS=1;PRISM_PIXEL_FILTER=box;PRISM_SUBDIVISION_LEVEL=3;PRISM_SUBDIVISION_MAX_FACES=1000;PRISM_DISPLACEMENT_LEVEL=1;PRISM_GPU_TEXTURE_PRECISION=16;PRISM_GPU_TEXTURE_FILTER=reference;PRISM_GPU_TEXTURE_BUDGET_MIB=256;PRISM_SHARED_TANGENTS=on;PRISM_MDL_COMPILE_MODE=class;PRISM_MEDIA_UNITS=auto;PRISM_CAUSTIC_PASS=on;PRISM_CPU_WORKER_PRIORITY=below;PRISM_CPU_RESERVED_THREADS=3;PRISM_PREVIEW_HOLD_MS=250;PRISM_KEEP_PASS_SCRATCH=1;PRISM_HYDRA_HOST_THREAD_PRIORITY=normal")
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu;PRISM_PIXEL_CENTERS=1;PRISM_PIXEL_FILTER=box;PRISM_SUBDIVISION_LEVEL=3;PRISM_SUBDIVISION_MAX_FACES=1000;PRISM_DISPLACEMENT_LEVEL=1;PRISM_GPU_TEXTURE_PRECISION=16;PRISM_GPU_TEXTURE_FILTER=reference;PRISM_GPU_TEXTURE_BUDGET_MIB=256;PRISM_DENOISE_MEMORY_BUDGET_MIB=2048;PRISM_SHARED_TANGENTS=on;PRISM_MDL_COMPILE_MODE=class;PRISM_MEDIA_UNITS=auto;PRISM_CAUSTIC_PASS=on;PRISM_CPU_WORKER_PRIORITY=below;PRISM_CPU_RESERVED_THREADS=3;PRISM_PREVIEW_HOLD_MS=250;PRISM_KEEP_PASS_SCRATCH=1;PRISM_HYDRA_HOST_THREAD_PRIORITY=normal")
     # prism:geometry:sharedTangents auto: edited scenes convert their meshes as a fresh load of the
     # edited scene does (vertex counts and images), on the CPU.
     add_test(NAME prism_hydra_shared_tangents_edits

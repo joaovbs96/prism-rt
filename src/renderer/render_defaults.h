@@ -23,6 +23,7 @@
 
 #include "color/untagged_color.h"
 #include "material/materialx/media_units.h"
+#include "core/denoise_memory_limit.h"
 #include "core/df_table_filter.h"
 #include "core/environment_variables.h"
 
@@ -69,11 +70,13 @@ struct EnvironmentSettings {
     CpuWorkerPriority cpuWorkerPriority = CpuWorkerPriority::Normal;
     // PRISM_CPU_RESERVED_THREADS: hardware threads a CPU pass leaves free.
     int cpuReservedThreads = kCpuReservedThreads;
+    bool cpuReservedThreadsSet = false; // the variable is set, if only to the default
     // PRISM_KEEP_PASS_SCRATCH (0 or 1); -1 when unset: the front end's own
     // default (on in interactive Hydra hosts).
     int keepPassScratch = -1;
     // PRISM_PREVIEW_HOLD_MS, 0-2000; -1 when unset (prism:preview:holdMs).
     int previewHoldMs = -1;
+    int denoiseMemoryBudgetMiB = kDenoiseMemoryBudgetMiB;  // PRISM_DENOISE_MEMORY_BUDGET_MIB; 0: no limit
 };
 
 // Hardware threads a CPU pass leaves free at most (prism:device:cpuReservedThreads).
@@ -233,8 +236,18 @@ inline EnvironmentSettings const& FromEnvironment()
             std::fprintf(stderr, "PrismRT: PRISM_DEVICE must be auto, cpu, vulkan or metal; using auto\n");
         if (const char* v = text("PRISM_CPU_WORKER_PRIORITY"); v && !ParseCpuWorkerPriority(v, &result.cpuWorkerPriority))
             std::fprintf(stderr, "PrismRT: PRISM_CPU_WORKER_PRIORITY must be normal or below; using normal\n");
-        if (const char* v = text("PRISM_CPU_RESERVED_THREADS")) result.cpuReservedThreads = ClampCpuReservedThreads(std::atoll(v));
+        if (const char* v = text("PRISM_CPU_RESERVED_THREADS")) {
+            result.cpuReservedThreads = ClampCpuReservedThreads(std::atoll(v));
+            result.cpuReservedThreadsSet = true;
+        }
         if (const char* v = text("PRISM_KEEP_PASS_SCRATCH")) result.keepPassScratch = std::string_view(v) != "0";
+        if (const char* v = text("PRISM_DENOISE_MEMORY_BUDGET_MIB")) {
+            char* end = nullptr;
+            const long long mib = std::strtoll(v, &end, 10);
+            if (end != v && !*end && mib >= 0) result.denoiseMemoryBudgetMiB = ClampDenoiseMemoryBudgetMiB(mib);
+            else std::fprintf(stderr, "PrismRT: PRISM_DENOISE_MEMORY_BUDGET_MIB must be 0 (no limit) or a number of MiB; using %d\n",
+                              kDenoiseMemoryBudgetMiB);
+        }
         if (const char* v = text("PRISM_PREVIEW_HOLD_MS")) result.previewHoldMs = int(std::clamp(std::atoll(v), 0ll, 2000ll));
         return result;
     }();

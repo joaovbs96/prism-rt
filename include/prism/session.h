@@ -194,6 +194,7 @@ struct ProgressiveOptions {
     bool previewEnabled = true;
     // Hardware threads the CPU passes leave free, and their threads' priority
     // (prism:device:cpuReservedThreads, prism:device:cpuWorkerPriority).
+    // For start() only: render() uses every thread that Limits::threads allows.
     int cpuReservedThreads = EnvironmentDefaults().cpuReservedThreads;
     CpuWorkerPriority cpuWorkerPriority = EnvironmentDefaults().cpuWorkerPriority;
     // Keeps the pass storage between accumulations of the same size
@@ -438,7 +439,8 @@ public:
     // A copy: the setters below may change the options from other threads.
     SessionOptions options() const;
     // Changes take effect at the next render; a progressive render restarts
-    // its accumulation with them.
+    // its accumulation with them. A setDenoise that changes only the memory
+    // limit keeps the accumulation: the next denoise uses it.
     void setSettings(RenderSettings const& settings);
     void setCamera(CameraId camera);
     void setCamera(CameraDesc const& camera);

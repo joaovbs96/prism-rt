@@ -33,8 +33,10 @@ set_tests_properties(prism_generated_mdl_fresh_process_test PROPERTIES
 add_test(NAME prism_generated_mdl_albedo_key_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/materials/generated_mdl_albedo_key.py"
         $<TARGET_FILE:prism_material_generation_cache_test>)
+# Its processes read entries of ended ones, which a trim for the free-space
+# floor may remove: the floor is out of reach.
 set_tests_properties(prism_generated_mdl_albedo_key_test PROPERTIES
-    ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_MIN_FREE_GB=0.001" SKIP_RETURN_CODE 77)
 add_test(NAME prism_generated_mdl_concurrent_process_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/materials/generated_mdl_concurrent_process.py"
         $<TARGET_FILE:prism_generated_mdl_cache_test>)
@@ -498,6 +500,12 @@ set_tests_properties(prism_cache_disk_guard_test PROPERTIES PASS_REGULAR_EXPRESS
 # They bound the time a write and a lock wait take: alone, so that other
 # tests do not slow them.
 set_tests_properties(prism_cache_store_test prism_cache_disk_guard_test PROPERTIES RUN_SERIAL TRUE)
+# Below the floor, no trim removes the files of a shader compile that runs.
+add_executable(prism_cache_compile_eviction_test tests/unit/cache/cache_compile_eviction.cpp)
+target_link_libraries(prism_cache_compile_eviction_test PRIVATE PrismRT::core OpenImageIO::OpenImageIO)
+add_test(NAME prism_cache_compile_eviction_test COMMAND prism_cache_compile_eviction_test)
+set_tests_properties(prism_cache_compile_eviction_test PROPERTIES
+    PASS_REGULAR_EXPRESSION "cache compile eviction: ok" FAIL_REGULAR_EXPRESSION "FAILED:")
 
 # The policy's settings in every front end: the environment variables, the
 # defaults, the names in the render settings table and in the documentation
@@ -1064,10 +1072,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_self_test_report COMMAND prism_self_test_report_test)
     set_tests_properties(prism_self_test_report PROPERTIES ENVIRONMENT "${_prism_test_environment}")
     add_test(NAME prism_cli_self_test
-        COMMAND PrismRT --self-test "${CMAKE_BINARY_DIR}/cli_self_test_$<CONFIG>.txt")
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_self_test_$<CONFIG>.txt
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_output.cmake)
     set_tests_properties(prism_cli_self_test PROPERTIES
-        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DISABLE_METAL=1"
-        PASS_REGULAR_EXPRESSION "Result: passed" TIMEOUT 900)
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DISABLE_METAL=1" TIMEOUT 900)
     add_test(NAME prism_cli_self_test_keeps_files
         COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
             -DOUTPUT=${CMAKE_BINARY_DIR}/cli_self_test_keeps_$<CONFIG>.usda
@@ -1889,6 +1898,43 @@ add_test(NAME prism_cli_profile
         "-DCAMERA=--camera /World/Camera" "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_profile"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_profile.cmake")
 set_tests_properties(prism_cli_profile PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+set(_prism_cpu_threads_compare)
+if(TARGET prism_compare_images)
+    set(_prism_cpu_threads_compare -DCOMPARE=$<TARGET_FILE:prism_compare_images>)
+endif()
+add_test(NAME prism_cli_cpu_threads
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_cpu_threads" ${_prism_cpu_threads_compare}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_cpu_threads.cmake")
+set_tests_properties(prism_cli_cpu_threads PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300
+    SKIP_REGULAR_EXPRESSION "prism_cli_cpu_threads skipped")
+if(TARGET prism_usd)
+    add_executable(prism_early_prewarm_cache_test tests/unit/sdk/early_prewarm_cache_test.cpp)
+    target_link_libraries(prism_early_prewarm_cache_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
+    add_test(NAME prism_early_prewarm_cache_test COMMAND prism_early_prewarm_cache_test)
+    set_tests_properties(prism_early_prewarm_cache_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
+add_test(NAME prism_cli_cache_unusable
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/QuadTest.usda" "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_cache_unusable"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_cache_unusable.cmake")
+set_tests_properties(prism_cli_cache_unusable PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+add_test(NAME prism_cli_warnings
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DASSETS=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes" "-DTESTS=${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_warnings"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_warnings.cmake")
+set_tests_properties(prism_cli_warnings PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+add_test(NAME prism_cli_help_scene_formats COMMAND PrismRT --help)
+set_tests_properties(prism_cli_help_scene_formats PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+    PASS_REGULAR_EXPRESSION "USD, glTF, GLB, OBJ; pbrt-v4 .*Mitsuba 3 .*docs/scene_plugins.md")
+add_test(NAME prism_cli_errors
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DASSETS=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes" "-DTESTS=${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_errors" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_errors.cmake")
+set_tests_properties(prism_cli_errors PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
 add_executable(prism_strict_mode_test tests/unit/scene/strict_mode_test.cpp)
 target_link_libraries(prism_strict_mode_test PRIVATE prism)
 add_test(NAME prism_strict_mode_test COMMAND prism_strict_mode_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/strict")
@@ -1928,7 +1974,7 @@ foreach(_case
     string(REPLACE ";" " " _camera_text "${_camera}")
     set(_strict_args -DPRISMRT=$<TARGET_FILE:PrismRT> "-DSCENE=${_prism_strict_dir}/${_scene}"
         "-DCAMERA=${_camera_text}" "-DOUTPUT=${CMAKE_BINARY_DIR}/strict_${_name}")
-    # What the default run renders around without a word (a dome or light texture that is
+    # What the default run renders around with exit status 0 (a dome or light texture that is
     # missing, a UDIM family without tiles, a surface without a shader for PrismRT): only --strict fails on it.
     if(_name MATCHES "^usd_(dome_missing|light_texture_missing|udim_no_tiles|surface_dangling|surface_other_renderer)$")
         list(APPEND _strict_args -DSTRICT_ONLY=1)
@@ -2305,12 +2351,27 @@ set_tests_properties(prism_wheel_resources_test PROPERTIES PASS_REGULAR_EXPRESSI
 add_test(NAME prism_package_licences_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_licenses_test.py")
 set_tests_properties(prism_package_licences_test PROPERTIES PASS_REGULAR_EXPRESSION "package licences: ok")
-# The viewer's part of the Linux and macOS packages, on a made-up prefix.
+# PrismRT Viewer's packages for the three systems (tools/package_viewer.py), made from small made-up packages.
 add_test(NAME prism_package_viewer_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_viewer_test.py")
 set_tests_properties(prism_package_viewer_test PROPERTIES PASS_REGULAR_EXPRESSION "package viewer: ok")
-# The viewer's sources are not public and CI's log is: neither their builds nor
-# Git may print there, and no key stays on the disk.
+# The zips of the sample scenes (tools/package_samples.py) and their buttons on the website.
+add_test(NAME prism_package_samples_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_samples_test.py")
+set_tests_properties(prism_package_samples_test PROPERTIES PASS_REGULAR_EXPRESSION "package samples: ok")
+# The sample scenes (tools/fetch_samples.py).
+add_test(NAME prism_fetch_samples_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/fetch_samples_test.py")
+set_tests_properties(prism_fetch_samples_test PROPERTIES PASS_REGULAR_EXPRESSION "fetch samples: ok")
+# The copies of sample files in assets are the same files; skipped without the fetched scenes.
+add_test(NAME prism_kept_samples_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/kept_samples_test.py")
+set_tests_properties(prism_kept_samples_test PROPERTIES SKIP_RETURN_CODE 77)
+# The disk image of the viewer for macOS (tools/disk_image.py); macOS itself reads one back.
+add_test(NAME prism_disk_image_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/disk_image_test.py")
+set_tests_properties(prism_disk_image_test PROPERTIES PASS_REGULAR_EXPRESSION "disk image: ok")
+# The viewer builds from clones at the commits of tools/deps.json, or from checkouts at these commits.
 add_test(NAME prism_viewer_sources_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/viewer_sources_test.py")
 set_tests_properties(prism_viewer_sources_test PROPERTIES PASS_REGULAR_EXPRESSION "viewer sources: ok")
@@ -2337,6 +2398,11 @@ add_test(NAME prism_attach_release_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/attach_release_test.py")
 set_tests_properties(prism_attach_release_test PROPERTIES
     PASS_REGULAR_EXPRESSION "attach release: ok" SKIP_RETURN_CODE 77)
+# Which workflow must have attested each of its files (tools/ci/verify_attestations.sh).
+add_test(NAME prism_verify_attestations_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/verify_attestations_test.py")
+set_tests_properties(prism_verify_attestations_test PROPERTIES
+    PASS_REGULAR_EXPRESSION "verify attestations: ok" SKIP_RETURN_CODE 77)
 # The CI's retries (tools/ci/retry.py): the backoff, the step summary, the prefix of a failed attempt.
 add_test(NAME prism_ci_retry_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/ci_retry_test.py")

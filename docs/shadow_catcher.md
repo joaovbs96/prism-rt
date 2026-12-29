@@ -12,11 +12,21 @@ def Mesh "Floor"
 }
 ```
 
-or takes it from the command line, without a change to the file:
+or takes it from the command line, without a change to the file. In the sample scene `InOneWeekend.usda`, the ground is `/World/Geometry/Object_0`:
 
 ```
-PrismRT --scene car.usda --camera /World/Camera --shadow-catcher /World/Floor --dome-camera-visibility false --output car.exr
+PrismRT --scene assets/scenes/InOneWeekend.usda --camera /World/Camera --shadow-catcher /World/Geometry/Object_0 --dome-camera-visibility false --output spheres.exr
 ```
+
+Then lay the image over a photo of the same size, for example with OpenImageIO's `oiiotool`:
+
+```
+oiiotool spheres.exr photo.jpg --ch R,G,B,A=1 --colorconvert sRGB lin_rec709 --over --colorconvert lin_rec709 sRGB --ch R,G,B -o result.jpg
+```
+
+The EXR is linear, so the photo is made linear too before the two are combined. In Python, [example 24](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/24_shadow_catcher) does the same with NumPy.
+
+These pictures are of another scene, with three toys on a floor:
 
 <div class="pr-gallery" markdown>
 

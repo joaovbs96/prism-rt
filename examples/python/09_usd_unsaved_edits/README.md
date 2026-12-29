@@ -21,7 +21,7 @@ python examples/python/09_usd_unsaved_edits/usd_unsaved_edits.py assets/scenes/C
 | `--size` | 400 | Width and height |
 | `--spp` | 32 | Samples per pixel |
 
-It writes `usd_before.png` and `usd_after.png`. It needs the Python module `pxr`.
+It writes `usd_before.png` and `usd_after.png`. It needs the Python module `pxr` from the same OpenUSD build as `prismrt`. `pip install prismrt` has no `pxr`, and `usd-core` does not work with it: use a source build or a release package ([USD stages](../../../docs/python.md#usd)).
 
 ## Points to note
 

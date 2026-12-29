@@ -257,6 +257,10 @@ struct Session::Impl {
     uint64_t preparedSettings = ~uint64_t(0);
     std::atomic<bool> outputAlpha{true};  // SessionAccess::setOutputAlpha
     std::mutex renderMutex;  // the batch render, and the progressive thread's runs
+    // SessionAccess::setRenderThreads and renderThreads, under renderMutex.
+    int reservedThreads = 0;
+    CpuWorkerPriority workerPriority = CpuWorkerPriority::Normal;
+    detail::SessionAccess::RenderThreads renderThreads;
     std::atomic<bool> cancelRequested{false};
 
     // ── Progressive rendering (start()): one thread per session, which
@@ -293,6 +297,7 @@ struct Session::Impl {
     RenderResult render(ProgressCallback const& progress);
     // Changed options restart a progressive render's accumulation.
     void restartProgressive();
+    void resumeProgressive();
     void progressiveLoop();
     session::ProgressiveEngine::Outcome runProgressive(SessionOptions const& options, bool restart,
                                                       ProgressCallback const& callback);

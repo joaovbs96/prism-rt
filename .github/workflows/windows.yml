@@ -47,17 +47,6 @@ on:
         description: A CI run of prism-rt-deps to take the bundles from instead of its release
         type: string
         default: ""
-    # PrismRT Viewer's sources are not public: the names of the two repositories
-    # and their read-only deploy keys. Without them the package has no viewer.
-    secrets:
-      VIEWER_REPOSITORY:
-        required: false
-      VIEWER_HOST_REPOSITORY:
-        required: false
-      VIEWER_KEY:
-        required: false
-      VIEWER_HOST_KEY:
-        required: false
   workflow_dispatch:
     inputs:
       test-jobs:
@@ -437,7 +426,6 @@ jobs:
       contents: read
       actions: read # another run's dependency bundle
     env:
-      WITH_VIEWER: ${{ secrets.VIEWER_KEY != '' }}
       # Not on main or a tag, whose files a release publishes: these runs
       # compile every shader of the pack.
       REUSE_SHADERS: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
@@ -469,27 +457,19 @@ jobs:
         run: |
           python tools/check_deps.py
           if ($LASTEXITCODE) { throw "the repository disagrees with tools/deps.json" }
-
       # Early, so that a mistake in these calls shows long before the picture check.
       - name: OpenGL pixel formats of this machine
         run: |
           python -c "import sys; sys.path.insert(0, 'tools'); import check_package_pictures as c; print([hex(f) for f in c.pixel_formats()], c.only_own_opengl())"
           if ($LASTEXITCODE) { throw "the pixel formats cannot be read" }
-
-      # Early, so that a wrong key or commit fails the job at once.
-      - name: Get PrismRT Viewer's sources
-        if: env.WITH_VIEWER == 'true'
-        env:
-          VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
-          VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
-          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
-          VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
+      - name: Make the sample scenes from this repository's own
         run: |
-          Import-Module ./tools/deps.psm1
-          Invoke-PrismRetry "fetch of the viewer" {
-            python tools/ci/fetch_viewer.py viewer-src
-            if ($LASTEXITCODE) { throw "PrismRT Viewer's sources are missing" }
-          }
+          python tools/ci/local_samples.py
+          if ($LASTEXITCODE) { throw "the scenes of external/samples.lock cannot be made" }
+      - name: Check that GitHub has the viewer's commits
+        run: |
+          python tools/ci/check_viewer_commits.py
+          if ($LASTEXITCODE) { throw "tools/deps.json names a commit of the viewer that cannot be fetched" }
 
       # The full profile last: it is the one of PRISM_DEPS_PREFIX.
       - name: Fetch the wheels' dependency bundle
@@ -816,18 +796,19 @@ jobs:
           & $python.FullName -I -c $code 2>&1 | Select-Object -Last 120
           exit 0
 
-      # PrismRT Viewer and its Hydra host, against this build and its OpenUSD.
+      # PrismRT Viewer and its Hydra host at the commits tools/deps.json pins,
+      # against this build and its OpenUSD.
       - name: Build PrismRT Viewer
-        if: env.WITH_VIEWER == 'true'
         run: |
           Import-Module ./tools/deps.psm1
           Invoke-PrismRetry "Rust install" {
             rustup toolchain install (Get-PrismDeps).viewer.rust --profile minimal --no-self-update
             if ($LASTEXITCODE) { throw "Rust install failed" }
           }
-          python tools/build_viewer.py --viewer-source viewer-src/viewer --host-source viewer-src/host `
-            --prism-build build --root $env:DEPS --work-dir "$env:OUT\viewer-work" --jobs 4
-          if ($LASTEXITCODE) { throw "viewer build failed" }
+          Invoke-PrismRetry "viewer" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows viewer" {
+            python tools/build_viewer.py --prism-build build --root $env:DEPS --work-dir "$env:OUT\viewer-work" --jobs 4
+            if ($LASTEXITCODE) { throw "viewer build failed" }
+          }
           $viewer = Get-ChildItem $env:DEPS -Directory -Filter "prism-viewer-*" | Select-Object -First 1
           if (-not $viewer) { throw "viewer prefix missing" }
           "PRISM_VIEWER_ROOT=$($viewer.FullName.Replace('\', '/'))" >> $env:GITHUB_ENV
@@ -841,15 +822,25 @@ jobs:
         run: |
           $version = python -I tools/ci/package_version.py --ref $env:REF
           if ($LASTEXITCODE -or -not $version) { throw "no package version" }
-          if (-not $env:PRISM_VIEWER_ROOT) { "::warning::This run cannot read PrismRT Viewer's sources: the package has no viewer" }
           # The package script reads the dependency roots from build\prism-runtime.json.
-          ./tools/package_windows.ps1 -OutputDir "$env:OUT\package" -PackageVersion $version -SkipViewer:(-not $env:PRISM_VIEWER_ROOT)
+          ./tools/package_windows.ps1 -OutputDir "$env:OUT\package" -PackageVersion $version
           if ($LASTEXITCODE) { throw "packaging failed" }
           $zip = Join-Path "$env:OUT\package" "prismrt-$version-windows-x86_64.zip"
           if (-not (Test-Path -LiteralPath $zip)) { throw "no $zip" }
           "ZIP=$zip" >> $env:GITHUB_ENV
           # The zip's top-level folder.
           "PACKAGE_FOLDER=prismrt-$version" >> $env:GITHUB_ENV
+          "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
+
+      # PrismRT Viewer's own package, from the finished folder of the other one: a zip and a setup program, which the
+      # runner image's Inno Setup makes.
+      - name: Package PrismRT Viewer
+        run: |
+          python -I tools/package_viewer.py --package "$env:OUT\package\$env:PACKAGE_FOLDER" --package-version $env:PACKAGE_VERSION
+          if ($LASTEXITCODE) { throw "packaging the viewer failed" }
+          "VIEWER_ZIP=$env:OUT\package\prismrt-viewer-$env:PACKAGE_VERSION-windows-x86_64.zip" >> $env:GITHUB_ENV
+          "VIEWER_SETUP=$env:OUT\package\prismrt-viewer-$env:PACKAGE_VERSION-windows-x86_64-setup.exe" >> $env:GITHUB_ENV
+          "VIEWER_FOLDER=$env:RUNNER_TEMP\viewer test é\prismrt-viewer-$env:PACKAGE_VERSION" >> $env:GITHUB_ENV
 
       - name: Smoke-test the package from a clean environment
         run: |
@@ -867,11 +858,7 @@ jobs:
           set "PATH=%SystemRoot%\System32;%SystemRoot%"
           cd /d "$dir"
           call "$pkg\list_devices.bat" || exit /b 1
-          call "$pkg\prism_render.bat" --scene "$pkg\bin\assets\scenes\CornellBox.usda" --camera /World/Camera --spp 4 --adaptive-threshold 0 --width 128 --height 128 --output smoke.png || exit /b 1
-          if not exist "$pkg\prism_viewer.bat" exit /b 0
-          "$pkg\bin\prismrt-viewer.exe" --version | findstr /c:"(preview)" || exit /b 1
-          call "$pkg\env_setup.bat" || exit /b 1
-          "$pkg\bin\hydra_viewport_host.exe" --list-renderers | findstr PrismRT || exit /b 1
+          call "$pkg\prism_render.bat" --scene "$pkg\bin\assets\scenes\CornellBox\CornellBox.usda" --camera /World/Camera --spp 4 --adaptive-threshold 0 --width 128 --height 128 --output smoke.png || exit /b 1
           "@ | Set-Content $smoke -Encoding ascii
           cmd /c $smoke
           if ($LASTEXITCODE) { throw "package smoke test failed" }
@@ -881,6 +868,33 @@ jobs:
           $expected = "$(git rev-parse --short=7 HEAD)`r`nversion $(python -I tools/ci/package_version.py --version-only)`r`n"
           $actual = [IO.File]::ReadAllText("$pkg\VERSION.txt")
           if ($actual -cne $expected) { throw "VERSION.txt is '$actual', expected '$expected'" }
+
+      # In a folder whose name has a space and an accent, with a new user's environment (tools/package_viewer.py).
+      - name: Smoke-test the viewer's package from a clean environment
+        run: |
+          $dir = Split-Path -Parent $env:VIEWER_FOLDER
+          New-Item -ItemType Directory $dir | Out-Null
+          tar -xf $env:VIEWER_ZIP -C $dir
+          python -I tools/package_viewer.py --check $env:VIEWER_FOLDER
+          if ($LASTEXITCODE) { throw "the viewer's package is not complete" }
+
+      # Installs, updates and removes it, without its windows.
+      - name: Test the viewer's setup program
+        timeout-minutes: 40
+        run: |
+          ./tools/ci/test_viewer_setup.ps1 -Setup $env:VIEWER_SETUP -Version $env:PACKAGE_VERSION `
+            -Folder "$env:RUNNER_TEMP\viewer installed é\PrismRT Viewer"
+
+      # For tries on a computer with a graphics card. The checks below cannot take it away.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: viewer-windows
+          path: |
+            ${{ env.VIEWER_ZIP }}
+            ${{ env.VIEWER_SETUP }}
+          retention-days: 5
+          compression-level: 0 # both are already compressed
+          if-no-files-found: error
 
       # The package's SDK: a C++ program that finds it with find_package(Prism CONFIG) on the extracted
       # folder alone and renders on the CPU.
@@ -896,13 +910,12 @@ jobs:
 
       # Without a graphics driver, usdview and the viewer cannot draw: the check starts them and then says
       # "not run", which is allowed here. Their pictures need a machine with a graphics card.
-      - name: Check the pictures of the package's programs
+      - name: Check the pictures of the packages' programs
         timeout-minutes: 20
         run: |
-          $noViewer = @(if (-not $env:PRISM_VIEWER_ROOT) { "--no-viewer" })
           python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER" `
-            --out "$env:OUT\pictures" --allow-not-run "desktop/*" @noViewer
-          if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
+            --viewer $env:VIEWER_FOLDER --out "$env:OUT\pictures" --allow-not-run "desktop/*"
+          if ($LASTEXITCODE) { throw "a program of the packages does not show the right picture" }
 
       # The same programs with a software graphics driver (Mesa): its OpenGL lies beside usdview's Python in a
       # second copy of the package, and nowhere else: PyOpenGL takes the first on PATH, which must be the
@@ -927,9 +940,8 @@ jobs:
       - name: Check the pictures with the software driver
         timeout-minutes: 40
         run: |
-          $noViewer = @(if (-not $env:PRISM_VIEWER_ROOT) { "--no-viewer" })
           python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package with driver" `
-            --out "$env:OUT\pictures-driver" --limit 600 @noViewer
+            --out "$env:OUT\pictures-driver" --limit 600 --allow-not-run "*/prism_viewer-*"
           if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
       # OpenUSD's own tasks draw the previews: without a graphics card they go through host memory, with a reason.
       - name: Check moving previews with the software driver
@@ -962,7 +974,7 @@ jobs:
           New-ItemProperty $drivers -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
           try {
             python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package with driver" --gpu --only "*/usdview-gpu" `
-              --out "$env:OUT\pictures-vulkan" --limit 1500 --env "VK_DRIVER_FILES=$icd" --no-viewer
+              --out "$env:OUT\pictures-vulkan" --limit 1500 --env "VK_DRIVER_FILES=$icd"
             if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
           } finally {
             Remove-ItemProperty $drivers -Name $icd

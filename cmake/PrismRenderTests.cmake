@@ -1016,10 +1016,18 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME cornell_box SCENE assets/scenes/CornellBox.usda)
     prism_add_parity_fixture(NAME quad_test SCENE assets/scenes/QuadTest.usda)
     prism_add_parity_fixture(NAME in_one_weekend SCENE assets/scenes/InOneWeekend.usda)
-    # The other sample scenes: both loaders agree and the picture is not black.
-    foreach(_sample "BackdropToys:/World/Camera" "BackdropWalls:/World/Camera"
-            "GlassMugOfBeads:/World/Camera" "ShaderballCarPaint:/standard_shader_ball_scene/camera"
-            "YarnSpiral:/World/Wide")
+    # The other sample scenes, when they are fetched (cmake/PrismSamples.cmake): both loaders agree and the picture
+    # is not black.
+    set(_samples)
+    foreach(_sample "YarnSpiral:/World/Wide" "Cloud:/World/Inside" "GlassMugOfBeads:/World/Camera"
+            "ShaderballCarPaint:/standard_shader_ball_scene/camera" "BackdropToys:/World/Camera"
+            "BackdropWalls:/World/Camera")
+        string(REGEX REPLACE ":.*" "" _name "${_sample}")
+        if(_name IN_LIST PRISM_SAMPLES AND (PRISM_ENABLE_OPENVDB OR NOT _name STREQUAL "Cloud"))
+            list(APPEND _samples "${_sample}")
+        endif()
+    endforeach()
+    foreach(_sample IN LISTS _samples)
         string(REPLACE ":" ";" _sample "${_sample}")
         list(GET _sample 0 _name)
         list(GET _sample 1 _camera)
@@ -1030,8 +1038,13 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         elseif(_name STREQUAL "YarnSpiral")
             # The same between the fibres. prism_hydra_render sets the exposure to 0 without the option.
             set(_arguments ARGS --max-depth 1 --exposure 0.5)
+        elseif(_name STREQUAL "Cloud")
+            # The scene turns the denoiser on for the command line. Without it single pixels are noise at so few
+            # samples, as between two seeds; the mean agrees.
+            set(_arguments TOLERANCE 0.6 MEAN_TOLERANCE 0.01 CLI_ARGS --denoise none)
         endif()
-        prism_add_parity_fixture(NAME sample_${_name} SCENE assets/scenes/${_name}.usda CAMERA ${_camera} NO_DOME ${_arguments})
+        prism_add_parity_fixture(NAME sample_${_name} SCENE external/samples/scenes/${_name}/${_name}.usda
+            CAMERA ${_camera} NO_DOME ${_arguments})
         add_test(NAME prism_sample_${_name}_not_black
             COMMAND prism_compare_images "${prism_parity_sample_${_name}_dir}/cli/image.exr"
                 --expect-mean 0 --mean-tolerance 1000 --min-peak 0.05)
@@ -2754,6 +2767,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         # (prism links it privately on macOS).
         target_link_libraries(prism_denoise_test PRIVATE PrismRT::core OpenImageDenoise)
         add_test(NAME prism_denoise_test COMMAND prism_denoise_test)
+        # The denoiser's memory limit, in a process of its own (it reads OIDN's report).
+        add_test(NAME prism_denoise_memory COMMAND prism_denoise_test --memory)
         set(_prism_denoise_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/denoise.usda")
         set(_prism_denoise_dir "${CMAKE_BINARY_DIR}/denoise")
         set(_prism_denoise_view --camera /World/Camera --width 96 --height 64 --max-depth 12 --no-progress
@@ -4840,6 +4855,15 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
     set_tests_properties(prism_hydra_volume_updates PROPERTIES FIXTURES_REQUIRED prism_volume_fixture
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
 
+    # --strict fails on the missing file.
+    add_test(NAME prism_cli_strict_volume_missing
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+            "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/volume_missing_file.usda"
+            "-DCAMERA=--camera /World/Camera" "-DOUTPUT=${CMAKE_BINARY_DIR}/strict_volume_missing" -DSTRICT_ONLY=1
+            -DEXPECT_MATERIAL=/World/Group/Cloud -DEXPECT_FILE=./no_such_file.vdb
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_strict.cmake")
+    set_tests_properties(prism_cli_strict_volume_missing PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        TIMEOUT 300)
     # Warnings of both front ends: a missing file, an ignored field, motion while the shutter is open.
     configure_file(tests/hydra/fixtures/volume_moving.usda.in "${_prism_volume_fixture}/volume_moving.usda" COPYONLY)
     foreach(_case "missing_file:volume_missing_file.usda:does not resolve"

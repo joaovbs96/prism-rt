@@ -39,11 +39,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 WINDOWS, MACOS = sys.platform == "win32", sys.platform == "darwin"
-SCENE, CAMERA = "bin/assets/scenes/CornellBox.usda", "/World/Camera"
+SCENE, CAMERA = "bin/assets/scenes/CornellBox/CornellBox.usda", "/World/Camera"
 STORM, PRISM = "HdStormRendererPlugin", "HdPrismRendererPlugin"
 SIZE = 512
 QUIT_SECONDS = 10  # a closed usdview must be gone after this time
 MORE_HANDLES, MORE_MIB = 50, 50  # the most that the long move may add
+NUMBERS = 6  # that the long move needs: the middle of the first three against that of the last three
 
 # ---- Pictures ----
 
@@ -55,8 +56,10 @@ class Picture(NamedTuple):
 
 
 CELLS = 32
-SAME = 2.0         # the mean difference of 255 that two pictures of one preview may have
-PARTS = 0.02       # the part of the pixels that may differ by more than FAR
+# Two previews of one view and one light have the same noise, so only rounding on the way to the window may differ: by a
+# thousandth (PrismRT's own tests allow that much), a step or two of 255 in a few pixels. A lamp 2 degrees off gives a mean of 1.8.
+SAME = 1.0         # the mean difference of 255 that two pictures of one preview may have
+PARTS = 0.002      # the part of the pixels that may differ by more than FAR
 FAR = 24
 SHIFTS = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32)
 
@@ -158,7 +161,9 @@ def damaged(p: Picture) -> dict[str, Picture]:
             "black": p._replace(data=bytes(len(p.data))),
             "shifted": p._replace(data=b"".join(r[24:] + r[-24:] for r in rows)),
             "shifted up": p._replace(data=b"".join(rows[3:] + rows[-3:])),
-            "mirrored": p._replace(data=b"".join(bytes(v for x in range(row - 3, -1, -3) for v in r[x:x + 3]) for r in rows))}
+            "mirrored": p._replace(data=b"".join(bytes(v for x in range(row - 3, -1, -3) for v in r[x:x + 3]) for r in rows)),
+            "of wrong colours": p._replace(data=bytes(p.data[i + 2 - 2 * (i % 3)] for i in range(len(p.data)))),
+            "a little too dark": p._replace(data=bytes(v * 24 // 25 for v in p.data))}
 
 
 # ---- Handles and memory of this process ----
@@ -224,6 +229,7 @@ class Inside:
         self.wrote = 0.0
         self.controller = self.script = None
         self.closing = False
+        self.path = ""  # of the last still preview
         self.counted = "presentationTextures"  # the statistic of the pictures that came from the card
 
     # What the program outside reads.
@@ -241,6 +247,12 @@ class Inside:
         if force or time.monotonic() - self.wrote > 1:
             self.wrote = time.monotonic()
             self.tell("state.json", {"pid": os.getpid(), "drawing": drawing, "pictures": self.paints})
+
+    def cannot(self, reason: str) -> None:
+        """This step cannot decide something: without a problem its result is "not possible here", never "ok"."""
+        known = self.facts.get("not_possible", "")
+        if reason not in known:
+            self.facts["not_possible"] = f"{known}; {reason}" if known else reason
 
     def save(self, **more) -> None:
         self.facts.update(more)
@@ -390,16 +402,22 @@ class Inside:
             data = b"".join(data[y * stride:y * stride + row] for y in range(image.height()))
         return Picture(image.width(), image.height(), data[:row * image.height()])
 
+    def current(self, s: dict) -> bool:
+        """Whether the window shows this camera with its light. usdview's own light sits at the camera, and PrismRT takes a new
+        light only when the camera rests: until then a preview has the light, and so the shadows, of an earlier camera."""
+        return bool(s.get("displayedFrameCurrent")) and s.get("displayedCameraRevision") == s.get("requestedCameraRevision")
+
     def preview(self, name: str, on_card: bool):
-        """The preview of the free camera's view, at full size, and whether it came as a texture of the card."""
+        """The preview of the free camera's view, at full size, whether it came as a texture of the card, and whether it is the
+        final one of its view: with the light of this camera, and before the finished passes. Only such ones must be equal."""
         # The view gives a preview at its own size, and the finished passes wait: so both ways show the same picture.
         for setting, value in (("prism:hydra:gpuPresentation", on_card), ("prism:preview:adaptive", False),
                                ("prism:preview:maxDimension", 1024), ("prism:preview:minScale", 1.0),
                                ("prism:preview:refinementDelayMs", 2000)):
             self.view.SetRendererSetting(setting, value)
         self.view.switchToFreeCamera()
-        camera, picture, from_card = self.model.viewSettings.freeCamera, None, False
-        theta = camera.rotTheta
+        camera, picture, from_card, final = self.model.viewSettings.freeCamera, None, False, False
+        theta, slow = camera.rotTheta, max(1, self.request["slow"])
         for attempt in range(6):
             for away in (4.0, 2.0):  # the camera must have moved, or there is no new preview
                 camera.rotTheta = theta + away
@@ -407,39 +425,53 @@ class Inside:
                 yield from self.wait(0.03)
             camera.rotTheta = theta
             yield from self.frame()
-            end = time.monotonic() + 1.2 + attempt
-            while time.monotonic() < end:  # until this view's preview is there, and a few draws more
+            start, since = time.monotonic(), None
+            while time.monotonic() < start + (2.5 + attempt) * slow:  # until the final preview is there, and a few draws more
                 yield from self.frame()
                 s = self.stats()
-                if s.get("displayedCameraRevision") == s.get("requestedCameraRevision"):
-                    end = min(end, time.monotonic() + 0.4)
+                if s.get("completedSamples", 0) and s.get("displayedCameraRevision") == s.get("requestedCameraRevision"):
+                    break  # the finished passes came first
+                if not self.current(s):
+                    since = None
+                elif since is None:
+                    since = time.monotonic()
+                elif time.monotonic() > since + 0.3:
+                    break
                 yield from self.wait(0.02)
             before = self.stats()
             picture = self.grab(name)
             after = self.stats()
-            from_card = after["presentationTextures"] > before["presentationTextures"]
-            preview = after.get("completedSamples", 0) == 0 or from_card
-            if (from_card == on_card and preview) or (on_card and after["presentationPath"] != "gpu"):
+            from_card, self.path = after["presentationTextures"] > before["presentationTextures"], after["presentationPath"]
+            final = (since is not None and self.current(before) and self.current(after)
+                     and all(before.get(k) == after.get(k) for k in ("displayedCameraRevision", "displayedGeneration"))
+                     and after.get("completedSamples", 0) == 0)
+            if final and (from_card == on_card or (on_card and after["presentationPath"] != "gpu")):
+                self.facts.setdefault("milliseconds until a preview had the light of its view", []).append(round(1000 * (since - start)))
                 break
             yield from self.wait(2.2)
         for setting, value in (("prism:hydra:gpuPresentation", True), ("prism:preview:adaptive", True),
                                ("prism:preview:maxDimension", 0), ("prism:preview:minScale", 0.1),
                                ("prism:preview:refinementDelayMs", 30)):
             self.view.SetRendererSetting(setting, value)
-        return picture, from_card
+        if not final:
+            # Too slow is no fault. A light that never comes is one: this ends with an error then.
+            yield from self.until(lambda: self.current(self.stats()), 30, "a picture with the light of its view")
+        return picture, from_card, final
 
     def check_view(self, name: str):
-        """The preview on the card against the same one through the processor's memory."""
-        # The first preview after the scene's own camera has other light than all later ones, on both ways: leave it out.
-        yield from self.preview("", True)
-        card, from_card = yield from self.preview(f"{name}-card", True)
-        host, _ = yield from self.preview(f"{name}-memory", False)
+        """The preview on the card against the same one through the processor's memory. Without one of the two: None."""
+        card, from_card, final = yield from self.preview(f"{name}-card", True)
+        if final and not from_card and self.path == "gpu":
+            self.problems.append(f"{name}: the still preview did not come from the card")
+        host, _, host_final = yield from self.preview(f"{name}-memory", False)
+        if not (final and host_final):
+            self.facts[f"compared {name}"] = "nothing: no final preview " + ("on the card's way" if not final else "through the memory")
+            self.cannot(f"{name}: this computer is too slow to compare previews: the finished passes come before the final preview")
+            return None
         wrong, numbers = compare(card, host)
         self.problems += [f"{name}: {line}" for line in wrong]
         self.facts[f"compared {name}"] = f"{card.width}x{card.height}, {numbers}, from the card: {from_card}"
-        if not from_card and self.stats().get("presentationPath") == "gpu":
-            self.problems.append(f"{name}: the still preview did not come from the card")
-        return card, host
+        return card
 
     def check_path(self, when: str, wanted: bool = True) -> bool:
         """Whether the previews stay on the card. Another way is a problem only where this one must work."""
@@ -456,7 +488,7 @@ class Inside:
         known = "graphics device" in reason or "cannot import" in reason or "does not draw with" in reason
         nvidia = "nvidia" in self.facts.get("opengl", "").lower() and "nvidia" in self.facts.get("device", "").lower()
         if known and not (nvidia or MACOS):
-            self.save(not_possible=f"the picture goes through the processor's memory: {reason}")
+            self.cannot(f"the picture goes through the processor's memory: {reason}")
             return False  # the pictures must be right all the same
         if wanted:
             self.problems.append(f"{when}: the picture goes through the processor's memory: {reason}")
@@ -481,12 +513,17 @@ class Inside:
         finished = self.grab("front-finished")
         wrong = box_problems(finished)
         self.problems += [f"finished picture: {line}" for line in wrong]
-        card, host = yield from self.check_view("front")
-        self.problems += [f"front: {line}" for line in box_problems(card)]
-        if not wrong:  # The check itself must find the faults it is here for.
-            blind = [fault for fault, picture in damaged(card).items() if not compare(picture, card)[0]]
-            blind += [f"{fault} (layout)" for fault in ("upside down", "black", "mirrored") if not box_problems(damaged(card)[fault])]
-            self.facts["faults found"] = "upside down, black, shifted, mirrored" if not blind else f"NOT {blind}"
+        card = yield from self.check_view("front")
+        if card:
+            self.problems += [f"front: {line}" for line in box_problems(card)]
+        if card and not wrong:  # The check itself must find the faults it is here for.
+            camera, faults = self.model.viewSettings.freeCamera, damaged(card)
+            camera.rotTheta += 2
+            faults["an old one"], _, _ = yield from self.preview("front-old", True)
+            camera.rotTheta -= 2
+            blind = [fault for fault, picture in faults.items() if not compare(picture, card)[0]]
+            blind += [f"{fault} (layout)" for fault in ("upside down", "black", "mirrored") if not box_problems(faults[fault])]
+            self.facts["faults found"] = ", ".join(faults) if not blind else f"NOT {blind}"
             if blind:
                 self.problems.append(f"this check does not find a picture that is {', '.join(blind)}")
             light = [sum(p.data) / len(p.data) for p in (card, finished)]
@@ -578,9 +615,12 @@ class Inside:
         self.model.selection.setPrimPath(target)
         camera.Tumble(6, 0)
         yield from self.frame()
-        marked, from_card = yield from self.preview("selected-card", True)
+        marked, from_card, final = yield from self.preview("selected-card", True)
         self.model.selection.clearPrims()
-        plain, _ = yield from self.preview("not-selected-card", True)
+        plain, _, plain_final = yield from self.preview("not-selected-card", True)
+        if not (final and plain_final):  # other light would count as highlight
+            self.cannot("this computer is too slow to compare previews with and without the highlight")
+            return
         now, both, either = self.objects(grid), 0, 0
         for y in range(grid):
             for x in range(grid):
@@ -632,7 +672,7 @@ class Inside:
         yield from self.move(2)
         self.check_path("restored")
         yield from self.check_view("restored")
-        self.notes.append(f"largest viewport: {int(size[0])}x{int(size[1])}")
+        self.notes.append(f"viewport of the maximised window: {int(size[0])}x{int(size[1])}")
         QtWidgets.QApplication.processEvents()
 
     def step_switch(self):
@@ -737,7 +777,9 @@ class Inside:
     def step_long(self):
         yield from self.ready()
         length, start, samples, turn = 60 * self.request["minutes"], time.monotonic(), [], 0
-        while time.monotonic() - start < length:
+        # The first numbers do not count: PrismRT still fills its caches. A slow computer moves longer, for enough of the others.
+        warm = lambda: [s for s in samples if s[0] >= min(60, length / 3)]
+        while (t := time.monotonic() - start) < length or (len(warm()) < NUMBERS and t < length + 120 * max(1, self.request["slow"])):
             yield from self.move(5)
             turn += 1
             if turn % 3 == 0:
@@ -750,17 +792,19 @@ class Inside:
             self.facts["handles and MiB"] = [f"{t:.0f} s: {h}, {m:.0f}" for t, h, m in samples]
             self.save()
         self.check_path("long move")
-        warm = [s for s in samples if s[0] >= min(60, length / 3)]
-        if len(warm) < 6:
-            raise RuntimeError("too few numbers: the move was too short")
-        handles = middle(s[1] for s in warm[-3:]) - middle(s[1] for s in warm[:3])
-        memory = middle(s[2] for s in warm[-3:]) - middle(s[2] for s in warm[:3])
-        what = "handles" if WINDOWS else "open files"
-        self.notes.append(f"{length / 60:g} minutes: {what} {handles:+.0f}, memory {memory:+.0f} MB")
-        if handles > MORE_HANDLES:
-            self.problems.append(f"{handles:.0f} more {what} after the long move")
-        if memory > MORE_MIB:
-            self.problems.append(f"{memory:.0f} MB more memory after the long move")
+        numbers, minutes = warm(), (time.monotonic() - start) / 60
+        if len(numbers) < NUMBERS:
+            self.cannot(f"this computer is too slow to see whether memory grows: {len(numbers)} numbers in {minutes:.1f} minutes, "
+                        f"and it takes {NUMBERS}")
+        else:
+            handles = middle(s[1] for s in numbers[-3:]) - middle(s[1] for s in numbers[:3])
+            memory = middle(s[2] for s in numbers[-3:]) - middle(s[2] for s in numbers[:3])
+            what = "handles" if WINDOWS else "open files"
+            self.notes.append(f"{minutes:.1f} minutes: {what} {handles:+.0f}, memory {memory:+.0f} MB")
+            if handles > MORE_HANDLES:
+                self.problems.append(f"{handles:.0f} more {what} after the long move")
+            if memory > MORE_MIB:
+                self.problems.append(f"{memory:.0f} MB more memory after the long move")
         yield from self.check_view("after-long-move")
 
     def step_close_moving(self):
@@ -862,9 +906,9 @@ class Inside:
                 except StopIteration:
                     pass
                 except NotPossible as error:
-                    self.save(not_possible=str(error))
+                    self.cannot(str(error))
                 except Exception as error:
-                    traceback.print_exc()
+                    self.facts["where this check failed"] = traceback.format_exc()  # not printed: that would read as an error of PrismRT
                     self.problems.append(f"{type(error).__name__}: {error}")
                 finally:
                     busy[0] = False
@@ -917,7 +961,7 @@ def steps(minutes: float) -> list[Step]:
             Step("own", "PrismRT's own tasks, as in usdview.bat", "-", 150, {"PRISM_HYDRA_NATIVE_TASKS": "1"}),
             Step("lost", "The graphics card is lost (only pretended)", "14", 300,
                  {"PRISM_GPU_SIMULATE_DEVICE_LOST": "25", "PRISM_GPU_STRICT": "0"}),
-            Step("long", f"Move for {minutes:g} minutes", "12", 60 * minutes + 240)]
+            Step("long", f"Move for {minutes:g} minutes", "12", 60 * minutes + 360)]
 
 
 class Names:

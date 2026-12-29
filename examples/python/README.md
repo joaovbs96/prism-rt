@@ -10,6 +10,8 @@ You need Python 3.12 or later and NumPy. Install the package:
 pip install prismrt
 ```
 
+This is enough for every example except [09](09_usd_unsaved_edits/), which needs `pxr`: use a build or a release package for it.
+
 Or use a build, from the repository root. On Windows:
 
 ```powershell
@@ -68,7 +70,9 @@ Run the examples from the repository root, because some load files from `assets/
 | <img src="11_gltf_material_swap/looks.png" width="160"> | [11_gltf_material_swap](11_gltf_material_swap/) | Change the material of a glTF model |
 | <img src="12_material_preview/previews.png" width="160"> | [12_material_preview](12_material_preview/) | Preview a material on the shader ball |
 | <img src="21_studio_backdrop/backdrops.png" width="160"> | [21_studio_backdrop](21_studio_backdrop/) | Render a model on a studio backdrop |
-| | [22_procedural_hair](22_procedural_hair/) | Grow hair as curves from NumPy arrays |
+| <img src="22_procedural_hair/hair.jpg" width="160"> | [22_procedural_hair](22_procedural_hair/) | Grow hair as curves from NumPy arrays |
+| <img src="23_volumes/volumes.jpg" width="160"> | [23_volumes](23_volumes/) | Fog from a NumPy density grid, with beams of light |
+| <img src="24_shadow_catcher/composite.jpg" width="160"> | [24_shadow_catcher](24_shadow_catcher/) | Lay objects and their shadow over a picture |
 
 ### Measurements
 

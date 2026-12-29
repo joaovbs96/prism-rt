@@ -4,6 +4,24 @@ The `prism` library renders scenes from C++. You build a scene in memory or load
 
 The [C++ starter](site/tutorials/cpp-starter.md) builds a small program step by step. The headers in `include/prism/` have the exact contract of each call.
 
+## New in 1.1
+
+| New | C++ | Python |
+| --- | --- | --- |
+| Curves and hair | `CurvesDesc`, `Scene::addCurves`, `updateCurves`, `SceneOptions::defaultCurveWidth`, `curveAcceleration` | `add_curves`, `update_curves` |
+| Volumes | `VolumeDesc`, `VolumeFieldDesc`, `Scene::addVolume`, `updateVolume`, `RenderSettings::maxVolumeDepth`, `DeviceInfo::volumes` | `add_volume`, `update_volume`, `max_volume_depth` |
+| Shadow catchers | `InstanceDesc::shadowCatcher`, `usd::LoadOptions::shadowCatchers` | `shadow_catcher`, `shadow_catchers` |
+| Normals of a deforming mesh at each time | `MeshDesc::normalSamples` | `normal_samples` |
+| A type for what an instance places | `PrototypeId` | |
+| Pixel filter | `RenderSettings::pixelFilter` | `pixel_filter` |
+| Backdrop light without the subject's colour | `BackdropOptions::lightBounce` | `light_bounce` |
+| An earlier start of the device | `Renderer::prepareDevice` | `prepare_device` |
+| Progressive rendering | `ProgressiveOptions::previewEnabled`, `cpuReservedThreads`, `cpuWorkerPriority`, `keepPassScratch` | `preview_enabled`, `cpu_reserved_threads`, `cpu_worker_priority`, `keep_pass_scratch` |
+| Status of a render | `SessionStatus::preparing`, `passScratchBytes` | `preparing`, `pass_scratch_bytes` |
+| Everything that an OBJ file added | `obj::LoadResult::meshes`, `instances` | `meshes`, `instances` |
+
+[Upgrading from 1.0](site/upgrading.md) says what to change in your code.
+
 ## Use it in a project
 
 Install PrismRT from a build:
@@ -39,7 +57,7 @@ Configure with `-DCMAKE_PREFIX_PATH=<prefix>`. The core library needs no other p
 
 ## Use it from a release package
 
-Each release package (Windows, Linux and macOS) carries the SDK: the headers in `include/prism`, the import libraries on Windows (`lib\prism.lib`, `lib\prism_usd.lib`) and the CMake package in `lib/cmake/Prism`. The libraries it names are the package's own (`bin\prism.dll` on Windows, `lib/libprism.so` and `lib/libprism.dylib` elsewhere), so a program built against the package runs with the package's dependencies and nothing else.
+The PrismRT package of each system (Windows, Linux and macOS) carries the SDK: the headers in `include/prism`, the import libraries on Windows (`lib\prism.lib`, `lib\prism_usd.lib`) and the CMake package in `lib/cmake/Prism`. The libraries it names are the package's own (`bin\prism.dll` on Windows, `lib/libprism.so` and `lib/libprism.dylib` elsewhere), so a program built against the package runs with the package's dependencies and nothing else.
 
 ```
 cmake -S my_tool -B build -DCMAKE_PREFIX_PATH=<extracted package folder>
@@ -201,13 +219,43 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 - `Primvar` holds named values for MaterialX `geompropvalue` nodes.
 - `BufferView` accepts `Float32` and `Float64` points, `Int32` and `UInt32` indices, and strided data.
 
-- **Curves:** `CurvesDesc` follows `UsdGeomBasisCurves`: `type`, `basis` (Bezier, B-spline, Catmull-Rom), `wrap`, `curveVertexCounts`, optional `curveIndices`, `widths` (diameters) of any interpolation, and primvars. Curves render as round tubes on every device. Without widths they are `SceneOptions::defaultCurveWidth` wide. `SceneOptions::curveAcceleration` (`Compact`, `Balanced`, `Fast`) trades memory for the speed of cubic curves, without changing their shape.
+- **Curves:** `CurvesDesc` follows `UsdGeomBasisCurves`: `type`, `basis` (Bezier, B-spline, Catmull-Rom), `wrap`, `curveVertexCounts`, optional `curveIndices`, `widths` (diameters) of any interpolation, and primvars. Curves render as round tubes on every device. Without widths they are `SceneOptions::defaultCurveWidth` wide. `SceneOptions::curveAcceleration` (`Compact`, `Balanced`, `Fast`) trades memory for the speed of cubic curves, without changing their shape. This adds two hairs of four points each:
+
+```cpp
+const std::vector<float> points{0, 0, 0, 0.1f, 0.4f, 0, 0.3f, 0.8f, 0, 0.7f, 1, 0,
+                                0.5f, 0, 0, 0.6f, 0.4f, 0, 0.8f, 0.8f, 0, 1.2f, 1, 0};
+const std::vector<int32_t> counts{4, 4};
+const std::vector<float> widths{0.05f, 0.01f, 0.05f, 0.01f};  // at the root and the tip of each
+prism::CurvesDesc hair;  // cubic Bezier curves by default
+hair.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+hair.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+hair.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
+hair.widthsInterpolation = prism::Interpolation::Varying;
+prism::InstanceDesc strands;
+strands.prototype = scene.addCurves(hair);
+scene.addInstance(strands);
+```
+
+- **Volumes:** `VolumeDesc` has a list of fields. A `VolumeFieldDesc` reads a grid of an OpenVDB file (`file`, `gridName`), or takes your own values (`dims`, `values`, `indexToObject`). This adds a cloud from a file:
+
+```cpp
+prism::VolumeFieldDesc density;  // the field "density"
+density.file = "cloud.vdb";
+density.gridName = "density";    // the grid in the file
+prism::VolumeDesc cloud;
+cloud.fields = {density};
+cloud.extinction = prism::Color3(2.0f);  // per unit of density, per scene unit
+cloud.albedo = prism::Color3(0.9f);
+prism::InstanceDesc placed;
+placed.prototype = scene.addVolume(cloud);
+scene.addInstance(placed);
+```
 
 An `InstanceDesc` has a transform, materials (`faceMaterialSlots` selects one per face), visibility, light link categories, and ids for the id AOVs. `shadowCatcher` makes it a [shadow catcher](shadow_catcher.md). Geometry without a material is grey ([per format](site/materials/support.md#sources)).
 
 `InstanceDesc::prototype` is a `PrototypeId`: a `MeshId`, `SpheresId`, `CurvesId` or `VolumeId` converts to it, and `kind()` with `mesh()`, `spheres()`, `curves()` or `volume()` reads it back (the call for another kind throws `InvalidArgument`). Code that read it as a `std::variant<MeshId, SpheresId>` keeps compiling through a deprecated conversion, removed in 2.0; `std::get` and `std::visit` on the field itself no longer compile.
 
-A volume instance's first material is a MaterialX `volumematerial`; without one, `VolumeDesc`'s `extinction`, `albedo` and `anisotropy` describe the default volume of its `density` field ([volumes](site/usd_support.md#volumes)).
+A volume instance's first material is a MaterialX `volumematerial`; without one, `VolumeDesc`'s `extinction`, `albedo` and `anisotropy` describe the default volume of its `density` field ([Volumes](volumes.md), [full rules](site/usd_support.md#volumes)).
 
 Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or several time samples for [motion blur](motion_blur.md). `velocities` and `accelerations` also move points, and `normalSamples` holds the normals of a mesh whose points have several samples.
 
@@ -326,7 +374,7 @@ for (prism::usd::RenderProductSpec const& product : file.products) {
 
 ### Batch and progressive rendering
 
-`render()` blocks and returns a `RenderResult`. `prepare()` compiles and uploads before the first render.
+`render()` blocks and returns a `RenderResult`. `prepare()` compiles and uploads before the first render. Only `start()` reads `ProgressiveOptions::cpuReservedThreads` and `cpuWorkerPriority`; `render()` uses every CPU thread that `limits.threads` allows.
 
 `start()` renders in the background: a preview first, then passes that refine the image.
 
@@ -419,6 +467,7 @@ A session can render an input of a MaterialX material, for example the base colo
 
 - `Scene::diagnostics()` lists the problems of the last commit, such as failed materials and missing textures.
 - `SceneOptions::strict` makes `commit()` throw on these problems. It is off by default: `commit()` succeeds, a failed material renders with the magenta error material, and `Scene::diagnostics()` holds an `Error` entry for it. This default is part of the 1.x contract, as are the [command-line exit status](site/cli.md#exit-status) and the Hydra delegate's behaviour (warnings, no strict mode).
+- A `MaterialXFile` whose `path` does not exist is different: every `commit()` throws `NotFound` until you remove the material or the file exists.
 - `RendererOptions::log` receives the renderer's and the devices' messages, from any thread. Without it, they go to the standard error stream. `logLevel` filters them, and `debugCategories` (`"mdl"`, `"gpu"`, `"lights"`) adds debug output.
 - `commit()` also prints each diagnostic to the standard error stream; read them from `Scene::diagnostics()`.
 

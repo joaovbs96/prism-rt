@@ -60,6 +60,8 @@ inline std::filesystem::path PublishMaterialXDocument(const std::string& xml, co
         std::filesystem::path path;
         ~Cleanup() { std::error_code ec; std::filesystem::remove(path, ec); }
     } cleanup{staging};
+    // Its name is not a temporary one to a trim (cache/policy.h), which could remove it before the rename.
+    prism::cache::MarkUsed(staging);
     {
         std::ofstream output(staging, std::ios::binary | std::ios::trunc);
         output << xml;

@@ -1,21 +1,32 @@
 # Install
 
-Download a package with usdview, PrismRT Viewer and the command line, or install the Python wheel.
+Download PrismRT or PrismRT Viewer, or install the Python wheel.
 
 | You want | Get |
 | --- | --- |
-| usdview, [PrismRT Viewer](../../viewer.md) (preview) and the command line | A package from [Releases](https://github.com/joaovbs96/prism-rt/releases) |
+| To look at a USD scene or a MaterialX material | [PrismRT Viewer](../../viewer.md) (preview) |
+| usdview and the command line | The [PrismRT package](#download) |
 | `import prismrt` in your own Python, or the `prismrt` command | `pip install prismrt` |
-| The C++ SDK | A package ([use it from a release package](../../sdk.md#use-it-from-a-release-package)) |
+| The C++ SDK | The PrismRT package ([use it from a release package](../../sdk.md#use-it-from-a-release-package)) |
 | Your own changes | [A build from source](../../building.md) |
 
-The packages install nothing and need no environment variables. They contain the dependency versions listed in [Supported versions](../supported-versions.md). Each package is named `prismrt-<version>-<os>-<arch>`, and it extracts to the folder `prismrt-<version>`. `prismrt-<version>-SHA256SUMS.txt` on the release page lists the checksum of every file (`sha256sum -c` on Linux, `shasum -a 256 -c` on macOS).
+This page is about the PrismRT package and the wheel. [PrismRT Viewer](../../viewer.md#get-it) has its own page, with the steps for each system.
+
+The PrismRT packages install nothing and need no environment variables. They contain the dependency versions listed in [Supported versions](../supported-versions.md).
 
 ## Download
 
-The files of every version are on the [Releases page](https://github.com/joaovbs96/prism-rt/releases). A package is a download of about 250 to 400 MB.
-
 <!-- downloads -->
+
+A package is a download of about 200 to 400 MB. The files of every version are on the [Releases page](https://github.com/joaovbs96/prism-rt/releases). `prismrt-<version>-SHA256SUMS.txt` there lists the checksum of every file (`sha256sum --ignore-missing -c prismrt-<version>-SHA256SUMS.txt` on Linux, `shasum -a 256 --ignore-missing -c prismrt-<version>-SHA256SUMS.txt` on macOS).
+
+To check where a package comes from, use the [GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify <package> --repo joaovbs96/prism-rt
+```
+
+It passes only for a file that a workflow of PrismRT's repository on GitHub built, unchanged since. This works for the packages and for each wheel, not for the zips of wheels or the checksum file.
 
 ## Requirements
 
@@ -43,16 +54,16 @@ Other AMD GPUs, AMD on Linux and Intel GPUs are not tested yet. Results are welc
 ## Windows
 
 1. Download `prismrt-<version>-windows-x86_64.zip`.
-2. Extract it to a short folder, such as the root of a drive. The folder name can have any characters from Windows 10 version 1903 on.
+2. Extract it to a short folder, such as the root of a drive. Its path must not have the characters `^`, `%` or `;`: the launchers do not work there. Spaces, accents and other scripts work from Windows 10 version 1903 on.
 3. In the `prismrt-<version>` folder, run `prism_render.bat`. It writes `cornell_box.png`.
 
-To look at your own scenes, run `usdview.bat` or `prism_viewer.bat` ([PrismRT Viewer](#prismrt-viewer)).
+To look at your own scenes, run `usdview.bat`.
 
 Windows can warn about the programs, because they are not signed. Select **More info**, then **Run anyway**. Windows 11's Smart App Control has no such button: where it is on, it blocks every program that is neither signed nor well known. Its setting is in the Windows Security app ([Microsoft's answers](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)).
 
 ### Keep the path short
 
-Windows limits paths to 260 characters. Extract the package to a folder of at most 139 characters, or 160 if you use only the command line. If the path is too long, PrismRT stops and tells you.
+Windows limits paths to 260 characters. Extract the package to a folder whose path has at most 139 characters. If the path is too long, PrismRT stops and tells you.
 
 To remove the limit, run this in PowerShell as an administrator and restart:
 
@@ -64,7 +75,7 @@ Explorer cannot extract long paths even with this setting. Use `tar -xf` or 7-Zi
 
 ## Linux
 
-The package has usdview, [PrismRT Viewer](#prismrt-viewer), the command line, and a Python of its own with `prismrt` and `pxr`:
+The package has usdview, the command line, and a Python of its own with `prismrt` and `pxr`:
 
 ```sh
 tar -xzf prismrt-<version>-linux-x86_64.tar.gz
@@ -110,7 +121,7 @@ cd prismrt-<version>
 
 The `xattr` command is necessary because the programs are not notarized. The last command renders a sample scene to `cornell_box.png`.
 
-To look at your own scenes, run `./usdview.sh` or `./prism_viewer.sh` ([PrismRT Viewer](#prismrt-viewer)). A double click on `PrismRT Viewer.command` in the Finder starts the viewer too; on a `.sh` file it opens an editor.
+To look at your own scenes, run `./usdview.sh`.
 
 Metal works without more software: the package compiles its shaders with SPIRV-Cross. Apple's [Metal shader converter](https://developer.apple.com/metal/shader-converter/) is used only by PrismRT built from source with its headers. See [Metal shader paths](../../metal_shader_paths.md).
 
@@ -124,22 +135,13 @@ The wheels need Python 3.12 or later, on Windows x86_64, Linux x86_64 (glibc 2.2
 
 Each release also has the four wheels of each platform in one zip, `prismrt-<version>-python-<os>-<arch>.zip`. To install them instead of the ones on PyPI, extract the zip and run `pip install prismrt --find-links prismrt-<version>`. pip still downloads NumPy unless it is installed.
 
-## PrismRT Viewer
-
-The packages have a small viewer for USD scenes and MaterialX materials, `prism_viewer`. It is a preview, and [its page](../../viewer.md) describes it. It needs, also to render on the CPU:
-
-- Windows: a graphics driver with OpenGL 4.5.
-- Linux: an X11 or Wayland session, `libxkbcommon`, and a graphics driver with Vulkan and with OpenGL 4.5 and EGL. The **Open** button needs a desktop portal (`xdg-desktop-portal`). Without one, name the file after the launcher.
-- macOS: nothing more.
-
 ## Launchers
 
-The launchers are in the package's folder. They end in `.bat` on Windows and in `.sh` on Linux and macOS, where they also start through a link, such as one in a folder on your `PATH`. On macOS, `PrismRT Viewer.command` starts `prism_viewer.sh` with a double click.
+The launchers are in the package's folder. They end in `.bat` on Windows and in `.sh` on Linux and macOS, where they also start through a link, such as one in a folder on your `PATH`.
 
 | Launcher | Use |
 | --- | --- |
 | `usdview` | Opens a scene in usdview with PrismRT, or the Cornell box without arguments. On Windows you can drop a USD file on it |
-| `prism_viewer` | Opens a scene in [PrismRT Viewer](#prismrt-viewer) |
 | `prism_render` | Runs the [command line](../cli.md) |
 | `prism_python` (`python.sh` on macOS) | Runs Python with `prismrt` and `pxr` |
 | `list_devices` | Lists the render devices |
@@ -159,7 +161,7 @@ The other `PRISM_*` variables on these pages work through a launcher too, except
 
 ## Remove PrismRT
 
-Delete the package's folder and the [cache folder](../../caches.md#location). If you used PrismRT Viewer, also delete its log folder: `%TEMP%\prismrt-viewer` on Windows, `~/.local/state/prismrt-viewer` on Linux and macOS (on Linux in `$XDG_STATE_HOME`, if it is set). For the wheel, use `pip uninstall prismrt`.
+Delete the package's folder and the [cache folder](../../caches.md#location). For the wheel, use `pip uninstall prismrt`. [PrismRT Viewer](../../viewer.md#update-or-remove-it) says what it leaves behind.
 
 ## Problems
 

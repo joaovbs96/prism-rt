@@ -36,6 +36,12 @@ class _Entry:
 
 _KIND_SUFFIX = {"material": "mat", "mesh": "mesh", "instance": "inst", "spheres": "spheres", "light": "light",
                 "environment": "env", "camera": "cam", "volume": "vol"}
+_KIND_PLURAL = {"mesh": "meshes", "spheres": "spheres", "curves": "curves"}
+
+
+def _parameter_fields(entry) -> list[str]:
+    # A mesh's name is the scene's name for it, which stays.
+    return [field for field in type(entry.desc)._fields if (entry.kind, field) != ("mesh", "name")]
 
 
 class SceneParameters:
@@ -51,13 +57,13 @@ class SceneParameters:
     def _split(self, key: str):
         name, _, field = key.rpartition(".")
         entry = self._scene._entries.get(name)
-        if entry is None or entry.desc is None or field not in type(entry.desc)._fields:
+        if entry is None or entry.desc is None or field not in _parameter_fields(entry):
             raise KeyError(key)
         return entry, field
 
     def keys(self) -> list[str]:
         return [f"{entry.name}.{field}" for entry in self._scene._entries.values() if entry.desc is not None
-                for field in type(entry.desc)._fields]
+                for field in _parameter_fields(entry)]
 
     def __iter__(self):
         return iter(self.keys())
@@ -119,16 +125,19 @@ class Scene:
     # Names and handles.
     def _register(self, kind, handle, desc, name, arrays=None) -> None:
         if name is None:
-            n = self._counters.get(kind, 0)
-            while f"{kind}{n}" in self._entries:
-                n += 1
-            self._counters[kind] = n + 1
-            name = f"{kind}{n}"
+            name = self._free_name(kind)
+            self._counters[kind] = int(name[len(kind):]) + 1
         else:
             self._check_name(name)
         entry = _Entry(name, kind, handle, desc, arrays)
         self._entries[name] = entry
         self._by_handle[(kind, handle.value)] = entry
+
+    def _free_name(self, kind) -> str:
+        n = self._counters.get(kind, 0)
+        while f"{kind}{n}" in self._entries:
+            n += 1
+        return f"{kind}{n}"
 
     def _check_name(self, name) -> None:
         if name is not None and name in self._entries:
@@ -212,7 +221,7 @@ class Scene:
                 value = convert[key](value)
             elif key == "primvars":
                 value = [p if isinstance(p, _prism.Primvar) else _primvar(*p) for p in (value or [])]
-            setattr(desc, key, value)
+            _prism._set_field(desc, key, value)
         return desc
 
     def add_mesh(self, points=None, indices=None, counts=None, *, desc: _prism.MeshDesc | None = None,
@@ -242,6 +251,8 @@ class Scene:
         if uvs_interpolation is not None:
             d.uvs_interpolation = uvs_interpolation
         self._check_name(name)
+        if name is not None or not d.name:
+            d.name = name or self._free_name("mesh")  # the commit's diagnostics name the mesh
         handle = self._native.add_mesh(d)
         self._register("mesh", handle, d, name, arrays)
         return handle
@@ -490,6 +501,8 @@ class Scene:
         if entry.desc is None:
             raise InvalidArgumentError(f"'{entry.name}' was added by a loader: only its transform, visibility "
                                        "and materials (instances) can change through prismrt")
+        if entry.kind == "mesh" and "name" in fields:
+            raise TypeError("update_mesh: a mesh keeps the name it was added with")
         if entry.kind == "mesh" and set(fields) == {"points"}:
             arrays = {}
             self._mesh_desc(entry.desc, fields, arrays)
@@ -636,7 +649,7 @@ class Scene:
         counts: dict[str, int] = {}
         for entry in self._entries.values():
             counts[entry.kind] = counts.get(entry.kind, 0) + 1
-        text = ", ".join(f"{kind if kind.endswith('s') else kind + 's'}={n}" for kind, n in counts.items())
+        text = ", ".join(f"{_KIND_PLURAL.get(kind, kind + 's')}={n}" for kind, n in counts.items())
         return f"Scene(revision={self.revision}, {text or 'empty'}, pending_edits={self.pending_edits})"
 
 

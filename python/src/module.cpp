@@ -11,6 +11,20 @@
 
 #include "bindings.h"
 
+#ifdef __linux__
+#include <tbb/global_control.h>
+// Classic TBB gives its version here, oneTBB only in version.h. That header is
+// not read for classic TBB: it could be the one of a oneTBB in the system.
+#if !defined(TBB_INTERFACE_VERSION) && __has_include(<tbb/version.h>)
+#include <tbb/version.h>
+#endif
+// tbb::attach came with oneTBB 2021.6. Older versions, classic TBB among them,
+// do not open libtcm (oneTBB 2021.11 and later do) and need no handle.
+#if defined(TBB_INTERFACE_VERSION) && TBB_INTERFACE_VERSION >= 12060
+#define PRISM_KEEP_TBB_UNTIL_PROCESS_END
+#endif
+#endif
+
 namespace prism::python {
 
 namespace {
@@ -55,6 +69,25 @@ void RaiseError(ErrorCode code, const char* message)
 
 [[noreturn]] void Throw(ErrorCode code, std::string const& message) { throw prism::Error(code, message); }
 
+void SetField(nb::handle object, nb::handle name, nb::handle value)
+{
+    if (PyObject_SetAttr(object.ptr(), name.ptr(), value.ptr()) == 0) return;
+    nb::python_error error;
+    if (!error.matches(PyExc_TypeError)) throw error;
+    const std::string text = nb::cast<std::string>(nb::str(error.value()));
+    std::string message = nb::cast<std::string>(object.type().attr("__name__")) + "." +
+                          nb::cast<std::string>(nb::str(name)) + ": ";
+    // The setter's signature in nanobind's message: "(self, arg: float, /) -> None".
+    constexpr std::string_view begin = "(self, arg: ", end = ", /)";
+    const size_t first = text.find(begin);
+    const size_t last = first == std::string::npos ? first : text.find(end, first);
+    message += last == std::string::npos
+        ? text
+        : "expected " + text.substr(first + begin.size(), last - first - begin.size()) + ", got " +
+              nb::cast<std::string>(value.type().attr("__name__"));
+    throw nb::type_error(message.c_str());
+}
+
 std::string Normalized(std::string_view name)
 {
     std::string out;
@@ -76,6 +109,8 @@ void BindModule(nb::module_& m)
             PyErr_SetString(PyExc_RuntimeError, Utf8Text(error.what()).c_str());
         }
     });
+    m.def("_set_field", &SetField, "object"_a, "name"_a, "value"_a.none(),
+          "object.name = value; a TypeError names the field (the package's keywords).");
     m.def("_set_error_classes", [](nb::dict classes) { ErrorClasses() = classes; },
           "Hands over the exception classes by code name (prismrt/errors.py).");
 
@@ -125,6 +160,7 @@ void BindModule(nb::module_& m)
             d["separate_dome"] = defaults::kSeparateDome;
             d["viewport_denoise"] = defaults::kViewportDenoise;
             d["final_denoise"] = defaults::kFinalDenoise;
+            d["denoise_memory_budget_mib"] = defaults::kDenoiseMemoryBudgetMiB;
             return d;
         },
         "The built-in defaults of every front end (include/prism/defaults.h), by snake_case name.");
@@ -156,6 +192,7 @@ void BindModule(nb::module_& m)
             d["cpu_worker_priority"] = nb::cast(e.cpuWorkerPriority);
             d["cpu_reserved_threads"] = e.cpuReservedThreads;
             d["keep_pass_scratch"] = e.keepPassScratch;
+            d["denoise_memory_budget_mib"] = e.denoiseMemoryBudgetMiB;
             return d;
         },
         "The defaults the PRISM_* environment variables give (EnvironmentDefaults()), by snake_case name.");
@@ -174,10 +211,39 @@ void BindModule(nb::module_& m)
 
 } // namespace prism::python
 
+#ifdef PRISM_KEEP_TBB_UNTIL_PROCESS_END
+namespace {
+
+// Keeps oneTBB's scheduler, and with it the libraries oneTBB opened, until the
+// process is gone. oneTBB opens libtcm.so.1 where the system has one. exit()
+// first drops the main thread's reference to the scheduler and then runs
+// libtcm's own exit handler, while the last worker thread to end closes libtcm:
+// the main thread then runs code that is no longer mapped and the process ends
+// with SIGSEGV, after a complete render. Programs that show USD stages through
+// Hydra, usdview and usdrecord among them, never close libtcm, and the command
+// line ends well.
+//
+// Taken at the interpreter's exit and not at import: a handle held earlier
+// would fix the scheduler's stack size, make tbb::finalize fail for other
+// users of oneTBB in the process, and be inherited by forked children.
+void KeepTbbUntilProcessEnd()
+{
+    nb::module_::import_("atexit").attr("register")(nb::cpp_function([] {
+        static auto* handle = new tbb::task_scheduler_handle(tbb::attach{});  // leaked on purpose
+        (void)handle;
+    }));
+}
+
+} // namespace
+#endif
+
 NB_MODULE(_prism, m)
 {
     // Objects the interpreter still holds at exit are released by the process.
     nb::set_leak_warnings(false);
     prism::python::WatchPythonExit();
+#ifdef PRISM_KEEP_TBB_UNTIL_PROCESS_END
+    KeepTbbUntilProcessEnd();
+#endif
     prism::python::BindModule(m);
 }

@@ -21,6 +21,12 @@ Denoise, tinygltf, tinyobjloader and others), each under its own licence. They
 are listed, with their licences, in THIRD_PARTY_NOTICES.md; binary packages
 carry each component's licence file in their licenses folder.
 
+Sample scenes
+-------------
+
+The sample scenes are licensed under the Creative Commons Attribution 4.0
+International licence, not the Apache License; assets/ATTRIBUTION.md says more.
+
 Third-party assets
 ------------------
 

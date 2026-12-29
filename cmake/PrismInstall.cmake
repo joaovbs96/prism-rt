@@ -78,26 +78,14 @@ if(PRISM_INSTALL_ASSETS)
         endif()
     endforeach()
 endif()
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes")
-    install(DIRECTORY assets/scenes/
-        DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/scenes"
-        PATTERN "ShaderballCarPaint.usda" EXCLUDE)
-    # The shader ball sample names the preview's files, which are under the
-    # library directory except on Windows: it is installed with the path from
-    # the installed scene to them.
-    set(_prism_sample "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/ShaderballCarPaint.usda")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_prism_sample}")
-    file(RELATIVE_PATH _prism_sample_resources "/prefix/${CMAKE_INSTALL_BINDIR}/assets/scenes"
-        "/prefix/${_prism_preview_destination}")
-    file(READ "${_prism_sample}" _prism_sample_text)
-    string(REPLACE "@../../resources/" "@${_prism_sample_resources}/" _prism_sample_text "${_prism_sample_text}")
-    file(WRITE "${CMAKE_BINARY_DIR}/sample-scenes/ShaderballCarPaint.usda" "${_prism_sample_text}")
-    install(FILES "${CMAKE_BINARY_DIR}/sample-scenes/ShaderballCarPaint.usda"
-        DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/scenes")
-    # Its material, and the licences of the samples.
-    install(FILES assets/materials/open_pbr_car_paint.mtlx DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/materials")
-    install(FILES assets/ATTRIBUTION.md DESTINATION "${CMAKE_INSTALL_BINDIR}/assets")
+# The sample scenes, each in its folder with its credits and licence. When they are not fetched, only the copies
+# that assets/scenes keeps.
+if(PRISM_SAMPLES)
+    install(DIRECTORY "${PRISM_SAMPLES_ROOT}/scenes/" DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/scenes")
+else()
+    install(DIRECTORY assets/scenes/ DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/scenes")
 endif()
+install(FILES assets/ATTRIBUTION.md DESTINATION "${CMAKE_INSTALL_BINDIR}/assets")
 if(PRISM_BUILD_HYDRA)
     # hdPrism and hdPrismImaging sit four levels below the library directory
     # that holds the prism libraries (lib/usd/plugins/prism/plugin).

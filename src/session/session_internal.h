@@ -120,6 +120,16 @@ struct PRISM_INTERNAL_API SessionAccess {
     // Whether the caller keeps the image's alpha (it does, unless this says not): without
     // it, glass before a transparent background is ordinary glass. For the next render().
     static void setOutputAlpha(Session& session, bool alpha);
+    // The threads the next render()s of a CPU device leave free (at least one renders) and their
+    // priority, as ProgressiveOptions has them for progressive rendering. Without this call a
+    // render() takes every thread, whatever those options say.
+    static void setRenderThreads(Session& session, int reserved, CpuWorkerPriority priority);
+    // What the last render()'s CPU work ran with, as seen from inside it (concurrency 0: none yet).
+    struct RenderThreads {
+        int concurrency = 0;
+        CpuWorkerPriority priority = CpuWorkerPriority::Normal;
+    };
+    static RenderThreads renderThreads(Session const& session);
     // The next run starts a new accumulation.
     static void restartAccumulation(Session& session);
     static int accumulatedSamples(Session const& session);

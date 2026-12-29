@@ -117,6 +117,7 @@ inline constexpr char denoiseEnabled[] = "prism:denoise:enabled";
 inline constexpr char denoiseInterval[] = "prism:denoise:interval";
 inline constexpr char denoiseQuality[] = "prism:denoise:quality";
 inline constexpr char denoisePrefilter[] = "prism:denoise:prefilter";
+inline constexpr char denoiseMemoryBudgetMiB[] = "prism:denoise:memoryBudgetMiB";
 
 inline constexpr char previewEnabled[] = "prism:preview:enabled";
 inline constexpr char adaptivePreview[] = "prism:preview:adaptive";
@@ -258,6 +259,7 @@ inline constexpr Entry kTable[] = {
     {5, key::denoiseInterval, "Denoise every N passes", List::everyday},
     {5, key::denoiseQuality, "Denoise quality (fast, balanced, high)", List::everyday, "fast,balanced,high"},
     {5, key::denoisePrefilter, "Denoise the albedo and normal first"},
+    {5, key::denoiseMemoryBudgetMiB, "Denoiser memory limit (MiB, 0 unlimited)"},
 
     {6, key::previewEnabled, "Preview before the full-resolution passes", List::everyday},
     {6, key::adaptivePreview, "Adaptive preview", List::everyday},
@@ -310,7 +312,8 @@ struct Range {
 // The ranges follow the clamps the delegate applies (task_delegate settings
 // code, render_defaults.h) and the CLI's validation. Exceptions inside a
 // range: gpuTextureBudgetMiB is 0 or at least 64 (other values are raised to
-// 64), previewMaxDimension is 0 or 16 to 1024, gpuTexturePrecision is 8 or 16,
+// 64), denoiseMemoryBudgetMiB is 0 or at least 512 (raised to 512),
+// previewMaxDimension is 0 or 16 to 1024, gpuTexturePrecision is 8 or 16,
 // and the cache counts are whole numbers.
 inline constexpr Range kRanges[] = {
     {key::samples, 1, kIntMax, 1, 4096},
@@ -352,6 +355,7 @@ inline constexpr Range kRanges[] = {
     {key::cpuReservedThreads, 0, 1024, 0, 16},
 
     {key::denoiseInterval, 1, kIntMax},
+    {key::denoiseMemoryBudgetMiB, 0, kIntMax, 0, 8192, 512},
 
     {key::previewTargetMs, 1, 1000},
     {key::previewMaxDimension, 0, 1024},

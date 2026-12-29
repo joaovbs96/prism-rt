@@ -11,7 +11,7 @@ PrismRT --self-test [report file]
 python -m prismrt.self_test [report file]
 ```
 
-In a package, use `prism_render.bat --self-test` or `./prism_render.sh --self-test`. Without a file name the report is `prismrt-self-test-<date>-<time>.txt` in the current folder (in the temporary folder if the current one cannot be written). A file that is not a self-test report is never replaced.
+In the PrismRT package, use `prism_render.bat --self-test` or `./prism_render.sh --self-test`. Without a file name the report is `prismrt-self-test-<date>-<time>.txt` in the current folder (in the temporary folder if the current one cannot be written). A file that is not a self-test report is never replaced.
 
 The exit code is 0 when no test failed, and 1 when a test failed or did not come back, or no report could be written.
 
@@ -50,7 +50,7 @@ One text file: a readable summary, then the same content as JSON.
 - The operating system, the CPU and its threads, and the memory size.
 - For each Vulkan GPU: name, vendor, driver and driver version, API version, memory, and the extensions, limits and features PrismRT uses. For Metal, the device name.
 - The names (not the values) of the `PRISM_*`, `VK_*` and `OCIO` environment variables that are set.
-- Each test's result, numbers, error messages and the renderer's warnings.
+- Each test's result, numbers, error messages and what the renderer printed meanwhile (at most 30 lines).
 
 The user, host and domain names of the machine are removed from every text. From a line with a path or an e-mail address, the rest of the line is removed too (the file name of a PrismRT source file is kept: it says where a shader failed). Read the file before you share it.
 

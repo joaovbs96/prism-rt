@@ -104,6 +104,7 @@ def test_environment_defaults_match_the_option_structures():
     assert progressive.cpu_reserved_threads == e["cpu_reserved_threads"]
     assert progressive.cpu_worker_priority == e["cpu_worker_priority"]
     assert progressive.keep_pass_scratch == e["keep_pass_scratch"]
+    assert prism.DenoiseSettings().memory_budget_mib == e["denoise_memory_budget_mib"]
     # The built-in structs ignore the environment.
     built_in = prism.RenderSettings.built_in()
     assert built_in.texture_streaming == prism.defaults()["texture_streaming"]

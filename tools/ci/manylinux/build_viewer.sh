@@ -4,10 +4,9 @@
 #
 #   build_viewer.sh <jobs>
 #
-# /src/viewer and /src/host are the two checkouts, read-only. Their sources are not public,
-# so no image layer and no log may hold them: the compilers' output goes to /viewer/output.log only.
-# /viewer is the output folder, which also gets the prefix prism-viewer-<commit>-<commit>. Rust comes
-# from rustup at the version of tools/deps.json.
+# /viewer is the output folder, which gets the prefix prism-viewer-<commit>-<commit>. The checkouts
+# /src/viewer and /src/host, where they are mounted, replace the clones of the two repositories. Rust
+# comes from rustup at the version of tools/deps.json.
 set -euo pipefail
 jobs=$1
 source=/src/prismrt
@@ -16,7 +15,6 @@ rustup=1.29.0
 rustup_sha256=4acc9acc76d5079515b46346a485974457b5a79893cfb01112423c89aeb5aa10
 
 find /viewer -mindepth 1 -delete
-trap 'cp /work/viewer/output.log /viewer/ 2>/dev/null || true' EXIT
 
 retry() { python3 -I "$source/tools/ci/retry.py" -- "$@"; }
 # The host's EGL context.
@@ -33,9 +31,12 @@ retry /work/rustup-init -y --no-modify-path --profile minimal --default-toolchai
 # The private CPython first, as in the prism-usdview stage: FindPython takes its python3.12-config.
 PATH=$(echo /deps/usdview/python-*/bin):$HOME/.cargo/bin:$PATH
 export PATH
-# The checkouts belong to the user who mounted them.
-git config --global --add safe.directory '*'
-python3 "$source/tools/build_viewer.py" --prism-build /build --root /viewer --work-dir /work/viewer \
-    --viewer-source /src/viewer --host-source /src/host --jobs "$jobs"
-# Debug information names the private source files.
-strip --strip-unneeded /viewer/prism-viewer-*/bin/*
+checkouts=()
+if [ -d /src/viewer ]; then
+    # They belong to the user who mounted them.
+    git config --global --add safe.directory '*'
+    checkouts=(--viewer-source /src/viewer --host-source /src/host)
+fi
+python3 -I "$source/tools/ci/retry.py" --attempts 2 --delay 30 -- \
+    python3 "$source/tools/build_viewer.py" --prism-build /build --root /viewer --work-dir /work/viewer \
+    --jobs "$jobs" ${checkouts[@]+"${checkouts[@]}"}

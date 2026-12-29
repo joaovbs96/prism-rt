@@ -47,11 +47,6 @@ jobs:
   windows:
     needs: [paths]
     uses: ./.github/workflows/windows.yml
-    secrets: # PrismRT Viewer's sources
-      VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
-      VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
-      VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
-      VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
       actions: read # another run's dependency bundle
@@ -63,11 +58,6 @@ jobs:
   linux:
     needs: [paths]
     uses: ./.github/workflows/linux.yml
-    secrets: # PrismRT Viewer's sources
-      VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
-      VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
-      VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
-      VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
       actions: read # another run's dependency bundle
@@ -80,11 +70,6 @@ jobs:
   macos:
     needs: [paths]
     uses: ./.github/workflows/macos.yml
-    secrets: # PrismRT Viewer's sources
-      VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
-      VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
-      VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
-      VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
       actions: read # another run's dependency bundle

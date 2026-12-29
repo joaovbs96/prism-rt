@@ -1,12 +1,12 @@
 # Command line
 
-`PrismRT` renders a USD, glTF or OBJ scene, or a MaterialX material, to an image file.
+`PrismRT` renders a USD, glTF or OBJ scene, or a MaterialX material, to an image file. The packages and the wheel also open [pbrt-v4 and Mitsuba 3 scenes](../scene_plugins.md).
 
 ```sh
 PrismRT --scene scene.usda --camera /World/Camera --spp 256 --output render.exr
 ```
 
-In a package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`. In a build, first run `. .\prism_env.ps1` (`. ./prism_env.sh` on Linux and macOS). The sample scenes and materials are in `assets` in the repository and in `bin/assets` in a package.
+In the PrismRT package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`. In a build, first run `. .\prism_env.ps1` (`. ./prism_env.sh` on Linux and macOS). The sample scenes and materials are in `assets` in the repository and in `bin/assets` in the package.
 
 ## Examples
 
@@ -19,6 +19,12 @@ PrismRT --scene model.glb --camera-position 3,2,4 --camera-target 0,0.5,0 --outp
 
 # A scene on a studio backdrop, from a camera that frames it
 PrismRT --scene robot.glb --backdrop light --output robot.png
+
+# The objects of a scene and their shadow on a transparent background, to lay over a photo
+PrismRT --scene scene.usda --camera /World/Camera --shadow-catcher /World/Floor --dome-camera-visibility false --output shadow.exr
+
+# A pbrt-v4 or Mitsuba 3 scene, from the camera that the file sets
+PrismRT --scene scene.pbrt --output pbrt.png
 
 # A material on the shaderball
 PrismRT --material assets/materials/open_pbr_car_paint.mtlx --spp 64 --output paint.png
@@ -84,7 +90,7 @@ The other options for sampling, light paths, geometry, materials, devices, denoi
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `--scene FILE` | | The scene: USD, glTF, GLB or OBJ |
+| `--scene FILE` | | The scene: USD, glTF, GLB or OBJ. Also pbrt-v4 (`.pbrt`) and Mitsuba 3 (`.xml`) where PrismRT has the [plugins](../scene_plugins.md) |
 | `--camera PATH` | The RenderSettings' camera | A USD camera path, or the name or index of a glTF camera |
 | `--camera-position X,Y,Z`, `--camera-target X,Y,Z` | | A camera at a position, looking at a target. Replaces `--camera` |
 | `--camera-up X,Y,Z` | 0,1,0 | Up direction of that camera |
@@ -147,7 +153,7 @@ The backdrop's camera renders unless `--camera` or `--camera-position` is given;
 | `--material FILE` | Renders a `.mtlx` or `.mtl` material on the [shaderball](../material_preview.md), at 512x512 by default |
 | `--material-name NAME` | Selects a material of the file. The default is the first |
 | `--export-mtlx FILE` | Writes the MaterialX document that an `.mtl` material converts to |
-| `--strict` | Stops with an error if a material or texture fails to load |
+| `--strict` | Stops with an error if a material or texture fails to load, or if the `.vdb` file of a volume is missing |
 
 ## Output
 
@@ -184,6 +190,8 @@ EXR files hold linear colour in the working space, or in `--output-space`. Other
 | Option | Effect |
 | --- | --- |
 | `--threads N` | Limits the CPU threads. The default is `PRISM_THREADS`, else all threads |
+| `--cpu-reserved-threads N` | Leaves N CPU threads free for other programs while the CPU renders. The default is 0 |
+| `--cpu-worker-priority below` | On Windows, runs the CPU render threads below normal priority. The default is `normal` |
 | `--no-progress` | Hides the progress line |
 | `--no-banner` | Hides the version header |
 | `--profile` | Prints a `[PrismProfile]` JSON line after the render (stage times, sample counts, texture counters). `PRISM_PROFILE=1` does the same |
@@ -200,7 +208,7 @@ EXR files hold linear colour in the working space, or in `--output-space`. Other
 | `--cache-max-age-days N` | `PRISM_CACHE_MAX_AGE_DAYS` | 30 | Days to keep unused textures and materials. 0: no limit |
 | `--shader-cache-max-age-days N` | `PRISM_SHADER_CACHE_MAX_AGE_DAYS` | 60 | Days to keep unused shaders. 0: no limit |
 | `--cache-recent-use-hours N` | `PRISM_CACHE_RECENT_USE_HOURS` | 24 | Keeps files used within this time when the cache is over its limit. 0: off |
-| `--cache-min-free-gb N` | `PRISM_CACHE_MIN_FREE_GB` | 10% of the volume, 2 to 10 | Free space to leave on the volume |
+| `--cache-min-free-gb N` | `PRISM_CACHE_MIN_FREE_GB` | 10% of the volume, 2 to 10 | Free space to leave on the volume. 0: the default |
 
 Sizes are in GiB: the `gb` and `GB` names mean GiB. The volume is the one that holds the cache folder. `PRISM_CACHE_VERBOSE=1` logs what the cache does. RenderSettings cannot change the cache settings. See [Caches](../caches.md).
 
@@ -213,6 +221,7 @@ These options do not render.
 | `--help` | Prints all options |
 | `--version` | Prints the version and build information |
 | `--list-devices` | Lists the render devices |
+| `--self-test [FILE]` | [Checks the machine](../self_test.md) and writes a report |
 | `--cache-info` | Shows the cache folders, sizes and limits |
 | `--cache-trim` | Cleans the caches now |
 | `--clear-cache [textures\|materials\|shaders\|all]` | Deletes cached files that no PrismRT process uses |
@@ -222,7 +231,7 @@ These options do not render.
 | Status | Meaning |
 | --- | --- |
 | 0 | The image was written and every material loaded, or a command that runs alone finished (`--help`, `--version`, `--list-devices`, the cache commands), or no test of `--self-test` failed |
-| 1 | A test of `--self-test` failed or no report could be written; the run failed (a bad option or value, a scene that does not load, no camera), or a material did not load. With `--strict`, also if a texture is missing |
+| 1 | A test of `--self-test` failed or no report could be written; the run failed (a bad option or value, a scene that does not load, no camera), or a material did not load. With `--strict`, also if a texture or the `.vdb` file of a volume is missing |
 
 PrismRT sets no other status; a run that you interrupt ends with the one of your system. Without `--strict`, a run with a failed material still writes the image, with that material in magenta, and exits with status 1. With `--strict` it exits with status 1 before writing an image. The same status applies on every device.
 

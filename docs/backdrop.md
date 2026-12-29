@@ -25,7 +25,7 @@ Both give the same image. USD, glTF and OBJ files work.
 
 The backdrop is a matte surface. The key light is a square soft box above the front of the subject. Both looks are built in: no image files are needed.
 
-While the backdrop is on, only its own lights light the scene. The scene's lights, domes and `--env` are not used. Emissive surfaces still glow. The scene's [shadow catchers](shadow_catcher.md) are left out and do not count for its bounds: the backdrop takes their place.
+While the backdrop is on, only its own lights light the scene. The scene's lights and domes are not used. On the command line, `--env` or `--env-color` replaces the backdrop's dome. Emissive surfaces still glow. The scene's [shadow catchers](shadow_catcher.md) are left out and do not count for its bounds: the backdrop takes their place.
 
 ## Shapes
 
@@ -105,11 +105,11 @@ In each row, the third picture is the difference of the other two, made four tim
 
 </div>
 
-The scenes are `assets/scenes/BackdropWalls.usda` and `assets/scenes/BackdropToys.usda`. These commands make the pictures of the first row, the last one the difference, with OpenImageIO's `oiiotool`:
+The scenes are the [sample scenes](site/samples.md) [BackdropWalls](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/BackdropWalls/README.md) and [BackdropToys](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/BackdropToys/README.md). In the folder of BackdropWalls, these commands make the pictures of the first row, the last one the difference, with OpenImageIO's `oiiotool`:
 
 ```
-PrismRT --scene assets/scenes/BackdropWalls.usda --camera /World/Camera --backdrop light --spp 4096 --adaptive-threshold 0 --denoise none --output color.png
-PrismRT --scene assets/scenes/BackdropWalls.usda --camera /World/Camera --backdrop light --backdrop-light-bounce neutral --spp 4096 --adaptive-threshold 0 --denoise none --output neutral.png
+PrismRT --scene BackdropWalls.usda --camera /World/Camera --backdrop light --spp 4096 --adaptive-threshold 0 --denoise none --output color.png
+PrismRT --scene BackdropWalls.usda --camera /World/Camera --backdrop light --backdrop-light-bounce neutral --spp 4096 --adaptive-threshold 0 --denoise none --output neutral.png
 oiiotool color.png neutral.png --absdiff --mulc 4 -o difference.png
 ```
 

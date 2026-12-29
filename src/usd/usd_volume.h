@@ -34,11 +34,12 @@ struct VolumeFieldSource {
 // (relative to the layer that authored it), the grid by name (else the file's
 // first density grid). Other fields, fields that are not scalar OpenVDB grids
 // and a file that does not exist are warnings (once per message); nullopt when
-// the volume cannot render.
+// the volume cannot render. `missingFiles` takes the file paths that lead to no file, as authored.
 PRISM_USD_INTERNAL_API std::optional<VolumeDesc> MakeVolumeDesc(std::string const& volumePath,
                                                                 std::vector<VolumeFieldSource> const& fields,
                                                                 pxr::ArResolverContext const& context,
-                                                                std::vector<std::string> const& materialFields = {});
+                                                                std::vector<std::string> const& materialFields = {},
+                                                                std::vector<std::string>* missingFiles = nullptr);
 
 // Warns once that a volume moves while the shutter is open: it renders where it is at the frame time.
 PRISM_USD_INTERNAL_API void WarnMoving(std::string const& volumePath);

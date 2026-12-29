@@ -78,6 +78,13 @@ public:
         Fail(std::move(reason));
         _wrong.store(true);
     }
+    // Why the render device never keeps a picture on the card, which is named before any other reason;
+    // empty when it can.
+    void SetDeviceReason(std::string reason)
+    {
+        std::lock_guard lock(_mutex);
+        _device = std::move(reason);
+    }
     // The tasks that drew last: the host's own (StockCardOutput), or PrismRT's.
     void SetStock(bool stock) { _stock.store(stock); }
     bool Stock() const { return _stock.load(); }
@@ -106,6 +113,7 @@ public:
     {
         if (!_enabled.load()) return {};
         std::lock_guard lock(_mutex);
+        if (!_device.empty() && !_onCard.load()) return _device;
         if (_failed.load()) return _reason;
         if (_wrong.load()) return "the graphics driver does not copy previews as they are";
         if (_viewports.load() == 0) return _notNow.empty() ? "no viewport that takes them has drawn" : _notNow;
@@ -140,7 +148,7 @@ public:
     void StockEmpty(std::string const &reason, bool notNow)
     {
         std::lock_guard lock(_mutex);
-        ++_stockEmpty[reason];
+        ++_stockEmpty[_device.empty() || !_enabled.load() ? reason : _device];
         _notNow = notNow ? reason : std::string();
     }
     uint64_t StockAnswers() const
@@ -172,7 +180,7 @@ private:
     std::atomic<std::thread::id> _renderThread{};
     mutable std::mutex _mutex;
     CardReadScore _score;
-    std::string _reason, _refusal, _notNow;
+    std::string _reason, _refusal, _notNow, _device;
     uint64_t _stockAnswers = 0;
     std::map<std::string, uint64_t> _stockEmpty;
 };

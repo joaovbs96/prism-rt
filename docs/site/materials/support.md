@@ -28,11 +28,12 @@ A material that fails to load renders magenta, and the log gives the reason. Wit
 | Reflection and transmission | Diffuse, metal, glass, sheen, thin film, coats and mixes |
 | Subsurface scattering | Random walk. The `sssFallback` [setting](../../hydra_settings.md#materials-prismmaterials) (`--sss-fallback true`) renders it as diffuse |
 | Hair | `chiang_hair_bsdf`, on [curves](../../curves.md) |
+| Volumes | Clouds, smoke and fire from OpenVDB files, with a MaterialX `volumematerial`, on every device ([Volumes](../../volumes.md)) |
 | Coloured glass and liquids | Absorption along the path inside the object. Nested dielectrics, such as a liquid in a glass, work |
 | Emission | Emissive surfaces light the scene, including textured emission |
 | Opacity | Cut-outs and fractional opacity, such as leaves, fences and gauze. Opacity does not tint the light that passes: for coloured glass, use transmission |
 | Textures | The formats that the OpenImageIO of our packages and wheels reads (see [File formats](../usd_support.md#file-formats)), UDIM, colour spaces, mipmaps |
-| Displacement | Applied when the scene loads |
+| Displacement | Applied when the scene loads, and in Hydra again after an edit. Each subset's material displaces its own faces ([USD support](../usd_support.md#geometry)) |
 | Primvars | Materials read them with `geompropvalue` nodes |
 | Normal maps and bump | Supported. Where a map tilts the normal so far that light would reflect into the surface, PrismRT tilts it back towards the geometry normal |
 | Material AOVs | Any material value as an [EXR layer](../../hydra_settings.md#material-aovs), from the command line, C++ and Python, or as an [AOV of a Hydra host](../../hydra.md#material-aovs) |
@@ -58,7 +59,7 @@ A material that fails to load renders magenta, and the log gives the reason. Wit
 
 ## Limitations
 
-- The GPU devices read 2D textures only. A material that reads a 3D texture (an MDL `texture_3d`, such as volume coefficients from a grid) fails to compile on the GPU devices, and the log gives the reason. Render such materials with `--device cpu`.
+- Inside a surface material, the GPU devices read 2D textures only. A surface material that reads a 3D texture (an MDL `texture_3d`) fails to compile on the GPU devices, and the log gives the reason. Render it with `--device cpu`. This is not about [OpenVDB volumes](../../volumes.md): they render on every device.
 
 ## Versions and repairs
 

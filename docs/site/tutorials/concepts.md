@@ -5,7 +5,7 @@ The C++ and Python APIs have the same three objects:
 | Object | Holds | Create it with |
 | --- | --- | --- |
 | `Renderer` | Options, colour management, the material compiler and the caches | `prism::Renderer()`, `prismrt.Renderer()` |
-| `Scene` | Meshes, spheres, instances, materials, lights, environments and cameras | `renderer.createScene()`, `renderer.create_scene()` |
+| `Scene` | Meshes, spheres, curves, volumes, instances, materials, lights, environments and cameras | `renderer.createScene()`, `renderer.create_scene()` |
 | `Session` | A device, render settings, an image size and AOVs | `renderer.createSession(scene, options)`, `renderer.create_session(scene, ...)` |
 
 They are cheap handles. A session keeps its scene alive, and a scene its renderer.
@@ -37,7 +37,7 @@ They are cheap handles. A session keeps its scene alive, and a scene its rendere
 
 ## Objects in a scene
 
-- Meshes and sphere sets are *prototypes*. An *instance* places a prototype with a transform and materials. Many instances can share one prototype.
+- Meshes, sphere sets, curves and volumes are *prototypes*. An *instance* places a prototype with a transform and materials. Many instances can share one prototype.
 - Objects are identified by handles, such as `MeshId`. Python also accepts their names.
 - Transforms are 4x4 matrices in USD's layout: row vectors, with the translation in the last row. Cameras look along their local -Z axis.
 - Edit a scene from one thread at a time. Sessions can render meanwhile.

@@ -146,6 +146,7 @@ ViewSetup Setup(SessionOptions const& options, Scene const& scene, bool batch)
         setup.lightAovs |= LightAov(aov);
         setup.traced |= aov == Aov::Color || aov == Aov::Denoised || LightAov(aov);
     }
+    Check(!options.denoise || options.denoise->memoryBudgetMiB >= 0, "denoise settings: memoryBudgetMiB must be nonnegative");
     setup.denoise = setup.traced && (options.denoise.has_value() || wants(Aov::Denoised));
     if (setup.denoise && !device::DenoisingAvailable()) {
         std::string reason;
@@ -233,6 +234,13 @@ void Session::Impl::restartProgressive()
         stopRun.store(true);
     }
     controlChanged.notify_all();
+}
+
+// A running accumulation stops and goes on with the current options.
+void Session::Impl::resumeProgressive()
+{
+    std::lock_guard lock(control);
+    if (active && state == SessionState::Running) stopRun.store(true);
 }
 
 material::PlanCounts Session::Impl::materialPlan() const
@@ -451,12 +459,23 @@ void Session::setUvLayout(std::optional<UvLayout> const& layout)
 void Session::setDenoise(std::optional<DenoiseSettings> const& denoise, bool denoisedColor)
 {
     Check(!denoisedColor || denoise, "denoisedColor needs denoise settings");
+    Check(!denoise || denoise->memoryBudgetMiB >= 0, "denoise settings: memoryBudgetMiB must be nonnegative");
+    bool onlyMemory = false;
     {
         std::lock_guard lock(m_impl->optionsMutex);
+        if (auto const& before = m_impl->current.denoise;
+            before && denoise && m_impl->current.denoisedColor == denoisedColor &&
+            before->memoryBudgetMiB != denoise->memoryBudgetMiB) {
+            DenoiseSettings other = *before;
+            other.memoryBudgetMiB = denoise->memoryBudgetMiB;
+            onlyMemory = other == *denoise;
+        }
         m_impl->current.denoise = denoise;
         m_impl->current.denoisedColor = denoisedColor;
     }
-    m_impl->restartProgressive();
+    // The memory limit changes no samples: the accumulation goes on.
+    if (onlyMemory) m_impl->resumeProgressive();
+    else m_impl->restartProgressive();
 }
 
 void Session::prepare()
@@ -816,6 +835,17 @@ bool SessionAccess::runHosted(Session& session, HostedRun const& hosted, session
 }
 
 void SessionAccess::setOutputAlpha(Session& session, bool alpha) { session.m_impl->outputAlpha = alpha; }
+void SessionAccess::setRenderThreads(Session& session, int reserved, CpuWorkerPriority priority)
+{
+    std::lock_guard lock(session.m_impl->renderMutex);
+    session.m_impl->reservedThreads = std::max(0, reserved);
+    session.m_impl->workerPriority = priority;
+}
+SessionAccess::RenderThreads SessionAccess::renderThreads(Session const& session)
+{
+    std::lock_guard lock(session.m_impl->renderMutex);
+    return session.m_impl->renderThreads;
+}
 void SessionAccess::restartAccumulation(Session& session) { session.m_impl->engine->samples.store(0); }
 int SessionAccess::accumulatedSamples(Session const& session) { return int(session.m_impl->engine->samples.load()); }
 

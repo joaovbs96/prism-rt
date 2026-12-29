@@ -50,6 +50,7 @@ renderer.prepareDevice(prism::DevicePreference::Auto);   // returns at once
 auto session = renderer.createSession(scene, options);   // options.device = Auto
 ```
 
+- A device in the call wins over `PRISM_DEVICE`, also `"auto"`. Leave the argument out to use the variable.
 - Pass the same device to `prepare_device` and `create_session`. The next session takes the prepared device, once. Another device replaces it.
 - Errors and CPU fallbacks are reported by `create_session`.
 - The optional `settings` argument (and keywords in Python) says which `RenderSettings` the session will use, so the right shaders are chosen.

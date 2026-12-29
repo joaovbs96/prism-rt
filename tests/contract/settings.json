@@ -71,6 +71,14 @@
    "probe": null,
    "cli_effects": {}
   },
+  "prism:denoise:memoryBudgetMiB": {
+   "type": "int",
+   "default": 1024,
+   "probe": "3",
+   "cli_effects": {
+    "denoiseMemoryBudgetMiB": 3
+   }
+  },
   "prism:denoise:prefilter": {
    "type": "bool",
    "default": true,

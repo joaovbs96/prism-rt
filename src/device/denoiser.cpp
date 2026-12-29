@@ -2,6 +2,7 @@
 
 #include "denoiser.h"
 #include "core/delay_load.h"
+#include "core/denoise_memory_limit.h"
 
 #if PRISM_HAS_OIDN
 #include <OpenImageDenoise/oidn.hpp>
@@ -37,6 +38,12 @@ bool ParseDenoiseQuality(std::string_view text, DenoiseQuality* quality)
             return true;
         }
     return false;
+}
+
+int OidnMaxMemoryMB(DenoiseSettings const& settings)
+{
+    const int limit = defaults::ClampDenoiseMemoryBudgetMiB(settings.memoryBudgetMiB);
+    return limit > 0 ? limit : -1;
 }
 
 void DenoiseCoverage(Denoiser& denoiser, DenoiseRequest request, float* coverage, size_t stride)
@@ -190,6 +197,7 @@ public:
         m_color.set("hdr", request.settings.hdr);
         m_color.set("cleanAux", prefilter);
         m_color.set("quality", OidnQuality(request.settings.quality));
+        m_color.set("maxMemoryMB", OidnMaxMemoryMB(request.settings));
         m_color.setProgressMonitorFunction(m_cancel ? &Continue : nullptr, this);
         m_color.commit();
         Check("denoise: cannot set up OIDN's filter");
@@ -232,6 +240,7 @@ private:
         filter.setImage(name, scratch->data(), oidn::Format::Float3, width, height);
         filter.setImage("output", scratch->data(), oidn::Format::Float3, width, height);
         filter.set("quality", OidnQuality(settings.quality));
+        filter.set("maxMemoryMB", OidnMaxMemoryMB(settings));
         filter.setProgressMonitorFunction(m_cancel ? &Continue : nullptr, this);
         filter.commit();
         Check("denoise: cannot set up OIDN's prefilter");

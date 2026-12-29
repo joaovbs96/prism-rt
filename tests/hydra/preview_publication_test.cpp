@@ -276,6 +276,17 @@ void CardPreviewsMatchImmediate()
     presentation.NotePreview(true);
     Require(presentation.Fallback().empty() && presentation.Path() == std::string("gpu"),
             "a reason is reported for a preview on the card");
+    // A device that has no pictures on the card is named before any other reason.
+    presentation.NotePreview(false, "a refusal");
+    presentation.SetDeviceReason("a device");
+    Require(presentation.Fallback() == "a device", "the device is not the first reason");
+    presentation.StockEmpty("another reason", true);
+    Require(presentation.StockEmptyAnswers().contains("a device"), "an empty answer does not name the device");
+    presentation.SetDeviceReason("");
+    presentation.StockEmpty("another reason", true);
+    Require(presentation.Fallback() == "a refusal" && presentation.StockEmptyAnswers().contains("another reason"),
+            "a device that is gone is still the reason");
+    presentation.NotePreview(true);
     // A driver that copies wrongly does so for every viewport.
     CardPresentation other;
     other.Enable(true);

@@ -1,6 +1,6 @@
 # Hydra render delegate
 
-PrismRT is a Hydra render delegate (hdPrism). It renders in usdview and usdrecord, and loads into other Hydra applications whose OpenUSD matches ([Other Hydra hosts](#other-hydra-hosts)). The release packages include usdview and an hdPrism built for it. This page covers usdview, batch renders from `RenderSettings` prims, and the AOVs.
+PrismRT is a Hydra render delegate (hdPrism). It renders in usdview and usdrecord, and loads into other Hydra applications whose OpenUSD matches ([Other Hydra hosts](#other-hydra-hosts)). The PrismRT package includes usdview and an hdPrism built for it. This page covers usdview, batch renders from `RenderSettings` prims, and the AOVs.
 
 ## Open a scene in usdview
 
@@ -23,7 +23,7 @@ The heads-up display (**Display > Heads-Up Display**) shows:
 - `Status`: what the scene is waiting for, such as compiling materials.
 - `Samples` and `State`: the progress, and `refining` or `converged`.
 
-The first render of a scene compiles its materials and takes longer. While a GPU prepares, the CPU renders a preview.
+The first render of a scene compiles its materials and takes longer. While a GPU prepares, the CPU renders a preview. While you move the camera, the viewport shows quick [previews](previews.md).
 
 ### Settings
 
@@ -52,7 +52,7 @@ The launchers start usdview with the OpenColorIO colour correction and the `Un-t
 
 ### AOVs and picking
 
-- **Renderer > Hydra AOVs** shows another [AOV](#aovs) in the viewport.
+- **Renderer > Hydra AOVs** shows another AOV in the viewport: `color`, `primId`, `depth`, `normal`, `Neye` or `primvars:st`. usdview lists only these. The [other AOVs](#aovs) come from [render products](#example-several-aovs-in-one-exr) and the [AOV list of PrismRT Viewer](viewer.md#aovs).
 - Click to select a prim. Prim, instance and face picking work; edge, vertex and deep picking do not.
 
 ### Skinned meshes
@@ -96,6 +96,7 @@ The packages do not include usdrecord. Its defaults differ from the `PrismRT` co
 | Adds a light at the camera | `--disableCameraLight` |
 | Hides dome lights from the camera | `--enableDomeLightVisibility` |
 | Applies the sRGB curve to the image | `--colorCorrectionMode disabled` |
+| Renders up to 2048 samples per pixel and prints no progress, so a large image can seem to hang | A lower `prism:sampling:samples` on a `RenderSettings` prim, selected with `--renderSettingsPrimPath` |
 | Uses the stage's render settings | `--renderSettingsPrimPath`, `--sessionLayer` |
 
 <figure class="pr-compare" markdown="span">
@@ -115,6 +116,58 @@ PrismRT --scene tests/hydra/fixtures/render_products.usda --output-dir build/pro
 ```
 
 The active prim is the stage's `renderSettingsPrimPath`, or the one you pass with `--render-settings`. The command writes every `RenderProduct` to its `productName`, relative to `--output-dir`. An absolute `productName`, or one with `..`, is written where it points, outside `--output-dir`: check the product names of scenes from others before rendering them. With `--output` or a camera option it writes one image instead and takes the other values from the prim.
+
+### Example: several AOVs in one EXR
+
+This file adds render settings to a scene without changing it. Save it as `aovs.usda` beside `scene.usda`, and put the path of your camera in it:
+
+```usda
+#usda 1.0
+(
+    subLayers = [@./scene.usda@]
+    renderSettingsPrimPath = "/Render/Settings"
+)
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </World/Camera>
+        uniform int2 resolution = (1280, 720)
+        rel products = </Render/Image>
+        int prism:sampling:samples = 256
+    }
+
+    def RenderProduct "Image"
+    {
+        token productName = "render.exr"
+        rel orderedVars = [</Render/Color>, </Render/Albedo>, </Render/Depth>]
+    }
+
+    def RenderVar "Color"
+    {
+        uniform string sourceName = "color"
+    }
+
+    def RenderVar "Albedo"
+    {
+        uniform string sourceName = "albedo"
+    }
+
+    def RenderVar "Depth"
+    {
+        uniform string sourceName = "cameraDepth"
+    }
+}
+```
+
+```sh
+PrismRT --scene aovs.usda --output-dir renders
+```
+
+`renders/render.exr` has the channels `R`, `G`, `B`, `Albedo.R`, `Albedo.G`, `Albedo.B` and `Depth.Z`. [AOVs](#aovs) lists the values of `sourceName`.
+
+### Which attributes apply
 
 | Attribute | usdview | `PrismRT` and `prism_hydra_render` |
 | --- | --- | --- |
@@ -239,7 +292,18 @@ A host that binds the AOV `shader:<name>` gets a value of the materials, such as
 
 hdPrism uses only Hydra's render delegate API, so any Hydra application can use it. It is a compiled plugin, though: it loads only into an application whose OpenUSD has the same version and a compatible build (ABI), such as the same compiler runtime, Python and namespace. The packaged hdPrism is built against stock OpenUSD 26.11.1. Applications that ship their own OpenUSD build, such as DCC applications, need an hdPrism [built from source](building.md) against that OpenUSD.
 
-An application loads hdPrism from its plugin folder through `PXR_PLUGINPATH_NAME`. The folder also holds hdPrismImaging, a small library that links only OpenUSD and gives Hydra the colour spaces of lights and MaterialX documents ([Colour-space adapters](hydra_internals.md#colour-space-adapters)). `prism_env.ps1` and `prism_env.sh` set it. [Third-party hosts](hydra_internals.md#third-party-hosts) describes what the delegate expects from a host.
+An application loads hdPrism from its plugin folder through `PXR_PLUGINPATH_NAME`. The folder also holds hdPrismImaging, a small library that links only OpenUSD and gives Hydra the colour spaces of lights and MaterialX documents ([Colour-space adapters](hydra_internals.md#colour-space-adapters)). [Third-party hosts](hydra_internals.md#third-party-hosts) describes what the delegate expects from a host.
+
+The materials also need the MaterialX libraries and the MDL SDK. Without them hdPrism loads and renders, but every material is magenta. Set these variables before the application loads hdPrism:
+
+| Variable | Folder in the PrismRT package |
+| --- | --- |
+| `PXR_PLUGINPATH_NAME` | `lib/usd/plugins/prism/resources` |
+| `PRISM_MATERIALX_LIBRARY_PATH` | `materialx/libraries` |
+| `PRISM_MATERIALX_MDL` | `materialx/libraries/mdl` |
+| `MDL_SDK_ROOT` | `mdl` |
+
+`env_setup.bat` and `env_setup.sh` in the package show everything that its launchers set, such as the folders of the DLLs on Windows. In a source build, `prism_env.ps1` and `prism_env.sh` set these variables.
 
 A host that saves images once the render converges should first check the `renderError` and `snapshotError` render statistics: a converged render can be a failed one, whose AOVs are then empty. The `displayedFrameCurrent` statistic says whether the image on show is of the current scene and camera. See [Converged images](hydra_internals.md#converged-images).
 
@@ -253,7 +317,7 @@ With denoising on (the default), the `color` AOV that a host reads is the denois
 
 ## Known limitations
 
-- `BasisCurves` render as round tubes on every device. `NurbsCurves` and points are not rendered. Volume prims (UsdVol, OpenVDB) render under their MaterialX volume material, or from their `density` field with the default volume, on every device; an edit of a volume, its field or its material rebuilds the scene. Media inside closed meshes do render. See [USD support](site/usd_support.md).
+- `BasisCurves` render as round tubes on every device. `NurbsCurves` and points are not rendered. Volume prims (UsdVol, OpenVDB) render under their MaterialX volume material, or from their `density` field with the default volume, on every device; an edit of a volume, its field or its material rebuilds the scene ([Volumes](volumes.md)). Media inside closed meshes do render. See [USD support](site/usd_support.md).
 - If the GPU device is lost during a render on the automatic device, the render starts again on the CPU ([Devices](devices.md#fallback-to-the-cpu)). Other GPU failures during a render stop it with the warning `PrismRT: the render failed: <reason>`.
 - The extra clip planes of a camera are ignored.
 - The Linux package has empty OpenColorIO menus in usdview. Use the [launcher variables](#launcher-variables).

@@ -17,10 +17,11 @@ The environment variables are classified in [Environment variables](../environme
 
 ### Exceptions in 1.1
 
-1.1 breaks the promise above in two places:
+1.1 breaks the promise above in three places:
 
 - `InstanceDesc::prototype` can name curves (and volumes), so its type changed in C++ and Python. [The upgrade guide](upgrading.md#c-sdk) shows what to change.
 - Two setting defaults changed: `prism:preview:refinementDelayMs` is 30 instead of 100, and `prism:denoise:enabled` is false in batch Hydra hosts. Set 100, or true, to get the 1.0 behaviour.
+- One new setting has an effect by default: `prism:denoise:memoryBudgetMiB` limits the denoiser's working memory to 1024 MiB. Set 0 to get the 1.0 behaviour ([Denoising](../denoising.md#memory)).
 
 ## Not stable
 

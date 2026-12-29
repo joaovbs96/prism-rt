@@ -5,6 +5,7 @@
 // sampling and denoising. Standard library types only.
 
 #include "defaults.h"
+#include "export.h"
 
 #include <string>
 #include <string_view>
@@ -168,6 +169,9 @@ struct NeeSettings {
 // final frames.
 enum class DenoiseQuality { Fast, Balanced, High };
 
+// EnvironmentDefaults().denoiseMemoryBudgetMiB, whose header needs this one.
+PRISM_API int DefaultDenoiseMemoryBudgetMiB();
+
 struct DenoiseSettings {
     DenoiseQuality quality = DenoiseQuality::High;
     // The colour is high dynamic range linear radiance (path-traced colour
@@ -178,6 +182,13 @@ struct DenoiseSettings {
     // at a higher denoising cost. Off: they are passed as they are, with
     // cleanAux off (OIDN's choice for noisy guides and previews).
     bool prefilter = true;
+    // The working memory of the denoiser itself (Open Image Denoise's filters,
+    // on the CPU and with Metal) in MiB, not of the whole process: larger
+    // images are denoised in overlapping tiles, which takes a little more
+    // time. 0: no limit. 512 is the smallest limit that has an effect: 1 to
+    // 511 count as 512. The Vulkan device's denoiser does not read it.
+    // Default: PRISM_DENOISE_MEMORY_BUDGET_MIB, else 1024.
+    int memoryBudgetMiB = DefaultDenoiseMemoryBudgetMiB();
 
     bool operator==(DenoiseSettings const&) const = default;
 };

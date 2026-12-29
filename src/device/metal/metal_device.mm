@@ -71,6 +71,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 }
 } // namespace prism::device::metal
 #endif
+#include "cache/store.h"
 #include "renderer/logger.h"
 #include "device/gpu/shader_failure.h"
 #if PRISM_HAS_METAL_OIDN
@@ -491,8 +492,11 @@ bool ConvertToMetallib(std::vector<char> const& dxil, std::vector<char>* metalli
 }
 #endif // PRISM_HAS_METAL_IRCONVERTER
 
+// A file of the shader cache. Listed, as in the two functions below, so that
+// no trim removes what this process uses (cache/store.h).
 bool ReadFile(std::filesystem::path const& path, std::vector<char>* bytes)
 {
+    prism::cache::Use(path);
     std::ifstream file(path, std::ios::binary);
     if (!file) return false;
     bytes->assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -501,7 +505,8 @@ bool ReadFile(std::filesystem::path const& path, std::vector<char>* bytes)
 
 void WriteFileAtomically(std::filesystem::path const& path, const void* data, size_t size)
 {
-    const auto staging = path.string() + std::format(".{}.tmp", std::hash<std::thread::id>{}(std::this_thread::get_id()));
+    prism::cache::Use(path);
+    const auto staging = prism::cache::TemporaryPath(path);
     {
         std::ofstream file(staging, std::ios::binary);
         file.write(static_cast<const char*>(data), std::streamsize(size));
@@ -544,6 +549,7 @@ id<MTLComputePipelineState> ArchivedComputePipeline(id<MTLDevice> device, MTLCom
     if (!BinaryArchiveEnabled())
         return [device newComputePipelineStateWithDescriptor:descriptor options:MTLPipelineOptionNone
                                                   reflection:nil error:nsError];
+    prism::cache::Use(path);
     NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()]];
     std::error_code ec;
     if (std::filesystem::exists(path, ec)) {

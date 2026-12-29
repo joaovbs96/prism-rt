@@ -203,6 +203,9 @@ void SceneBridge::Render()
     // and render statistics take on the host thread.
     renderDevice = _impl->AcquireRenderDevice(settings.device);
     if (!renderDevice) return;
+    if (_impl->cardPresentation)
+        _impl->cardPresentation->SetDeviceReason(
+            renderDevice->Info().kind == prism::device::DeviceKind::Cpu ? "the CPU device renders" : "");
     {
         std::lock_guard lock(_impl->mutex);
         snapshot = _impl->snapshot; camera = _impl->camera;

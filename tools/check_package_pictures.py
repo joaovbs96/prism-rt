@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Checks that the programs of an unpacked PrismRT package show the right picture.
+"""Checks that the programs of an unpacked PrismRT package, and PrismRT Viewer from its own, show the right picture.
 
-    python tools/check_package_pictures.py <package folder> [--gpu] [--out <new folder>]
+    python tools/check_package_pictures.py <package folder> --viewer <the viewer's folder> [--gpu] [--out <new folder>]
 
-Every program starts through the package's own launcher in a clean environment, opens the bundled
+Every program starts through its package's own launcher in a clean environment, opens the bundled
 Cornell box through its camera, waits until the picture is refined, and ends as its window's close
 button ends it. The picture that it shows must not be empty and must look like the one that
 prism_render writes, usdview's pictures with PrismRT must all be equally bright, the renderer and the
@@ -12,8 +12,9 @@ device must be the ones asked for, and the output must not have a line of BAD_LI
 - usdview: its viewport's framebuffer, read inside the program by this file. The launcher runs this
   file, which then runs usdview: OpenUSD has no switch for a script, and testusdview is not in the
   package. Everything else in the launcher stays.
-- PrismRT Viewer: its own --shot. On Windows that is the window. Elsewhere it is the frame before it goes
-  to the window: look at the window by eye, except in a KWin session, whose desktop is saved too.
+- PrismRT Viewer (--viewer names its unpacked package, on macOS the folder with the app): its own --shot. On
+  Windows that is the window. Elsewhere it is the frame before it goes to the window: look at the window by
+  eye, except in a KWin session, whose desktop is saved too.
 - On Linux every program runs in each kind of desktop session (SESSIONS), on a display server of its
   own. `--session desktop` uses the desktop that is there.
 
@@ -46,7 +47,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 WINDOWS, MACOS = sys.platform == "win32", sys.platform == "darwin"
-SCENE, CAMERA = "bin/assets/scenes/CornellBox.usda", "/World/Camera"
+SCENE, CAMERA = "bin/assets/scenes/CornellBox/CornellBox.usda", "/World/Camera"
+# What people start in the viewer's package (tools/package_viewer.py).
+VIEWER = ("PrismRT Viewer.exe" if WINDOWS else
+          "PrismRT Viewer.app/Contents/MacOS/prismrt-viewer" if MACOS else "prism_viewer.sh")
 SIZE, SAMPLES = 512, 64
 STORM, PRISM = "HdStormRendererPlugin", "HdPrismRendererPlugin"
 
@@ -481,20 +485,17 @@ def run(command: list[str], env: dict, folder: Path, limit: float, meanwhile=lam
 
 
 class Check:
-    def __init__(self, package: Path, out: Path, env: dict, limit: float):
-        self.package, self.out, self.env, self.limit = package, out, env, limit
+    def __init__(self, package: Path, viewer_package: Path | None, out: Path, env: dict, limit: float):
+        self.package, self.viewer_package, self.out, self.env, self.limit = package, viewer_package, out, env, limit
         self.reference: list | None = None
         self.bright: list | None = None  # the mean colour of usdview's picture with PrismRT on the CPU
         self.results: list[dict] = []
         self.stopped = ""  # why nothing else is started
         self.no_driver = ""  # why no window can draw on this machine
-        self.no_viewer = False  # the package was built without PrismRT Viewer
 
     def launcher(self, name: str) -> Path:
         path = self.package / (name + (".bat" if WINDOWS else ".sh"))
         if not path.is_file():
-            if name == "prism_viewer" and self.no_viewer:
-                raise NotRun("the package was built without PrismRT Viewer")
             raise ValueError(f"the package has no {path.name}")
         return path
 
@@ -626,14 +627,18 @@ class Check:
         return wrong, facts
 
     def viewer(self, folder: Path, env: dict, device: str, desktop) -> tuple[list[str], dict]:
+        if self.viewer_package is None:
+            raise NotRun("--viewer names no package of PrismRT Viewer")
+        if not (self.viewer_package / VIEWER).is_file():
+            raise ValueError(f"the viewer's package has no {VIEWER}")
         steps = f"camera:{CAMERA};wait:converged;save:{folder / 'picture.png'}" + (";wait:10000" if desktop else "")
-        command = [str(self.launcher("prism_viewer")), str(self.package / SCENE), "--spp", str(SAMPLES), "--render-size", f"{SIZE}x{SIZE}",
+        command = [str(self.viewer_package / VIEWER), str(self.package / SCENE), "--spp", str(SAMPLES), "--render-size", f"{SIZE}x{SIZE}",
                    "--window", "1000x800", "--log-dir", str(folder), "--steps", steps, "--shot", str(folder / "shot.png"),
                    "--shot-at", "converged",
                    *(["--device", "cpu"] if device == "cpu" else [])]
         env = {**env, "PRISM_DEVICE": device}
         code, output = run(command, env, folder, self.limit, lambda: take_desktop(folder, desktop, env))
-        # Its launcher does not wait for it on Windows, so its messages are in its logs.
+        # Windows gives a program without a console no place for its messages: they are in its logs.
         logs = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in sorted(folder.glob("*.log")))
         lines = f"{output}\n{logs}".splitlines()
         said = [line.strip() for line in lines if NO_OPENGL.search(line)]
@@ -730,8 +735,11 @@ def session(name: str, out: Path, env: dict):
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(errors="replace")  # a pipe can have a code page without the letters of a path or message
-    parser = argparse.ArgumentParser(description="Checks that the programs of an unpacked PrismRT package show the right picture.")
+    parser = argparse.ArgumentParser(description="Checks that the programs of an unpacked PrismRT package, and PrismRT Viewer "
+                                     "from its own, show the right picture.")
     parser.add_argument("package", type=Path, help="folder of the unpacked package")
+    parser.add_argument("--viewer", type=Path, metavar="FOLDER", help="folder of the unpacked PrismRT Viewer package, on macOS the "
+                        "one with the app; without it the viewer is not run")
     parser.add_argument("--out", type=Path, default=Path("package-pictures"), help="new folder for the pictures and the summary")
     parser.add_argument("--gpu", action="store_true", help="also render with PrismRT on the graphics card")
     parser.add_argument("--session", action="append", choices=list(EXPECTED), help="desktop session (default: the desktop; on Linux all "
@@ -739,7 +747,6 @@ def main() -> int:
     parser.add_argument("--only", metavar="NAME", default="*", help="only these window programs, such as '*/usdview-*'")
     parser.add_argument("--allow-not-run", action="append", default=[], metavar="NAME",
                         help="a check that may be impossible on this machine, such as 'desktop/*' without a graphics driver")
-    parser.add_argument("--no-viewer", action="store_true", help="the package was built without PrismRT Viewer")
     parser.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="a variable for all programs")
     parser.add_argument("--limit", type=float, default=300, help="seconds for each program (default 300)")
     args = parser.parse_args()
@@ -750,9 +757,7 @@ def main() -> int:
         parser.error(f"{out} is not empty: name a new folder")
 
     env = clean_environment(out, dict(pair.split("=", 1) for pair in args.env))
-    check = Check(package, out, env, args.limit)
-    check.no_viewer = args.no_viewer
-    allowed = args.allow_not_run + ["*/prism_viewer-*"] * args.no_viewer
+    check = Check(package, args.viewer and args.viewer.resolve(), out, env, args.limit)
     gpu = "metal" if MACOS else "vulkan"
     devices = {"cpu": "cpu", **({"gpu": gpu} if args.gpu else {})}
     plan = {}
@@ -769,7 +774,7 @@ def main() -> int:
 
     (out / "home").mkdir(parents=True, exist_ok=True)
     for kind, device in devices.items():
-        check.case(f"prism_render-{kind}", lambda folder: check.render(folder, device), allowed)
+        check.case(f"prism_render-{kind}", lambda folder: check.render(folder, device), args.allow_not_run)
     if check.results[0]["result"] != "passed":
         check.stopped = "prism_render has no picture to compare with"
 
@@ -779,13 +784,13 @@ def main() -> int:
         try:
             with session(name, out, env) as (programs, tool):
                 for case, work in cases.items():
-                    check.case(f"{name}/{case}", lambda folder: work(folder, programs, tool), allowed)
+                    check.case(f"{name}/{case}", lambda folder: work(folder, programs, tool), args.allow_not_run)
         except NotRun as error:
             reason = error
             for case in cases:
                 def missing(_):
                     raise NotRun(str(reason))
-                check.case(f"{name}/{case}", missing, allowed)
+                check.case(f"{name}/{case}", missing, args.allow_not_run)
 
     results = check.results
     (out / "summary.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")

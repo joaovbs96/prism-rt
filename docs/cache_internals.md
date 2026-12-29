@@ -80,7 +80,7 @@ D <driver tag>            this session uses the pipeline caches of this driver
 
 A device notes its driver tag when it is created; the tag is written with the first entry the process lists in that store.
 
-Code must list an entry with `cache::Use` before it opens or writes it. Temporary files are named `<name>.<session id>.<n>.tmp`.
+Code must list an entry with `cache::Use` before it opens or writes it. `cache::TemporaryPath` names a temporary file `<name>.<session id>.<n>.tmp`: it stays while its session runs. Some writers use `<name>.<process id>.<n>.tmp`, which stays while that process runs. A trim takes a number in that place for a process id, so no other number may stand there. Other `.tmp` files stay for a day. Files in use under any other name, such as the source and the output of a shader compile, are listed like entries.
 
 ## Usage index
 
@@ -169,6 +169,7 @@ A new cache key needs a marked region and a line in `CONSTANTS` in that script. 
 | `prism_cache_format_test` | Format versions |
 | `prism_cache_location_test` | Folders |
 | `prism_cache_disk_guard_test` | Floor and cap |
+| `prism_cache_compile_eviction_test` | Trims for the floor during a shader compile, from the same and another process |
 | `prism_cache_cli_test` | CLI options, identical images with the cache on and off |
 | `prism_cache_first_use_test` | Nothing before the first use; concurrent first uses open one manifest |
 | `prism_cache_lazy_init_test` | Import, plugin load, `--version`, `--help`, `--list-devices` and a renderer leave the default folder untouched; the first render removes the older layout |

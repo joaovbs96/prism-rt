@@ -18,7 +18,7 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | Curves | Partial | `BasisCurves`: linear and cubic (Bezier, B-spline, Catmull-Rom), every wrap, widths of every interpolation, primvars. They render as round tubes on every device, cubic ones as true curves without corners at any distance, with MaterialX hair BSDFs (`chiang_hair_bsdf`). Ribbons (authored normals) render as tubes; Hermite and `NurbsCurves` are skipped. Without widths a curve is 1 scene unit wide (`prism:geometry:defaultCurveWidth`). Animated points are not motion-blurred. See [Curves and hair](../curves.md) |
 | Points | No | |
 | Shadow catchers | Yes | `primvars:prism:shadowCatcher` on geometry ([shadow catcher](../shadow_catcher.md)) |
-| Volumes (`UsdVol`, OpenVDB) | Partial | A `Volume` of `OpenVDBAsset` fields renders on every device, with a MaterialX volume material or as a default volume ([below](#volumes)). Fog and smoke inside a closed mesh work as a [material](#media) |
+| Volumes (`UsdVol`, OpenVDB) | Partial | A `Volume` of `OpenVDBAsset` fields renders on every device, with a MaterialX volume material or as a default volume ([below](#volumes), [guide](../volumes.md)). Fog and smoke inside a closed mesh work as a [material](#media) |
 
 ## Instancing
 
@@ -175,6 +175,8 @@ Subsurface scattering, coloured glass and fog in a closed mesh come from the mat
 </figure>
 
 ### Volumes
+
+The [Volumes guide](../volumes.md) shows how to set one up, with an example scene and material. These are the full rules.
 
 A `UsdVolVolume` renders on every device, in a build with OpenVDB. Its fields are `OpenVDBAsset` prims: `filePath` (resolved relative to its layer, at the render time; a file on disk), `fieldName` (the grid: float, double or half, not a level set; the file's first such grid when empty). The volume's transform places the grid; a transform on a field prim is ignored.
 

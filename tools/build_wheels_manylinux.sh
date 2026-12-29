@@ -7,7 +7,7 @@
 #   tools/build_wheels_manylinux.sh [--engine podman|docker] [--jobs N] [--logs DIR] [--package]
 #       [--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO] [--bundle | --bundle-assets DIR]
 #       --pbrt-source DIR --mitsuba-source DIR --core-source DIR <out dir>
-#   with --package also [--viewer-source DIR --viewer-host-source DIR]
+#   with --package also [--viewer-source DIR --viewer-host-source DIR | --skip-viewer]
 #
 # The scene plugins build from local checkouts of usd-pbrt, usd-mitsuba and
 # usd-scene-import-core (their core) at the commits tools/deps.json pins
@@ -25,25 +25,27 @@
 # image; its failure fails the build and no
 # wheelhouse is written.
 #
-# --package builds the package with usdview and the Hydra delegate instead of
-# the wheels (docs/deployment.md, "Linux package"): the stages up to plugins,
-# then cpython, usd-gl, plugins-gl, file-formats-gl, prism-usdview,
-# package-usdview (tools/package_linux.py, with its own render checks)
-# and package-usdview-test, which tests the package's command line in the
-# clean manylinux image without OpenGL, X11 or a Vulkan loader
-# (tools/ci/package_no_gpu_test.sh); its failure fails the build. The archive
-# goes to <out dir>/package-usdview; it is then extracted and its files
+# --package builds the package with usdview and the Hydra delegate, and from it
+# PrismRT Viewer's package, instead of the wheels (docs/deployment.md, "Linux
+# package"): the stages up to plugins, then cpython, usd-gl, plugins-gl,
+# file-formats-gl, prism-usdview, package-usdview (tools/package_linux.py and
+# tools/package_viewer.py, with their own render checks) and
+# package-usdview-test, which tests the package's command line in the clean
+# manylinux image without OpenGL, X11 or a Vulkan loader
+# (tools/ci/package_no_gpu_test.sh); its failure fails the build. The archives
+# go to <out dir>/package-usdview; they are then extracted and their files
 # checked for the build machine's paths and the container's source folders.
 # --until package-usdview stops before the test.
-# --viewer-source and --viewer-host-source name clones (.git a folder) of
-# PrismRT Viewer and its Hydra host at the commits of tools/deps.json
-# ("viewer"); without them the package has no viewer. Their sources are not
-# public: a container of the prism-usdview image builds them from read-only
-# mounts (tools/ci/manylinux/build_viewer.sh), so that no layer holds them,
-# and the compilers' output stays out of <logs>, in <out dir>/viewer/output.log.
-# The archive is named prismrt-<version>-linux-x86_64, its top-level
-# folder prismrt-<version>; tools/ci/package_version.py gives the
-# version on this machine, since the container's clone has no tags: --ref REF
+# A container of the prism-usdview image builds PrismRT Viewer and its Hydra
+# host (tools/ci/manylinux/build_viewer.sh, log <logs>/viewer.log), so that no
+# layer holds Rust and the viewer's crates. It clones both at the commits of
+# tools/deps.json ("viewer"); --viewer-source and --viewer-host-source name
+# clones of your own at these commits (.git a folder). --skip-viewer leaves out
+# the viewer's package. The package needs the sample scenes (tools/fetch_samples.py).
+# The archives are named prismrt-<version>-linux-x86_64 and
+# prismrt-viewer-<version>-linux-x86_64, their top-level folders
+# prismrt-<version> and prismrt-viewer-<version>; tools/ci/package_version.py
+# gives the version on this machine, since the container's clone has no tags: --ref REF
 # (a CI run's github.ref) names a build of main or of the tag v<version> by
 # the version and any other by <version>-dev-g<commit>; without it, the
 # commit's tags decide.
@@ -61,7 +63,7 @@
 # DIR, a folder with its manifest.json and archives.
 set -euo pipefail
 
-viewer="" viewer_host=""
+viewer="" viewer_host="" skip_viewer=0
 engine="" jobs=$(( $(nproc) > 2 ? $(nproc) - 2 : 1 )) logs="" pbrt="" mitsuba="" core="" package=0
 until="" cache_from="" cache_to="" ref="" bundle="" bundle_assets=""
 while [ $# -gt 0 ]; do
@@ -74,6 +76,7 @@ while [ $# -gt 0 ]; do
         --core-source) core=$2; shift 2 ;;
         --viewer-source) viewer=$2; shift 2 ;;
         --viewer-host-source) viewer_host=$2; shift 2 ;;
+        --skip-viewer) skip_viewer=1; shift ;;
         --package) package=1; shift ;;
         --until) until=$2; shift 2 ;;
         --ref) ref=$2; shift 2 ;;
@@ -89,11 +92,12 @@ if [ $# -ne 1 ] || [ -z "$pbrt" ] || [ -z "$mitsuba" ] || [ -z "$core" ]; then
     echo "usage: $0 [--engine podman|docker] [--jobs N] [--logs DIR] [--package]" \
          "[--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO] [--bundle | --bundle-assets DIR]" \
          "--pbrt-source DIR --mitsuba-source DIR --core-source DIR <out dir>" >&2
-    echo "with --package also: [--viewer-source DIR --viewer-host-source DIR]" >&2
+    echo "with --package also: [--viewer-source DIR --viewer-host-source DIR | --skip-viewer]" >&2
     exit 2
 fi
-if [ -n "$viewer$viewer_host" ] && { [ -z "$viewer" ] || [ -z "$viewer_host" ] || [ $package = 0 ]; }; then
-    echo "error: --viewer-source and --viewer-host-source go together, with --package" >&2
+if [ -n "$viewer$viewer_host" ] &&
+        { [ -z "$viewer" ] || [ -z "$viewer_host" ] || [ $package = 0 ] || [ $skip_viewer = 1 ]; }; then
+    echo "error: --viewer-source and --viewer-host-source go together, with --package and without --skip-viewer" >&2
     exit 2
 fi
 if [ -z "$engine" ]; then
@@ -120,6 +124,14 @@ if git -C "$repo" submodule status --recursive | grep -q '^-'; then
 fi
 [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] ||
     echo "warning: uncommitted changes in $repo are not built (HEAD is)" >&2
+
+# The sample scenes go into the package, not into the wheels.
+samples=0
+case "$package:$until" in
+1: | 1:prism-usdview | 1:package-usdview*)
+    python3 -I "$repo/tools/fetch_samples.py" --check
+    samples=1 ;;
+esac
 
 # The build context: the deps.json part of each stage, the scripts, the source. Files are
 # rewritten only when they change, so an unchanged context keeps the layer cache.
@@ -216,6 +228,8 @@ if [ "$(git -C "$context/source" rev-parse HEAD 2>/dev/null)" != "$commit" ]; th
         git -C "$repo/$path" archive HEAD | tar -x -C "$context/source/$path"
     done
 fi
+[ $samples = 0 ] || PRISM_SAMPLES_URL="file://$repo/external/samples" \
+    python3 -I "$context/source/tools/fetch_samples.py"
 # The scene plugin checkouts: each at its pinned commit and clean, the
 # plugins' core submodule at the pinned core commit. Each is staged as an
 # export of that commit (git archive), the core inside each plugin's
@@ -261,34 +275,36 @@ for plugin in usd_pbrt:usd-pbrt:"$pbrt" usd_mitsuba:usd-mitsuba:"$mitsuba"; do
     fi
 done
 touch -d "@$(git -C "$core" log -1 --format=%ct "$core_pin")" "$context/plugins"
-# The viewer's checkouts. Its built prefix joins the context before the package stage.
+# The viewer. Its built prefix joins the context before the package stage.
 mkdir -p "$context/viewer"
-if [ -n "$viewer" ]; then
-    viewer_pin() { python3 -I -c "import json, sys
+viewer_pin() { python3 -I -c "import json, sys
 print(json.load(open(sys.argv[1]))['viewer'][sys.argv[2]])" "$repo/tools/deps.json" "$1"; }
+viewer_mounts=()
+if [ -n "$viewer" ]; then
     checkout "$viewer" "$(viewer_pin commit)" "the viewer"
     checkout "$viewer_host" "$(viewer_pin host_commit)" "the viewer's host"
     viewer=$(cd "$viewer" && pwd) viewer_host=$(cd "$viewer_host" && pwd)
+    viewer_mounts=(-v "$viewer:/src/viewer:ro" -v "$viewer_host:/src/host:ro")
 fi
 build_viewer() {
-    local status=0
     rm -rf "$context/viewer"
     mkdir -p "$context/viewer" "$out/viewer"
     # A file in any case: COPY of an empty folder is not portable.
-    echo "PrismRT Viewer: ${viewer:+$(viewer_pin commit)}" > "$context/viewer/README"
-    if [ -z "$viewer" ]; then
-        echo "warning: no --viewer-source: the package has no PrismRT Viewer" >&2
+    if [ $skip_viewer = 1 ]; then
+        echo "No PrismRT Viewer (--skip-viewer)" | tee "$context/viewer/README"
         return
     fi
+    echo "PrismRT Viewer: $(viewer_pin commit)" > "$context/viewer/README"
     echo "== viewer (log $logs/viewer.log)"
-    "$engine" run --rm -v "$viewer:/src/viewer:ro" -v "$viewer_host:/src/host:ro" -v "$out/viewer:/viewer" \
+    if ! "$engine" run --rm ${viewer_mounts[@]+"${viewer_mounts[@]}"} -v "$out/viewer:/viewer" \
         prismrt-manylinux:prism-usdview \
-        bash /src/prismrt/tools/ci/manylinux/build_viewer.sh "$jobs" > "$logs/viewer.log" 2>&1 || status=$?
-    if [ $status != 0 ]; then
-        echo "error: the viewer failed; last lines of $logs/viewer.log (the compilers' output: $out/viewer/output.log):" >&2
+        bash /src/prismrt/tools/ci/manylinux/build_viewer.sh "$jobs" > "$logs/viewer.log" 2>&1; then
+        echo "error: the viewer failed; last lines of $logs/viewer.log:" >&2
         tail -30 "$logs/viewer.log" >&2
         exit 1
     fi
+    # The steps that had to be tried again.
+    grep '^::warning::' "$logs/viewer.log" || true
     cp -r "$out"/viewer/prism-viewer-* "$context/viewer/"
 }
 epoch=$(git -C "$repo" log -1 --format=%ct)
@@ -307,7 +323,8 @@ if [ -n "$bundle" ]; then
 fi
 stages="$deps_stages python $openvdb_stage plugins file-formats prism wheels test"
 package_dir="$out/package-usdview" package_target=package-usdview-archive
-archive_name="prismrt-$package_version-linux-x86_64"
+packages=("prismrt-$package_version")
+[ $skip_viewer = 1 ] || packages+=("prismrt-viewer-$package_version")
 if [ $package = 1 ]; then
     stages="$deps_stages python $openvdb_stage $usdview_stages plugins-gl file-formats-gl"
     stages="$stages prism-usdview package-usdview package-usdview-test"
@@ -352,36 +369,38 @@ if [ $package = 1 ]; then
         "${version_arg[@]}" -v "$logs/inner:/logs" \
         --output "type=local,dest=$package_dir" "$context" > "$logs/$package_target.log" 2>&1 ||
         { tail -30 "$logs/$package_target.log" >&2; exit 1; }
-    archive="$package_dir/$archive_name.tar.gz"
-    [ -f "$archive" ] || { echo "error: no $archive_name.tar.gz in $package_dir: $(ls "$package_dir")" >&2; exit 1; }
-    # No file of the package may name the build machine's folders or the
+    check=$(mktemp -d "$out/package-check.XXXXXX")
+    bad=0
+    # VERSION.txt: the commit, then the version without a dev suffix.
+    expected=$(printf '%s\nversion %s' "$(git -C "$repo" rev-parse --short=7 "$commit")" \
+        "$(python3 -I "$repo/tools/ci/package_version.py" --commit "$commit" --version-only)")
+    for name in "${packages[@]}"; do
+        archive="$package_dir/$name-linux-x86_64.tar.gz"
+        [ -f "$archive" ] || { echo "error: no $(basename "$archive") in $package_dir: $(ls "$package_dir")" >&2; exit 1; }
+        tar -xzf "$archive" -C "$check"
+        if [ "$(cat "$check/$name/VERSION.txt")" != "$expected" ]; then
+            echo "error: VERSION.txt of $name is not '$expected':" >&2
+            cat "$check/$name/VERSION.txt" >&2
+            bad=1
+        fi
+    done
+    # No file of the packages may name the build machine's folders or the
     # container's source folders, as whole path components (as
     # check_no_local_paths does): Qt's third-party notices name
     # qtbase/src/plugins, which is not /src/plugins.
-    check=$(mktemp -d "$out/package-check.XXXXXX")
-    tar -xzf "$archive" -C "$check"
-    bad=0
     IFS=: read -ra paths <<< "$build_paths:/src/prismrt:/src/plugins:/src/viewer:/src/host"
     for path in "${paths[@]}"; do
         [ "${#path}" -gt 1 ] || continue   # never "/" or ""
-        if found=$(LC_ALL=C.UTF-8 grep -rlaP "(?<![\w.-])\Q$path\E(?![\w.-])" "$check/prismrt-$package_version"); then
-            echo "error: files of the package name $path:" >&2
+        if found=$(LC_ALL=C.UTF-8 grep -rlaP "(?<![\w.-])\Q$path\E(?![\w.-])" "$check"); then
+            echo "error: files of the packages name $path:" >&2
             echo "$found" | sed "s|^$check/||" >&2
             bad=1
         fi
     done
-    # VERSION.txt: the commit, then the version without a dev suffix.
-    expected=$(printf '%s\nversion %s' "$(git -C "$repo" rev-parse --short=7 "$commit")" \
-        "$(python3 -I "$repo/tools/ci/package_version.py" --commit "$commit" --version-only)")
-    if [ "$(cat "$check/prismrt-$package_version/VERSION.txt")" != "$expected" ]; then
-        echo "error: VERSION.txt of the package is not '$expected':" >&2
-        cat "$check/prismrt-$package_version/VERSION.txt" >&2
-        bad=1
-    fi
     rm -rf "$check"
     [ $bad = 0 ] || { rm -rf "$package_dir"; exit 1; }
     ls -l "$package_dir"
-    echo "built the package of $commit in $(( $(date +%s) - start )) s"
+    echo "built the packages of $commit in $(( $(date +%s) - start )) s"
     exit 0
 fi
 "$engine" build ${cache_args[@]+"${cache_args[@]}"} --target wheelhouse -f "$repo/tools/ci/manylinux/Containerfile" \

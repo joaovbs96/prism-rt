@@ -1,7 +1,7 @@
 """BasisCurves through prismrt (docs/python.md): add_curves renders, the
 prototype field keeps the id classes of earlier releases, curves loaded from
 USD and the same curves added by hand render bit-identically, and the example
-scripts that place instances run unchanged."""
+scripts that need no USD run."""
 
 from __future__ import annotations
 
@@ -229,18 +229,22 @@ def test_rejected_curves_are_skipped_at_every_placement(renderer, output_dir):
     assert np.array_equal(images[0], images[1])
 
 
-# Example scripts of earlier releases that place meshes and spheres, run as they
-# are (small renders where they take sizes).
+# Example scripts that need no USD, run as they are (small renders where they
+# take sizes).
 EXAMPLES = [
     ("02_scene_from_numpy/scene_from_numpy.py", ["--width", "32", "--height", "18", "--spp", "1",
                                                  "--output", "numpy.png"]),
     ("04_parameter_sweep/parameter_sweep.py", ["--size", "24", "--spp", "1", "--output", "sweep.png"]),
     ("07_scene_from_dict/scene_from_dict.py", []),
+    ("23_volumes/volumes.py", ["--width", "32", "--height", "20", "--spp", "1", "--voxels", "24"]),
+    ("24_shadow_catcher/shadow_catcher.py", ["--width", "32", "--height", "20", "--spp", "1"]),
 ]
 
 
 @pytest.mark.parametrize("script,arguments", EXAMPLES, ids=[e[0].split("/")[0] for e in EXAMPLES])
-def test_examples_run_unchanged(script, arguments, source_dir, output_dir):
+def test_examples_run_unchanged(script, arguments, renderer, source_dir, output_dir):
+    if script.startswith("23_volumes") and not renderer.capabilities().volumes:
+        pytest.skip("built without PRISM_ENABLE_OPENVDB")
     folder = Path(output_dir) / ("example_" + script.split("/")[0])
     folder.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))

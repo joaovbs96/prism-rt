@@ -2,7 +2,7 @@
 
 How to build PrismRT from source on Windows, Linux and macOS. Most users can [install a package or the Python wheel](site/get-started/install.md) instead.
 
-Build the dependencies first: they take longer than PrismRT itself. With the dependencies in place, the build on Windows is:
+PrismRT needs its dependencies first. The short way is to [download them as a bundle](#the-prebuilt-bundle): clone the repository (step 1) and run the commands there. Without the bundle, you build them yourself, which takes longer than PrismRT itself. With your own dependencies in place, the build on Windows is:
 
 ```powershell
 cmake --preset prism-hydra
@@ -40,7 +40,7 @@ CMake looks for DXC in `PRISM_DXC`, `PRISM_DXC_EXECUTABLE`, the Vulkan SDK and t
 
 ## Dependencies
 
-[`tools/deps.json`](../tools/deps.json) is the only list of versions. The sources are not patched. [Supported versions](site/supported-versions.md) lists the versions of the packages and the policy for other versions.
+The build scripts take the versions from [`tools/deps.json`](../tools/deps.json). Those of the libraries are the ones of the [prebuilt bundle](dependency_bundle.md), and a test compares the two lists. The sources are not patched. [Supported versions](site/supported-versions.md) lists the versions of the packages and the policy for other versions.
 
 | Dependency | Required | Windows | Linux | macOS |
 | --- | --- | --- | --- | --- |
@@ -62,17 +62,41 @@ CMake looks for DXC in `PRISM_DXC`, `PRISM_DXC_EXECUTABLE`, the Vulkan SDK and t
 git clone --recursive https://github.com/joaovbs96/prism-rt.git
 ```
 
+Optional: `python tools/fetch_samples.py` fetches the [sample scenes](https://github.com/joaovbs96/prism-rt-samples) into `external/samples`, and the build then installs and tests them. Without them, it installs only the copies of CornellBox, InOneWeekend and QuadTest in `assets/scenes`.
+
 ## 2. Build the dependencies
 
-You can download them instead: the prebuilt bundle has every library of the table above except vk_oidn and nanobind, and replaces this step and step 3. The script checks the files and prints their folder as its last line:
+### The prebuilt bundle
 
+The prebuilt bundle has every library of the table above except vk_oidn and nanobind. With it, skip the rest of this step and step 3. The script checks the files and prints their folder as its last line. Put that folder in place of `<bundle>`.
+
+On Linux (on macOS, use the preset `bundle-macos` and the folder `build-mac`):
+
+```sh
+python3 tools/fetch_deps.py --profile full
+export PRISM_DEPS_PREFIX=<bundle>
+cmake --preset bundle-linux
+cmake --build --preset bundle-linux
+. ./prism_env.sh
+build-linux/PrismRT --list-devices
 ```
-python tools/fetch_deps.py --profile full
+
+On Windows, `Python3_ROOT_DIR` selects the bundle's own Python:
+
+```powershell
+python tools\fetch_deps.py --profile full
+$env:PRISM_DEPS_PREFIX = "<bundle>"
+cmake --preset bundle-windows "-DPython3_ROOT_DIR=<bundle>\python"
+cmake --build --preset bundle-windows
+. .\prism_env.ps1
+build\RelWithDebInfo\PrismRT.exe --list-devices
 ```
 
-Set the environment variable `PRISM_DEPS_PREFIX` to that folder and configure with the preset `bundle-windows`, `bundle-linux` or `bundle-macos` in step 4. See [Updating the dependency bundle](dependency_bundle.md).
+The Vulkan device is built only if CMake finds the Vulkan SDK ([Requirements](#requirements)). See also [Updating the dependency bundle](dependency_bundle.md).
 
-To build them yourself, run the commands in this order. `<deps>` is the folder for the results. `<work>` is a temporary folder: OpenUSD needs about 20 GB there.
+### Your own build of the dependencies
+
+Run the commands for your system in this order. `<deps>` is the folder for the results. `<work>` is a temporary folder: OpenUSD needs about 20 GB there.
 
 ### Windows
 
@@ -154,7 +178,7 @@ Copy `cmake/PrismLocalDependencies.cmake.example` to `cmake/PrismLocalDependenci
 | `PRISM_NANOBIND_ROOT` | nanobind |
 | `PRISM_USD_PBRT_ROOT`, `PRISM_USD_MITSUBA_ROOT` | The [scene plugins](scene_plugins.md) |
 | `PRISM_USD_FILEFORMATS_ROOT` | The [glTF and OBJ plugins](deployment.md#gltf-and-obj-plugins), to test PrismRT with them |
-| `PRISM_VIEWER_ROOT` | [PrismRT Viewer](deployment.md#prismrt-viewer), for the package script |
+| `PRISM_VIEWER_ROOT` | [PrismRT Viewer](deployment.md#prismrt-viewer), to make its package |
 
 On Windows, also copy `prism_local_env.ps1.example` to `prism_local_env.ps1`. It sets the folders that programs need at run time. Git ignores both copies.
 
@@ -168,7 +192,9 @@ You can also pass the CMake variables directly: `pxr_DIR`, `MaterialX_DIR`, `Ope
 | `prism-hydra-linux` | Linux | `build-linux` |
 | `prism-hydra-mac` | macOS | `build-mac` |
 | `prism-standalone` | Windows, without the Hydra delegate | |
-| `bundle-windows`, `bundle-linux`, `bundle-macos` | The Hydra delegate with the prebuilt bundle | as the presets above |
+| `bundle-windows`, `bundle-linux`, `bundle-macos` | The Hydra delegate with the [prebuilt bundle](#the-prebuilt-bundle) | as the presets above |
+
+The `bundle-*` presets build with [volumes](volumes.md), the `prism-*` presets without. To add them there, build OpenVDB in step 2 and add `-DPRISM_ENABLE_OPENVDB=ON` when you configure.
 
 Run `prism_env.ps1` or `prism_env.sh` in each new terminal before you start a program from the build folder. For a build folder with another name, set `PRISM_BUILD_DIR` to it first (absolute, or relative to the script). In an installed copy, both scripts ignore the variable.
 

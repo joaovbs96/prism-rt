@@ -10,7 +10,9 @@ What can behave differently after you move from 1.0 to 1.1, and how to get the o
 | Run batch renders through Hydra, such as usdrecord | [Batch renders](#batch-renders) |
 | Compare images against 1.0 renders | [Images that change](#images-that-change) |
 | Build against the C++ SDK | [C++ SDK](#c-sdk) |
-| Run the command line with hidden domes | [Command line](#command-line) |
+| Run the command line with hidden domes, or check its exit status in scripts | [Command line](#command-line) |
+| Render with a software Vulkan driver, or a scene with thousands of lights | [Render devices](#render-devices) |
+| Render the sample scenes of a package from a script | [Sample scenes](#sample-scenes) |
 | Download the Linux command-line package | [Linux command-line package](#linux-command-line-package) |
 | Build from source, or load hdPrism in your own application | [Versions](#versions) |
 
@@ -50,12 +52,29 @@ def RenderSettings "Final" {
 
 With `--dome-camera-visibility false`, `--output` now writes an alpha channel. A format without alpha keeps the image over black, with a warning.
 
+A USD material whose surface shader PrismRT does not know now counts as failed: the object is magenta, the message names the material and the shader, and the exit status is 1. The image is still written, unless you pass `--strict`. 1.0 rendered the object in its `displayColor` with exit status 0. Correct the shader's `info:id`, or remove the material binding to get the `displayColor` back. C++, Python and Hydra also show magenta.
+
+A `--display` or `--view` that the OpenColorIO config does not have now stops the run with exit status 1. 1.0 warned and used the default. A name from the scene's render settings still only warns.
+
+`--strict`, C++ `SceneOptions::strict` and Python `strict=True` now also stop at a volume whose `.vdb` file is missing. Without them, the image is written without the volume, with a warning.
+
+## Render devices
+
+| 1.1 does this | To get the 1.0 behaviour |
+| --- | --- |
+| `auto` does not take a software Vulkan driver, such as Mesa's lavapipe. It renders on the CPU device, with a warning | Name the device: `--device vulkan`, `device="vulkan"` or `PRISM_DEVICE=vulkan` |
+| A scene with more than 8,000 lights (at the default maximum depth) renders on the CPU, or stops with an error when you named the GPU device. Domes and emissive geometry do not count | `PRISM_GPU_MAX_LIGHTS=0` removes the limit. A slow GPU can then lose its device ([details](../devices.md#time-limits)) |
+
 ## Linux command-line package
 
 A release no longer has `prismrt-<version>-linux-x86_64-cli.tar.gz`. Use one of these instead:
 
 - `pip install prismrt`: its `prismrt` command is the same command line ([The `prismrt` command](../python.md#the-prismrt-command)).
 - `prismrt-<version>-linux-x86_64.tar.gz`: `prism_render.sh` runs the command line, also on a machine without OpenGL, X11 or a Vulkan loader.
+
+## Sample scenes
+
+Each sample scene in a package now has a folder of its own: `bin/assets/scenes/CornellBox.usda` is now `bin/assets/scenes/CornellBox/CornellBox.usda`, and the same for InOneWeekend and QuadTest. Change these paths in your scripts.
 
 ## Package launchers
 
@@ -83,6 +102,7 @@ The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared 
 | Textured domes seen directly differ slightly | The CPU and the GPU now filter them in the same way | No switch |
 | From the Python wheels, scenes without lights are darker, with the colours of usdview's default dome | Fix: the wheels now use USD's default dome texture, as the packages and the command line do | Pass `default_dome_texture=` with the package's `resources/default_dome/default_dome.hdr` |
 | Skin, thin walls and glass on coarse meshes with smooth normals no longer show grey patches at the edges of shadows | Fix: no light passes between the interpolated and the triangle's surface | No switch |
+| Large images denoised with Metal can differ slightly. Denoising them takes a little longer there and on the CPU, where the image is the same. With Metal, denoising many frames in a row in one session is slower | Open Image Denoise keeps to 1024 MiB of working memory and splits larger images into overlapping tiles. With Metal, the memory of the guide images is released after each denoise | `prism:denoise:memoryBudgetMiB`, `--denoise-memory-budget-mib` or `PRISM_DENOISE_MEMORY_BUDGET_MIB` 0 ([details](../denoising.md#memory)) |
 
 Do not expect bit-identical images between versions ([Versioning](versioning.md#not-stable)).
 

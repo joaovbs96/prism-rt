@@ -1,7 +1,7 @@
 #!/bin/sh
 # Scans built macOS PrismRT packages and wheels for Apple's Metal shader
 # converter: file names, Mach-O load commands, symbols and strings.
-#   sh check_no_metal_converter.sh <dir | *.tar.gz | *.tgz | *.whl | *.zip | file>...
+#   sh check_no_metal_converter.sh <dir | *.tar.gz | *.tgz | *.whl | *.zip | *.dmg | file>...
 # Exit 0: clean. Exit 1: at least one hit (listed). Exit 2: usage or tool error.
 # The Mach-O files are picked out first (perl reads each file's magic, many
 # files per process), then scanned with otool, nm and strings three at a time;
@@ -54,6 +54,12 @@ for p in "$@"; do
     case "$p" in
         *.tar.gz|*.tgz) d="$work/x$n"; mkdir -p "$d"; tar -xzf "$p" -C "$d" || { echo "cannot extract $p" >&2; exit 2; }; printf '%s\n' "$d" >> "$roots" ;;
         *.whl|*.zip) d="$work/x$n"; mkdir -p "$d"; unzip -q "$p" -d "$d" || { echo "cannot extract $p" >&2; exit 2; }; printf '%s\n' "$d" >> "$roots" ;;
+        *.dmg) d="$work/x$n"; mkdir -p "$d" "$work/volume"
+            hdiutil attach "$p" -nobrowse -noautoopen -readonly -mountpoint "$work/volume" >/dev/null || { echo "cannot open $p" >&2; exit 2; }
+            for f in "$work"/volume/*.app; do ditto "$f" "$d/$(basename "$f")" || copied=no; done
+            hdiutil detach "$work/volume" >/dev/null || hdiutil detach -force "$work/volume" >/dev/null || exit 2
+            [ "${copied:-yes}" = yes ] || { echo "cannot copy the app of $p" >&2; exit 2; }
+            printf '%s\n' "$d" >> "$roots" ;;
         *) [ -e "$p" ] || { echo "no such path: $p" >&2; exit 2; }; printf '%s\n' "$p" >> "$roots" ;;
     esac
 done

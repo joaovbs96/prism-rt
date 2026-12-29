@@ -93,6 +93,9 @@ nanobind_add_module(_prism STABLE_ABI NB_STATIC "${CMAKE_CURRENT_SOURCE_DIR}/pyt
     "${CMAKE_CURRENT_SOURCE_DIR}/python/src/bind_io.cpp")
 # glTF and OBJ first (the tinyobjloader link-order note in cmake/PrismModules.cmake).
 target_link_libraries(_prism PRIVATE prism_gltf prism_obj prism prism_io)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(_prism PRIVATE TBB::tbb)  # KeepTbbUntilProcessEnd (module.cpp)
+endif()
 # OpenUSD's headers include boost.python, which needs the full Python API: the
 # pxr code is a static library without Py_LIMITED_API (python/src/usd_stage.h)
 # that makes no Python calls of its own, and the module includes no pxr header.
@@ -257,6 +260,15 @@ if(PRISM_BUILD_HYDRA)
         set_tests_properties(${_name} PROPERTIES ENVIRONMENT "${_env}" LABELS python
             TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
     endforeach()
+    # A stand-in for libtcm.so.1, which oneTBB opens where a system has it.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_library(prism_test_slow_exit_tcm SHARED "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/slow_exit_tcm.cpp")
+        set_target_properties(prism_test_slow_exit_tcm PROPERTIES
+            OUTPUT_NAME tcm SUFFIX ".so.1" LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/python_test_tcm/$<CONFIG>")
+        set_property(TEST prism_python_exit APPEND PROPERTY
+            ENVIRONMENT "PRISM_TEST_SLOW_EXIT_TCM=$<TARGET_FILE:prism_test_slow_exit_tcm>"
+            "PRISM_TEST_TBB_VERSION=${TBB_VERSION}")
+    endif()
     # Many CPU samples: room for a machine that runs other work.
     set_tests_properties(prism_python_caustic_settings PROPERTIES TIMEOUT 1200)
     # A scene that does not fit in the GPU's memory (test hooks). The CPU

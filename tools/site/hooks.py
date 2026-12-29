@@ -1,15 +1,21 @@
 """MkDocs hooks for the PrismRT site (mkdocs.yml, `hooks:`).
 
-The site reuses docs/ in place. Six things need help:
+The site reuses docs/ in place. These things need help:
 
 * The download buttons (home page, Install page and the viewer's page) name the release assets of
   the version that CMakeLists.txt states (project VERSION plus
   PRISM_VERSION_SUFFIX, as tools/ci/package_version.py reads it), so no page
   writes a version. PRISM_SITE_VERSION overrides it for a preview build.
 
+* The sample scenes are packed into zips (tools/package_samples.py) and published under downloads/samples/.
+  A page gets the download button of one, with its size, where it has the comment <!-- sample: cornell-box -->,
+  and of the zip with every scene with <!-- sample: all -->. A scene without a button on the samples page is a
+  warning, which stops the strict build; a zip that cannot be made stops every build.
+
 * The full-size images live in a separate repository. tools/docs/fetch_images.py
   checks it out into docs/images/ at the commit that docs/images.lock pins; the
-  build runs it first and fails if it cannot.
+  build runs it first and fails if it cannot. tools/fetch_samples.py does the
+  same for the sample scenes (external/samples.lock).
 
 * Site-only pages live in docs/site/ but are published at the top level
   (docs/site/gallery.md becomes /gallery/, docs/site/cli.md becomes /cli/).
@@ -20,17 +26,23 @@ The site reuses docs/ in place. Six things need help:
 * Images get their width and height and a link to the image file (the viewer in
   prism.js opens it); comparison images (.pr-compare) get their label instead,
   and long identifiers in tables get break points.
-* The gallery page shows thumbnails (at most THUMB_WIDTH pixels wide, made from
+* The gallery, What's new and images that a page shows small (`width` up to half
+  of THUMB_WIDTH) use thumbnails (at most THUMB_WIDTH pixels wide, made from
   the fetched images into build/site-thumbs/ and published under
   images/thumbs/); the link, and so the viewer, keeps the full image.
+* Videos get controls, and a missing video or poster is a warning, which stops
+  the strict build.
 """
 
-import importlib.util
+import logging
 import os
 import posixpath
 import re
 import struct
 import subprocess
+import sys
+from pathlib import Path
+from typing import NamedTuple
 
 from mkdocs.structure.files import File
 
@@ -38,10 +50,14 @@ GITHUB = "https://github.com/joaovbs96/prism-rt"
 BRANCH = "main"
 
 _included = set()
-_thumbs = {}  # site URL of a full image -> site URL of its gallery thumbnail
+_samples = {}  # name of a sample scene, or "all" -> its zip
+_thumbs = {}  # site URL of a full image -> site URL of its thumbnail
 THUMB_WIDTH = 800
-GALLERY_PAGE = "site/gallery.md"
-_GALLERY_IMAGE = re.compile(r"\]\(\.\./(images/[A-Za-z0-9_./-]+\.(?:jpg|png|webp))\)")
+# Pages that show all their images small.
+_GALLERY_PAGES = ("site/gallery.md", "site/whats-new.md")
+_log = logging.getLogger("mkdocs.hooks.prism")  # below "mkdocs": a warning stops the strict build
+# A fetched image in a page's source, with its attributes.
+_PAGE_IMAGE = re.compile(r"\]\(((?:\.\./)*images/[A-Za-z0-9_./-]+\.(?:jpg|png|webp))\)(\{[^}]*\})?")
 _tracked = None
 _sources = {}
 _repo_root = ""
@@ -68,12 +84,24 @@ def release_version(root):
     return base.group(1) + (suffix.group(1) if suffix else "")
 
 
-_HOLDS = "usdview + viewer + CLI"  # every package
-_PACKAGES = (  # (OS key for the script and the icon, name, file suffix)
+class _Product(NamedTuple):
+    name: str
+    start: str       # of its packages' file names
+    holds: str       # what a button says is in them
+    packages: tuple  # (OS key for the script and the icon, name, file suffix), one for each system
+    others: tuple = ()  # (text, file suffix, what to use it for)
+
+
+_PRISMRT = _Product("PrismRT", "prismrt", "usdview + CLI", (
     ("windows", "Windows", "windows-x86_64.zip"),
     ("linux", "Linux", "linux-x86_64.tar.gz"),
     ("macos", "macOS", "macos-arm64.tar.gz"),
-)
+))
+_VIEWER = _Product("PrismRT Viewer", "prismrt-viewer", "viewer (preview)", (
+    ("windows", "Windows", "windows-x86_64-setup.exe"),
+    ("linux", "Linux", "linux-x86_64.tar.gz"),
+    ("macos", "macOS", "macos-arm64.dmg"),
+), (("Windows zip", "windows-x86_64.zip", "to run it without installing"),))
 _ICONS = {"windows": "brand-windows", "linux": "brand-linux", "macos": "brand-apple"}
 
 
@@ -92,25 +120,44 @@ def _file_type(suffix):
     return "." + suffix.split(".", 1)[1]
 
 
-def _label(version, key, name, suffix):
+def _label(version, product, key, name, suffix):
     """What a download link says to a screen reader and in its tooltip."""
-    return "PrismRT %s for %s %s, %s, %s" % (version, name, _ARCH[key], _HOLDS, _file_type(suffix))
+    return "%s %s for %s %s, %s, %s" % (product.name, version, name, _ARCH[key], product.holds, _file_type(suffix))
 
 
-def downloads_html(version, root, wheels=True):
-    """The download area: one button per system, the wheels and pip line, and the other release files."""
-    base = "%s/releases/download/v%s/prismrt-%s-" % (GITHUB, version, version)
-    out = ['<div class="pr-downloads" id="download-files">',
-           '<ul class="pr-downloads__main">']
-    for key, name, suffix in _PACKAGES:
-        label = _label(version, key, name, suffix)
+def _files(version, product):
+    """What the addresses of a product's release files start with."""
+    return "%s/releases/download/v%s/%s-%s-" % (GITHUB, version, product.start, version)
+
+
+def buttons_html(version, root, product):
+    """One button per system, and a line for each other file."""
+    out = ['<ul class="pr-downloads__main">']
+    for key, name, suffix in product.packages:
+        label = _label(version, product, key, name, suffix)
         out.append('<li><a class="pr-dl" href="%s%s" data-os="%s" title="%s" aria-label="%s">%s'
                    '<span class="pr-dl__text"><strong>%s <span class="pr-dl__arch">&middot; %s</span></strong>'
                    '<span class="pr-dl__what">%s &middot; %s</span></span></a></li>'
-                   % (base, suffix, key, label, label, _icon(root, _ICONS[key]), name, _SHORT_ARCH[key], _HOLDS,
-                      _file_type(suffix)))
+                   % (_files(version, product), suffix, key, label, label, _icon(root, _ICONS[key]), name,
+                      _SHORT_ARCH[key], product.holds, _file_type(suffix)))
     out.append("</ul>")
-    if wheels:
+    for text, suffix, use in product.others:
+        out.append('<p class="pr-downloads__row"><a class="pr-sb" href="%s%s" aria-label="%s %s %s">%s</a> %s</p>'
+                   % (_files(version, product), suffix, product.name, version, text, text, use))
+    return "\n".join(out)
+
+
+def downloads_html(version, root, viewer_only=False):
+    """The download area: the packages, the wheels and pip line, and the other release files."""
+    base = _files(version, _PRISMRT)
+    out = ['<div class="pr-downloads" id="download-files">']
+    if viewer_only:
+        out.append(buttons_html(version, root, _VIEWER))
+    else:
+        for product, text in ((_PRISMRT, "usdview, the command line, Python and the C++ SDK"),
+                              (_VIEWER, "a small window to look at a scene or a material (preview)")):
+            out.append('<p class="pr-downloads__name"><strong>%s</strong>: %s</p>' % (product.name, text))
+            out.append(buttons_html(version, root, product))
         out.append('<p class="pr-downloads__row"><span>Python wheels</span> '
                    + " ".join('<a class="pr-sb" href="%spython-%s.zip">%s%s</a>'
                               % (base, bundle, _icon(root, _ICONS[key], 14, "pr-sb__icon"), name)
@@ -130,23 +177,26 @@ def downloads_html(version, root, wheels=True):
 _ARCH = {"windows": "x86_64", "linux": "x86_64", "macos": "Apple silicon"}
 
 
-def download_button_html(version, root, page):
+def download_button_html(version, root, page, viewer_page):
     """The hero's compound button. Without a script it links to the download page; prism.js points
-    the main part at the visitor's package and makes the caret open the menu of all three."""
-    base = "%s/releases/download/v%s/prismrt-%s-" % (GITHUB, version, version)
+    the main part at the visitor's package and makes the caret open the menu of all three and of the
+    viewer's page."""
     out = ['<div class="pr-dlbtn" data-page="%s">' % page,
            '<div class="pr-dlbtn__top">',
            '<a class="pr-dlbtn__main" href="%s"><span class="pr-dlbtn__label">Download v%s</span></a>' % (page, version),
            '<button type="button" class="pr-dlbtn__caret" aria-haspopup="menu" aria-expanded="false" '
-           'aria-controls="pr-dlmenu" aria-label="Download for another system" hidden>%s</button>' % _icon(root, "chevron-down", 16, "pr-dlbtn__chevron"),
+           'aria-controls="pr-dlmenu" aria-label="Other downloads" hidden>%s</button>' % _icon(root, "chevron-down", 16, "pr-dlbtn__chevron"),
            "</div>",
-           '<ul class="pr-dlbtn__menu" id="pr-dlmenu" role="menu" aria-label="Download for" hidden>']
-    for key, name, suffix in _PACKAGES:
-        label = _label(version, key, name, suffix)
+           '<ul class="pr-dlbtn__menu" id="pr-dlmenu" role="menu" aria-label="Downloads" hidden>']
+    for key, name, suffix in _PRISMRT.packages:
+        label = _label(version, _PRISMRT, key, name, suffix)
         out.append('<li role="none"><a role="menuitem" tabindex="-1" href="%s%s" data-os="%s" title="%s" aria-label="%s">%s'
                    '<span>%s</span><em>%s</em></a></li>'
-                   % (base, suffix, key, label, label, _icon(root, _ICONS[key], 18, "pr-dlbtn__icon"), name, _HOLDS))
+                   % (_files(version, _PRISMRT), suffix, key, label, label, _icon(root, _ICONS[key], 18, "pr-dlbtn__icon"), name,
+                      _PRISMRT.holds))
     out.append('<li role="separator" class="pr-dlbtn__sep"></li>')
+    out.append('<li role="none"><a role="menuitem" tabindex="-1" href="%s" aria-label="%s (preview)">'
+               '<span>%s</span><em>preview</em></a></li>' % (viewer_page, _VIEWER.name, _VIEWER.name))
     out.append('<li role="none"><a role="menuitem" tabindex="-1" class="pr-dlbtn__other" href="%s">Other downloads</a></li>' % page)
     out.append("</ul>")
     out.append("</div>")
@@ -155,7 +205,10 @@ def download_button_html(version, root, page):
 
 # Comments: GitHub shows nothing in their place.
 _DOWNLOADS_MARK = "<!-- downloads -->"
-_PACKAGES_MARK = "<!-- package downloads -->"  # without the wheels
+_VIEWER_DOWNLOADS_MARK = "<!-- viewer downloads -->"  # its packages alone
+_SAMPLE_MARK = re.compile(r"<!-- sample: ([a-z0-9-]+) -->")
+_SAMPLES_PAGE = "site/samples.md"
+_SAMPLES_FOLDER = "downloads/samples"
 
 
 def _repo_root_of(config):
@@ -165,17 +218,19 @@ def _repo_root_of(config):
 def on_config(config):
     root = os.path.dirname(os.path.abspath(config.config_file_path))
     config.extra["version"] = release_version(root)
-    # Fetch the pinned images, or check those already there (no network then).
-    root = os.path.dirname(os.path.abspath(config.config_file_path))
-    path = os.path.join(root, "tools", "docs", "fetch_images.py")
-    spec = importlib.util.spec_from_file_location("prism_fetch_images", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    try:
-        module.ensure()
-    except module.FetchError as e:
-        from mkdocs.exceptions import PluginError
-        raise PluginError("fetch_images.py: " + str(e))
+    # Fetch the pinned images and sample scenes, or check those already there (no network then).
+    for folder in ("tools", "tools/docs"):
+        folder = os.path.join(root, *folder.split("/"))
+        if folder not in sys.path:
+            sys.path.append(folder)
+    import fetch_images
+    import fetch_samples
+    for module in (fetch_images, fetch_samples):
+        try:
+            module.ensure()
+        except module.FetchError as e:
+            from mkdocs.exceptions import PluginError
+            raise PluginError("%s.py: %s" % (module.__name__, e))
     return config
 
 
@@ -193,9 +248,9 @@ def on_env(env, config, files):
         return highlight(text.strip(), get_lexer_by_name(language), HtmlFormatter(nowrap=True)).rstrip()
 
     env.filters["pr_code"] = code
-    env.globals["pr_downloads"] = lambda: downloads_html(config.extra["version"], _repo_root_of(config))
-    env.globals["pr_download_button"] = lambda page: download_button_html(
-        config.extra["version"], _repo_root_of(config), page)
+    env.globals["pr_viewer_buttons"] = lambda: buttons_html(config.extra["version"], _repo_root_of(config), _VIEWER)
+    env.globals["pr_download_button"] = lambda page, viewer_page: download_button_html(
+        config.extra["version"], _repo_root_of(config), page, viewer_page)
     return env
 
 
@@ -249,6 +304,7 @@ def on_files(files, config):
         files.append(File(rel, _repo_root, config.site_dir, config.use_directory_urls))
 
     _add_thumbnails(files, config)
+    _add_samples(files, config)
 
     _included = {f.src_uri for f in files if not f.inclusion.is_excluded()}
     _sources.clear()
@@ -256,18 +312,25 @@ def on_files(files, config):
     return files
 
 
+def _shown_small(attrs):
+    """Whether an image's attributes (Markdown or HTML) give it a width that a thumbnail covers."""
+    width = re.search(r'\swidth="?(\d+)', attrs)
+    return bool(width) and int(width.group(1)) * 2 <= THUMB_WIDTH
+
+
 def _add_thumbnails(files, config):
-    """Make (when missing or stale) and publish the gallery page's thumbnails."""
+    """Make (when missing or stale) and publish the thumbnails of images that pages show small."""
     from PIL import Image
 
     _thumbs.clear()
-    page = files.get_file_from_path(GALLERY_PAGE)
-    if page is None:
-        return
-    with open(page.abs_src_path, encoding="utf-8") as fh:
-        wanted = sorted(set(_GALLERY_IMAGE.findall(fh.read())))
+    wanted = set()
+    for page in files.documentation_pages():
+        with open(page.abs_src_path, encoding="utf-8") as fh:
+            for src, attrs in _PAGE_IMAGE.findall(fh.read()):
+                if page.src_uri in _GALLERY_PAGES or _shown_small(attrs):
+                    wanted.add(posixpath.normpath(posixpath.join(posixpath.dirname(page.src_uri), src)))
     cache = os.path.join(_repo_root, "build", "site-thumbs")
-    for rel in wanted:
+    for rel in sorted(wanted):
         full = files.get_file_from_path(rel)
         if full is None:
             continue  # the strict build reports the missing image
@@ -283,6 +346,38 @@ def _add_thumbnails(files, config):
             os.replace(dest + ".tmp", dest)
         files.append(File(thumb_rel, cache, config.site_dir, config.use_directory_urls))
         _thumbs[full.url] = files.get_file_from_path(thumb_rel).url
+
+
+def _add_samples(files, config):
+    """Pack the sample scenes and publish the zips."""
+    from mkdocs.exceptions import PluginError
+
+    import package_samples
+
+    cache = os.path.join(_repo_root, "build", "site-samples")
+    _samples.clear()
+    try:
+        _samples.update(package_samples.pack(config.extra["version"], Path(cache, _SAMPLES_FOLDER)))
+    except package_samples.PackError as e:
+        raise PluginError("package_samples.py: " + str(e))
+    for archive in _samples.values():
+        files.append(File("%s/%s" % (_SAMPLES_FOLDER, archive.name), cache, config.site_dir, config.use_directory_urls))
+
+
+def _size(count):
+    return "%.1f MB" % (count / 1e6) if count >= 1e6 else "%d KB" % max(1, round(count / 1e3))
+
+
+def _sample_button(m, page_src):
+    """The download button of a sample scene, as a Markdown link, which MkDocs checks and makes relative."""
+    archive = _samples.get(m.group(1))
+    if archive is None:
+        _log.warning("%s has a button for the sample scene %s, which does not exist", page_src, m.group(1))
+        return ""
+    target = posixpath.relpath("%s/%s" % (_SAMPLES_FOLDER, archive.name), posixpath.dirname(page_src))
+    text = "Download all" if m.group(1) == "all" else "Download"
+    return '<span class="pr-downloads pr-sample">[%s (%s)](%s){ .pr-sb title="%s" }</span>' % (
+        text, _size(archive.stat().st_size), target, archive.name)
 
 
 def _tracked_docs():
@@ -358,9 +453,13 @@ def _from_root(target):
 
 def on_page_markdown(markdown, page, config, files):
     base = page.file.src_uri
-    for mark, wheels in ((_DOWNLOADS_MARK, True), (_PACKAGES_MARK, False)):
+    for mark, viewer_only in ((_DOWNLOADS_MARK, False), (_VIEWER_DOWNLOADS_MARK, True)):
         if mark in markdown:
-            markdown = markdown.replace(mark, downloads_html(config.extra["version"], _repo_root_of(config), wheels))
+            markdown = markdown.replace(mark, downloads_html(config.extra["version"], _repo_root_of(config), viewer_only))
+    if base == _SAMPLES_PAGE:
+        for name in sorted(_samples.keys() - set(_SAMPLE_MARK.findall(markdown))):
+            _log.warning("%s has no button for the sample scene %s (<!-- sample: %s -->)", base, name, name)
+    markdown = _SAMPLE_MARK.sub(lambda m: _sample_button(m, base), markdown)
     if base in _ROOT_PAGES:
         # Read the file here, so that its links are rewritten with the page's.
         with open(os.path.join(_repo_root, _ROOT_PAGES[base]), encoding="utf-8") as fh:
@@ -408,6 +507,8 @@ def _image_size(path):
 
 _IMG = re.compile(r"<img\b[^>]*>")
 _VIDEO = re.compile(r"<video\b[^>]*>")
+_SOURCE = re.compile(r"<source\b[^>]*>")
+_VIDEO_ELEMENT = re.compile(r"<video\b[^>]*>.*?</video>", re.S)
 # An image that is not yet a link: not in a link, not a comparison image (the
 # slider has its own control), and a picture file.
 _LOOSE_IMG = re.compile(r'<a\b[^>]*>.*?</a>|<span class="pr-compare__item"><img\b[^>]*>|<img\b[^>]*>', re.S)
@@ -426,6 +527,13 @@ def _ratio(img):
     return "%.4f" % (int(width) / int(height)) if width and height else "1.7778"
 
 
+def _with_thumb(tag, page_url):
+    """The image tag with its thumbnail, if there is one. The link around it opens the full image."""
+    src = _attr(tag, "src")
+    thumb = _thumbs.get(posixpath.normpath(posixpath.join(page_url or ".", src)))
+    return tag.replace(' src="%s"' % src, ' src="%s"' % posixpath.relpath(thumb, page_url or "."), 1) if thumb else tag
+
+
 def _figure(m, page_url=None):
     attrs, body = m.group("attrs"), m.group("body")
     images = _IMG.findall(body)
@@ -442,11 +550,9 @@ def _figure(m, page_url=None):
         body = _IMG.sub(item, body)
     else:
         def link(im):
-            # The page shows the thumbnail; the link (the viewer) opens the full image.
             tag, src = im.group(0), _attr(im.group(0), "src")
-            thumb = _thumbs.get(posixpath.normpath(posixpath.join(page_url or ".", src))) if page_url is not None else None
-            if thumb:
-                tag = tag.replace(' src="%s"' % src, ' src="%s"' % posixpath.relpath(thumb, page_url or "."), 1)
+            if page_url is not None:
+                tag = _with_thumb(tag, page_url)
             return '<a class="pr-gallery__open" href="%s">%s</a>' % (src, tag)
         body = _IMG.sub(link, body)
     body = re.sub(r"<br />\s*(?=<figcaption)", "", body)  # left by md_in_html
@@ -472,13 +578,27 @@ def _breakable(m):
     return m.group(1) + text + m.group(3)
 
 
-def _open_link(m):
+def _open_link(m, page_url):
     # Every picture in a page opens full size in the viewer (prism.js).
     tag = m.group(0)
     src = _attr(tag, "src") if tag.startswith("<img") else None
     if not src or not re.search(r"\.(?:png|jpe?g|webp)$", src, re.I):
         return tag
+    if _shown_small(tag):
+        tag = _with_thumb(tag, page_url)
     return '<a class="pr-gallery__open" href="%s">%s</a>' % (src, tag)
+
+
+def _video(m, page):
+    """A video of a page with controls; warns about files that the site does not have."""
+    tag = m.group(0)
+    video = _VIDEO.match(tag).group(0)
+    for src in [_attr(video, "poster"), _attr(video, "src")] + [_attr(t, "src") for t in _SOURCE.findall(tag)]:
+        if src and posixpath.normpath(posixpath.join(page.url or ".", src)) not in _sources:
+            _log.warning("%s shows the video file %s, which the site does not have", page.file.src_uri, src)
+    if not re.search(r"\scontrols\b", video):
+        tag = tag.replace("<video", "<video controls", 1)
+    return tag
 
 
 def on_page_content(html, page, config, files):
@@ -488,10 +608,15 @@ def on_page_content(html, page, config, files):
                             '<h2 id="download">Download <span class="pr-version">v%s</span>' % config.extra["version"], 1)
     def size(m):
         tag = m.group(0)
-        if _attr(tag, "width") or _attr(tag, "height"):
+        width, height = _attr(tag, "width"), _attr(tag, "height")
+        if height:
             return tag
         url = posixpath.normpath(posixpath.join(page.url or ".", _attr(tag, "src") or ""))
         found = _image_size(_sources[url]) if url in _sources else None
+        if width:
+            # Shown at a width of its own: the height keeps its place on the page, and the viewer needs the file's size.
+            return tag if not found else tag[:4] + ' height="%d" data-size="%dx%d"' % (
+                (round(int(width) * found[1] / found[0]),) + tuple(found)) + tag[4:]
         return tag[:4] + ' width="%d" height="%d"' % found + tag[4:] if found else tag
 
     html = _IMG.sub(size, html)
@@ -501,5 +626,6 @@ def on_page_content(html, page, config, files):
         html = _FIGURE.sub(lambda m: _figure(m, page.url), html)
     else:
         html = _FIGURE.sub(lambda m: _figure(m) if "pr-compare" in m.group("attrs") else m.group(0), html)
-    html = _LOOSE_IMG.sub(_open_link, html)
+    html = _LOOSE_IMG.sub(lambda m: _open_link(m, page.url), html)
+    html = _VIDEO_ELEMENT.sub(lambda m: _video(m, page), html)
     return _TABLE.sub(lambda m: _CODE.sub(_breakable, m.group(0)), html)

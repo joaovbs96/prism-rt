@@ -232,7 +232,9 @@ def to_dict(scene: Scene) -> dict:
                 spec[field] = value
         if entry.kind == "instance" and "prototype" not in spec:
             spec["prototype"] = scene.name_of(entry.desc.prototype)
-        if entry.kind == "material":
+        if entry.kind == "mesh":
+            spec.pop("name", None)  # the section's key
+        elif entry.kind == "material":
             spec.pop("name", None) if spec.get("name") == entry.name else None
             spec = _material_spec(spec)
         elif entry.kind == "volume":

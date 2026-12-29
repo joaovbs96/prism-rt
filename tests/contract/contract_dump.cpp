@@ -90,7 +90,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["outputDirectory"] = Quote(o.outputDirectory);
     d["device"] = Quote(prism::device::ToString(o.device));
     d["cpuWorkerPriority"] = Quote(prism::CpuWorkerPriorityName(o.cpuWorkerPriority));
-    d["cpuReservedThreads"] = std::to_string(o.cpuReservedThreads);
+    d["cpuReservedThreads"] = std::to_string(o.ReservedThreads());
     d["cameraPosition"] = o.cameraPosition ? Triple(*o.cameraPosition) : "null";
     d["cameraTarget"] = o.cameraTarget ? Triple(*o.cameraTarget) : "null";
     d["gltfLightScale"] = Number(o.gltfLightScale);
@@ -172,6 +172,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["denoise"] = Quote(o.denoise);
     d["denoiseQuality"] = Quote(prism::device::ToString(o.denoiseSettings.quality));
     d["denoisePrefilter"] = Bool(o.denoiseSettings.prefilter);
+    d["denoiseMemoryBudgetMiB"] = std::to_string(o.denoiseSettings.memoryBudgetMiB);
     d["denoiseHdr"] = Bool(o.denoiseSettings.hdr);
     d["debugContributions"] = std::to_string(o.contributions);
     d["neeProbabilityMin"] = Number(o.nee.probabilityMin);

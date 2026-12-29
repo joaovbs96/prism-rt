@@ -41,7 +41,8 @@
         "PRISM_IMAGE_DEPS_BIN": "$env{PRISM_DEPS_PREFIX}/bin",
         "PRISM_EMBREE_ROOT": "$env{PRISM_DEPS_PREFIX}",
         "MDL_SDK_DIR": "$env{PRISM_DEPS_PREFIX}",
-        "PRISM_MATERIALX_LIBRARY_PATH": "$env{PRISM_DEPS_PREFIX}/libraries"
+        "PRISM_MATERIALX_LIBRARY_PATH": "$env{PRISM_DEPS_PREFIX}/libraries",
+        "PRISM_ENABLE_OPENVDB": "ON"
       }
     },
     {
@@ -153,6 +154,20 @@
     {
       "name": "prism-hydra-linux",
       "configurePreset": "prism-hydra-linux"
+    },
+    {
+      "name": "bundle-windows",
+      "configurePreset": "bundle-windows",
+      "configuration": "RelWithDebInfo",
+      "jobs": 8
+    },
+    {
+      "name": "bundle-linux",
+      "configurePreset": "bundle-linux"
+    },
+    {
+      "name": "bundle-macos",
+      "configurePreset": "bundle-macos"
     }
   ],
   "testPresets": [

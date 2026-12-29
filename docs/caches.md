@@ -38,7 +38,7 @@ Each pool has its own limits.
 | Scene pool maximum age (days) | `PRISM_CACHE_MAX_AGE_DAYS` | `--cache-max-age-days` | 30 (0: no limit) |
 | Installation pool maximum age (days) | `PRISM_SHADER_CACHE_MAX_AGE_DAYS` | `--shader-cache-max-age-days` | 60 (0: no limit) |
 | Recent-use grace (hours) | `PRISM_CACHE_RECENT_USE_HOURS` | `--cache-recent-use-hours` | 24 (0: none) |
-| Minimum free disk space (GiB) | `PRISM_CACHE_MIN_FREE_GB` | `--cache-min-free-gb` | 10% of the volume, from 2 to 10 |
+| Minimum free disk space (GiB) | `PRISM_CACHE_MIN_FREE_GB` | `--cache-min-free-gb` | 10% of the volume, from 2 to 10 (0: the default) |
 | Session write cap (GiB) | `PRISM_SESSION_CACHE_GB` | `--session-cache-gb` | 0 (off) |
 | Cache on or off | `PRISM_CACHE` | `--no-cache` | on |
 | Cache folder | `PRISM_CACHE_DIR` | `--cache-dir` | the platform folder |
@@ -56,6 +56,7 @@ PrismRT cleans the cache in the background after the first scene load that uses 
 - It never removes a file that a running PrismRT uses. Several processes can share the cache.
 - The grace period protects recently used files from the budget, not from the free-space limit.
 - When disk space is low, PrismRT removes old files, then stops writing optional files and prints a warning. The render continues.
+- Materials need the cache folder. If it cannot be written, or less than 1 GiB is free, the scene's materials are lost: a warning names the folder, and the command line exits with status 1. Select another folder with `--cache-dir` or `PRISM_CACHE_DIR`, or [turn the cache off](#turn-the-cache-off).
 - With a session write cap, files written above the cap are removed when the run ends. Use it for very large scenes that you render once.
 
 ## Turn the cache off

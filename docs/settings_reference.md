@@ -86,6 +86,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Denoise | `--denoise` | `prism:denoise:enabled` | `SessionOptions::denoise`, `SessionOptions::denoisedColor` | `SessionOptions.denoise`, `SessionOptions.denoised_color` |  |
 | Denoise every N passes | none | `prism:denoise:interval` | `ProgressiveOptions::denoiseInterval` | `ProgressiveOptions.denoise_interval` | CLI flag: interactive viewport behaviour; a final render has no live preview |
 | Denoise quality | `--denoise-quality` | `prism:denoise:quality` | `DenoiseSettings::quality` | `DenoiseSettings.quality` |  |
+| Denoiser memory limit | `--denoise-memory-budget-mib` | `prism:denoise:memoryBudgetMiB` | `DenoiseSettings::memoryBudgetMiB` | `DenoiseSettings.memory_budget_mib` |  |
 | Denoise prefilter | `--denoise-prefilter` | `prism:denoise:prefilter` | `DenoiseSettings::prefilter` | `DenoiseSettings.prefilter` |  |
 | Denoise HDR | none | none | `DenoiseSettings::hdr` | `DenoiseSettings.hdr` | CLI flag: the colour layers are linear HDR, the default; prism: key: the colour layers are linear HDR, the default |
 | Preview | none | `prism:preview:enabled` | `ProgressiveOptions::previewEnabled` | `ProgressiveOptions.preview_enabled` | CLI flag: interactive viewport behaviour; a final render has no live preview |

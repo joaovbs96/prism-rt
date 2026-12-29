@@ -2,6 +2,8 @@
 
 PrismRT renders OpenVDB volumes: clouds, fog, smoke and fire. This page shows how to set one up. The [USD support page](site/usd_support.md) has the full rules.
 
+For a full scene, open `bin/assets/scenes/Cloud/Cloud.usda` in the package ([sample scenes](site/quickstart.md#sample-scenes)).
+
 Fog or coloured glass inside a closed mesh does not need a volume: use a [material](site/usd_support.md#media).
 
 ## What you need
@@ -69,9 +71,28 @@ def Xform "World"
 PrismRT --scene cloud.usda --camera /World/Camera --output cloud.png
 ```
 
-From a package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`.
+From the PrismRT package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`.
 
-The camera above looks down -Z from 6 units away. Move it to fit the size of your grid.
+### Frame your grid
+
+Grids come in every size, from less than one unit to hundreds. If the image shows only the sky, the grid is outside the view, tiny in it, or too thin. If it shows only flat fog, the camera may be inside the grid.
+
+Blender, Houdini and OpenVDB's own `vdb_print -l` show the voxel size and the box of voxels of a grid. The box times the voxel size is its size in scene units. Then do one of these:
+
+- **Move the camera.** The image is as wide as the grid at the distance *width × `focalLength` / `horizontalAperture`*. The camera above has USD's defaults, 50 and 20.955, so the distance is 2.4 times the width, plus some margin. It looks down -Z from 6 units away, which suits a grid about 2 units wide around the origin. A grid need not lie around the origin: point the camera at the middle of its box.
+- **Scale the volume.** Keep the camera, and place the grid with the transform of the `Volume`. This one brings a grid 100 units wide, with its middle at (0, 50, 0), to 2 units around the origin:
+
+```usda
+    def Volume "Cloud"
+    {
+        float3 xformOp:scale = (0.02, 0.02, 0.02)
+        double3 xformOp:translate = (0, -50, 0)
+        uniform token[] xformOpOrder = ["xformOp:scale", "xformOp:translate"]
+        # fields as before
+    }
+```
+
+The density stays the same per scene unit, so a volume scaled to a tenth is ten times thinner. A material can multiply the density.
 
 ## Materials
 
@@ -138,7 +159,18 @@ A material that needs more than PrismRT supports gives a warning, and the volume
 | --- | --- | --- |
 | `prism:paths:maxVolumeDepth` (`--max-volume-depth`) | 1024 | Scattering events per path in volumes, 0 to 1024. 0 only darkens what is behind; 1 is single scattering. `maxDepth` does not limit them |
 
-In C++ the field is `RenderSettings::maxVolumeDepth`, in Python `max_volume_depth`. Dense white clouds need many events: a low value makes them darker.
+In C++ the field is `RenderSettings::maxVolumeDepth`, in Python `max_volume_depth`. Dense white clouds need many events: a low value makes them darker:
+
+<figure class="pr-compare" markdown="span">
+  ![A ball of fog, dark grey](images/guides/volume_depth_1.jpg){ loading=lazy data-label="1" }
+  ![The same ball, light grey](images/guides/volume_depth_16.jpg){ loading=lazy data-label="16" }
+  ![The same ball, almost white](images/guides/volume_depth_1024.jpg){ loading=lazy data-label="1024" }
+  <figcaption markdown="span">One ball of fog with `maxVolumeDepth` 1, 16 and 1024 (the default). It is the grid of the [Python example](#from-python), denser and white, with a distant light added.
+    <span data-k="Device">CPU, 256 samples per pixel</span>
+    <span data-k="Author">PrismRT</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
+  </figcaption>
+</figure>
 
 ## From Python
 
@@ -169,7 +201,15 @@ session = r.create_session(scene, width=256, height=256, camera=camera, samples=
 prism.io.write("sphere.png", session.render(), r)
 ```
 
-For a file, use `scene.add_volume("cloud.vdb", grid_name="density")`.
+<figure markdown="span">
+  ![A soft orange-brown ball, dense in the middle, in front of a pale blue background](images/guides/volume_python.jpg){ loading=lazy width="400" }
+  <figcaption markdown="span">The example's picture, rendered here at 512 × 512 with 512 samples per pixel, on the CPU.
+    <span data-k="Author">PrismRT</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
+  </figcaption>
+</figure>
+
+For a file, use `scene.add_volume("cloud.vdb", grid_name="density")`. [Example 23](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/23_volumes) builds patchy fog from noise and lights it through slats.
 
 ## Limits
 

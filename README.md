@@ -31,6 +31,8 @@
 - **Light transport**: subsurface scattering, absorbing and nested dielectrics, caustics, dispersion, adaptive sampling.
 - **Output**: [denoising](https://joaovbs96.github.io/prism-rt/denoising/), AOVs, multi-part EXR, OpenColorIO [colour management](https://joaovbs96.github.io/prism-rt/color_management/).
 
+**New in 1.1**: curves and hair, volumes, shadow catchers, filtered previews while the camera moves, and the PrismRT Viewer. See [What's new](https://joaovbs96.github.io/prism-rt/whats-new/).
+
 Points do not render yet. See the [known limitations](https://joaovbs96.github.io/prism-rt/roadmap/).
 
 ## Try it with Python
@@ -40,17 +42,39 @@ pip install prismrt
 ```
 
 ```python
+import numpy as np
 import prismrt as prism
 
-result = prism.preview_material("standard_surface_marble_solid.mtlx", samples=64)
-prism.io.write("marble.png", result)
+r = prism.Renderer()
+scene = r.create_scene()
+
+points = np.array([[-3, -3, 0], [3, -3, 0], [3, 3, 0], [-3, 3, 0]], np.float32)
+indices = np.array([[0, 1, 2], [0, 2, 3]], np.int32)
+
+scene.add_material(diffuse=(0.5, 0.5, 0.5), name="grey")
+scene.add_material(diffuse=(0.8, 0.2, 0.1), name="red")
+scene.add_mesh(points, indices=indices, name="floor_mesh")
+scene.add_instance("floor_mesh", materials=["grey"], name="floor")
+scene.add_spheres(np.array([[0, 0, 0.5]], np.float32), np.array([0.5], np.float32), name="ball_shape")
+scene.add_instance("ball_shape", materials=["red"], name="ball")
+scene.add_light("sphere", intensity=10, transform=prism.translate(1, -1, 3), name="lamp")
+scene.add_environment(color=(0.25, 0.5, 0.75))
+scene.add_camera(prism.Camera.look_at((0, -4, 2.5), (0, 0, 0.4), up=(0, 0, 1), vertical_fov=40), name="main")
+scene.commit()
+
+result = prism.render(scene, "main", width=640, height=360, samples=64)
+prism.io.write("first.png", result)
 ```
 
-This renders a MaterialX material on a shader ball. The wheel does not include [this file](assets/materials/standard_surface_marble_solid.mtlx): download it, or use any `.mtlx` file. The wheels need Python 3.12 or later. See the [Python package](https://joaovbs96.github.io/prism-rt/python/) and the [examples](https://joaovbs96.github.io/prism-rt/python-examples/).
+This renders a red ball on a grey floor and needs no files. `prism.preview_material("marble.mtlx")` renders your own MaterialX file on a shader ball. The wheels need Python 3.12 or later. See the [Python package](https://joaovbs96.github.io/prism-rt/python/) and the [examples](https://joaovbs96.github.io/prism-rt/python-examples/).
+
+## Try it in PrismRT Viewer
+
+[PrismRT Viewer](https://joaovbs96.github.io/prism-rt/viewer/#get-it) is a small window for USD scenes and MaterialX materials, as a preview. It is a download of its own: a setup program or a zip for Windows, a disk image for macOS and an archive for Linux.
 
 ## Try it in usdview
 
-Download a package from [Releases](https://github.com/joaovbs96/prism-rt/releases) and extract it to a folder with a short path, such as the root of a drive on Windows. It needs no installation. Each package is named `prismrt-<version>-<os>-<arch>` and extracts to the folder `prismrt-<version>`. On macOS, first run `xattr -dr com.apple.quarantine prismrt-<version>`.
+Download the PrismRT package from [Releases](https://github.com/joaovbs96/prism-rt/releases) and extract it to a folder with a short path, such as the root of a drive on Windows. It needs no installation. The package is named `prismrt-<version>-<os>-<arch>` and extracts to the folder `prismrt-<version>`. On macOS, first run `xattr -dr com.apple.quarantine prismrt-<version>`.
 
 In the `prismrt-<version>` folder:
 
@@ -60,8 +84,6 @@ In the `prismrt-<version>` folder:
 ```
 
 The first command opens a scene in usdview, and the second renders it from the command line. On Windows, use `usdview.bat` and `prism_render.bat`. Without arguments, both use a sample scene. The first render is slower, because PrismRT compiles the materials and [caches](https://joaovbs96.github.io/prism-rt/caches/) the result.
-
-The packages also have [PrismRT Viewer](https://joaovbs96.github.io/prism-rt/viewer/), a small window for USD scenes and MaterialX materials, as a preview: `prism_viewer.sh`, or `prism_viewer.bat` on Windows.
 
 See [Install](https://joaovbs96.github.io/prism-rt/get-started/install/), the [Hydra render delegate](https://joaovbs96.github.io/prism-rt/hydra/) and the [command line](https://joaovbs96.github.io/prism-rt/cli/).
 
@@ -89,7 +111,7 @@ The `cpu` device runs on all three. PrismRT uses the GPU if it can, else the CPU
 ## Licence and credits
 
 - The code is licensed under the Apache License, Version 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
-- The project's own renders, images and materials are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- The project's own sample scenes, renders, images and materials are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - Third-party assets keep their own licences. [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) lists the bundled assets and the scenes of the header image, which are not included; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the third-party libraries.
 - The material preview uses the USD Working Group's [Standard Shader Ball](https://github.com/usd-wg/assets/tree/main/full_assets/StandardShaderBall), unchanged, under CC BY 4.0 ([attribution](resources/shaderball/ATTRIBUTION.md)).
 

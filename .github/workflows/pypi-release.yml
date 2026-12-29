@@ -1,9 +1,9 @@
 name: Release
 
-# Publishes a release: the Windows, macOS and Linux packages and the four split
-# prismrt wheels of each platform. It checks the twelve wheels, publishes them
-# to PyPI and attaches the packages and wheels to a draft GitHub release of the
-# tag.
+# Publishes a release: the packages of PrismRT and of PrismRT Viewer for
+# Windows, macOS and Linux and the four split prismrt wheels of each platform.
+# It checks the twelve wheels, attaches the packages and wheels to a draft GitHub
+# release of the tag and, in a later run, publishes the wheels to PyPI.
 #
 # Started by hand on a release tag (vX.Y.Z, the version of CMakeLists.txt).
 # It does not build: it takes the files of the CI run (ci.yml) that built and
@@ -22,15 +22,27 @@ name: Release
 # tag: dispatch this workflow on main with the commit, and tag it once the
 # run is green.
 #
-# A publishing run attaches the checked files to the draft GitHub release
-# first; the upload to PyPI then waits for the reviewers of "pypi".
+# A release takes two publishing runs on the tag:
+# 1. github-release only: attaches the checked files to a draft release. Compare
+#    them, add the notes and publish the release.
+# 2. github-release and publish-pypi: checks that the release is published with
+#    the same files, then uploads the wheels to PyPI. It stops before the upload,
+#    and attaches nothing, when the release is missing, a draft or has other files.
+# Nothing waits between the two jobs of the second run: the environment "pypi"
+# asks for no approval. PyPI never replaces a file.
+#
+# If an upload to PyPI fails half way, rerun the failed job of that run: it
+# uploads the same wheels again. There is no skip-existing: it would also pass
+# over a wheel that PyPI has with other contents. If the rerun stops at a wheel
+# that is already on PyPI, or a file there is wrong, the way out is a new version.
 #
 # The upload to PyPI uses trusted publishing: it must run in this file, in
 # the environment "pypi", with an OIDC token (no API token is stored), and it
 # uploads the wheels with attestations. The companions go first, since
 # prismrt pins them.
 #
-# The assets are named prismrt-<version>-<os>-<arch>: the three
+# The assets are named prismrt-<version>-<os>-<arch> and, for the viewer,
+# prismrt-viewer-<version>-<os>-<arch>: the seven
 # packages as main's run built them (a build of main or of the tag is named by
 # the version, top-level folder included; tools/ci/package_version.py), the
 # four wheels of each platform in one zip, prismrt-<version>-python-<os>-<arch>
@@ -49,7 +61,7 @@ on:
   workflow_dispatch:
     inputs:
       publish-pypi:
-        description: Upload the wheels to PyPI (the run must be on a vX.Y.Z tag)
+        description: Upload the wheels to PyPI (needs github-release and the published release of the vX.Y.Z tag)
         type: boolean
         default: false
       github-release:
@@ -154,9 +166,9 @@ jobs:
           PUBLISH_PYPI: ${{ inputs.publish-pypi }}
           GITHUB_RELEASE: ${{ inputs.github-release }}
         run: |
-          # The draft release comes before PyPI: PyPI alone is refused.
+          # The GitHub release comes before PyPI: PyPI alone is refused.
           [ "$PUBLISH_PYPI" != true ] || [ "$GITHUB_RELEASE" = true ] ||
-            { echo "::error::publish-pypi needs github-release: the draft release with its assets comes first"; exit 1; }
+            { echo "::error::publish-pypi needs github-release: the published release is checked first"; exit 1; }
           case $REF in
           refs/tags/v*) ;;
           *) echo "::error::publishing needs a run on a vX.Y.Z tag, not $REF"; exit 1 ;;
@@ -188,7 +200,7 @@ jobs:
           names=$(gh api --paginate "repos/$GH_REPO/actions/runs/$run/artifacts?per_page=100" \
             --jq '.artifacts[] | select(.expired == false) | .name')
           missing=
-          for name in package-windows package-linux-usdview package-macos wheels-windows wheels-linux wheels-macos; do
+          for name in package-windows package-linux package-macos wheels-windows wheels-linux wheels-macos; do
             grep -qx "$name" <<< "$names" || missing="$missing $name"
           done
           [ -z "$missing" ] || { echo "::error::run $run lacks these artifacts, missing or expired:$missing. Run ci.yml again for the commit, or use rebuild: true."; exit 1; }
@@ -221,11 +233,6 @@ jobs:
     needs: [version]
     if: needs.version.outputs.mode == 'rebuild'
     uses: ./.github/workflows/windows.yml
-    secrets: # PrismRT Viewer's sources
-      VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
-      VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
-      VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
-      VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
       id-token: write # build provenance
@@ -237,11 +244,6 @@ jobs:
     needs: [version]
     if: needs.version.outputs.mode == 'rebuild'
     uses: ./.github/workflows/linux.yml
-    secrets: # PrismRT Viewer's sources
-      VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
-      VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
-      VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
-      VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
       packages: write # the layer cache in the registry
@@ -254,11 +256,6 @@ jobs:
     needs: [version]
     if: needs.version.outputs.mode == 'rebuild'
     uses: ./.github/workflows/macos.yml
-    secrets: # PrismRT Viewer's sources
-      VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
-      VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
-      VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
-      VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
       id-token: write # build provenance
@@ -316,10 +313,10 @@ jobs:
           merge-multiple: true
           run-id: ${{ needs.version.outputs.run-id }}
           github-token: ${{ github.token }}
-      - name: Three packages
+      - name: Seven packages
         run: |
           ls -l packages
-          [ "$(find packages -type f | wc -l)" -eq 3 ] || { echo "::error::expected 3 packages"; exit 1; }
+          [ "$(find packages -type f | wc -l)" -eq 7 ] || { echo "::error::expected 7 packages"; exit 1; }
       - name: Build provenance of the packages and wheels
         env:
           GH_TOKEN: ${{ github.token }}
@@ -402,18 +399,24 @@ jobs:
         run: sh tools/ci/verify_attestations.sh "$GITHUB_REPOSITORY" "$SHA" "$SOURCE_REF" packages wheels
       # The packages as built (named by the tag's version), the wheels of each
       # platform in one zip and the checksums of every asset, attached to the
-      # draft release. The same script as the rehearsal in the dists job.
-      - name: Draft release with the assets
+      # draft release. The same script as the rehearsal in the dists job. A run
+      # that goes on to PyPI attaches nothing: the release must be published
+      # with these files.
+      - name: Draft release with the assets, or the published one before PyPI
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: sh tools/ci/attach_release.sh --version "${TAG#v}" --tag "$TAG" --packages packages --wheels wheels --publish
+          PUBLISH_PYPI: ${{ inputs.publish-pypi }}
+        run: |
+          options=(--publish)
+          [ "$PUBLISH_PYPI" != true ] || options+=(--require-published)
+          sh tools/ci/attach_release.sh --version "${TAG#v}" --tag "$TAG" --packages packages --wheels wheels "${options[@]}"
 
   pypi:
     name: Publish to PyPI
-    # After the draft release, so its assets can be looked at before the
-    # environment's required reviewers approve the upload.
+    # After the release job, which passes only when the release is published with
+    # the same files. No approval comes in between: see the two runs above.
     needs: [version, dists, github-release]
     if: >-
       !cancelled() && needs.dists.result == 'success' &&

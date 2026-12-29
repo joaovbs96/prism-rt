@@ -18,15 +18,16 @@
     <div class="pr-hero__inner">
       <div class="pr-hero__text">
         <h1><img src="{{ 'assets/prism-logo-white.png' | url }}" width="640" height="141" alt="PrismRT"></h1>
-        <p class="pr-lede">A path tracer for OpenUSD, glTF and OBJ scenes with MaterialX materials, on the CPU and the GPU.</p>
+        <p class="pr-lede">A path tracer for OpenUSD, glTF and OBJ scenes with MaterialX materials, on the CPU and the GPU. Free and open source (Apache 2.0).</p>
         <div class="pr-actions">
-          {{ pr_download_button(('get-started/install/' | url) ~ '#download') | safe }}
+          {{ pr_download_button(('get-started/install/' | url) ~ '#download', ('viewer/' | url) ~ '#get-it') | safe }}
           <a class="pr-btn" href="{{ 'quickstart/' | url }}">Quickstart</a>
           <div class="pr-install">
             <a class="pr-install__text" href="https://pypi.org/project/prismrt/" title="prismrt on PyPI" aria-label="prismrt on PyPI"><code>pip install prismrt</code></a>
             <button type="button" class="pr-install__copy" data-clipboard-text="pip install prismrt" title="Copy" aria-label="Copy the install command"></button>
           </div>
         </div>
+        <p class="pr-hero__new"><a href="{{ 'whats-new/' | url }}">New in 1.1</a>: <a href="{{ 'curves/' | url }}">curves and hair</a>, <a href="{{ 'volumes/' | url }}">volumes</a>, and <a href="{{ 'viewer/' | url }}">PrismRT Viewer</a>, a small window for scenes and materials (preview).</p>
       </div>
       <p class="pr-credit"><strong>{{ home.hero.title }}</strong> <span data-k="Credit">{{ home.hero.credit }}</span> <a class="pr-gallery__open" href="{{ home.hero.src | url }}" data-image=".pr-hero__bg">Full image</a></p>
     </div>
@@ -36,7 +37,7 @@
     <div>
       <h2>Scenes</h2>
       <p class="pr-chips"><span>OpenUSD</span><span>glTF</span><span>OBJ</span></p>
-      <p>USD stages, glTF and OBJ files, and <span class="pr-nowrap">pbrt-v4</span> and Mitsuba 3 scenes through our USD plugins.</p>
+      <p>USD stages with meshes, hair and volumes, glTF and OBJ files, and <span class="pr-nowrap">pbrt-v4</span> and Mitsuba 3 scenes through our USD plugins.</p>
     </div>
     <div>
       <h2>Materials</h2>
@@ -90,7 +91,7 @@
     <div class="pr-use">
       <div>
         <h3>Hydra render delegate</h3>
-        <p>hdPrism renders in usdview and in other Hydra applications with a matching OpenUSD. The packages include usdview. On Windows, run <code>usdview.bat</code>.</p>
+        <p>hdPrism renders in usdview and in other Hydra applications with a matching OpenUSD. The PrismRT package includes usdview. On Windows, run <code>usdview.bat</code>.</p>
         <p class="pr-more"><a href="{{ 'hydra/' | url }}">Hydra render delegate</a></p>
       </div>
 <pre class="pr-code highlight"><code>{% filter pr_code("text") %}./usdview.sh scene.usda{% endfilter %}</code></pre>
@@ -99,10 +100,10 @@
     <div class="pr-use">
       <div>
         <h3>PrismRT Viewer</h3>
-        <p>A small window for USD scenes and MaterialX materials, as a preview. Every package has it. On Windows, run <code>prism_viewer.bat</code>.</p>
-        <p class="pr-more"><a href="{{ 'viewer/' | url }}">PrismRT Viewer</a> <a href="{{ 'get-started/install/' | url }}#download">Download</a></p>
+        <p>A small window for USD scenes and MaterialX materials, as a preview. It is a download of its own.</p>
+        <p class="pr-more"><a href="{{ 'viewer/' | url }}">PrismRT Viewer</a> <a href="{{ 'viewer/' | url }}#get-it">How to start it</a></p>
       </div>
-<pre class="pr-code highlight"><code>{% filter pr_code("text") %}./prism_viewer.sh scene.usda{% endfilter %}</code></pre>
+      <div class="pr-downloads">{{ pr_viewer_buttons() | safe }}</div>
     </div>
 
     <div class="pr-use">

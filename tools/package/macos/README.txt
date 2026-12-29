@@ -30,22 +30,16 @@ Other launchers
                      folder. Otherwise it passes its arguments through, e.g.
                        ./prism_render.sh --scene my.usd --camera /Camera --spp 256 --output out.png
                      Run ./prism_render.sh --help for all options.
-                     More sample scenes are in bin/assets/scenes.
-  prism_viewer.sh    PrismRT Viewer (preview): a small window that shows USD scenes
-                     and MaterialX materials (.mtlx) rendered by PrismRT. Open a
-                     file with its Open button, drag one onto the window, name one
-                     after the launcher, or start one of the sample scenes.
-                     In the Finder, a double click on "PrismRT Viewer.command"
-                     starts it in a Terminal window.
-                     It writes its log files, viewer.log and host.log, to a
-                     folder for each run in ~/.local/state/prismrt-viewer, and
-                     removes that folder when it closes, unless there was an error.
+                     More sample scenes are in the folders of bin/assets/scenes.
   list_devices.sh    Lists the render devices PrismRT can use.
   python.sh          The package's Python 3.12 with the prismrt module
                      (https://joaovbs96.github.io/prism-rt/python/) and USD's
                      pxr importable:
                        ./python.sh -c "import prismrt"
                        ./python.sh my_script.py
+
+PrismRT Viewer, a small window for USD scenes and MaterialX materials, is a
+download of its own: https://joaovbs96.github.io/prism-rt/viewer/
 
 Requirements
 ------------
@@ -56,7 +50,6 @@ Requirements
     shader converter is neither part of this package nor used by it; only
     PrismRT built from source with it can use it:
     https://joaovbs96.github.io/prism-rt/metal_shader_paths/
-  - PrismRT Viewer needs nothing else.
   - About 1 GB of free disk space once extracted.
 
 Choosing the device
@@ -120,11 +113,6 @@ which lists every component.
     (MIT, Apache 2.0 or Boost), stb_image and stb_image_write (MIT or
     public domain), tinyply (public domain) and tinyexr with OpenEXR code
     (BSD 3-clause)
-  - PrismRT Viewer and its Hydra host, Apache 2.0, with the Rune UI framework,
-    Rust crates and the Rust standard library (MIT, Apache 2.0, BSD, Zlib and
-    similar), the Inter and IBM Plex Mono fonts (SIL Open Font License 1.1) and
-    icons from Tabler Icons (MIT); see
-    licenses/PrismRT-Viewer-third-party-notices.txt
   - Intel Embree, Apache 2.0
   - Intel Open Image Denoise (CPU and Metal devices), Apache 2.0
   - Intel oneTBB, Apache 2.0

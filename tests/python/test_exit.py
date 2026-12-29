@@ -149,3 +149,41 @@ def test_exit_while_material_prewarm_runs(tmp_path):
         output = completed.stdout + completed.stderr
         assert completed.returncode == 0, f"run {run}: exit code {completed.returncode}\n{output}"
         assert "exiting" in completed.stdout, output
+
+
+# The search for a file format plugin of the scene puts oneTBB's worker threads
+# to work and leaves the scheduler to exit(), as a program that loads a scene does.
+OBJ_LOAD_AND_EXIT = """
+import os, sys
+sys.path.insert(0, os.environ["PRISM_TEST_PACKAGE_DIR"])
+import prismrt as prism
+scene = prism.Renderer(disable_vulkan=True).create_scene(default_dome=False)
+prism.obj.load(scene, sys.argv[1])
+print("exiting", flush=True)
+"""
+
+
+def test_exit_while_tbb_closes_its_libraries():
+    """oneTBB opens libtcm.so.1 where a system has it, and its last worker
+    thread closes it during exit(), while the library's own exit handler may
+    still run on the main thread. The stand-in's handler takes long enough to
+    crash every time the library is closed under it."""
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Linux only")
+    library = os.environ["PRISM_TEST_SLOW_EXIT_TCM"]
+    tbb_version = tuple(int(part) for part in os.environ["PRISM_TEST_TBB_VERSION"].split(".")[:2])
+    import prismrt
+    env = dict(os.environ)
+    env["PRISM_TEST_PACKAGE_DIR"] = os.path.dirname(os.path.dirname(prismrt.__file__))
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(
+        path for path in (os.path.dirname(library), env.get("LD_LIBRARY_PATH")) if path)
+    scene = os.path.join(os.environ["PRISM_TEST_SOURCE"], "tests", "obj", "pbr.obj")
+    completed = subprocess.run([sys.executable, "-c", OBJ_LOAD_AND_EXIT, scene],
+                               capture_output=True, text=True, timeout=180, env=env)
+    output = completed.stdout + completed.stderr
+    assert "exiting" in completed.stdout, output
+    if tbb_version < (2021, 11):
+        pytest.skip("oneTBB opens libtcm.so.1 from 2021.11 on")
+    assert "tcm exit handler starts" in output, f"oneTBB did not open the stand-in\n{output}"
+    assert completed.returncode == 0, f"exit code {completed.returncode}\n{output}"
+    assert "tcm exit handler ends" in output, output
