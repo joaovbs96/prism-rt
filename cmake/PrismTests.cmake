@@ -1072,10 +1072,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_self_test_report COMMAND prism_self_test_report_test)
     set_tests_properties(prism_self_test_report PROPERTIES ENVIRONMENT "${_prism_test_environment}")
     add_test(NAME prism_cli_self_test
-        COMMAND PrismRT --self-test "${CMAKE_BINARY_DIR}/cli_self_test_$<CONFIG>.txt")
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_self_test_$<CONFIG>.txt
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_output.cmake)
     set_tests_properties(prism_cli_self_test PROPERTIES
-        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DISABLE_METAL=1"
-        PASS_REGULAR_EXPRESSION "Result: passed" TIMEOUT 900)
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DISABLE_METAL=1" TIMEOUT 900)
     add_test(NAME prism_cli_self_test_keeps_files
         COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
             -DOUTPUT=${CMAKE_BINARY_DIR}/cli_self_test_keeps_$<CONFIG>.usda

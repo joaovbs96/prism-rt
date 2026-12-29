@@ -429,7 +429,7 @@ struct Log {
         error = error || level == LogLevel::Error;
         keep(std::string(category) + ": " + std::string(message));
     }
-    // A line of std::cerr, where most device messages go.
+    // A line of standard output or error, where most device messages go.
     void addPrinted(std::string_view line)
     {
         if (line.empty()) return;
@@ -451,15 +451,17 @@ private:
     }
 };
 
-// Copies std::cerr into the log while installed. The buffer is never freed, as
-// another thread may still be writing through it.
-class CerrCopy : public std::streambuf {
+// Takes what a stream (std::cout, std::cerr) prints into the log while installed: the list of
+// tests stays readable, and the report has the messages. The buffer is never freed, as another
+// thread may still be writing through it.
+class StreamCapture : public std::streambuf {
 public:
-    explicit CerrCopy(std::shared_ptr<Log> log) : m_log(std::move(log)), m_target(std::cerr.rdbuf()) {}
-    void install() { std::cerr.rdbuf(this); }
+    StreamCapture(std::ostream& stream, std::shared_ptr<Log> log)
+        : m_stream(stream), m_log(std::move(log)), m_target(stream.rdbuf()) {}
+    void install() { m_stream.rdbuf(this); }
     void remove()
     {
-        std::cerr.rdbuf(m_target);
+        m_stream.rdbuf(m_target);
         std::lock_guard lock(m_mutex);
         if (m_log) m_log->addPrinted(m_line);
         m_log.reset();
@@ -471,15 +473,14 @@ protected:
         if (c == traits_type::eof()) return traits_type::not_eof(c);
         std::lock_guard lock(m_mutex);
         take(char(c));
-        return m_target->sputc(char(c));
+        return c;
     }
     std::streamsize xsputn(char const* text, std::streamsize size) override
     {
         std::lock_guard lock(m_mutex);
         for (std::streamsize i = 0; i < size; ++i) take(text[i]);
-        return m_target->sputn(text, size);
+        return size;
     }
-    int sync() override { return m_target->pubsync(); }
 
 private:
     void take(char c)
@@ -492,6 +493,7 @@ private:
         m_line.clear();
     }
     std::mutex m_mutex;
+    std::ostream& m_stream;
     std::shared_ptr<Log> m_log;
     std::streambuf* m_target;
     std::string m_line;
@@ -1056,8 +1058,10 @@ struct TemporaryFolder {
 
 } // namespace
 
-Result RunSelfTest(std::filesystem::path const& report, std::ostream& out)
+Result RunSelfTest(std::filesystem::path const& report, std::ostream& shownOn)
 {
+    // On the stream's own buffer: it may be the captured std::cout.
+    std::ostream out(shownOn.rdbuf());
     Run run{out};
     run.report.sections = {prismSection(), SystemSection()};
     std::error_code error;
@@ -1082,8 +1086,10 @@ Result RunSelfTest(std::filesystem::path const& report, std::ostream& out)
     out << "PrismRT self-test. It takes a few minutes at most and sends nothing anywhere.\nReport: " << shown << "\n\n";
     {
         CrashMessage crash;
-        auto* printed = new CerrCopy(run.log);
+        auto* printed = new StreamCapture(std::cout, run.log);
+        auto* errors = new StreamCapture(std::cerr, run.log);
         printed->install();
+        errors->install();
         std::thread watchdog([&run] { run.watch(); });
         try {
             const TemporaryFolder folder;
@@ -1100,6 +1106,7 @@ Result RunSelfTest(std::filesystem::path const& report, std::ostream& out)
         }
         run.wake.notify_all();
         watchdog.join();
+        errors->remove();
         printed->remove();
     }
     run.report.complete = !run.report.timedOut;
