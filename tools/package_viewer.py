@@ -51,6 +51,7 @@ from xml.etree import ElementTree
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "ci")]
 import disk_image  # noqa: E402
+import fetch_samples  # noqa: E402
 import package_version  # noqa: E402
 from build_viewer import DESKTOP_ENTRY, FILE_TYPES, ICON, LICENSES  # noqa: E402
 from build_wheel import (FILE_FORMAT_FIXTURES, HYDRA_CHECK, LIBRARY_LICENSES, MSVC_RUNTIME,  # noqa: E402
@@ -112,8 +113,9 @@ RULES = (
     # The samples' credits, also those that a sample's README repeats.
     ("+", "bin/assets/ATTRIBUTION.md"),
     # What only explains a sample.
-    ("-", "bin/assets/scenes/YarnSpiral/README.md"),
-    ("-", "bin/assets/scenes/YarnSpiral/*.jpg"),
+    ("-", "bin/assets/scenes/*/README.md"),
+    ("-", "bin/assets/scenes/*/*.jpg"),
+    ("-", "bin/assets/scenes/*/make_*"),
     ("+", "bin/assets/**"),
     ("+", PRISM_LIBRARY),
     # Open Image Denoise loads it by name.
@@ -524,8 +526,9 @@ def check_programs(folder: Path, system: System) -> None:
     if system is not WINDOWS and b"parent process exited" not in (tree / "bin/hydra_viewport_host").read_bytes():
         raise SystemExit("the viewer's host does not watch its parent process")
     assets = tree / "bin/assets"
-    # The repository's scenes, so that one that the package lacks is noticed.
-    samples = [assets / "scenes" / scene.name for scene in sorted((ROOT / "assets/scenes").glob("*.usda"))]
+    # Also the repository's scenes, so that one that the package lacks is noticed.
+    names = {scene.name for scene in (*fetch_samples.scenes(ROOT), *assets.glob("scenes/*.usda"))}
+    samples = [assets / "scenes" / name for name in sorted(names)]
     samples += assets.glob("materials/*.mtlx")
     others = [ROOT / "tests/hydra/fixtures/scene_plugins" / name for name, _ in SCENE_PLUGIN_FIXTURES]
     others += [ROOT / "tests/obj/textured.mtl"]

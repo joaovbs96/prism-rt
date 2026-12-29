@@ -57,6 +57,7 @@ import tempfile
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "ci")]
+import fetch_samples  # noqa: E402
 from build_wheel import (EMBREE_LICENSE_FOLDERS, HYDRA_CHECK, ONETBB_LICENSE_FOLDERS, SCENE_PLUGIN_FIXTURES,  # noqa: E402
                          SHADER_PACK, LicenseFolder, check_file_formats, check_no_embedded_build_paths, check_no_local_paths,
                          check_scene_plugins, dependency_bundle, embree_root, installed_license,
@@ -471,6 +472,7 @@ def main() -> int:
             shutil.rmtree(directory)
     print(f"Packaging PrismRT {sha} into {package}")
     run("cmake", "--install", str(build), "--prefix", str(stage))
+    fetch_samples.require_installed(stage / "bin/assets")
     # GNUInstallDirs installs the libraries to lib64 on RHEL and its rebuilds
     # (the manylinux image); the package keeps them in lib.
     stage_lib = stage / "lib64" if (stage / "lib64/libprism.so").is_file() else stage / "lib"

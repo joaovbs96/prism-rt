@@ -41,7 +41,7 @@
 # layer holds Rust and the viewer's crates. It clones both at the commits of
 # tools/deps.json ("viewer"); --viewer-source and --viewer-host-source name
 # clones of your own at these commits (.git a folder). --skip-viewer leaves out
-# the viewer's package.
+# the viewer's package. The package needs the larger sample scenes (tools/fetch_samples.py).
 # The archives are named prismrt-<version>-linux-x86_64 and
 # prismrt-viewer-<version>-linux-x86_64, their top-level folders
 # prismrt-<version> and prismrt-viewer-<version>; tools/ci/package_version.py
@@ -124,6 +124,14 @@ if git -C "$repo" submodule status --recursive | grep -q '^-'; then
 fi
 [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] ||
     echo "warning: uncommitted changes in $repo are not built (HEAD is)" >&2
+
+# The larger sample scenes go into the package, not into the wheels.
+samples=0
+case "$package:$until" in
+1: | 1:prism-usdview | 1:package-usdview*)
+    python3 -I "$repo/tools/fetch_samples.py" --check
+    samples=1 ;;
+esac
 
 # The build context: the deps.json part of each stage, the scripts, the source. Files are
 # rewritten only when they change, so an unchanged context keeps the layer cache.
@@ -220,6 +228,8 @@ if [ "$(git -C "$context/source" rev-parse HEAD 2>/dev/null)" != "$commit" ]; th
         git -C "$repo/$path" archive HEAD | tar -x -C "$context/source/$path"
     done
 fi
+[ $samples = 0 ] || PRISM_SAMPLES_URL="file://$repo/external/samples" \
+    python3 -I "$context/source/tools/fetch_samples.py"
 # The scene plugin checkouts: each at its pinned commit and clean, the
 # plugins' core submodule at the pinned core commit. Each is staged as an
 # export of that commit (git archive), the core inside each plugin's

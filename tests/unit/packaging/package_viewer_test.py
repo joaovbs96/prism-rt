@@ -23,6 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
+import fetch_samples  # noqa: E402
 import package_viewer as viewer  # noqa: E402
 import release_assets  # noqa: E402
 
@@ -48,6 +49,12 @@ FILES = """
 - bin/assets/scenes/YarnSpiral/README.md
 - bin/assets/scenes/YarnSpiral/closeup.jpg
 - bin/assets/scenes/YarnSpiral/wide.jpg
+? bin/assets/scenes/Cloud.usda
+? bin/assets/scenes/Cloud/fine.vdb
+? bin/assets/scenes/Cloud/sky_evening.exr
+- bin/assets/scenes/Cloud/README.md
+- bin/assets/scenes/Cloud/make_clouds.cpp
+- bin/assets/scenes/Cloud/make_sky.py
 ? bin/assets/materials/paint.mtlx
 + {lib}/<prism>
 ? {lib}/<OpenColorIO_2_6>
@@ -570,7 +577,7 @@ def test_programs(base: Path) -> None:
                               'test "$4" = /standard_shader_ball_scene/camera && echo "Warning: $SET_UP"'}
     for file, text in programs.items():
         write(folder / file, f"#!/bin/bash\n{text}\n")
-    for scene in (ROOT / "assets/scenes").glob("*.usda"):
+    for scene in fetch_samples.scenes():
         write(folder / "bin/assets/scenes" / scene.name)
     os.environ["PRISM_CHECK_TEST"] = "warning: a setting of this user"
     viewer.check_programs(folder, viewer.LINUX)

@@ -282,6 +282,8 @@ $stage = Join-Path $OutputDir "_install_stage"
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 & cmake --install $BuildDir --config $Configuration --prefix $stage | Out-Null
 if ($LASTEXITCODE) { throw "cmake --install failed: $LASTEXITCODE" }
+& (Join-Path $PythonRoot "python.exe") -I (Join-Path $PSScriptRoot "fetch_samples.py") --installed (Join-Path $stage "bin\assets")
+if ($LASTEXITCODE) { throw "The package needs the larger sample scenes (python tools\fetch_samples.py)" }
 New-Item -ItemType Directory -Path (Join-Path $pkg "bin") | Out-Null
 Copy-Item -LiteralPath (Join-Path $stage "bin\PrismRT.exe") -Destination (Join-Path $pkg "bin")
 # The shared core and USD module, used by PrismRT.exe and hdPrism.dll alike.
