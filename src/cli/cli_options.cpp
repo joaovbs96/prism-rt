@@ -275,7 +275,7 @@ void help() {
         "  --cpu-worker-priority normal|below (the CPU render threads' priority on Windows; below\n"
         "                 keeps the host responsive; default $PRISM_CPU_WORKER_PRIORITY, else normal)\n"
         "  --cpu-reserved-threads N (CPU threads a render leaves free for the host; default\n"
-        "                 $PRISM_CPU_RESERVED_THREADS, else 2; the image is the same)\n"
+        "                 $PRISM_CPU_RESERVED_THREADS, else 0; the image is the same)\n"
         "  --no-cache (use no persistent cache: nothing is read from or written to the cache\n"
         "                 folders, this run's files go to a temporary folder removed at exit;\n"
         "                 also prism:device:cacheEnabled false or PRISM_CACHE=off; docs/caches.md)\n"
@@ -432,6 +432,7 @@ Options parse(int argc, char** argv) {
         else if (key == "--cpu-reserved-threads") {
             o.cpuReservedThreads = integer(value);
             if (o.cpuReservedThreads < 0) throw std::runtime_error("--cpu-reserved-threads must be 0 or more");
+            o.cpuReservedThreadsSet = true;
         }
         else if (key == "--threads") {
             o.threads = integer(value);
@@ -835,6 +836,7 @@ void applyResolvedSettings(prism::usd::ResolvedRenderSettings const& r, Options&
     set(r.device, o.device);
     set(r.cpuWorkerPriority, o.cpuWorkerPriority);
     set(r.cpuReservedThreads, o.cpuReservedThreads);
+    if (r.cpuReservedThreads) o.cpuReservedThreadsSet = true;
     set(r.colorConfig, o.color.config);
     set(r.colorWorkingSpace, o.color.workingSpace);
     set(r.colorDisplay, o.color.display);

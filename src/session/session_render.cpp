@@ -3,10 +3,13 @@
 
 #include "session_impl.h"
 #include "background_tint.h"
+#include "device/cpu/worker_priority.h"
 #include "device/denoiser.h"
 #include "device/pixel_center_hit.h"
 
+#include <tbb/global_control.h>
 #include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
 
 namespace prism {
 
@@ -60,6 +63,25 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
                               &detail::SceneAccess::renderMutex(scene));
         DumpCameraRayDiagnostics(rays, width, height, settings.seed, "session");
     }
+
+    // The CPU device's work runs in an arena of its own when it is to leave threads free or to run
+    // at another priority, else in the calling thread's, with every thread.
+    std::optional<tbb::task_arena> arena;
+    std::unique_ptr<tbb::task_scheduler_observer> priorityObserver;  // ends before its arena
+    const bool cpu = device->Info().kind == DeviceKind::Cpu;
+    if (cpu && (reservedThreads > 0 || workerPriority != CpuWorkerPriority::Normal)) {
+        arena.emplace(std::max(1, tbb::this_task_arena::max_concurrency() - reservedThreads));
+        priorityObserver = device::ObserveWorkerPriority(*arena, workerPriority);
+    }
+    auto onRenderThreads = [&](auto&& work) {
+        if (arena) arena->execute(work);
+        else work();
+    };
+    onRenderThreads([&] {
+        renderThreads.concurrency = std::min(tbb::this_task_arena::max_concurrency(),
+            int(tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism)));
+    });
+    renderThreads.priority = cpu ? workerPriority : CpuWorkerPriority::Normal;
 
     RenderResult result;
     result.width = options.width;
@@ -189,7 +211,8 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             request.denoiseMilliseconds = &result.denoiseMilliseconds;
             request.denoiser = &result.denoiser;
         }
-        std::vector<float> color = device->RenderImage(manager, request);
+        std::vector<float> color;
+        onRenderThreads([&] { color = device->RenderImage(manager, request); });
         session::WarnVolumeLimits(manager);
         throwIfCancelled();
         // Applied after the sample clamp; adaptive sampling measures its
@@ -338,7 +361,7 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             RTCRayHit missQuery{};
             missQuery.hit.geomID = RTC_INVALID_GEOMETRY_ID;
             const RayHit miss(missQuery);
-            tbb::parallel_for(0u, height, [&](unsigned y) {
+            onRenderThreads([&] { tbb::parallel_for(0u, height, [&](unsigned y) {
                 if (cancelRequested.load(std::memory_order_relaxed)) return;
                 MaterialAovPlanes::Cursor cursor;
                 bake::Surface surface;
@@ -358,8 +381,8 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
                     }
                     if (found) materialPlanes.evaluate(surface.material, hit, pixel, cursor);
                 }
-            });
-        } else tbb::parallel_for(0u, height, [&](unsigned y) {
+            }); });
+        } else onRenderThreads([&] { tbb::parallel_for(0u, height, [&](unsigned y) {
             if (cancelRequested.load(std::memory_order_relaxed)) return;
             MaterialAovPlanes::Cursor cursor;
             for (unsigned x = 0; x < width; ++x) {
@@ -375,7 +398,7 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
                 }
                 materialPlanes.evaluate(manager, hit, pixel, cursor);
             }
-        });
+        }); });
         throwIfCancelled();
         for (size_t i = 0; i < geometric.size(); ++i) result.aovs[geometric[i]] = std::move(planes[i].image);
         if (!materialPlanes.empty())

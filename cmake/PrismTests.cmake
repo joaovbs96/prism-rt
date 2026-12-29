@@ -1897,6 +1897,16 @@ add_test(NAME prism_cli_profile
         "-DCAMERA=--camera /World/Camera" "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_profile"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_profile.cmake")
 set_tests_properties(prism_cli_profile PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+set(_prism_cpu_threads_compare)
+if(TARGET prism_compare_images)
+    set(_prism_cpu_threads_compare -DCOMPARE=$<TARGET_FILE:prism_compare_images>)
+endif()
+add_test(NAME prism_cli_cpu_threads
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_cpu_threads" ${_prism_cpu_threads_compare}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_cpu_threads.cmake")
+set_tests_properties(prism_cli_cpu_threads PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
 add_executable(prism_strict_mode_test tests/unit/scene/strict_mode_test.cpp)
 target_link_libraries(prism_strict_mode_test PRIVATE prism)
 add_test(NAME prism_strict_mode_test COMMAND prism_strict_mode_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/strict")

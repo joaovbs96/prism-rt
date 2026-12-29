@@ -655,8 +655,6 @@ int runStandaloneCli(int argc, char** argv) {
         // each view.
         prism::SessionOptions sessionOptions;
         sessionOptions.device = o.device;
-        sessionOptions.progressive.cpuWorkerPriority = o.cpuWorkerPriority;
-        sessionOptions.progressive.cpuReservedThreads = o.cpuReservedThreads;
         prism::RenderSettings& settings = sessionOptions.settings;
         settings.samples = o.samples;
         settings.adaptiveThreshold = o.adaptiveThreshold;
@@ -688,6 +686,8 @@ int runStandaloneCli(int argc, char** argv) {
         sessionOptions.materialAovs = materialAovNames;
         progress.Stage("Creating the render device");
         prism::Session session = renderer.createSession(scene, sessionOptions);
+        prism::detail::SessionAccess::setRenderThreads(session, o.cpuReservedThreadsSet ? o.cpuReservedThreads : 0,
+                                                       o.cpuWorkerPriority);
         progress.Stage("");
         const prism::DeviceInfo deviceInfo = session.device();
         std::cout << "Rendering on " << DeviceName(deviceInfo.kind) << " device: " << deviceInfo.name << '\n';
@@ -801,6 +801,7 @@ int runStandaloneCli(int argc, char** argv) {
         const prism::RendererStats stats = renderer.stats();
         const char* profileEnv = std::getenv("PRISM_PROFILE");
         if (o.profile || (profileEnv && *profileEnv == '1')) {
+        const auto renderThreads = prism::detail::SessionAccess::renderThreads(session);
         std::cout << "[PrismProfile] {\"stageSeconds\":" << stageSeconds
                   << ",\"loadSeconds\":" << loadSeconds
                   << ",\"renderSeconds\":" << renderSeconds
@@ -810,6 +811,8 @@ int runStandaloneCli(int argc, char** argv) {
                   << ",\"outputSeconds\":" << outputSeconds
                   << ",\"denoiseMilliseconds\":" << denoiseMilliseconds
                   << ",\"denoiser\":\"" << denoiserName << "\""
+                  << ",\"renderThreads\":" << renderThreads.concurrency
+                  << ",\"renderThreadPriority\":\"" << prism::CpuWorkerPriorityName(renderThreads.priority) << "\""
                   << ",\"textureFiltering\":\"" << o.textureFiltering << "\""
                   << ",\"texturePrepareCalls\":" << stats.texturePrepareCalls
                   << ",\"textureMemoryCacheHits\":" << stats.textureMemoryCacheHits

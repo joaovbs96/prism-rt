@@ -816,6 +816,17 @@ bool SessionAccess::runHosted(Session& session, HostedRun const& hosted, session
 }
 
 void SessionAccess::setOutputAlpha(Session& session, bool alpha) { session.m_impl->outputAlpha = alpha; }
+void SessionAccess::setRenderThreads(Session& session, int reserved, CpuWorkerPriority priority)
+{
+    std::lock_guard lock(session.m_impl->renderMutex);
+    session.m_impl->reservedThreads = std::max(0, reserved);
+    session.m_impl->workerPriority = priority;
+}
+SessionAccess::RenderThreads SessionAccess::renderThreads(Session const& session)
+{
+    std::lock_guard lock(session.m_impl->renderMutex);
+    return session.m_impl->renderThreads;
+}
 void SessionAccess::restartAccumulation(Session& session) { session.m_impl->engine->samples.store(0); }
 int SessionAccess::accumulatedSamples(Session const& session) { return int(session.m_impl->engine->samples.load()); }
 

@@ -40,6 +40,8 @@ struct Options {
     prism::CpuWorkerPriority cpuWorkerPriority = prism::defaults::FromEnvironment().cpuWorkerPriority;
     // --cpu-reserved-threads, prism:device:cpuReservedThreads (default PRISM_CPU_RESERVED_THREADS).
     int cpuReservedThreads = prism::defaults::FromEnvironment().cpuReservedThreads;
+    // One of the three names a count: without one, a render of the command line takes every thread.
+    bool cpuReservedThreadsSet = prism::defaults::FromEnvironment().cpuReservedThreadsSet;
     std::optional<Float3> cameraPosition, cameraTarget;
     // --gltf-light-scale: multiplies the intensity of glTF punctual lights (docs/gltf.md).
     float gltfLightScale = 1.0f;
