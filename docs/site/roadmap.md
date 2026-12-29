@@ -1,6 +1,6 @@
 # Known limitations
 
-What PrismRT does not support, and what is planned.
+What PrismRT does not support.
 
 ## Platforms
 
@@ -16,7 +16,9 @@ We run the test suite on each platform, on the devices below.
 
 ## Limitations
 
-- Curves render as round tubes, with MaterialX hair BSDFs. Points do not render.
+- Curves render as round tubes, also ribbons. Moving curve points do not blur. See [Curves and hair](../curves.md#limits). `Points` prims do not render.
+- [Volumes](../volumes.md#limits): no level sets, vector grids or instanced volumes in USD, and at most 4 GB of grids on a GPU.
+- [Shadow catchers](../shadow_catcher.md#limits) show direct shadows only, and solid glass casts a full shadow.
 - A scene with more than 8,000 lights renders on the CPU ([Devices](../devices.md#time-limits)).
 - [glTF](../gltf.md#known-gaps): no morph targets, Draco or meshopt compression, diffuse transmission, animation or skinning.
 - The packaged usdview and PrismRT Viewer do not open glTF and OBJ files.
@@ -24,10 +26,6 @@ We run the test suite on each platform, on the devices below.
 - [MaterialX](../materialx_compatibility.md#deliberate-non-repairs): some differences from the specifications remain.
 - There is no generated API reference. The headers, and `help()` in Python, describe each call.
 
-## Planned
-
-In no fixed order:
-
-- ribbons.
+## Requests
 
 Requests are welcome as [GitHub issues](https://github.com/joaovbs96/prism-rt/issues).
