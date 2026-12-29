@@ -207,7 +207,7 @@ prism.io.write("sphere.png", session.render(), r)
   </figcaption>
 </figure>
 
-For a file, use `scene.add_volume("cloud.vdb", grid_name="density")`.
+For a file, use `scene.add_volume("cloud.vdb", grid_name="density")`. [Example 23](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/23_volumes) builds patchy fog from noise and lights it through slats.
 
 ## Limits
 

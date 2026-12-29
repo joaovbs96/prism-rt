@@ -51,6 +51,8 @@ IMAGES = [
     "19_denoise_budget/denoise_budget.png",
     "20_simulation_motion_blur/bounce/frame_0003.png",
     "22_procedural_hair/hair.png",
+    "23_volumes/volumes.png",
+    "24_shadow_catcher/composite.png",
 ]
 
 
