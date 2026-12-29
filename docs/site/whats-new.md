@@ -2,7 +2,7 @@
 
 The changes of 1.1 that you are likely to notice, grouped by what you do. If you come from 1.0, also read [Upgrading from 1.0](upgrading.md). The [changelog](changelog.md) lists every change and fix.
 
-<div class="pr-gallery pr-gallery--small" markdown>
+<div class="pr-gallery pr-gallery--large" markdown>
 
 <figure markdown="span">
   ![A close view of striped yarn with single fibres](../images/gallery/yarn_spiral_closeup.jpg){ loading=lazy }
