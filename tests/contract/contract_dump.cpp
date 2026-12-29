@@ -172,6 +172,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["denoise"] = Quote(o.denoise);
     d["denoiseQuality"] = Quote(prism::device::ToString(o.denoiseSettings.quality));
     d["denoisePrefilter"] = Bool(o.denoiseSettings.prefilter);
+    d["denoiseMemoryBudgetMiB"] = std::to_string(o.denoiseSettings.memoryBudgetMiB);
     d["denoiseHdr"] = Bool(o.denoiseSettings.hdr);
     d["debugContributions"] = std::to_string(o.contributions);
     d["neeProbabilityMin"] = Number(o.nee.probabilityMin);

@@ -40,6 +40,7 @@ struct EnvironmentDefaultValues {
     bool keepPassScratch = false;          // PRISM_KEEP_PASS_SCRATCH
     double defaultCurveWidth = 1.0;        // PRISM_DEFAULT_CURVE_WIDTH
     CurveAcceleration curveAcceleration = CurveAcceleration::Balanced;  // PRISM_CURVE_ACCELERATION
+    int denoiseMemoryBudgetMiB = 1024;     // PRISM_DENOISE_MEMORY_BUDGET_MIB
 };
 
 PRISM_API EnvironmentDefaultValues const& EnvironmentDefaults();

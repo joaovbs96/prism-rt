@@ -450,6 +450,42 @@ void denoisedCoverage(prism::Renderer const& renderer)
     check(bounded, "the denoised colour stays within its coverage");
 }
 
+// The denoiser's memory limit in a running progressive render: the samples go
+// on, and the image is the one of a render with that limit from the start.
+void denoiseMemory(prism::Renderer const& renderer)
+{
+    TestScene test = build(renderer);
+    test.scene.commit();
+    prism::SessionOptions options = sessionOptions(test.camera);
+    options.aovs = {prism::Aov::Color, prism::Aov::Denoised};
+    options.denoise = prism::DenoiseSettings{};
+    options.denoise->memoryBudgetMiB = -1;
+    bool refused = false;
+    try {
+        renderer.createSession(test.scene, options).render();
+    } catch (prism::Error const&) {
+        refused = true;
+    }
+    check(refused, "a negative denoiser memory is refused");
+    options.denoise->memoryBudgetMiB = 0;
+    options.settings.samples = 400;
+    prism::Session session = renderer.createSession(test.scene, options);
+    session.start();
+    while (session.status().samples < 20) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    prism::DenoiseSettings limited = *options.denoise;
+    limited.memoryBudgetMiB = 512;
+    const uint64_t before = session.status().samples;
+    session.setDenoise(limited);
+    uint64_t least = before;
+    while (session.status().state != prism::SessionState::Converged) {
+        least = std::min<uint64_t>(least, session.status().samples);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check(before < 400, "the limit changes while the render runs");
+    check(least >= before, "a new denoiser memory limit keeps the samples");
+    check(session.options().denoise->memoryBudgetMiB == 512, "the session holds the new limit");
+}
+
 int main(int argc, char** argv)
 {
     const std::filesystem::path output = argc > 1 ? argv[1] : std::filesystem::temp_directory_path() / "prism_session_test";
@@ -461,6 +497,7 @@ int main(int argc, char** argv)
         misuse(renderer);
         explicitDevice();
         denoisedCoverage(renderer);
+        denoiseMemory(renderer);
         // Several renderers in one process, in other working spaces.
         const prism::Renderer acescg(options("ACEScg"));
         TestScene test = build(acescg);

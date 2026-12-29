@@ -93,6 +93,7 @@ int RunPreviewWaitTests(prism::device::DevicePreference device);
 int RunPreviewWaitLostTests(prism::device::DevicePreference device);
 int RunPreviewPublicationTests();
 int RunMediaUnitsSettingTests();
+int RunDenoiseMemorySettingTests();
 int RunGpuPresentationSettingTests();
 int RunDefaultsDriftTests();
 int RunHostThreadPriorityTests();
@@ -1279,6 +1280,8 @@ int main(int argc, char **argv)
     if (argc == 3 && std::string(argv[1]) == "volume-updates") return RunVolumeUpdateTests(argv[2]);
     // `media-units-setting` runs only the prism:materials:mediaUnits checks (no device).
     if (argc == 2 && std::string(argv[1]) == "media-units-setting") return RunMediaUnitsSettingTests();
+    // `denoise-memory-setting` runs only the prism:denoise:memoryBudgetMiB checks (no device).
+    if (argc == 2 && std::string(argv[1]) == "denoise-memory-setting") return RunDenoiseMemorySettingTests();
     // `gpu-presentation-setting` runs only the prism:hydra:gpuPresentation checks (no device).
     if (argc == 2 && std::string(argv[1]) == "gpu-presentation-setting") return RunGpuPresentationSettingTests();
     // `shared-tangents-edits` runs only the prism:geometry:sharedTangents auto edit checks (CPU device).

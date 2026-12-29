@@ -136,6 +136,7 @@ TfToken const _denoise(prism::settings::key::denoiseEnabled);
 TfToken const _denoiseInterval(prism::settings::key::denoiseInterval);
 TfToken const _denoiseQuality(prism::settings::key::denoiseQuality);
 TfToken const _denoisePrefilter(prism::settings::key::denoisePrefilter);
+TfToken const _denoiseMemoryBudgetMiB(prism::settings::key::denoiseMemoryBudgetMiB);
 TfToken const _gpuPreparationPreview(prism::settings::key::gpuPreparationPreview);
 TfToken const _refoldDelay(prism::settings::key::refoldDelay);
 TfToken const _gpuPreparationPreviewMaxMiB(prism::settings::key::gpuPreparationPreviewMaxMiB);
@@ -480,6 +481,7 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_denoiseInterval, VtValue(d.denoiseInterval)},
         {_denoiseQuality, VtValue(std::string(prism::device::ToString(d.denoiseSettings.quality)))},
         {_denoisePrefilter, VtValue(d.denoiseSettings.prefilter)},
+        {_denoiseMemoryBudgetMiB, VtValue(d.denoiseSettings.memoryBudgetMiB)},
         {_previewEnabled, VtValue(true)},
         {_adaptivePreview, VtValue(true)},
         {_previewTargetMs, VtValue(33)},
@@ -685,6 +687,7 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _denoiseQuality)
         return VtValue(std::string(prism::device::ToString(s.denoiseSettings.quality)));
     if (key == _denoisePrefilter) return VtValue(s.denoiseSettings.prefilter);
+    if (key == _denoiseMemoryBudgetMiB) return VtValue(s.denoiseSettings.memoryBudgetMiB);
     if (key == _colorConfig) return VtValue(s.color.config);
     if (key == _colorWorkingSpace) return VtValue(s.color.workingSpace);
     if (key == _colorDisplay) return VtValue(s.color.display);
@@ -1175,6 +1178,14 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         s.denoiseInterval = std::max(1, _Number(value, s.denoiseInterval));
     else if (key == _denoisePrefilter)
         s.denoiseSettings.prefilter = _Get(value, s.denoiseSettings.prefilter);
+    else if (key == _denoiseMemoryBudgetMiB) {
+        const int64_t limit = _Number<int64_t>(value, s.denoiseSettings.memoryBudgetMiB);
+        if (limit < 0) {
+            TF_WARN("PrismRT: prism:denoise:memoryBudgetMiB must be nonnegative (0: no limit); retaining the previous value");
+            return;
+        }
+        s.denoiseSettings.memoryBudgetMiB = prism::defaults::ClampDenoiseMemoryBudgetMiB(limit);
+    }
     else if (key == _denoiseQuality &&
              (value.IsHolding<std::string>() || value.IsHolding<TfToken>())) {
         const std::string name = value.IsHolding<std::string>()

@@ -148,6 +148,7 @@
   {"setting": "Denoise", "cli": "--denoise", "key": "prism:denoise:enabled", "sdk": ["SessionOptions::denoise", "SessionOptions::denoisedColor"]},
   {"setting": "Denoise every N passes", "cli": null, "key": "prism:denoise:interval", "sdk": "ProgressiveOptions::denoiseInterval", "na": {"cli": "interactive viewport behaviour; a final render has no live preview"}},
   {"setting": "Denoise quality", "cli": "--denoise-quality", "key": "prism:denoise:quality", "sdk": "DenoiseSettings::quality"},
+  {"setting": "Denoiser memory limit", "cli": "--denoise-memory-budget-mib", "key": "prism:denoise:memoryBudgetMiB", "sdk": "DenoiseSettings::memoryBudgetMiB"},
   {"setting": "Denoise prefilter", "cli": "--denoise-prefilter", "key": "prism:denoise:prefilter", "sdk": "DenoiseSettings::prefilter"},
   {"setting": "Denoise HDR", "cli": null, "key": null, "sdk": "DenoiseSettings::hdr", "na": {"cli": "the colour layers are linear HDR, the default", "key": "the colour layers are linear HDR, the default"}},
   {"setting": "Preview", "cli": null, "key": "prism:preview:enabled", "sdk": "ProgressiveOptions::previewEnabled", "na": {"cli": "interactive viewport behaviour; a final render has no live preview"}},

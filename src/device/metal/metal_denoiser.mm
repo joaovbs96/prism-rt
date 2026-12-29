@@ -207,6 +207,7 @@ void MetalDenoiser::Impl::prefilter(oidn::FilterRef& guideFilter, const char* na
     guideFilter.setImage(name, images[slot].shared, oidn::Format::Float3, width, height);
     guideFilter.setImage("output", images[slot].shared, oidn::Format::Float3, width, height);
     guideFilter.set("quality", OidnQuality(settings.quality));
+    guideFilter.set("maxMemoryMB", OidnMaxMemoryMB(settings));
     guideFilter.commit();
     check("denoise: cannot set up OIDN's prefilter");
     guideFilter.execute();
@@ -234,6 +235,7 @@ void MetalDenoiser::Impl::filter(unsigned width, unsigned height, DenoiseSetting
     color.set("hdr", settings.hdr);
     color.set("cleanAux", cleanAux);
     color.set("quality", OidnQuality(settings.quality));
+    color.set("maxMemoryMB", OidnMaxMemoryMB(settings));
     color.commit();
     check("denoise: cannot set up OIDN's filter");
     color.execute();

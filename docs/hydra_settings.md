@@ -194,6 +194,7 @@ In Hydra the default of `prism:denoise:enabled` follows Hydra's `enableInteracti
 | `prism:denoise:interval` | 16 | 1 and up | Hydra | Resume | Passes between denoised updates of the viewport |
 | `prism:denoise:quality` | `high` | | `--denoise-quality` | Resume | `fast`, `balanced` or `high` |
 | `prism:denoise:prefilter` | true | | `--denoise-prefilter` | Resume | Denoises the albedo and normal guides first. Better detail, more time |
+| `prism:denoise:memoryBudgetMiB` | 1024 (`PRISM_DENOISE_MEMORY_BUDGET_MIB`) | 0 and up | `--denoise-memory-budget-mib` | Resume | Working memory of the denoiser itself (Open Image Denoise, on the CPU and with Metal). 0 is unlimited; 512 is the smallest that has an effect. Larger images are denoised in tiles. The Vulkan denoiser does not read it. See [Memory](denoising.md#memory) |
 
 ## Preview (`prism:preview:*`)
 

@@ -35,6 +35,7 @@ In interactive Hydra hosts, such as usdview, denoising is on by default. It is o
 | --- | --- | --- | --- |
 | `prism:denoise:quality` | `high` | `--denoise-quality` | `fast`, `balanced` or `high` |
 | `prism:denoise:prefilter` | true | `--denoise-prefilter` | Denoises the guides first. Better detail, more time |
+| `prism:denoise:memoryBudgetMiB` | 1024 | `--denoise-memory-budget-mib` | Working memory of Open Image Denoise, on the CPU and with Metal. See [Memory](#memory) |
 | `prism:denoise:interval` | 16 | Hydra | Passes between updates of the viewport |
 
 The denoiser uses two guide images, the albedo and the normal of the first surface that is not a mirror or clear glass. PrismRT renders them automatically.
@@ -63,7 +64,17 @@ PrismRT prints which denoiser it uses. All of them give nearly the same image.
 
 If vk_oidn fails (out of GPU memory, a lost device), PrismRT prints a warning and denoises on the CPU, then and for the rest of the process. NaN and infinite pixels of a render reach vk_oidn as 0. The Metal device does the same with OIDN's Metal device.
 
-At 1920x1080, vk_oidn needs about 1.5 GiB of GPU memory with `--denoise-prefilter` (the default), or 385 MiB without it.
+## Memory
+
+Open Image Denoise, on the CPU and with Metal, denoises an image that needs more than `prism:denoise:memoryBudgetMiB` of working memory in overlapping tiles. The default is 1024 MiB. On the CPU the image is the same, value for value.
+
+- A lower limit takes longer, because the tiles overlap. A higher one is faster for large images.
+- 0 is no limit. Open Image Denoise then splits only images of more than 4.7 million pixels.
+- 512 is the smallest limit that has an effect: 1 to 511 count as 512, because the smallest tiles need nearly as much.
+- The limit is the denoiser's own working memory, not that of the whole process. The images themselves and the memory of the system's libraries come on top.
+- In a viewport a new limit applies to the next denoise. The render goes on.
+
+vk_oidn does not read this setting. At 1920x1080 it needs about 1.5 GiB of GPU memory with `--denoise-prefilter` (the default), or 385 MiB without it. When PrismRT denoises a Vulkan render on the CPU, the limit applies.
 
 ## In a viewport
 
@@ -76,6 +87,7 @@ At 1920x1080, vk_oidn needs about 1.5 GiB of GPU memory with `--denoise-prefilte
 
 | Variable | Effect |
 | --- | --- |
+| `PRISM_DENOISE_MEMORY_BUDGET_MIB` | The default of `prism:denoise:memoryBudgetMiB` |
 | `PRISM_GPU_DENOISER=cpu` | Denoises on the CPU |
 | `PRISM_VK_OIDN_WEIGHTS=<folder>` | The folder of the prefilter weights; default `vk_oidn/` beside the prism library. The package launchers clear it |
 | `VK_OIDN_COOPMAT=0` or `1` | vk_oidn without or with cooperative matrices |

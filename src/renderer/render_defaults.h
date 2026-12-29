@@ -74,6 +74,7 @@ struct EnvironmentSettings {
     int keepPassScratch = -1;
     // PRISM_PREVIEW_HOLD_MS, 0-2000; -1 when unset (prism:preview:holdMs).
     int previewHoldMs = -1;
+    int denoiseMemoryBudgetMiB = kDenoiseMemoryBudgetMiB;  // PRISM_DENOISE_MEMORY_BUDGET_MIB; 0: no limit
 };
 
 // Hardware threads a CPU pass leaves free at most (prism:device:cpuReservedThreads).
@@ -164,6 +165,14 @@ inline int ClampGpuTextureBudgetMiB(long long mib)
     return mib <= 0 ? 0 : int(std::clamp(mib, (long long)kMinGpuTextureBudgetMiB, (long long)INT_MAX));
 }
 
+// The denoiser's working memory is 0 (no limit) or at least this: OIDN's
+// smallest tiles need nearly as much, so a lower limit would not be kept.
+inline constexpr int kMinDenoiseMemoryBudgetMiB = 512;
+inline int ClampDenoiseMemoryBudgetMiB(long long mib)
+{
+    return mib <= 0 ? 0 : int(std::clamp(mib, (long long)kMinDenoiseMemoryBudgetMiB, (long long)INT_MAX));
+}
+
 // The built-in defaults with the environment variables applied, read once.
 inline EnvironmentSettings const& FromEnvironment()
 {
@@ -235,6 +244,13 @@ inline EnvironmentSettings const& FromEnvironment()
             std::fprintf(stderr, "PrismRT: PRISM_CPU_WORKER_PRIORITY must be normal or below; using normal\n");
         if (const char* v = text("PRISM_CPU_RESERVED_THREADS")) result.cpuReservedThreads = ClampCpuReservedThreads(std::atoll(v));
         if (const char* v = text("PRISM_KEEP_PASS_SCRATCH")) result.keepPassScratch = std::string_view(v) != "0";
+        if (const char* v = text("PRISM_DENOISE_MEMORY_BUDGET_MIB")) {
+            char* end = nullptr;
+            const long long mib = std::strtoll(v, &end, 10);
+            if (end != v && !*end && mib >= 0) result.denoiseMemoryBudgetMiB = ClampDenoiseMemoryBudgetMiB(mib);
+            else std::fprintf(stderr, "PrismRT: PRISM_DENOISE_MEMORY_BUDGET_MIB must be 0 (no limit) or a number of MiB; using %d\n",
+                              kDenoiseMemoryBudgetMiB);
+        }
         if (const char* v = text("PRISM_PREVIEW_HOLD_MS")) result.previewHoldMs = int(std::clamp(std::atoll(v), 0ll, 2000ll));
         return result;
     }();
