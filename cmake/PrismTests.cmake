@@ -1907,7 +1907,8 @@ add_test(NAME prism_cli_cpu_threads
         "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda"
         "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_cpu_threads" ${_prism_cpu_threads_compare}
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_cpu_threads.cmake")
-set_tests_properties(prism_cli_cpu_threads PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+set_tests_properties(prism_cli_cpu_threads PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300
+    SKIP_REGULAR_EXPRESSION "prism_cli_cpu_threads skipped")
 if(TARGET prism_usd)
     add_executable(prism_early_prewarm_cache_test tests/unit/sdk/early_prewarm_cache_test.cpp)
     target_link_libraries(prism_early_prewarm_cache_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
