@@ -71,7 +71,26 @@ PrismRT --scene cloud.usda --camera /World/Camera --output cloud.png
 
 From the PrismRT package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`.
 
-The camera above looks down -Z from 6 units away. Move it to fit the size of your grid.
+### Frame your grid
+
+Grids come in every size, from less than one unit to hundreds. If the image shows only the sky, the grid is outside the view, tiny in it, or too thin. If it shows only flat fog, the camera may be inside the grid.
+
+Blender, Houdini and OpenVDB's own `vdb_print -l` show the voxel size and the box of voxels of a grid. The box times the voxel size is its size in scene units. Then do one of these:
+
+- **Move the camera.** The image is as wide as the grid at the distance *width × `focalLength` / `horizontalAperture`*. The camera above has USD's defaults, 50 and 20.955, so the distance is 2.4 times the width, plus some margin. It looks down -Z from 6 units away, which suits a grid about 2 units wide around the origin. A grid need not lie around the origin: point the camera at the middle of its box.
+- **Scale the volume.** Keep the camera, and place the grid with the transform of the `Volume`. This one brings a grid 100 units wide, with its middle at (0, 50, 0), to 2 units around the origin:
+
+```usda
+    def Volume "Cloud"
+    {
+        float3 xformOp:scale = (0.02, 0.02, 0.02)
+        double3 xformOp:translate = (0, -50, 0)
+        uniform token[] xformOpOrder = ["xformOp:scale", "xformOp:translate"]
+        # fields as before
+    }
+```
+
+The density stays the same per scene unit, so a volume scaled to a tenth is ten times thinner. A material can multiply the density.
 
 ## Materials
 
