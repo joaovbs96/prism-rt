@@ -366,6 +366,10 @@ Float3 triple(std::string s) {
     return Float3(number(x), number(y), number(z));
 }
 
+struct UnknownOption : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 } // namespace
 
 Options parse(int argc, char** argv) {
@@ -377,7 +381,18 @@ Options parse(int argc, char** argv) {
         if (key == "--no-banner") { o.banner = false; continue; }
         if (key == "--strict") { o.strict = true; o.given.insert(key); continue; }
         if (key == "--no-cache") { o.cacheEnabled = false; o.given.insert(key); continue; }
-        if (i + 1 == argc) throw std::runtime_error("Missing value for " + key);
+        if (i + 1 == argc) {
+            // Only an option that exists lacks a value: with one, parsing tells the two apart.
+            char empty[] = "";
+            char* withValue[] = {argv[0], argv[i], empty};
+            try {
+                (void)parse(3, withValue);
+            } catch (UnknownOption const&) {
+                throw;
+            } catch (std::exception const&) {
+            }
+            throw std::runtime_error("Missing value for " + key);
+        }
         const std::string value = argv[++i];
         o.given.insert(key);
         if (o.cacheFlags.parse(key, value)) continue;
@@ -633,7 +648,7 @@ Options parse(int argc, char** argv) {
                 else throw std::runtime_error("--debug-contributions takes all, visible, direct or indirect");
             }
         }
-        else throw std::runtime_error("Unknown option: " + key);
+        else throw UnknownOption("Unknown option: " + key);
     }
     if (!o.materialName.empty() && o.material.empty())
         throw std::runtime_error("--material-name requires --material");
@@ -652,7 +667,7 @@ Options parse(int argc, char** argv) {
     }
     // The camera may also come from the stage's render settings.
     if (o.scene.empty())
-        throw std::runtime_error("--scene and an explicit camera source, or --material, are required (see --help)");
+        throw std::runtime_error("--scene FILE or --material FILE is required (see --help)");
     const bool explicitCamera = o.cameraPosition.has_value() && o.cameraTarget.has_value();
     if ((!o.camera.empty() && (o.cameraPosition || o.cameraTarget || o.explicitLens)) ||
         (o.cameraPosition.has_value() != o.cameraTarget.has_value()))

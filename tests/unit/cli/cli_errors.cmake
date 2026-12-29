@@ -37,3 +37,14 @@ if(UNIX)
         fails(output_locked "locked cannot be written" ${quad} ${camera} --output locked/new/x.png)
     endif()
 endif()
+
+# No camera, and an unknown option without a value after it
+fails(no_scene "--scene FILE or --material FILE is required" --output x.png)
+fails(no_camera_usd "The scene names no camera to render (its cameras: /World/Camera). Give --camera with a camera of the file, --camera-position"
+    --scene "${TESTS}/strict/strict_ok.usda")
+fails(no_camera_gltf "--camera-position x,y,z with --camera-target x,y,z, or --backdrop light"
+    --scene "${TESTS}/gltf/textured.gltf")
+fails(no_camera_obj "names no camera to render" --scene "${TESTS}/obj/textured.obj")
+fails(unknown_option_last "Unknown option: --sppp" ${quad} ${camera} --sppp)
+fails(missing_value "Missing value for --spp" ${quad} ${camera} --spp)
+fails(missing_value_cache "Missing value for --cache-dir" ${quad} ${camera} --cache-dir)

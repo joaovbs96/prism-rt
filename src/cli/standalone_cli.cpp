@@ -37,9 +37,11 @@
 #include "usd/material_service/material_service.h"
 #include "material/material_environment.h"
 #include "selftest/self_test.h"
+#include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdRender/settings.h>
+#include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/sdf/fileFormat.h>
 #include <pxr/base/plug/plugin.h>
@@ -98,6 +100,21 @@ SdfPath FindGltfStageCamera(UsdStageRefPtr const& stage, std::string const& name
         infos.push_back(camera.info);
     }
     return cameras[size_t(&prism::gltf::FindCamera(infos, name) - infos.data())].path;
+}
+
+// " (its cameras: ...)" with the prim paths of the stage's cameras, for a message.
+std::string ListCameras(UsdStageRefPtr const& stage)
+{
+    if (!stage) return {};
+    constexpr size_t kListed = 20;
+    std::vector<std::string> names;
+    for (UsdPrim const& prim : stage->Traverse(UsdTraverseInstanceProxies()))
+        if (prim.IsA<UsdGeomCamera>()) names.push_back(prim.GetPath().GetString());
+    if (names.empty()) return " (it has no cameras)";
+    std::string list;
+    for (size_t i = 0; i < std::min(names.size(), kListed); ++i) list += (i ? ", " : "") + names[i];
+    if (names.size() > kListed) list += " and " + std::to_string(names.size() - kListed) + " more";
+    return " (its cameras: " + list + ")";
 }
 
 // Whether the process may write the file or the folder. On Windows only a file's read-only
@@ -327,7 +344,9 @@ int runStandaloneCli(int argc, char** argv) {
             if (job) view = job->base;
             if (!preview && !backdropCamera && o.camera.empty() && !explicitCamera) o.camera = view.camera.GetString();
             if (!preview && !backdropCamera && o.camera.empty() && !explicitCamera)
-                throw std::runtime_error("--scene and an explicit camera source are required (see --help)");
+                throw std::runtime_error("The scene names no camera to render" + ListCameras(stage) + ". Give " +
+                    (isObj ? "" : "--camera with a camera of the file, ") + "--camera-position x,y,z with "
+                    "--camera-target x,y,z, or --backdrop light, which frames the scene by itself");
             // A glTF scene's --camera names one of its cameras (picked after it loads).
             view.camera = o.camera.empty() || nativeGltf ? SdfPath() : SdfPath(o.camera);
             // The authored data window applies to the requested size.
