@@ -4,6 +4,24 @@ The `prism` library renders scenes from C++. You build a scene in memory or load
 
 The [C++ starter](site/tutorials/cpp-starter.md) builds a small program step by step. The headers in `include/prism/` have the exact contract of each call.
 
+## New in 1.1
+
+| New | C++ | Python |
+| --- | --- | --- |
+| Curves and hair | `CurvesDesc`, `Scene::addCurves`, `updateCurves`, `SceneOptions::defaultCurveWidth`, `curveAcceleration` | `add_curves`, `update_curves` |
+| Volumes | `VolumeDesc`, `VolumeFieldDesc`, `Scene::addVolume`, `updateVolume`, `RenderSettings::maxVolumeDepth`, `DeviceInfo::volumes` | `add_volume`, `update_volume`, `max_volume_depth` |
+| Shadow catchers | `InstanceDesc::shadowCatcher`, `usd::LoadOptions::shadowCatchers` | `shadow_catcher`, `shadow_catchers` |
+| Normals of a deforming mesh at each time | `MeshDesc::normalSamples` | `normal_samples` |
+| A type for what an instance places | `PrototypeId` | |
+| Pixel filter | `RenderSettings::pixelFilter` | `pixel_filter` |
+| Backdrop light without the subject's colour | `BackdropOptions::lightBounce` | `light_bounce` |
+| An earlier start of the device | `Renderer::prepareDevice` | `prepare_device` |
+| Progressive rendering | `ProgressiveOptions::previewEnabled`, `cpuReservedThreads`, `cpuWorkerPriority`, `keepPassScratch` | `preview_enabled`, `cpu_reserved_threads`, `cpu_worker_priority`, `keep_pass_scratch` |
+| Status of a render | `SessionStatus::preparing`, `passScratchBytes` | `preparing`, `pass_scratch_bytes` |
+| Everything that an OBJ file added | `obj::LoadResult::meshes`, `instances` | `meshes`, `instances` |
+
+[Upgrading from 1.0](site/upgrading.md) says what to change in your code.
+
 ## Use it in a project
 
 Install PrismRT from a build:
@@ -201,7 +219,37 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 - `Primvar` holds named values for MaterialX `geompropvalue` nodes.
 - `BufferView` accepts `Float32` and `Float64` points, `Int32` and `UInt32` indices, and strided data.
 
-- **Curves:** `CurvesDesc` follows `UsdGeomBasisCurves`: `type`, `basis` (Bezier, B-spline, Catmull-Rom), `wrap`, `curveVertexCounts`, optional `curveIndices`, `widths` (diameters) of any interpolation, and primvars. Curves render as round tubes on every device. Without widths they are `SceneOptions::defaultCurveWidth` wide. `SceneOptions::curveAcceleration` (`Compact`, `Balanced`, `Fast`) trades memory for the speed of cubic curves, without changing their shape.
+- **Curves:** `CurvesDesc` follows `UsdGeomBasisCurves`: `type`, `basis` (Bezier, B-spline, Catmull-Rom), `wrap`, `curveVertexCounts`, optional `curveIndices`, `widths` (diameters) of any interpolation, and primvars. Curves render as round tubes on every device. Without widths they are `SceneOptions::defaultCurveWidth` wide. `SceneOptions::curveAcceleration` (`Compact`, `Balanced`, `Fast`) trades memory for the speed of cubic curves, without changing their shape. This adds two hairs of four points each:
+
+```cpp
+const std::vector<float> points{0, 0, 0, 0.1f, 0.4f, 0, 0.3f, 0.8f, 0, 0.7f, 1, 0,
+                                0.5f, 0, 0, 0.6f, 0.4f, 0, 0.8f, 0.8f, 0, 1.2f, 1, 0};
+const std::vector<int32_t> counts{4, 4};
+const std::vector<float> widths{0.05f, 0.01f, 0.05f, 0.01f};  // at the root and the tip of each
+prism::CurvesDesc hair;  // cubic Bezier curves by default
+hair.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+hair.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+hair.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
+hair.widthsInterpolation = prism::Interpolation::Varying;
+prism::InstanceDesc strands;
+strands.prototype = scene.addCurves(hair);
+scene.addInstance(strands);
+```
+
+- **Volumes:** `VolumeDesc` has a list of fields. A `VolumeFieldDesc` reads a grid of an OpenVDB file (`file`, `gridName`), or takes your own values (`dims`, `values`, `indexToObject`). This adds a cloud from a file:
+
+```cpp
+prism::VolumeFieldDesc density;  // the field "density"
+density.file = "cloud.vdb";
+density.gridName = "density";    // the grid in the file
+prism::VolumeDesc cloud;
+cloud.fields = {density};
+cloud.extinction = prism::Color3(2.0f);  // per unit of density, per scene unit
+cloud.albedo = prism::Color3(0.9f);
+prism::InstanceDesc placed;
+placed.prototype = scene.addVolume(cloud);
+scene.addInstance(placed);
+```
 
 An `InstanceDesc` has a transform, materials (`faceMaterialSlots` selects one per face), visibility, light link categories, and ids for the id AOVs. `shadowCatcher` makes it a [shadow catcher](shadow_catcher.md). Geometry without a material is grey ([per format](site/materials/support.md#sources)).
 
