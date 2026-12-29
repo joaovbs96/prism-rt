@@ -1919,6 +1919,12 @@ add_test(NAME prism_cli_cache_unusable
         "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/QuadTest.usda" "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_cache_unusable"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_cache_unusable.cmake")
 set_tests_properties(prism_cli_cache_unusable PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+add_test(NAME prism_cli_warnings
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DASSETS=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes" "-DTESTS=${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_warnings"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_warnings.cmake")
+set_tests_properties(prism_cli_warnings PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
 add_test(NAME prism_cli_errors
     COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
         "-DASSETS=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes" "-DTESTS=${CMAKE_CURRENT_SOURCE_DIR}/tests"

@@ -11,6 +11,7 @@ PrismRT --scene scene.usda --camera /World/Cam --view Un-tone-mapped --output ou
 - EXR files hold linear colour in the working space, without tone mapping.
 - PNG, JPEG and other 8-bit files, and 16-bit PNG and TIFF (`oiio:BitsPerSample=16`), use the sRGB display and the `Un-tone-mapped` view, as usdview does. For ACES 2.0 SDR, add `--view "ACES 2.0 - SDR 100 nits (Rec.709)"`.
 - A float TIFF (the default for `.tif` and `.tiff`, or `oiio:BitsPerSample=32`) holds the linear colour in the working space, like EXR, without the view.
+- A Radiance file (`.hdr`) holds the colour of an 8-bit file, through the view and clipped at 1, and a warning says so. For an environment map, write an EXR.
 
 <figure class="pr-compare" markdown="span">
   ![A sunlit Paris street through the ACES 2.0 SDR view](images/guides/view_aces.jpg){ loading=lazy data-label="ACES 2.0 SDR" }
@@ -116,6 +117,7 @@ USD and MaterialX define untagged colours as linear Rec.709. Use `working` with 
 | --- | --- |
 | EXR (CLI, C++, Python) | Linear, in the working space (or the output space), with `oiio:ColorSpace` and, for common primaries, `chromaticities` |
 | 8-bit files (CLI, C++, Python) | Through the display and view, clamped to [0, 1], then dithered (`oiio:dither=0` turns it off; [Product settings](hydra.md#product-settings)) |
+| Radiance files (`.hdr`) | As 8-bit files, without the dither |
 | C++ and Python images | Linear RGBA in the working space. Use `prism::io::ToDisplay` or `result.to_display()` for display values |
 | Hydra colour AOV | Linear, in the output space. The host applies the view |
 
