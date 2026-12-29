@@ -66,7 +66,7 @@ extra:
     site/tutorials/concepts.md: The renderer, scene and session of the PrismRT C++ and Python APIs.
     site/faq.md: Answers to common questions about PrismRT.
     site/roadmap.md: What PrismRT does not support.
-    viewer.md: PrismRT Viewer opens USD scenes in a window and renders them with PrismRT.
+    viewer.md: Download PrismRT Viewer, a small window for USD scenes and MaterialX materials on Windows, macOS and Linux.
     hydra.md: Use PrismRT as a Hydra render delegate in usdview and other OpenUSD applications.
     gpu_startup.md: Why the first GPU image of a scene takes longer, and how to shorten the wait.
     previews.md: The two kinds of preview that PrismRT shows while the camera moves.
