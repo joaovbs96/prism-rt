@@ -51,7 +51,43 @@ theme:
 # template (overrides/home.html) reads nothing else. Paths are relative to
 # docs/, or to the repository root for examples/python/ and assets/.
 extra:
+  # The picture that chats and forums show with a link to the site (overrides/main.html).
+  link_card:
+    src: images/gallery/glass_of_water.jpg
+    width: 1920
+    height: 1080
+    alt: Water poured into a glass, with ice cubes beside it, rendered by PrismRT
+  # Descriptions for search engines and link previews. A page's own front matter wins.
+  descriptions:
+    site/get-started/install.md: Install PrismRT on Windows, Linux or macOS, as a package or with pip.
+    site/quickstart.md: Render a first image with PrismRT, from a package, with Python or from a source build.
+    site/whats-new.md: What is new in PrismRT 1.1, with links to the guides.
+    site/upgrading.md: What can behave differently after moving from PrismRT 1.0 to 1.1, and how to get the old behaviour back.
+    site/tutorials/concepts.md: The renderer, scene and session of the PrismRT C++ and Python APIs.
+    site/faq.md: Answers to common questions about PrismRT.
+    site/roadmap.md: What PrismRT does not support.
+    viewer.md: PrismRT Viewer opens USD scenes in a window and renders them with PrismRT.
+    hydra.md: Use PrismRT as a Hydra render delegate in usdview and other OpenUSD applications.
+    gpu_startup.md: Why the first GPU image of a scene takes longer, and how to shorten the wait.
+    previews.md: The two kinds of preview that PrismRT shows while the camera moves.
+    curves.md: Render hair, fur, grass and yarn from USD BasisCurves, with MaterialX hair materials.
+    volumes.md: Render clouds, smoke and fire from OpenVDB files in USD scenes.
+    performance_tuning.md: How to get a clean image sooner with PrismRT.
+    denoising.md: Denoise PrismRT renders on the command line, in viewports, in C++ and in Python.
+    motion_blur.md: Blur moving objects, lights and cameras in PrismRT.
+    backdrop.md: Put a USD, glTF or OBJ model on a studio backdrop with lights and a camera.
+    shadow_catcher.md: Put a rendered object and its shadow on a photo.
+    materials_tutorial.md: Author a MaterialX material and render it with PrismRT.
+    python.md: Render USD, glTF, OBJ and in-memory scenes from Python, with images as NumPy arrays.
+    site/python-examples.md: Small Python programs that render with the prismrt package.
+    sdk.md: Embed PrismRT in a C++ program.
+    site/cli.md: The commands and options of the PrismRT command line.
+    hydra_settings.md: Every render setting of PrismRT, with its default, command-line flag and environment variable.
+    devices.md: Render on the CPU, on Vulkan or on Metal, and what to do when a GPU is not used.
+    site/usd_support.md: Which parts of USD scenes PrismRT renders.
+    building.md: Build PrismRT from source on Windows, Linux and macOS.
   home:
+    title: Path tracer for OpenUSD, glTF and OBJ scenes
     hero:
       src: images/materialeggs_countertop.webp
       alt: "A tray of eggs with different materials (gold, crystal, marble, lava rock, glass) on an orange tiled countertop, rendered by PrismRT"
