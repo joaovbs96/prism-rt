@@ -1,0 +1,37 @@
+name: Question
+description: Ask how to do something with PrismRT
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [FAQ](https://joaovbs96.github.io/prism-rt/faq/) and the [guides](https://joaovbs96.github.io/prism-rt/) may already answer it.
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What you want to do, and what you tried.
+    validations:
+      required: true
+  - type: dropdown
+    id: front-end
+    attributes:
+      label: How you use PrismRT
+      multiple: true
+      options:
+        - Command line (PrismRT)
+        - usdview or another Hydra host (hdPrism)
+        - PrismRT Viewer
+        - C++ (prism library)
+        - Python (prismrt)
+        - Not installed yet
+  - type: input
+    id: version
+    attributes:
+      label: PrismRT version and platform
+      placeholder: "The output of PrismRT --version; Windows, Linux or macOS"
+  - type: textarea
+    id: details
+    attributes:
+      label: Scene, command or log
+      description: Anything that helps to answer, if you have it.

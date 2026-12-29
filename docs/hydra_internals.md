@@ -77,7 +77,16 @@ What to change:
 | A render index of its own, with `HdxTaskController` and Hydra's tasks | Nothing, if the render index has the Hgi among its drivers. Hydra's own tasks need it there too |
 | It draws the picture itself | Give the render index its Hgi as a driver, and ask for the textures before it maps, as `Show` does below |
 
-The program finds hdPrism through `PXR_PLUGINPATH_NAME`, as [Hydra render delegate](hydra.md) describes.
+The program finds hdPrism through `PXR_PLUGINPATH_NAME`, as [Hydra render delegate](hydra.md) describes. Materials need three more folders. The launchers of a package set them; a program of your own sets them before it starts:
+
+| Variable | Folder | In a package |
+| --- | --- | --- |
+| `PXR_PLUGINPATH_NAME` | hdPrism's `resources` | `lib/usd/plugins/prism/resources` |
+| `PRISM_MATERIALX_LIBRARY_PATH` | The MaterialX libraries | `materialx/libraries` |
+| `PRISM_MATERIALX_MDL` | Their MDL modules | `materialx/libraries/mdl` |
+| `MDL_SDK_ROOT` | The MDL SDK | `mdl` |
+
+Without them every material is magenta, and PrismRT prints one error that names what is missing. The render still converges, and `renderError` stays empty.
 
 | | Through host memory | On the graphics card |
 | --- | --- | --- |

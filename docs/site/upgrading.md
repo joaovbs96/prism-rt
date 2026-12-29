@@ -10,7 +10,8 @@ What can behave differently after you move from 1.0 to 1.1, and how to get the o
 | Run batch renders through Hydra, such as usdrecord | [Batch renders](#batch-renders) |
 | Compare images against 1.0 renders | [Images that change](#images-that-change) |
 | Build against the C++ SDK | [C++ SDK](#c-sdk) |
-| Run the command line with hidden domes | [Command line](#command-line) |
+| Run the command line with hidden domes, or check its exit status in scripts | [Command line](#command-line) |
+| Render with a software Vulkan driver, or a scene with thousands of lights | [Render devices](#render-devices) |
 | Download the Linux command-line package | [Linux command-line package](#linux-command-line-package) |
 | Build from source, or load hdPrism in your own application | [Versions](#versions) |
 
@@ -49,6 +50,15 @@ def RenderSettings "Final" {
 ## Command line
 
 With `--dome-camera-visibility false`, `--output` now writes an alpha channel. A format without alpha keeps the image over black, with a warning.
+
+A USD material whose surface shader PrismRT does not know now counts as failed: the object is magenta, the message names the material and the shader, and the exit status is 1. The image is still written, unless you pass `--strict`. 1.0 rendered the object in its `displayColor` with exit status 0. Correct the shader's `info:id`, or remove the material binding to get the `displayColor` back. C++, Python and Hydra also show magenta.
+
+## Render devices
+
+| 1.1 does this | To get the 1.0 behaviour |
+| --- | --- |
+| `auto` does not take a software Vulkan driver, such as Mesa's lavapipe. It renders on the CPU device, with a warning | Name the device: `--device vulkan`, `device="vulkan"` or `PRISM_DEVICE=vulkan` |
+| A scene with more than 8,000 lights (at the default maximum depth) renders on the CPU, or stops with an error when you named the GPU device. Domes and emissive geometry do not count | `PRISM_GPU_MAX_LIGHTS=0` removes the limit. A slow GPU can then lose its device ([details](../devices.md#time-limits)) |
 
 ## Linux command-line package
 

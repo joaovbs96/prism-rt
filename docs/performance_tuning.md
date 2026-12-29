@@ -25,6 +25,7 @@ Use `--adaptive-threshold 0`, a fixed `--spp` and a fixed `--seed`. Change one s
 - Use instances for repeated geometry. They share one copy in memory.
 - Reduce `--subdivision-level` and `--displacement-level` for previews. Each subdivision level multiplies the face count by four.
 - `--bvh-quality` sets the build quality on the CPU. High quality builds slower and can trace faster.
+- The first GPU image of a scene waits for shaders. [The first GPU image](gpu_startup.md) says how to shorten the wait.
 
 ## Sampling
 
@@ -34,6 +35,7 @@ Use `--adaptive-threshold 0`, a fixed `--spp` and a fixed `--seed`. Change one s
 - **Motion blur.** Turn it off with `--motion-blur false` while you work on lighting.
 - **Subsurface.** `--sss-fallback true` renders subsurface as diffuse, for previews.
 - **Path depth.** Reduce `--max-depth` only if the scene needs few bounces. Glass, interiors and subsurface need many.
+- **Volumes.** `--max-volume-depth` limits the scattering in [volumes](volumes.md). A low value is faster but darkens thick clouds and smoke.
 
 ## Denoising
 
@@ -71,6 +73,14 @@ The caustic pass and MNEE work on clear or tinted glass without dispersion.
 
 [Render settings](hydra_settings.md#paths-prismpaths) lists the ranges of these options, the cases where they do not apply, and the light selection modes.
 
+## Curves and hair
+
+`--curve-acceleration` sets how [cubic curves](curves.md) are stored. `compact` takes less memory and is slower. `fast` takes more memory on a GPU and traces faster there; on the CPU it is the same as `balanced`, the default. The picture is the same.
+
+## CPU threads
+
+`--threads` limits the CPU threads of a render and its loading. In usdview and other viewports, a CPU render leaves two threads free for the program: `prism:device:cpuReservedThreads` changes the number. On Windows, `prism:device:cpuWorkerPriority` set to `below` keeps other programs responsive while a viewport renders.
+
 ## GPU memory
 
 PrismRT reduces the texture resolution when the textures exceed the GPU budget, and prints a message. If the GPU has free memory, raise `--gpu-texture-budget-mib`. On Vulkan, keep `--texture-streaming` on for scenes with many large textures. See [GPU memory](devices.md#gpu-memory).
@@ -78,3 +88,5 @@ PrismRT reduces the texture resolution when the textures exceed the GPU budget, 
 ## usdview
 
 Use a GPU device and a smaller window. If the first frame is slow, the device is compiling shaders. The next session uses the cached result.
+
+While the camera moves, the viewport shows a quick preview. If it stutters, use the `filtered` preview (`prism:preview:mode`, the default) or allow a smaller one with `prism:preview:minScale`. `pathTraced` shows all of the light but is coarser or slower. [Previews while moving](previews.md) compares the two.

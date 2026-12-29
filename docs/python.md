@@ -90,11 +90,31 @@ prism.io.write("first.exr", result)       # every AOV as a layer, linear floats
 - `device` defaults to `PRISM_DEVICE`, else `"auto"`: the GPU if it can be used, else the CPU ([Devices](#devices)).
 - `samples` defaults to 2048 with adaptive sampling. `adaptive_threshold=0.0` gives every pixel exactly `samples`.
 - `prism.render(scene, "main", width=1280, height=720, samples=64)` commits, creates the session and renders in one call.
+- `create_session` takes every render setting as a keyword. The [render settings](#render-settings) used most are below.
 
 <figure markdown="span">
   ![A red ball on a grey floor under a blue sky](images/guides/python_first.jpg){ loading=lazy width="480" }
   <figcaption markdown="span">`first.png`, rendered on the CPU at 1024 samples per pixel; the script's 64 leave visible grain on the floor.</figcaption>
 </figure>
+
+### Render settings
+
+`create_session` and `prism.render` take the fields of `prism.RenderSettings` as keywords, and `session.set_settings` changes them later. These are used most:
+
+| Keyword | Default | Meaning |
+| --- | --- | --- |
+| `samples` | 2048 | The most samples per pixel |
+| `adaptive_threshold` | 0.01 | The noise at which a pixel stops early; 0 gives every pixel all samples |
+| `time_limit_seconds` | 0 | Stops the render after this time; 0 is no limit |
+| `seed` | 0 | Another seed gives another noise pattern |
+| `max_depth` | 32 | The longest path: 2 is direct light, 3 adds the first bounce |
+| `max_volume_depth` | 1024 | Scattering events in volumes per path |
+| `pixel_filter` | `"blackman_harris"` | `"box"` gives sharper, less smooth edges |
+| `indirect_clamp` | 0 | Limits bright indirect light, against fireflies; 0 is off |
+| `exposure` | 0 | Stops on top of the camera's exposure |
+| `dome_camera_visibility` | `True` | `False` hides the domes from the camera, for a transparent background |
+
+[Settings by front end](settings_reference.md) lists every setting with its Python name, and [Render settings](hydra_settings.md) explains them. `denoise`, `device`, `width`, `height`, `camera` and `aovs` are keywords of `create_session` itself.
 
 ## Images and AOVs
 
@@ -184,15 +204,15 @@ renderer = prism.Renderer(renderer_options)
 
 scene_options = prism.SceneOptions.from_environment()
 file.apply_to(scene_options)
-scene = renderer.create_scene(scene_options)
-prism.usd.load(scene, "shot.usda", included_purposes=file.included_purposes,
+shot = renderer.create_scene(scene_options)
+prism.usd.load(shot, "shot.usda", included_purposes=file.included_purposes,
                binding_purposes=file.material_binding_purposes)
-scene.commit()
+shot.commit()
 
 options = prism.SessionOptions.from_environment()
 file.apply_to(options)          # device, render settings, denoising, resolution, data window
 options.camera_desc = prism.usd.load_camera("shot.usda", file.view.camera)
-session = renderer.create_session(scene, options, samples=64)   # your own values last
+session = renderer.create_session(shot, options, samples=64)   # your own values last
 ```
 
 - The result has the prim's `view` (camera, resolution, data window), its raster `products` (output path and vars), `included_purposes`, `material_binding_purposes`, `rendering_color_space`, and one attribute per `prism:*` setting that applies to a render: `None` unless the prim authors it.
@@ -209,7 +229,7 @@ for product in file.products:
     options.pixel_aspect_ratio = product.pixel_aspect_ratio
     options.conform_policy = product.conform_policy
     options.aovs = list(dict.fromkeys(var.aov for var in product.vars if var.aov is not None))
-    result = renderer.create_session(scene, options).render()
+    result = renderer.create_session(shot, options).render()
     warnings = prism.usd.write_product(product, result)   # renderer: the one that rendered it
 ```
 
@@ -261,7 +281,7 @@ See [In-memory textures](in_memory_textures.md).
 - **Fields.** Keywords are the fields of the C++ descriptions in snake_case (`prism.LightDesc`, `prism.MeshDesc`). `add_material(diffuse=c)` and `emissive=c` are shortcuts: a Diffuse or Emissive material whose `color` field is `c`, so `update_material` takes `color=`. `desc=` takes a whole description. Enums accept strings, such as `"rect"` or `"face_varying"`. Progressive rendering is configured with a `prism.ProgressiveOptions`, passed as `create_session(progressive=prism.ProgressiveOptions(cpu_worker_priority="below"))` or set as `SessionOptions.progressive`.
 - **Transforms.** Matrices are 4x4 in USD's layout: row vectors, translation in the last row, local to world. `prism.translate`, `scale`, `rotate`, `look_at` and `identity` return NumPy arrays. Combine them with `a @ b`.
 - **Arrays.** C-contiguous arrays of an accepted type (`float32` or `float64` points, `int32` or `uint32` indices) are read at `commit()` without a Python-side copy. Other arrays are converted. Such an array is read at the first `commit()`, so changes made to it before then are used; after that commit, changes to it take effect only through `update_mesh_points` and another commit.
-- **Volumes.** `add_volume(file, grid_name="density", extinction=..., albedo=..., anisotropy=...)` (or a dense `values` array with `index_to_object`) adds a prototype of a heterogeneous volume of an OpenVDB density grid, which `add_instance` places, with a MaterialX `volumematerial` in `materials` ([volume materials](site/usd_support.md#volumes)) or as the default volume; a `VolumeDesc` with several `fields` gives a material more than the density; `prismrt.usd.load(...).volumes` counts the UsdVol volumes a stage added. Every device renders them, in builds with OpenVDB (`DeviceInfo.volumes`).
+- **Volumes.** `add_volume("cloud.vdb", grid_name="density")` adds a volume prototype from an OpenVDB file, or from a NumPy array with `values=`. A `VolumeDesc` with several `fields` gives a material more than the density. Place it with `add_instance`. See [Volumes](volumes.md#from-python).
 - **Light shaping.** `add_light(..., shaping=prism.LightShaping(cone_angle=30))` makes a spot light. Setting any shaping field turns shaping on; `active=False` turns it off.
 
 <figure markdown="span">
@@ -272,6 +292,8 @@ See [In-memory textures](in_memory_textures.md).
 ### Textures from arrays
 
 ```python
+tiles = (np.indices((256, 256)) // 32).sum(axis=0) % 2
+array = np.where(tiles[..., None], (230, 180, 30), (30, 60, 160)).astype(np.uint8)   # (256, 256, 3)
 scene.set_image("checker", array, color_space="srgb_texture")
 ```
 
@@ -303,16 +325,16 @@ A list of `(time, value)` pairs is a time-sampled value. Transforms, mesh points
 Declare material values as outputs and render them as images. [`bake.mtlx`](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/assets/bake.mtlx) and [`paint.mtlx`](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/assets/paint.mtlx) are in `examples/python/assets`. Both are standard surface materials, so the same input names serve for the floor and the ball:
 
 ```python
-scene = r.create_scene(material_outputs={"base_color": "base_color",         # a surface shader input
-                                         "roughness": "specular_roughness"})  # for every material
-# ... the first render's setup, with the ball's material from paint.mtlx
-ball = scene.add_material(mtlx_file="paint.mtlx", name="paint")
-scene.set_materials("ball", [ball])
-mat = scene.add_material(mtlx_file="bake.mtlx", name="bake",
-                         outputs={"normal_ts": "NG_bake/normalmap1/in"})  # a MaterialX element path
-scene.set_materials("floor", [mat])
-scene.commit()
-session = r.create_session(scene, device="cpu", width=1024, height=1024, camera="main", aovs=[],
+aov_scene = r.create_scene(material_outputs={"base_color": "base_color",         # a surface shader input
+                                             "roughness": "specular_roughness"})  # for every material
+# ... the first render's setup, on aov_scene; then the materials of the ball and the floor
+ball = aov_scene.add_material(mtlx_file="paint.mtlx", name="paint")
+aov_scene.set_materials("ball", [ball])
+mat = aov_scene.add_material(mtlx_file="bake.mtlx", name="bake",
+                             outputs={"normal_ts": "NG_bake/normalmap1/in"})  # a MaterialX element path
+aov_scene.set_materials("floor", [mat])
+aov_scene.commit()
+session = r.create_session(aov_scene, device="cpu", width=1024, height=1024, camera="main", aovs=[],
                            material_aovs=["base_color", "roughness", "normal_ts"], samples=1)
 result = session.render()
 roughness = np.asarray(result.material_aovs["roughness"])   # (1024, 1024, 1) float32
@@ -325,7 +347,7 @@ prism.io.write("bake.exr", result, multi_part=True)
 - `r.create_scene(material_outputs=...)` declares outputs for every material that has the source, including USD, glTF and OBJ materials. A USD path names the NodeGraph, the shader and the input: `"NG/Mul/in2"`.
 - Values are taken once, at the first hit of each pixel centre. Samples, exposure and denoising do not affect them.
 - Misses and materials without the output give 0. An output that fails to compile gives NaN and a diagnostic.
-- `scene.material_outputs("bake")` returns the type, channel count and validity of each output. In a progressive session, read the AOVs with `session.material_aov(name)`.
+- `aov_scene.material_outputs("bake")` returns the type, channel count and validity of each output. In a progressive session, read the AOVs with `session.material_aov(name)`.
 
 <figure class="pr-compare" markdown="span">
   ![A glossy blue ball on a checkered floor, lit](images/guides/python_material_aov_beauty.jpg){ loading=lazy data-label="colour" }
@@ -364,7 +386,7 @@ params.update()                           # scene.commit()
 ## Dictionaries
 
 ```python
-scene = prism.Scene.from_dict(r, {
+small_scene = prism.Scene.from_dict(r, {
     "materials": {"red": {"diffuse": (0.8, 0.1, 0.1)}},
     "meshes": {"floor_mesh": {"points": points, "indices": indices}},
     "instances": {"floor": {"prototype": "floor_mesh", "materials": [{"ref": "red"}]}},
@@ -372,10 +394,10 @@ scene = prism.Scene.from_dict(r, {
     "environments": {"sky": {"color": (0.05, 0.05, 0.05)}},
     "cameras": {"main": {"look_at": {"eye": (0, 0, 5), "target": (0, 0, 0), "vertical_fov": 40}}},
 })
-scene.commit()
+small_scene.commit()
 ```
 
-The sections are `materials`, `meshes`, `spheres`, `curves`, `instances`, `lights`, `environments` and `cameras`; `options` holds the scene's options. The entries are the keywords of the `add_*` calls. A section is a dictionary by name, or a list of entries with `name`. References are names or `{"ref": name}`, in any order. Errors name the key path, such as `scene.instances['floor'].materials[0]`. `scene.to_dict()` returns the same form.
+The sections are `materials`, `meshes`, `spheres`, `curves`, `volumes`, `instances`, `lights`, `environments` and `cameras`; `options` holds the scene's options. The entries are the keywords of the `add_*` calls. A section is a dictionary by name, or a list of entries with `name`. References are names or `{"ref": name}`, in any order. Errors name the key path, such as `scene.instances['floor'].materials[0]`. `small_scene.to_dict()` returns the same form.
 
 ## Sessions, progress and cancellation
 
@@ -414,7 +436,7 @@ session = r.create_session(scene, device="vulkan", allow_fallback=True)
 print(session.device, session.device_note)
 ```
 
-- `device` is `"auto"`, `"cpu"`, `"vulkan"` or `"metal"`.
+- `device` is `"auto"`, `"cpu"`, `"vulkan"` or `"metal"`. It wins over `PRISM_DEVICE`, also when it is `"auto"`; leave it out to use the variable.
 - A named device that is missing raises `UnsupportedError`, unless `allow_fallback=True` selects the CPU. `"auto"` falls back with a warning, also when the only Vulkan device is a [software one](devices.md) such as lavapipe, which `"vulkan"` accepts. `allow_fallback=False` does not change that: to insist on a GPU, check `session.device.kind`. `session.device_note` gives the reason, also when a GPU device renders the current scene on the CPU because its shaders failed (the `prismrt` logger has the error, see [GPU shader failures](devices.md#gpu-shader-failures)).
 - `r.prepare_device("vulkan")`, called before the scene loads, starts creating the device and returns at once. A GPU device then compiles shaders while the materials load, as the command line does. The next `create_session` with the same `device` takes it. Images are unchanged. Pass the session's render settings too, if they are not the defaults.
 - `session.status().preparing` is true while the device prepares the scene or compiles a shader the passes need, the one of the light AOVs and the denoiser's guides included. The progress phase is then `device`, not `rendering`.
@@ -444,19 +466,19 @@ UNLIT = """<?xml version="1.0"?>
   <surfacematerial name="bake_unlit" type="material"><input name="surfaceshader" type="surfaceshader" nodename="unlit" /></surfacematerial>
 </materialx>"""
 
-r = prism.Renderer(working_space="lin_rec709")
-scene = r.create_scene()
-scene.add_material(mtlx_string=UNLIT, name="bake_unlit")           # an unlit material: emission_color is the value
-scene.add_mesh(np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], np.float32),
-               indices=np.array([[0, 1, 2], [0, 2, 3]], np.int32),
-               uvs=np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32), name="quad")
-scene.add_instance("quad", materials=["bake_unlit"], name="quad_instance")
+bake_renderer = prism.Renderer(working_space="lin_rec709")
+bake_scene = bake_renderer.create_scene()
+bake_scene.add_material(mtlx_string=UNLIT, name="bake_unlit")      # an unlit material: emission_color is the value
+bake_scene.add_mesh(np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], np.float32),
+                    indices=np.array([[0, 1, 2], [0, 2, 3]], np.int32),
+                    uvs=np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32), name="quad")
+bake_scene.add_instance("quad", materials=["bake_unlit"], name="quad_instance")
 # an orthographic camera that sees exactly the unit quad (apertures are in tenths of a unit)
-scene.add_camera(prism.Camera.look_at((0.5, 0.5, 1), (0.5, 0.5, 0), up=(0, 1, 0), projection="orthographic",
-                                      horizontal_aperture=10, vertical_aperture=10), name="bake")
-scene.commit()
-session = r.create_session(
-    scene, device="cpu", width=1280, height=1280, camera="bake", aovs=["color"],
+bake_scene.add_camera(prism.Camera.look_at((0.5, 0.5, 1), (0.5, 0.5, 0), up=(0, 1, 0), projection="orthographic",
+                                           horizontal_aperture=10, vertical_aperture=10), name="bake")
+bake_scene.commit()
+session = bake_renderer.create_session(
+    bake_scene, device="cpu", width=1280, height=1280, camera="bake", aovs=["color"],
     samples=1, adaptive_threshold=0.0,
     pixel_sampling=prism.PixelSampling.Center,
     texture_filtering=prism.TextureFiltering.Bilinear)
@@ -488,9 +510,10 @@ prism.io.write("bake.exr", result)
 
 ### UV layouts
 
-A session with `uv_layout=` renders texels directly, without a camera. Here the mesh also has `counts` and `uvs`:
+A session with `uv_layout=` renders texels directly, without a camera. This one uses the first render's `scene`, with its floor as polygons:
 
 ```python
+counts = np.array([3, 3], np.int32)      # the vertices of each face
 mat = scene.add_material(mtlx_file="paint.mtlx", outputs=["base_color", "specular_roughness"])
 scene.add_mesh(points, indices=indices, counts=counts, uvs=uvs, name="body")
 inst = scene.add_instance("body", materials=[mat])
@@ -535,6 +558,7 @@ A bake that renders many small materials on Vulkan can run faster with `PRISM_VU
 - Some messages, mostly warnings, go to the Python logger `prismrt`, with a child logger per category (`prismrt.device`, `prismrt.volume`). `Renderer(log=callable)` sends `(level, category, message)` to a function. `log=False` bypasses the Python logger and writes the messages to standard error.
 - Most messages about loading files, compiling materials and GPU devices go to standard output and standard error instead.
 - `scene.diagnostics()` lists the problems of the last commit. A failed material renders magenta and gives an `Error` diagnostic; `commit()` does not raise unless the scene was created with `strict=True` (off by default).
+- A missing `mtlx_file` is different: `add_material` accepts the name, and every `commit()` raises `NotFoundError` until you remove the material (`scene.remove("name")`) or the file exists.
 - `create_scene(strict=True)` makes `commit()` raise `InvalidArgumentError` for a failed material or a missing texture. See [Strict mode](hydra_settings.md#strict-mode).
 
 ## Renderer options
@@ -555,6 +579,8 @@ A bake that renders many small materials on Vulkan can run faster with `PRISM_VU
 | `cache_budget_gb`, `shader_cache_budget_gb`, `session_cache_gb`, `cache_max_age_days`, `shader_cache_max_age_days`, `cache_recent_use_hours`, `cache_min_free_gb` | [Cache limits](caches.md), for the whole process |
 
 Other `RendererOptions` fields have no keyword. Set them on an options object and pass it: `o = prism.RendererOptions.from_environment(); o.materials.materialx_repairs = "-thin-walled"; prism.Renderer(o)`.
+
+These keywords belong to the renderer. The settings of a render are keywords of `create_session` ([Render settings](#render-settings)).
 
 `prism.defaults()` returns the built-in defaults, which are the command line's. `prism.environment_defaults()` returns the defaults the `PRISM_*` variables give the option structures (the C++ `EnvironmentDefaults()`). With the same settings, Python and command-line images are identical.
 

@@ -17,6 +17,7 @@ The packages and wheels are built and tested with these versions:
 | OpenImageIO | 3.1.14.0 |
 | libktx | 4.4.2 |
 | OpenEXR | 3.5.2 |
+| OpenVDB | 14.0.0 |
 | nanobind | 3.1.0 |
 | Vulkan SDK | 1.4.321.0 |
 | Python (wheels) | 3.12 or later |
