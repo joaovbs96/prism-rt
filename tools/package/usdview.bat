@@ -22,5 +22,5 @@ if "%FIRST:~0,1%"=="-" goto :defaultscene
 exit /b %ERRORLEVEL%
 
 :defaultscene
-"%PRISM_PKG%python\prism_python.exe" "%PRISM_PKG%usdview.py" "%PRISM_PKG%bin\assets\scenes\CornellBox.usda" --camera /World/Camera %* --renderer PrismRT
+"%PRISM_PKG%python\prism_python.exe" "%PRISM_PKG%usdview.py" "%PRISM_PKG%bin\assets\scenes\CornellBox\CornellBox.usda" --camera /World/Camera %* --renderer PrismRT
 exit /b %ERRORLEVEL%

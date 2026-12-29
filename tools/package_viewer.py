@@ -51,6 +51,7 @@ from xml.etree import ElementTree
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "ci")]
 import disk_image  # noqa: E402
+import fetch_samples  # noqa: E402
 import package_version  # noqa: E402
 from build_viewer import DESKTOP_ENTRY, FILE_TYPES, ICON, LICENSES  # noqa: E402
 from build_wheel import (FILE_FORMAT_FIXTURES, HYDRA_CHECK, LIBRARY_LICENSES, MSVC_RUNTIME,  # noqa: E402
@@ -109,11 +110,13 @@ RULES = (
     ("-", "*"),
     # The viewer converts .mtl files with the command line and shows the scenes as samples.
     ("+", "bin/PrismRT{exe}"),
-    # The samples' credits, also those that a sample's README repeats.
     ("+", "bin/assets/ATTRIBUTION.md"),
+    # Each sample has its credits and licence. Its README repeats them.
+    ("+", "bin/assets/scenes/*/LICENSE.md"),
     # What only explains a sample.
-    ("-", "bin/assets/scenes/YarnSpiral/README.md"),
-    ("-", "bin/assets/scenes/YarnSpiral/*.jpg"),
+    ("-", "bin/assets/scenes/*/README.md"),
+    ("-", "bin/assets/scenes/*/*.jpg"),
+    ("-", "bin/assets/scenes/*/make_*"),
     ("+", "bin/assets/**"),
     ("+", PRISM_LIBRARY),
     # Open Image Denoise loads it by name.
@@ -524,9 +527,10 @@ def check_programs(folder: Path, system: System) -> None:
     if system is not WINDOWS and b"parent process exited" not in (tree / "bin/hydra_viewport_host").read_bytes():
         raise SystemExit("the viewer's host does not watch its parent process")
     assets = tree / "bin/assets"
-    # The repository's scenes, so that one that the package lacks is noticed.
-    samples = [assets / "scenes" / scene.name for scene in sorted((ROOT / "assets/scenes").glob("*.usda"))]
-    samples += assets.glob("materials/*.mtlx")
+    # Also the repository's scenes, so that one that the package lacks is noticed.
+    names = {scene.stem for scene in (*fetch_samples.scenes(ROOT), *assets.glob("scenes/*/*.usda"))}
+    samples = [assets / "scenes" / name / f"{name}.usda" for name in sorted(names)]
+    samples += assets.glob("scenes/*/*.mtlx")
     others = [ROOT / "tests/hydra/fixtures/scene_plugins" / name for name, _ in SCENE_PLUGIN_FIXTURES]
     others += [ROOT / "tests/obj/textured.mtl"]
     if (tree / "usd/plugin/usd/usdObj").is_dir():
@@ -542,7 +546,8 @@ def check_programs(folder: Path, system: System) -> None:
             raise SystemExit(f"the package's own scenes give warnings:\n{said}")
         for scene in others:
             run([start, "--check", scene], environment)
-        shaderball = [assets / "scenes/ShaderballCarPaint.usda", "/standard_shader_ball_scene/camera"]
+        shaderball = [assets / "scenes/ShaderballCarPaint/ShaderballCarPaint.usda",
+                      "/standard_shader_ball_scene/camera"]
         scripts = ((SAMPLES_CHECK, samples, ""), (HYDRA_CHECK, shaderball, "converged"))
         for text, words, expected in scripts:
             script = home / "check.py"

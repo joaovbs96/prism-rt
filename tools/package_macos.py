@@ -47,6 +47,7 @@ import tempfile
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "ci")]
+import fetch_samples  # noqa: E402
 from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, LicenseFolder, check_file_formats,  # noqa: E402
                          check_no_embedded_build_paths, check_no_local_paths, check_scene_plugins, dependency_bundle,
                          embree_root, installed_license, nanobind_licenses, oidn_licenses, onetbb_root, openvdb_licenses,
@@ -263,6 +264,7 @@ def main() -> int:
             shutil.rmtree(directory)
     print(f"Packaging PrismRT {sha} into {package}")
     subprocess.run(["cmake", "--install", str(build), "--prefix", str(stage)], check=True, capture_output=True)
+    fetch_samples.require_installed(stage / "bin/assets")
     copied: dict[Path, Path] = {}
 
     # 1. PrismRT: the command line, its libraries, resources and assets, the
@@ -568,7 +570,7 @@ def check_render(package: Path) -> None:
     with tempfile.TemporaryDirectory() as directory:
         image = Path(directory) / "check.png"
         result = subprocess.run(
-            [str(package / "prism_render.sh"), "--scene", str(package / "bin/assets/scenes/CornellBox.usda"),
+            [str(package / "prism_render.sh"), "--scene", str(package / "bin/assets/scenes/CornellBox/CornellBox.usda"),
              "--camera", "/World/Camera", "--device", "cpu", "--width", "128", "--height", "128", "--spp", "16",
              "--denoise", "none", "--output", str(image)],
             env={**os.environ, "PRISM_CACHE_DIR": str(Path(directory) / "cache")},

@@ -24,13 +24,13 @@ The marble document is included unmodified.
 
 | Item | Licence |
 |---|---|
-| `scenes/BackdropToys.usda`, `scenes/BackdropWalls.usda`, `scenes/ShaderballCarPaint.usda` | Apache License 2.0, as the source code. Created with AI assistance and reviewed and edited by the author. The shader ball and the car paint that `ShaderballCarPaint.usda` references keep the licences given for them here (CC BY 4.0). |
-| `scenes/GlassMugOfBeads.usda` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2025-2026 João Vítor Silva. Created with AI assistance and reviewed and edited by the author. |
-| `scenes/YarnSpiral.usda`, `scenes/YarnSpiral/` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2026 João Vítor Silva. Created with AI assistance and reviewed and edited by the author. The thread was settled with [YarnBall](https://github.com/jerry060599/YarnBall) (Copyright (C) 2025 Jerry Hsu, GPLv3), used as a separate program; none of its code or files is included. Method: Jerry Hsu, Tongtong Wang, Kui Wu, Cem Yuksel, [Stable Cosserat Rods](https://doi.org/10.1145/3721238.3730618), SIGGRAPH 2025 Conference Papers. |
-| `scenes/*_sky.exr` | Unchanged: not covered by the CC BY 4.0 grant below. |
+| `scenes/CornellBox.usda`, `scenes/InOneWeekend.usda`, `scenes/QuadTest.usda` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2025-2026 João Vítor Silva. |
+| `scenes/InOneWeekend_sky.exr`, `scenes/QuadTest_sky.exr` | A computed gradient, after the sky in *Ray Tracing in One Weekend* by Peter Shirley. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2025-2026 João Vítor Silva. |
 | `materials/open_pbr_car_paint.mtlx` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2025-2026 João Vítor Silva. Created with AI assistance and reviewed and edited by the author. The legal code is at <https://creativecommons.org/licenses/by/4.0/legalcode>. |
 | `examples/python/03_turntable/turntable.webp`, `examples/python/05_progressive_preview/progressive.webp`, `examples/python/20_simulation_motion_blur/simulation_motion_blur.webp` | PrismRT renders of the InOneWeekend scene and of the example's simulation: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2025-2026 João Vítor Silva. |
-| `tools/package/viewer/artwork/wizard-*.png` | The render `scenes/YarnSpiral/wide.jpg`, cropped and darkened, with the PrismRT logo: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2026 João Vítor Silva. |
+| `tools/package/viewer/artwork/wizard-*.png` | The render `scenes/YarnSpiral/wide.jpg` of the [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples) repository, cropped and darkened, with the PrismRT logo: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2026 João Vítor Silva. |
+
+The sample scenes are in the [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples) repository, each in a folder of its own whose `LICENSE.md` has its credits and licence. The files of `scenes` listed here are copies of three of them, for the tests and examples. An installation with the sample scenes has their folders in `scenes` instead of the copies.
 
 The source code is licensed under the Apache License 2.0 (see [LICENSE](../LICENSE)).
 

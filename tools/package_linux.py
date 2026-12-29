@@ -57,6 +57,7 @@ import tempfile
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "ci")]
+import fetch_samples  # noqa: E402
 from build_wheel import (EMBREE_LICENSE_FOLDERS, HYDRA_CHECK, ONETBB_LICENSE_FOLDERS, SCENE_PLUGIN_FIXTURES,  # noqa: E402
                          SHADER_PACK, LicenseFolder, check_file_formats, check_no_embedded_build_paths, check_no_local_paths,
                          check_scene_plugins, dependency_bundle, embree_root, installed_license,
@@ -293,7 +294,7 @@ def check_render(package: Path) -> None:
     with tempfile.TemporaryDirectory() as directory:
         image = Path(directory) / "check.png"
         result = subprocess.run(
-            [str(package / "prism_render.sh"), "--scene", str(package / "bin/assets/scenes/CornellBox.usda"),
+            [str(package / "prism_render.sh"), "--scene", str(package / "bin/assets/scenes/CornellBox/CornellBox.usda"),
              "--camera", "/World/Camera", "--device", "cpu", "--width", "128", "--height", "128", "--spp", "16",
              "--denoise", "none", "--output", str(image)],
             env={**os.environ, "PRISM_CACHE_DIR": str(Path(directory) / "cache")},
@@ -383,7 +384,7 @@ def check_usdview(package: Path) -> None:
         script = Path(directory) / "usdview_check.py"
         script.write_text(USDVIEW_CHECK, encoding="utf-8")
         result = subprocess.run([str(package / "prism_python.sh"), str(script),
-                                 str(package / "bin/assets/scenes/CornellBox.usda"), "/World/Camera"],
+                                 str(package / "bin/assets/scenes/CornellBox/CornellBox.usda"), "/World/Camera"],
                                 env=environment, capture_output=True, text=True, errors="replace", timeout=600)
         if result.returncode != 0:
             raise SystemExit(f"the package's usdview modules, Qt or delegate failed ({result.returncode}):\n"
@@ -476,6 +477,7 @@ def main() -> int:
             shutil.rmtree(directory)
     print(f"Packaging PrismRT {sha} into {package}")
     run("cmake", "--install", str(build), "--prefix", str(stage))
+    fetch_samples.require_installed(stage / "bin/assets")
     # GNUInstallDirs installs the libraries to lib64 on RHEL and its rebuilds
     # (the manylinux image); the package keeps them in lib.
     stage_lib = stage / "lib64" if (stage / "lib64/libprism.so").is_file() else stage / "lib"
@@ -488,9 +490,6 @@ def main() -> int:
     for name in ("libprism.so", "libprism_usd.so"):
         copy_file(stage_lib / name, package / "lib" / name, copied)
     copy_tree(stage_lib / "resources", package / "lib/resources", copied)
-    # A sample scene names the resources by the installed library directory.
-    sample = package / "bin/assets/scenes/ShaderballCarPaint.usda"
-    sample.write_bytes(sample.read_bytes().replace(b"/lib64/resources/", b"/lib/resources/"))
     if usdview:
         copy_tree(stage_lib / "usd/plugins", package / "lib/usd/plugins", copied)
     for optional in ("vk_oidn",):

@@ -9,7 +9,7 @@ The changes of 1.1 that you are likely to notice, grouped by what you do. If you
   <figcaption markdown="span">**[Curves and hair](../curves.md)**
     <span data-k="Author">PrismRT</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), copyright 2026 João Vítor Silva</span>
-    <span data-k="Source">`assets/scenes/YarnSpiral.usda` ([how it was made and credits](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md))</span>
+    <span data-k="Source">`scenes/YarnSpiral` in the samples repository ([how it was made and credits](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/YarnSpiral/README.md))</span>
   </figcaption>
 </figure>
 
@@ -92,7 +92,7 @@ The changes of 1.1 that you are likely to notice, grouped by what you do. If you
 | **The C++ SDK in the packages.** It is the core library: your program builds the scene. To load glTF or OBJ files or to write image files from C++, build PrismRT from source | `find_package(Prism CONFIG)` with `CMAKE_PREFIX_PATH` set to the package. To load USD files, you also need OpenUSD's headers | [C++ SDK](../sdk.md#use-it-from-a-release-package) |
 | **The `prismrt` command** in the wheel | `prismrt --scene <file> --camera <camera path> --output out.png` after `pip install prismrt` | [Python](../python.md#the-prismrt-command) |
 | **No command-line package for Linux** any more | `pip install prismrt`, or `prism_render.sh` in the Linux package | [Upgrading](upgrading.md#linux-command-line-package) |
-| **Five more sample scenes:** two on the studio backdrop, a glass mug of beads, a car paint and a ball of yarn | Render a file of `bin/assets/scenes` in the package | [Sample scenes](quickstart.md#sample-scenes) |
+| **Six more sample scenes:** a ball of yarn, a valley of clouds, a glass mug of beads, a car paint and two on the studio backdrop | Render a scene in `bin/assets/scenes` of the package, where each has a folder of its own | [Sample scenes](quickstart.md#sample-scenes) |
 | **A self-test** that checks your GPU against the CPU | `PrismRT --self-test`, or `python -m prismrt.self_test` | [Self-test](../self_test.md) |
 | **`find_package(Prism)` keeps the dependencies** PrismRT was built with | `CMAKE_PREFIX_PATH` needs no entries for them | [C++ SDK](../sdk.md) |
 | **macOS builds without Rosetta 2** (source builds) | Follow the build page | [Build PrismRT](../building.md) |

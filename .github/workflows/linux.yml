@@ -256,6 +256,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Fetch the sample scenes
+        run: python3 tools/ci/retry.py -- python3 tools/fetch_samples.py
       - name: Check that GitHub has the viewer's commits
         run: python3 tools/ci/check_viewer_commits.py
       # Through the package-usdview-test stage: the package's command line and

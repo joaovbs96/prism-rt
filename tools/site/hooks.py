@@ -1,15 +1,21 @@
 """MkDocs hooks for the PrismRT site (mkdocs.yml, `hooks:`).
 
-The site reuses docs/ in place. Six things need help:
+The site reuses docs/ in place. These things need help:
 
 * The download buttons (home page, Install page and the viewer's page) name the release assets of
   the version that CMakeLists.txt states (project VERSION plus
   PRISM_VERSION_SUFFIX, as tools/ci/package_version.py reads it), so no page
   writes a version. PRISM_SITE_VERSION overrides it for a preview build.
 
+* The sample scenes are packed into zips (tools/package_samples.py) and published under downloads/samples/.
+  A page gets the download button of one, with its size, where it has the comment <!-- sample: cornell-box -->,
+  and of the zip with every scene with <!-- sample: all -->. A scene without a button on the samples page is a
+  warning, which stops the strict build; a zip that cannot be made stops every build.
+
 * The full-size images live in a separate repository. tools/docs/fetch_images.py
   checks it out into docs/images/ at the commit that docs/images.lock pins; the
-  build runs it first and fails if it cannot.
+  build runs it first and fails if it cannot. tools/fetch_samples.py does the
+  same for the sample scenes (external/samples.lock).
 
 * Site-only pages live in docs/site/ but are published at the top level
   (docs/site/gallery.md becomes /gallery/, docs/site/cli.md becomes /cli/).
@@ -28,13 +34,14 @@ The site reuses docs/ in place. Six things need help:
   the strict build.
 """
 
-import importlib.util
 import logging
 import os
 import posixpath
 import re
 import struct
 import subprocess
+import sys
+from pathlib import Path
 from typing import NamedTuple
 
 from mkdocs.structure.files import File
@@ -43,6 +50,7 @@ GITHUB = "https://github.com/joaovbs96/prism-rt"
 BRANCH = "main"
 
 _included = set()
+_samples = {}  # name of a sample scene, or "all" -> its zip
 _thumbs = {}  # site URL of a full image -> site URL of its thumbnail
 THUMB_WIDTH = 800
 # Pages that show all their images small.
@@ -198,6 +206,9 @@ def download_button_html(version, root, page, viewer_page):
 # Comments: GitHub shows nothing in their place.
 _DOWNLOADS_MARK = "<!-- downloads -->"
 _VIEWER_DOWNLOADS_MARK = "<!-- viewer downloads -->"  # its packages alone
+_SAMPLE_MARK = re.compile(r"<!-- sample: ([a-z0-9-]+) -->")
+_SAMPLES_PAGE = "site/samples.md"
+_SAMPLES_FOLDER = "downloads/samples"
 
 
 def _repo_root_of(config):
@@ -207,17 +218,19 @@ def _repo_root_of(config):
 def on_config(config):
     root = os.path.dirname(os.path.abspath(config.config_file_path))
     config.extra["version"] = release_version(root)
-    # Fetch the pinned images, or check those already there (no network then).
-    root = os.path.dirname(os.path.abspath(config.config_file_path))
-    path = os.path.join(root, "tools", "docs", "fetch_images.py")
-    spec = importlib.util.spec_from_file_location("prism_fetch_images", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    try:
-        module.ensure()
-    except module.FetchError as e:
-        from mkdocs.exceptions import PluginError
-        raise PluginError("fetch_images.py: " + str(e))
+    # Fetch the pinned images and sample scenes, or check those already there (no network then).
+    for folder in ("tools", "tools/docs"):
+        folder = os.path.join(root, *folder.split("/"))
+        if folder not in sys.path:
+            sys.path.append(folder)
+    import fetch_images
+    import fetch_samples
+    for module in (fetch_images, fetch_samples):
+        try:
+            module.ensure()
+        except module.FetchError as e:
+            from mkdocs.exceptions import PluginError
+            raise PluginError("%s.py: %s" % (module.__name__, e))
     return config
 
 
@@ -291,6 +304,7 @@ def on_files(files, config):
         files.append(File(rel, _repo_root, config.site_dir, config.use_directory_urls))
 
     _add_thumbnails(files, config)
+    _add_samples(files, config)
 
     _included = {f.src_uri for f in files if not f.inclusion.is_excluded()}
     _sources.clear()
@@ -332,6 +346,38 @@ def _add_thumbnails(files, config):
             os.replace(dest + ".tmp", dest)
         files.append(File(thumb_rel, cache, config.site_dir, config.use_directory_urls))
         _thumbs[full.url] = files.get_file_from_path(thumb_rel).url
+
+
+def _add_samples(files, config):
+    """Pack the sample scenes and publish the zips."""
+    from mkdocs.exceptions import PluginError
+
+    import package_samples
+
+    cache = os.path.join(_repo_root, "build", "site-samples")
+    _samples.clear()
+    try:
+        _samples.update(package_samples.pack(config.extra["version"], Path(cache, _SAMPLES_FOLDER)))
+    except package_samples.PackError as e:
+        raise PluginError("package_samples.py: " + str(e))
+    for archive in _samples.values():
+        files.append(File("%s/%s" % (_SAMPLES_FOLDER, archive.name), cache, config.site_dir, config.use_directory_urls))
+
+
+def _size(count):
+    return "%.1f MB" % (count / 1e6) if count >= 1e6 else "%d KB" % max(1, round(count / 1e3))
+
+
+def _sample_button(m, page_src):
+    """The download button of a sample scene, as a Markdown link, which MkDocs checks and makes relative."""
+    archive = _samples.get(m.group(1))
+    if archive is None:
+        _log.warning("%s has a button for the sample scene %s, which does not exist", page_src, m.group(1))
+        return ""
+    target = posixpath.relpath("%s/%s" % (_SAMPLES_FOLDER, archive.name), posixpath.dirname(page_src))
+    text = "Download all" if m.group(1) == "all" else "Download"
+    return '<span class="pr-downloads pr-sample">[%s (%s)](%s){ .pr-sb title="%s" }</span>' % (
+        text, _size(archive.stat().st_size), target, archive.name)
 
 
 def _tracked_docs():
@@ -410,6 +456,10 @@ def on_page_markdown(markdown, page, config, files):
     for mark, viewer_only in ((_DOWNLOADS_MARK, False), (_VIEWER_DOWNLOADS_MARK, True)):
         if mark in markdown:
             markdown = markdown.replace(mark, downloads_html(config.extra["version"], _repo_root_of(config), viewer_only))
+    if base == _SAMPLES_PAGE:
+        for name in sorted(_samples.keys() - set(_SAMPLE_MARK.findall(markdown))):
+            _log.warning("%s has no button for the sample scene %s (<!-- sample: %s -->)", base, name, name)
+    markdown = _SAMPLE_MARK.sub(lambda m: _sample_button(m, base), markdown)
     if base in _ROOT_PAGES:
         # Read the file here, so that its links are rewritten with the page's.
         with open(os.path.join(_repo_root, _ROOT_PAGES[base]), encoding="utf-8") as fh:

@@ -34,6 +34,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import fetch_samples
 from build_scene_plugins import ROOT, fetch, git_head, mapped_environment, run
 from build_wheel import check_no_local_paths
 
@@ -107,7 +108,7 @@ def rust_folders() -> list[Path]:
             for name, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"))]
 
 
-def check_sample_cards(source: Path, scenes: Path) -> None:
+def check_sample_cards(source: Path, scenes: list[Path]) -> None:
     """Every sample scene the packages ship has a name and a picture in the viewer (src/main.rs, KNOWN_SAMPLES), or is on
     its list of scenes without a card (SAMPLES_WITHOUT_CARD)."""
     code = (source / "src/main.rs").read_text(encoding="utf-8")
@@ -115,7 +116,7 @@ def check_sample_cards(source: Path, scenes: Path) -> None:
     known = {scene for scene, picture in cards if (source / picture).is_file()}
     left_out = re.search(r"SAMPLES_WITHOUT_CARD[^=]*=\s*\[([^\]]*)\]", code)
     known |= set(re.findall(r'"([^"]+\.usda)"', left_out[1] if left_out else ""))
-    missing = sorted(path.name for path in scenes.glob("*.usda") if path.name not in known)
+    missing = sorted(path.name for path in scenes if path.name not in known)
     if missing:
         raise SystemExit(f"Check that every sample scene has a card: the viewer lacks {', '.join(missing)}")
 
@@ -230,7 +231,7 @@ def main() -> int:
     check_host_crates(viewer, pins["host_repository"], host)
     if args.host_source:
         os.environ.update(redirect(pins["host_repository"], host))
-    check_sample_cards(viewer, ROOT / "assets/scenes")
+    check_sample_cards(viewer, fetch_samples.scenes())
     prefix = args.root / f"prism-viewer-{git_head(viewer)[:7]}-{git_head(host)[:7]}"
     install(viewer, host, build_viewer(viewer, host, pins["rust"], args), build_host(host, args), prefix)
     check_no_local_paths(prefix, (viewer, host, args.work_dir, args.prism_build, *rust_folders(),

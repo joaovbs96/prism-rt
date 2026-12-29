@@ -61,6 +61,7 @@ extra:
   descriptions:
     site/get-started/install.md: Install PrismRT on Windows, Linux or macOS, as a package or with pip.
     site/quickstart.md: Render a first image with PrismRT, from a package, with Python or from a source build.
+    site/samples.md: Sample scenes for PrismRT to download, each with its files in one zip.
     site/whats-new.md: What is new in PrismRT 1.1, with links to the guides.
     site/upgrading.md: What can behave differently after moving from PrismRT 1.0 to 1.1, and how to get the old behaviour back.
     site/tutorials/concepts.md: The renderer, scene and session of the PrismRT C++ and Python APIs.
@@ -124,7 +125,7 @@ extra:
         height: 1080
         alt: A ball of striped yarn around a hole, filling the picture
         title: Ball of yarn
-        credit: 'PrismRT (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), copyright 2026 João Vítor Silva. A sample scene made of hair curves, <a href="https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md">source and credits</a>'
+        credit: 'PrismRT (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), copyright 2026 João Vítor Silva. A sample scene made of hair curves, <a href="https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/YarnSpiral/README.md">source and credits</a>'
       - src: images/gallery/lion_dark.jpg
         width: 1920
         height: 1200
@@ -183,6 +184,7 @@ nav:
   - Get started:
       - Install: site/get-started/install.md
       - Quickstart: site/quickstart.md
+      - Sample scenes: site/samples.md
       - PrismRT Viewer (preview): viewer.md
       - Concepts: site/tutorials/concepts.md
       - What's new in 1.1: site/whats-new.md

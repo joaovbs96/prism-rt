@@ -1016,10 +1016,18 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME cornell_box SCENE assets/scenes/CornellBox.usda)
     prism_add_parity_fixture(NAME quad_test SCENE assets/scenes/QuadTest.usda)
     prism_add_parity_fixture(NAME in_one_weekend SCENE assets/scenes/InOneWeekend.usda)
-    # The other sample scenes: both loaders agree and the picture is not black.
-    foreach(_sample "BackdropToys:/World/Camera" "BackdropWalls:/World/Camera"
-            "GlassMugOfBeads:/World/Camera" "ShaderballCarPaint:/standard_shader_ball_scene/camera"
-            "YarnSpiral:/World/Wide")
+    # The other sample scenes, when they are fetched (cmake/PrismSamples.cmake): both loaders agree and the picture
+    # is not black.
+    set(_samples)
+    foreach(_sample "YarnSpiral:/World/Wide" "Cloud:/World/Inside" "GlassMugOfBeads:/World/Camera"
+            "ShaderballCarPaint:/standard_shader_ball_scene/camera" "BackdropToys:/World/Camera"
+            "BackdropWalls:/World/Camera")
+        string(REGEX REPLACE ":.*" "" _name "${_sample}")
+        if(_name IN_LIST PRISM_SAMPLES AND (PRISM_ENABLE_OPENVDB OR NOT _name STREQUAL "Cloud"))
+            list(APPEND _samples "${_sample}")
+        endif()
+    endforeach()
+    foreach(_sample IN LISTS _samples)
         string(REPLACE ":" ";" _sample "${_sample}")
         list(GET _sample 0 _name)
         list(GET _sample 1 _camera)
@@ -1030,8 +1038,13 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         elseif(_name STREQUAL "YarnSpiral")
             # The same between the fibres. prism_hydra_render sets the exposure to 0 without the option.
             set(_arguments ARGS --max-depth 1 --exposure 0.5)
+        elseif(_name STREQUAL "Cloud")
+            # The scene turns the denoiser on for the command line. Without it single pixels are noise at so few
+            # samples, as between two seeds; the mean agrees.
+            set(_arguments TOLERANCE 0.6 MEAN_TOLERANCE 0.01 CLI_ARGS --denoise none)
         endif()
-        prism_add_parity_fixture(NAME sample_${_name} SCENE assets/scenes/${_name}.usda CAMERA ${_camera} NO_DOME ${_arguments})
+        prism_add_parity_fixture(NAME sample_${_name} SCENE external/samples/scenes/${_name}/${_name}.usda
+            CAMERA ${_camera} NO_DOME ${_arguments})
         add_test(NAME prism_sample_${_name}_not_black
             COMMAND prism_compare_images "${prism_parity_sample_${_name}_dir}/cli/image.exr"
                 --expect-mean 0 --mean-tolerance 1000 --min-peak 0.05)

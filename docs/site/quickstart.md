@@ -116,30 +116,31 @@ On macOS, the build folder is `build-mac`.
 
 ## Sample scenes
 
-The packages have these scenes in `bin/assets/scenes`, and the repository has them in `assets/scenes`. Each opens on its own and names its render camera and resolution in its render settings. In the folder of the package on Windows:
+The packages have these scenes in `bin/assets/scenes`, each in a folder of its own with its files, a description and its licence. They come from the [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples) repository, and the [sample scenes page](samples.md) has more pictures and a download of each. This repository keeps copies of CornellBox, InOneWeekend and QuadTest in `assets/scenes`. Each scene opens on its own and names its render camera and resolution in its render settings. In the folder of the package on Windows:
 
 ```powershell
-.\prism_render.bat --scene bin\assets\scenes\BackdropToys.usda --camera /World/Camera --output toys.png
+.\prism_render.bat --scene bin\assets\scenes\BackdropToys\BackdropToys.usda --camera /World/Camera --output toys.png
 ```
 
 On Linux and macOS:
 
 ```sh
-./prism_render.sh --scene bin/assets/scenes/BackdropToys.usda --camera /World/Camera --output toys.png
+./prism_render.sh --scene bin/assets/scenes/BackdropToys/BackdropToys.usda --camera /World/Camera --output toys.png
 ```
 
 | | Scene | Shows | Camera |
 | --- | --- | --- | --- |
-| ![A box with a green and a red wall, two grey blocks and a ceiling light](../images/samples/CornellBox.jpg){ width="120" loading=lazy } | `CornellBox.usda` | The Cornell box | `/World/Camera` |
-| ![Many small coloured spheres around a large metal and a glass one](../images/samples/InOneWeekend.jpg){ width="120" loading=lazy } | `InOneWeekend.usda` | A field of small spheres with glass, metal and matte ones | `/World/Camera` |
-| ![Five green squares under a pale sky](../images/samples/QuadTest.jpg){ width="120" loading=lazy } | `QuadTest.usda` | Five green quads under a sky | `/World/Camera` |
-| ![A red ball, a yellow ball and a blue cube on a white backdrop](../images/samples/BackdropToys.jpg){ width="120" loading=lazy } | `BackdropToys.usda` | Three toys on the [studio backdrop](../backdrop.md) | `/World/Camera` |
-| ![A yellow, a red and a green wall on a grey backdrop](../images/samples/BackdropWalls.jpg){ width="120" loading=lazy } | `BackdropWalls.usda` | Coloured walls on the backdrop, and the light they bounce onto it | `/World/Camera` |
-| ![A glass mug of orange beads on a dark table](../images/samples/GlassMugOfBeads.jpg){ width="120" loading=lazy } | `GlassMugOfBeads.usda` | A glass mug of gel beads: refraction and coloured absorption | `/World/Camera` |
-| ![A shaderball with a red metallic paint](../images/samples/ShaderballCarPaint.jpg){ width="120" loading=lazy } | `ShaderballCarPaint.usda` | A red car paint on the Standard Shader Ball | `/standard_shader_ball_scene/camera` |
-| ![Strands of striped yarn around a hole](../images/samples/YarnSpiral.jpg){ width="120" loading=lazy } | `YarnSpiral.usda` | A ball of self-striping yarn seen into its centre: instanced hair curves and depth of field ([how it was made](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md)) | `/World/Wide` |
+| ![Strands of striped yarn around a hole](../images/samples/YarnSpiral.jpg){ width="120" loading=lazy } | [YarnSpiral](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/YarnSpiral/README.md) | A ball of self-striping yarn seen into its centre: instanced hair curves and depth of field | `/World/Wide` |
+| <!-- The picture: ../images/samples/Cloud.jpg --> | [Cloud](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/Cloud/README.md) | A valley between two walls of cloud in the evening sun: [OpenVDB volumes](../volumes.md) | `/World/Inside` |
+| ![A glass mug of orange beads on a dark table](../images/samples/GlassMugOfBeads.jpg){ width="120" loading=lazy } | [GlassMugOfBeads](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/GlassMugOfBeads/README.md) | A glass mug of gel beads: refraction and coloured absorption | `/World/Camera` |
+| ![A shaderball with a red metallic paint](../images/samples/ShaderballCarPaint.jpg){ width="120" loading=lazy } | [ShaderballCarPaint](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/ShaderballCarPaint/README.md) | A red car paint on the Standard Shader Ball | `/standard_shader_ball_scene/camera` |
+| ![Many small coloured spheres around a large metal and a glass one](../images/samples/InOneWeekend.jpg){ width="120" loading=lazy } | [InOneWeekend](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/InOneWeekend/README.md) | A field of small spheres with glass, metal and matte ones | `/World/Camera` |
+| ![A box with a green and a red wall, two grey blocks and a ceiling light](../images/samples/CornellBox.jpg){ width="120" loading=lazy } | [CornellBox](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/CornellBox/README.md) | The Cornell box | `/World/Camera` |
+| ![A red ball, a yellow ball and a blue cube on a white backdrop](../images/samples/BackdropToys.jpg){ width="120" loading=lazy } | [BackdropToys](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/BackdropToys/README.md) | Three toys on the [studio backdrop](../backdrop.md) | `/World/Camera` |
+| ![A yellow, a red and a green wall on a grey backdrop](../images/samples/BackdropWalls.jpg){ width="120" loading=lazy } | [BackdropWalls](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/BackdropWalls/README.md) | Coloured walls on the backdrop, and the light they bounce onto it | `/World/Camera` |
+| ![Five green squares under a pale sky](../images/samples/QuadTest.jpg){ width="120" loading=lazy } | [QuadTest](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/QuadTest/README.md) | Five green quads under a sky | `/World/Camera` |
 
-The licences are in [assets/ATTRIBUTION.md](https://github.com/joaovbs96/prism-rt/blob/main/assets/ATTRIBUTION.md).
+The scenes are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The credits of each are in the `LICENSE.md` of its folder.
 
 ## Next
 

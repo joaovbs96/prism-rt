@@ -27,7 +27,7 @@ Other launchers
                      folder. Otherwise it passes its arguments through, e.g.
                        ./prism_render.sh --scene my.usd --camera /Camera --spp 256 --output out.png
                      Run ./prism_render.sh --help for all options.
-                     More sample scenes are in bin/assets/scenes.
+                     More sample scenes are in the folders of bin/assets/scenes.
   list_devices.sh    Lists the render devices PrismRT can use.
   prism_python.sh    The package's Python (3.12) with the prismrt module and
                      USD's pxr importable, e.g.

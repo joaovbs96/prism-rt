@@ -244,7 +244,7 @@ else:
 
 
 def stand_ins(package: Path) -> None:
-    (package / "bin/assets/scenes").mkdir(parents=True)
+    (package / pictures.SCENE).parent.mkdir(parents=True)
     (package / pictures.SCENE).write_text("#usda 1.0\n", encoding="ascii")
     (package / "stand_in.py").write_text(STAND_IN, encoding="utf-8")
     (package / "good.png").write_bytes(png(paint(box)))

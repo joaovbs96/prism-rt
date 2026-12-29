@@ -141,6 +141,7 @@ endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismDeps.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismDepsBundle.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismInternalHeaders.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismSamples.cmake")
 
 # Optional per-machine hints live in the ignored cmake/PrismLocalDependencies.cmake.
 # Normal package discovery through CMAKE_PREFIX_PATH remains the portable default.

@@ -2355,6 +2355,18 @@ set_tests_properties(prism_package_licences_test PROPERTIES PASS_REGULAR_EXPRESS
 add_test(NAME prism_package_viewer_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_viewer_test.py")
 set_tests_properties(prism_package_viewer_test PROPERTIES PASS_REGULAR_EXPRESSION "package viewer: ok")
+# The zips of the sample scenes (tools/package_samples.py) and their buttons on the website.
+add_test(NAME prism_package_samples_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_samples_test.py")
+set_tests_properties(prism_package_samples_test PROPERTIES PASS_REGULAR_EXPRESSION "package samples: ok")
+# The sample scenes (tools/fetch_samples.py).
+add_test(NAME prism_fetch_samples_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/fetch_samples_test.py")
+set_tests_properties(prism_fetch_samples_test PROPERTIES PASS_REGULAR_EXPRESSION "fetch samples: ok")
+# The copies of sample files in assets are the same files; skipped without the fetched scenes.
+add_test(NAME prism_kept_samples_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/kept_samples_test.py")
+set_tests_properties(prism_kept_samples_test PROPERTIES SKIP_RETURN_CODE 77)
 # The disk image of the viewer for macOS (tools/disk_image.py); macOS itself reads one back.
 add_test(NAME prism_disk_image_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/disk_image_test.py")

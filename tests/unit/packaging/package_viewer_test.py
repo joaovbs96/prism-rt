@@ -23,6 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
+import fetch_samples  # noqa: E402
 import package_viewer as viewer  # noqa: E402
 import release_assets  # noqa: E402
 
@@ -41,14 +42,23 @@ FILES = """
 - prism_render{sh}
 + bin/PrismRT{exe}
 + bin/assets/ATTRIBUTION.md
-+ bin/assets/scenes/CornellBox.usda
-? bin/assets/scenes/ShaderballCarPaint.usda
-? bin/assets/scenes/YarnSpiral.usda
++ bin/assets/scenes/CornellBox/LICENSE.md
++ bin/assets/scenes/CornellBox/CornellBox.usda
+? bin/assets/scenes/ShaderballCarPaint/ShaderballCarPaint.usda
+? bin/assets/scenes/ShaderballCarPaint/open_pbr_car_paint.mtlx
+? bin/assets/scenes/ShaderballCarPaint/shaderball/ATTRIBUTION.md
+? bin/assets/scenes/ShaderballCarPaint/shaderball/layers/camera.usda
+? bin/assets/scenes/YarnSpiral/YarnSpiral.usda
 ? bin/assets/scenes/YarnSpiral/YarnSpiral_fibres.usdc
 - bin/assets/scenes/YarnSpiral/README.md
 - bin/assets/scenes/YarnSpiral/closeup.jpg
 - bin/assets/scenes/YarnSpiral/wide.jpg
-? bin/assets/materials/paint.mtlx
+? bin/assets/scenes/Cloud/Cloud.usda
+? bin/assets/scenes/Cloud/fine.vdb
+? bin/assets/scenes/Cloud/sky_evening.exr
+- bin/assets/scenes/Cloud/README.md
+- bin/assets/scenes/Cloud/make_clouds.cpp
+- bin/assets/scenes/Cloud/make_sky.py
 + {lib}/<prism>
 ? {lib}/<OpenColorIO_2_6>
 ? {lib}/<openvdb>
@@ -570,8 +580,8 @@ def test_programs(base: Path) -> None:
                               'test "$4" = /standard_shader_ball_scene/camera && echo "Warning: $SET_UP"'}
     for file, text in programs.items():
         write(folder / file, f"#!/bin/bash\n{text}\n")
-    for scene in (ROOT / "assets/scenes").glob("*.usda"):
-        write(folder / "bin/assets/scenes" / scene.name)
+    for scene in fetch_samples.scenes():
+        write(folder / "bin/assets/scenes" / scene.stem / scene.name)
     os.environ["PRISM_CHECK_TEST"] = "warning: a setting of this user"
     viewer.check_programs(folder, viewer.LINUX)
     del os.environ["PRISM_CHECK_TEST"]
@@ -593,7 +603,7 @@ def test_programs(base: Path) -> None:
         said = stops(viewer.check_programs, folder, viewer.LINUX)
         check(message in said, f"{what} stops: '{said}'")
         write(folder / file, f"#!/bin/bash\n{text}\n")
-    (folder / "bin/assets/scenes/QuadTest.usda").unlink()
+    (folder / "bin/assets/scenes/QuadTest/QuadTest.usda").unlink()
     said = stops(viewer.check_programs, folder, viewer.LINUX)
     check("QuadTest.usda" in said, f"a package without one of the samples stops: '{said}'")
 

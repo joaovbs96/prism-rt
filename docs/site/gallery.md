@@ -82,7 +82,7 @@ hide:
     <span data-k="Device">CPU, 2048 samples per pixel, denoised</span>
     <span data-k="Author">PrismRT</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
-    <span data-k="Source">In the repository, `assets/scenes/CornellBox.usda` (Apache 2.0)</span>
+    <span data-k="Source">[`CornellBox`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/CornellBox/README.md) in the samples repository</span>
   </figcaption>
 </figure>
 
@@ -113,6 +113,7 @@ hide:
     <span data-k="Device">CPU, 1024 samples per pixel, denoised</span>
     <span data-k="Author">PrismRT; created with AI assistance and reviewed and edited by the author</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
+    <span data-k="Source">[`GlassMugOfBeads`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/GlassMugOfBeads/README.md) in the samples repository</span>
     <span data-k="About">A glass mug of coloured absorbing beads in a dark room, with OpenPBR glass, a warm key light, a warm fill and a rim light linked to the mug and the beads only, seen through an 85 mm lens at f/16</span>
   </figcaption>
 </figure>
@@ -123,7 +124,7 @@ hide:
   <figcaption markdown="span">**Ball of yarn**
     <span data-k="Author">PrismRT</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), copyright 2026 João Vítor Silva</span>
-    <span data-k="Source">In the repository, `assets/scenes/YarnSpiral.usda` ([how it was made and credits](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md))</span>
+    <span data-k="Source">In the samples repository, `scenes/YarnSpiral` ([how it was made and credits](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/YarnSpiral/README.md))</span>
     <span data-k="About">Instanced [hair curves](../curves.md) with the MaterialX hair material and depth of field</span>
   </figcaption>
 </figure>
@@ -145,7 +146,7 @@ hide:
     <span data-k="Device">Vulkan, 1024 samples per pixel, denoised</span>
     <span data-k="Author">PrismRT, after Peter Shirley</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
-    <span data-k="Source">In the repository, `assets/scenes/InOneWeekend.usda` (Apache 2.0)</span>
+    <span data-k="Source">[`InOneWeekend`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/InOneWeekend/README.md) in the samples repository</span>
     <span data-k="About">After the final scene of [_Ray Tracing in One Weekend_](https://raytracing.github.io/) by Peter Shirley, with analytic spheres and depth of field</span>
   </figcaption>
 </figure>
@@ -277,7 +278,7 @@ hide:
   <figcaption markdown="span">**Cornell box**
     <span data-k="Author">PrismRT</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
-    <span data-k="Source">`assets/scenes/CornellBox.usda` (Apache 2.0)</span>
+    <span data-k="Source">[`CornellBox`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/CornellBox/README.md) in the samples repository</span>
   </figcaption>
 </figure>
 
@@ -298,7 +299,7 @@ hide:
     <span data-k="Device">CPU and Metal, 1920 × 1080, 1024 samples per pixel, no denoiser</span>
     <span data-k="Author">PrismRT, after Peter Shirley</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
-    <span data-k="Source">`assets/scenes/InOneWeekend.usda` (Apache 2.0)</span>
+    <span data-k="Source">[`InOneWeekend`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/InOneWeekend/README.md) in the samples repository</span>
     <span data-k="About">After [_Ray Tracing in One Weekend_](https://raytracing.github.io/) by Peter Shirley</span>
   </figcaption>
 </figure>
