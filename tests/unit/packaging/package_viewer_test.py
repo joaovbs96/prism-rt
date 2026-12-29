@@ -44,7 +44,7 @@ FILES = """
 + bin/assets/scenes/CornellBox.usda
 ? bin/assets/scenes/ShaderballCarPaint.usda
 ? bin/assets/scenes/YarnSpiral.usda
-? bin/assets/scenes/YarnSpiral/fibres.usdc
+? bin/assets/scenes/YarnSpiral/YarnSpiral_fibres.usdc
 - bin/assets/scenes/YarnSpiral/README.md
 - bin/assets/scenes/YarnSpiral/closeup.jpg
 - bin/assets/scenes/YarnSpiral/wide.jpg
