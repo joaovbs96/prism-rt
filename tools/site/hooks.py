@@ -14,7 +14,8 @@ The site reuses docs/ in place. These things need help:
 
 * The full-size images live in a separate repository. tools/docs/fetch_images.py
   checks it out into docs/images/ at the commit that docs/images.lock pins; the
-  build runs it first and fails if it cannot.
+  build runs it first and fails if it cannot. tools/fetch_samples.py does the
+  same for the larger sample scenes (external/samples.lock).
 
 * Site-only pages live in docs/site/ but are published at the top level
   (docs/site/gallery.md becomes /gallery/, docs/site/cli.md becomes /cli/).
@@ -33,7 +34,6 @@ The site reuses docs/ in place. These things need help:
   the strict build.
 """
 
-import importlib.util
 import logging
 import os
 import posixpath
@@ -218,17 +218,19 @@ def _repo_root_of(config):
 def on_config(config):
     root = os.path.dirname(os.path.abspath(config.config_file_path))
     config.extra["version"] = release_version(root)
-    # Fetch the pinned images, or check those already there (no network then).
-    root = os.path.dirname(os.path.abspath(config.config_file_path))
-    path = os.path.join(root, "tools", "docs", "fetch_images.py")
-    spec = importlib.util.spec_from_file_location("prism_fetch_images", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    try:
-        module.ensure()
-    except module.FetchError as e:
-        from mkdocs.exceptions import PluginError
-        raise PluginError("fetch_images.py: " + str(e))
+    # Fetch the pinned images and sample scenes, or check those already there (no network then).
+    for folder in ("tools", "tools/docs"):
+        folder = os.path.join(root, *folder.split("/"))
+        if folder not in sys.path:
+            sys.path.append(folder)
+    import fetch_images
+    import fetch_samples
+    for module in (fetch_images, fetch_samples):
+        try:
+            module.ensure()
+        except module.FetchError as e:
+            from mkdocs.exceptions import PluginError
+            raise PluginError("%s.py: %s" % (module.__name__, e))
     return config
 
 
@@ -350,9 +352,6 @@ def _add_samples(files, config):
     """Pack the sample scenes and publish the zips."""
     from mkdocs.exceptions import PluginError
 
-    tools = os.path.join(_repo_root, "tools")
-    if tools not in sys.path:
-        sys.path.append(tools)
     import package_samples
 
     cache = os.path.join(_repo_root, "build", "site-samples")

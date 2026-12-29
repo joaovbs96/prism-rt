@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Packs the sample scenes of assets/scenes into zips: one for each scene, and one with all of them.
+"""Packs the sample scenes into zips: one for each scene, and one with all of them.
 
     package_samples.py --version <version> --out <dir>
 
@@ -7,18 +7,22 @@
   hyphens: InOneWeekend.usda is in-one-weekend. A new scene needs no change here.
 - prismrt-samples-<version>.zip has every scene.
 
+The scenes are those of assets/scenes and the larger ones, which tools/fetch_samples.py fetches into
+external/samples. In the zips the larger ones are in assets/scenes too, as in the packages.
+
 Each zip has one top-level folder, named like the zip, with:
 - the scene and the files of the folder beside it that has its name (YarnSpiral.usda, YarnSpiral/);
 - every file outside of these that the scene names, directly or through another file. They keep their places
   relative to the scene, so the scene file is not changed. The folders that all files share are left out:
   most scenes lie at the top, and one that reads files outside assets/scenes is in assets/scenes;
 - README.txt: what the scene shows, its cameras and the commands that render it;
-- ATTRIBUTION.md, with the entries of assets/ATTRIBUTION.md for these files, and the texts of their licences.
+- ATTRIBUTION.md, with the entries of assets/ATTRIBUTION.md, or of the ATTRIBUTION.md of the repository that a
+  larger scene comes from, for these files, and the texts of their licences.
 
-The files come from the commit that is checked out (HEAD), never from the working folder, so a leftover or an
-edit that is not committed is not packed. The same commit gives the same zips with the same zlib.
+The files come from the commits that are checked out (HEAD), never from the working folder, so a leftover or an
+edit that is not committed is not packed. The same commits give the same zips with the same zlib.
 
-Fails when a scene names a file that the repository does not have, when a file in assets/scenes belongs to no
+Fails when the larger scenes are not fetched, when a scene names a file that the repository does not have, when a file in assets/scenes belongs to no
 scene, when a file of the project holds a path of somebody's computer, or when a zip is larger than MAX_SIZE. A binary layer
 (.usdc) is packed but not read: tools/package_viewer.py lets OpenUSD look for the files that these name.
 """
@@ -38,9 +42,15 @@ from pathlib import Path
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import fetch_samples  # noqa: E402
+
 SCENES = "assets/scenes"
 PAGE = "https://joaovbs96.github.io/prism-rt/samples/"
 SOURCE = "https://github.com/joaovbs96/prism-rt/blob/main/"
+# The credits of the larger scenes among the files, and what they say about all files of their repository.
+LARGER_CREDITS = "larger/ATTRIBUTION.md"
+ALL_FILES = "All files in this repository are "
 MAX_SIZE = 60 * 1000 * 1000
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 # What the scenes without a doc of their own show.
@@ -142,14 +152,26 @@ def resolve(path: str, named: str, files) -> list[str]:
     return found
 
 
-def committed_files(root: Path) -> dict[str, bytes]:
-    """The files of HEAD that the zips can use, as they are in the repository."""
+def committed_files(root: Path, *paths: str) -> dict[str, bytes]:
+    """The files of HEAD at the paths, as they are in the repository."""
     result = subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", "--format=tar", "HEAD",
-                             "assets", "resources", "LICENSE", "NOTICE"], cwd=root, capture_output=True)
+                             *paths], cwd=root, capture_output=True)
     if result.returncode:
         raise PackError(f"git archive: {result.stderr.decode(errors='replace').strip()}")
     with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
         return {member.name: archive.extractfile(member).read() for member in archive if member.isfile()}
+
+
+def all_files(root: Path, larger: Path | None) -> dict[str, bytes]:
+    """The files that the zips can use, those of the larger scenes at the places that the packages have them."""
+    files = committed_files(root, "assets", "resources", "LICENSE", "NOTICE")
+    if larger:
+        for path, data in committed_files(larger, "scenes", "ATTRIBUTION.md").items():
+            path = LARGER_CREDITS if path == "ATTRIBUTION.md" else f"assets/{path}"
+            if path in files:
+                raise PackError(f"{path} is in both repositories")
+            files[path] = data
+    return files
 
 
 def scene_name(path: str) -> str:
@@ -204,7 +226,7 @@ def read_scenes(files: dict[str, bytes]) -> list[Scene]:
 
 
 def attribution(packed: dict[str, str], files: dict[str, bytes]) -> str:
-    """The entries of assets/ATTRIBUTION.md for the packed files (their paths in the repository and in the zip)."""
+    """The entries of the credits for the packed files (their paths in the repository and in the zip)."""
     def link(match: re.Match) -> str:
         if re.match(r"[a-z]+:|#", match[2]):
             return match[0]
@@ -213,7 +235,15 @@ def attribution(packed: dict[str, str], files: dict[str, bytes]) -> str:
 
     base = len(next(iter(packed))) - len(next(iter(packed.values())))  # of the folders that are left out
     entries, rest = [], {file for file in packed if posixpath.basename(file) not in CREDITS}
-    for row in re.findall(r"^\| (.+) \|$", files["assets/ATTRIBUTION.md"].decode("utf-8"), re.M):
+    rows = re.findall(r"^\| (.+) \|$", files["assets/ATTRIBUTION.md"].decode("utf-8"), re.M)
+    if LARGER_CREDITS in files:
+        text = files[LARGER_CREDITS].decode("utf-8")
+        licence = re.search(rf"^{ALL_FILES}(.+)$", text, re.M)
+        if not licence:
+            raise PackError(f"the credits of the larger scenes do not say what {ALL_FILES.strip()}")
+        rows += [row.replace(" | ", f" | These files are {licence[1]} | ", 1)
+                 for row in re.findall(r"^\| (`scenes/.+) \|$", text, re.M)]
+    for row in rows:
         item, *cells = row.split(" | ")
         names = []
         for token in re.findall(r"`([^`]+)`", item):
@@ -303,9 +333,10 @@ def write(top: str, version: str, scenes: list[Scene], files: dict[str, bytes], 
     return archive
 
 
-def pack(version: str, out: Path, root: Path = ROOT) -> dict[str, Path]:
-    """Writes the zips. Returns them by the scene's name, and the one with every scene as "all"."""
-    files = committed_files(root)
+def pack(version: str, out: Path, root: Path = ROOT, larger: Path | None = fetch_samples.SAMPLES.dest) -> dict[str, Path]:
+    """Writes the zips, with the larger scenes of the checkout `larger`. Returns them by the scene's name, and the
+    one with every scene as "all"."""
+    files = all_files(root, larger)
     scenes = read_scenes(files)
     out.mkdir(parents=True, exist_ok=True)
     zips = {scene.name: write(f"prismrt-sample-{scene.name}-{version}", version, [scene], files, out) for scene in scenes}
@@ -318,8 +349,9 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     try:
+        fetch_samples.ensure(check_only=True)
         zips = pack(args.version, args.out)
-    except PackError as error:
+    except (PackError, fetch_samples.FetchError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     for archive in zips.values():

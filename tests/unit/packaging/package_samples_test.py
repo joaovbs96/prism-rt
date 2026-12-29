@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests tools/package_samples.py on a small made-up repository: a zip for each scene and one with all,
+"""Tests tools/package_samples.py on a small made-up repository, and one with larger scenes: a zip for each scene and one with all,
 each with the files that its scenes name at the places where they look for them, the README's commands and
 cameras, and the credits of these files only. Files that are not committed are not packed, the same commit
 gives the same bytes, and a missing file, an absolute path, a stray file and a zip that is too large fail.
@@ -70,6 +70,16 @@ FILES = {
     "LICENSE": "Apache text",
     "NOTICE": "PrismRT\nCopyright 2000 Somebody\n",
 }
+# The repository of the larger scenes. The material and the picture are not for the zips.
+LARGER = {
+    "scenes/Fog.usda": SCENE % ("Fog.", "", "asset a = @Fog/fog.vdb@", "/World/Near"),
+    "scenes/Fog/fog.vdb": "fog",
+    "materials/paint.mtlx": "<materialx/>",
+    "images/Fog.jpg": "picture",
+    "ATTRIBUTION.md": "# Attribution\n\nAll files in this repository are under CC BY 4.0. They were made.\n\n"
+                      "| Item | Credits |\n|---|---|\n| `scenes/Fog.usda`, `scenes/Fog/`, `images/Fog.jpg` | Somebody. Method: A. B. |\n"
+                      "| `materials/paint.mtlx` | Somebody else |\n",
+}
 
 
 def check(condition: bool, what: str) -> None:
@@ -85,10 +95,10 @@ def git(folder: Path, *args: str) -> None:
                    check=True, capture_output=True)
 
 
-def repository(base: Path, changes: dict[str, str] | None = None) -> Path:
+def repository(base: Path, changes: dict[str, str] | None = None, own: dict[str, str] = FILES) -> Path:
     root = Path(tempfile.mkdtemp(dir=base))
     git(root, "init", "--quiet")
-    for name, text in (FILES | (changes or {})).items():
+    for name, text in (own | (changes or {})).items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text, encoding="utf-8", newline="\n")
     git(root, "add", ".")
@@ -135,7 +145,7 @@ def main() -> int:
         root = repository(base)
         (root / "assets/scenes/USDBall2/leftover.exr").write_text("leftover")
         (root / "assets/scenes/PlainBox.usda").write_text("an edit")
-        zips = package_samples.pack("1.2.3", base / "zips", root)
+        zips = package_samples.pack("1.2.3", base / "zips", root, None)
         check({name: archive.name for name, archive in zips.items()} == {
             "plain-box": "prismrt-sample-plain-box-1.2.3.zip", "usd-ball2": "prismrt-sample-usd-ball2-1.2.3.zip",
             "all": "prismrt-samples-1.2.3.zip"}, f"the zips are {zips}")
@@ -161,9 +171,32 @@ def main() -> int:
         scenes = {name for name in FILES if name.startswith("assets/scenes/")}
         check(everything.keys() == outside | scenes | texts, f"all scenes: {sorted(everything)}")
 
-        again = package_samples.pack("1.2.3", base / "again", root)
+        again = package_samples.pack("1.2.3", base / "again", root, None)
         check(all(again[name].read_bytes() == archive.read_bytes() for name, archive in zips.items()), "the same bytes")
         check_buttons(zips)
+
+        larger = repository(base, own=LARGER)
+        (larger / "scenes/Fog/leftover.vdb").write_text("leftover")
+        zips = package_samples.pack("1.2.3", base / "larger", root, larger)
+        check(zips.keys() == {"fog", "plain-box", "usd-ball2", "all"}, f"with a larger scene: {zips}")
+        fog, every = contents(zips["fog"]), contents(zips["all"])
+        check(fog.keys() == {"Fog.usda", "Fog/fog.vdb", "README.txt", "ATTRIBUTION.md", "LICENSE-CC-BY-4.0.txt"},
+              f"a larger scene: {sorted(fog)}")
+        credit = "`{0}Fog.usda`, `{0}Fog/`: These files are under CC BY 4.0. They were made. Somebody. Method: A. B.\n"
+        check(fog["ATTRIBUTION.md"] == "# Attribution\n\n- " + credit.format(""), fog["ATTRIBUTION.md"])
+        check(every.keys() == everything.keys() | {"assets/scenes/Fog.usda", "assets/scenes/Fog/fog.vdb"},
+              f"all scenes with a larger one: {sorted(every)}")
+        check(every["ATTRIBUTION.md"].startswith(everything["ATTRIBUTION.md"].partition("- `assets/materials/maps")[0])
+              and credit.format("assets/scenes/") in every["ATTRIBUTION.md"] and "else" not in every["ATTRIBUTION.md"],
+              every["ATTRIBUTION.md"])
+        for expected, changes in {"in both repositories": {"scenes/PlainBox.usda": "a"},
+                                  "do not say": {"ATTRIBUTION.md": "# Attribution"}}.items():
+            try:
+                package_samples.pack("1.2.3", base / "bad", root, repository(base, changes, LARGER))
+                said = "nothing"
+            except package_samples.PackError as error:
+                said = str(error)
+            check(expected in said, f"{expected}: it said {said}")
 
         plain_scene = FILES["assets/scenes/PlainBox.usda"]
         bad = {
@@ -176,14 +209,14 @@ def main() -> int:
         }
         for expected, changes in bad.items():
             try:
-                package_samples.pack("1.2.3", base / "bad", repository(base, changes))
+                package_samples.pack("1.2.3", base / "bad", repository(base, changes), None)
                 said = "nothing"
             except package_samples.PackError as error:
                 said = str(error)
             check(expected in said, f"{expected}: it said {said}")
         limit, package_samples.MAX_SIZE = package_samples.MAX_SIZE, 100
         try:
-            package_samples.pack("1.2.3", base / "large", root)
+            package_samples.pack("1.2.3", base / "large", root, None)
             check(False, "a zip that is too large passed")
         except package_samples.PackError as error:
             check("more than 100" in str(error), str(error))
@@ -191,7 +224,8 @@ def main() -> int:
 
         # A source archive, or a container without the repository, has no commit to pack.
         if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "HEAD"], capture_output=True).returncode == 0:
-            package_samples.pack("1.2.3", base / "own", ROOT)
+            fetched = package_samples.fetch_samples.SAMPLES.dest
+            package_samples.pack("1.2.3", base / "own", ROOT, fetched if (fetched / ".git").exists() else None)
     print("package samples: ok")
     return 0
 
