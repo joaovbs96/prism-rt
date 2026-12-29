@@ -119,12 +119,12 @@ extra:
         alt: A kitchen with a window, a pendant lamp and a dining table
         title: Country Kitchen
         credit: 'Rendered with PrismRT, converted to USD. Scene by Jay-Artist (<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>), <a href="http://www.blendswap.com/blends/view/42851">source</a>'
-      - src: images/gallery/veach_mis.jpg
+      - src: images/gallery/yarn_spiral.jpg
         width: 1920
         height: 1080
-        alt: Four plates reflecting three spherical lights of different sizes
-        title: Veach, MIS
-        credit: 'Scene by Benedikt Bitterli (CC0), <a href="https://benedikt-bitterli.me/resources/">source</a>'
+        alt: A ball of striped yarn around a hole, filling the picture
+        title: Ball of yarn
+        credit: 'PrismRT (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), copyright 2026 João Vítor Silva. A sample scene made of hair curves, <a href="https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md">source and credits</a>'
       - src: images/gallery/lion_dark.jpg
         width: 1920
         height: 1200
