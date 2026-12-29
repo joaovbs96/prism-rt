@@ -60,6 +60,8 @@ body[data-md-color-scheme="slate"] {
   --pr-link-hover: var(--pr-blue-200);
   --pr-link-active: var(--pr-blue-100);
   --pr-focus: var(--pr-blue-300);
+  /* The page's far background, and text on a filled button. */
+  --pr-on-link: #0b0c10;
 
   --md-default-bg-color: var(--pr-on-link);
   --md-default-fg-color: var(--pr-text);
@@ -108,6 +110,7 @@ body[data-md-color-scheme="default"] {
   --pr-link-hover: var(--pr-blue-800);
   --pr-link-active: var(--pr-blue-900);
   --pr-focus: var(--pr-blue-700);
+  --pr-on-link: #ffffff;
 
   --md-default-bg-color: var(--pr-on-link);
   --md-default-fg-color: var(--pr-text);
@@ -1866,12 +1869,6 @@ body[data-md-color-scheme="slate"] .pr-404 .pr-404__big {
 
 /* Downloads: one button per package (tools/site/hooks.py writes the markup),
    on the home page, the Install page and the viewer's page. */
-.pr-downloads {
-  --pr-on-link: #ffffff;
-}
-[data-md-color-scheme="slate"] .pr-downloads {
-  --pr-on-link: #0b0c10;
-}
 .pr-downloads__name {
   margin: 0 0 0.4rem;
   color: var(--pr-muted);
