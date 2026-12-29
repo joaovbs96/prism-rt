@@ -771,8 +771,8 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
         const std::string folder = Utf8(CacheDir());
         prism::logging::Current().warnOnce("cache", "materials|" + folder, std::format(
             "cannot write to the cache folder '{}', which every material needs: the scene's materials are lost. "
-            "The folder must be writable, with more than {:g} GiB free. Name another one with --cache-dir or "
-            "PRISM_CACHE_DIR, or render without the cache (--no-cache, PRISM_CACHE=off)",
+            "The folder must be writable, with more than {:g} GiB free. Name another one with PRISM_CACHE_DIR "
+            "(command line: --cache-dir), or render without the cache with PRISM_CACHE=off (--no-cache)",
             folder, prism::defaults::kCacheHardMinFreeGiB));
         return result;
     }
