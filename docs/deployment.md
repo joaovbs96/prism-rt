@@ -37,7 +37,7 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 
 - An install does not contain OpenUSD or the other libraries. `prism_env` in its `bin` folder reads `prism-runtime.json`, which records the dependency folders of the build: run it before the programs.
 - On Windows, the folders of those libraries must be on `PATH` and in `PXR_USD_WINDOWS_DLL_PATH`.
-- `PRISM_INSTALL_ASSETS=ON` also installs the environment, material and texture folders.
+- `PRISM_INSTALL_ASSETS=ON` also installs the environment and texture folders and the other materials, each in a folder of its own.
 - The sample scenes and materials are installed in `bin/assets/scenes` and `bin/assets/materials`, each in a folder of its own with its licence, when `tools/fetch_samples.py` has fetched them. Without them, only the three `.usda` files of `assets/scenes` with their skies and the car paint of `assets/materials` are installed there.
 - Configure packages with `-DPRISM_EMBED_BUILD_PATHS=OFF`, so that the library does not contain the path of your DXC. `prism_binary_build_paths_test` looks for build paths in the binaries.
 

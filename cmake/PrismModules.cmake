@@ -132,6 +132,12 @@ if(PRISM_COPY_ASSETS)
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/assets"
             "$<TARGET_FILE_DIR:PrismRT>/assets"
+        # The sample material in a folder of its own, as in an install: the viewer looks for it there.
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            "$<TARGET_FILE_DIR:PrismRT>/assets/materials/open_pbr_car_paint"
+        COMMAND ${CMAKE_COMMAND} -E rename
+            "$<TARGET_FILE_DIR:PrismRT>/assets/materials/open_pbr_car_paint.mtlx"
+            "$<TARGET_FILE_DIR:PrismRT>/assets/materials/open_pbr_car_paint/open_pbr_car_paint.mtlx"
         COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:PrismRT>/assets/logo"
         COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:PrismRT>/assets/.gitignore"
         COMMENT "Copying runtime assets to executable directory...")
