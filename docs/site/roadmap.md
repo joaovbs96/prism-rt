@@ -16,7 +16,7 @@ We run the test suite on each platform, on the devices below.
 
 ## Limitations
 
-- Curves render as round tubes, also ribbons. Moving curve points do not blur. See [Curves and hair](../curves.md#limits). `Points` prims do not render.
+- Curves always render as round tubes. Ribbons (curves with authored `normals`) are not supported: they render as tubes too, with a warning. Moving curve points do not blur. See [Curves and hair](../curves.md#limits). `Points` prims do not render.
 - [Volumes](../volumes.md#limits): no level sets, vector grids or instanced volumes in USD, and at most 4 GB of grids on a GPU.
 - [Shadow catchers](../shadow_catcher.md#limits) show direct shadows only, and solid glass casts a full shadow.
 - A scene with more than 8,000 lights renders on the CPU ([Devices](../devices.md#time-limits)).

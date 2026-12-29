@@ -33,7 +33,7 @@ A material that fails to load renders magenta, and the log gives the reason. Wit
 | Emission | Emissive surfaces light the scene, including textured emission |
 | Opacity | Cut-outs and fractional opacity, such as leaves, fences and gauze. Opacity does not tint the light that passes: for coloured glass, use transmission |
 | Textures | The formats that the OpenImageIO of our packages and wheels reads (see [File formats](../usd_support.md#file-formats)), UDIM, colour spaces, mipmaps |
-| Displacement | Applied when the scene loads |
+| Displacement | Applied when the scene loads, and in Hydra again after an edit. Each subset's material displaces its own faces ([USD support](../usd_support.md#geometry)) |
 | Primvars | Materials read them with `geompropvalue` nodes |
 | Normal maps and bump | Supported. Where a map tilts the normal so far that light would reflect into the surface, PrismRT tilts it back towards the geometry normal |
 | Material AOVs | Any material value as an [EXR layer](../../hydra_settings.md#material-aovs), from the command line, C++ and Python, or as an [AOV of a Hydra host](../../hydra.md#material-aovs) |
