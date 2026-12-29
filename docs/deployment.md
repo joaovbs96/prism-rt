@@ -148,7 +148,7 @@ The commands are the same on every system (`python` on Windows).
 
 **macOS.** `tools/disk_image.py` makes the disk image with `hdiutil`. It writes the look of the window (`.DS_Store`: size, background, places of the icons) itself, so it opens no Finder window.
 
-**Pictures.** The icon, the background of the disk image and the pictures of the setup program are in `tools/package/viewer/artwork`. The tall picture of the setup program is cut from `assets/scenes/YarnSpiral/wide.jpg`. After a change of that render, of the logo (`assets/logo/PrismRT_logo.svg`) or of the website's colours, make them again on a Mac and look at them:
+**Pictures.** The icon, the background of the disk image and the pictures of the setup program are in `tools/package/viewer/artwork`. The tall picture of the setup program is cut from `external/samples/scenes/YarnSpiral/wide.jpg` (`tools/fetch_samples.py`). After a change of that render, of the logo (`assets/logo/PrismRT_logo.svg`) or of the website's colours, make them again on a Mac and look at them:
 
 ```sh
 swift tools/package/viewer/artwork/make_artwork.swift
@@ -247,6 +247,8 @@ The workflows run on GitHub's hosted runners, which have no GPU. `ci.yml` runs o
 | `linux.yml` | Runs `tools/build_wheels_manylinux.sh --bundle` (or without it and in parts, with the input `bundle` off). The image layers are the cache, kept in a registry with `--cache-from` and `--cache-to`. Makes the wheels and the two packages, and runs the CPU tests in the packages' build (`tools/run_ci_tests.py --tier full`) |
 | `ci.yml` | Runs the three platform workflows with the full test suite on every push to `main` (never cancelled by a later push) and on request. The packages and wheels of a `main` run are kept for 90 days, those of other runs for 14. The platform workflows attest the build provenance of every package and wheel |
 | `pypi-release.yml` | Runs on a `vX.Y.Z` tag. Builds nothing: takes the packages and wheels of the `ci.yml` run of the tag's commit on `main` (see below), checks the twelve wheels (`tools/ci/check_dists.py`, `twine check`), attaches the packages, the wheels and their checksums to a draft release, and, when asked, uploads the wheels to PyPI with trusted publishing (see below) |
+
+The packages need the larger sample scenes of the [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples) repository, at the commit in `external/samples.lock`. The workflows fetch them with `tools/fetch_samples.py`; do the same before you configure a build for a package. The package scripts stop when the scenes are missing or at another commit. To change a scene, commit it to that repository and update the commit in the lock file.
 
 The dependency caches of a run on the default branch serve the other branches and tags. The macOS cache keys come from `tools/ci/cache_key.py`, the Windows ones from `tools/ci/export_deps.ps1`. The Windows workflow also keeps the compiled shaders of the [shader pack](building.md#shader-pack) between runs, but not for runs on `main` or on a tag, whose files a release publishes: these compile every shader.
 

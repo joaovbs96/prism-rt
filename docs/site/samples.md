@@ -4,6 +4,7 @@ Each zip has a scene with all its files, a `README.txt` with the commands that r
 
 - `BackdropToys.usda`: three toys on the studio backdrop. <!-- sample: backdrop-toys -->
 - `BackdropWalls.usda`: coloured walls on the studio backdrop. <!-- sample: backdrop-walls -->
+- `Cloud.usda`: a valley of clouds in the evening sun. <!-- sample: cloud -->
 - `CornellBox.usda`: the Cornell box. <!-- sample: cornell-box -->
 - `GlassMugOfBeads.usda`: a glass mug of gel beads. <!-- sample: glass-mug-of-beads -->
 - `InOneWeekend.usda`: a field of small spheres. <!-- sample: in-one-weekend -->

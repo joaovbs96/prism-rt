@@ -116,7 +116,7 @@ On macOS, the build folder is `build-mac`.
 
 ## Sample scenes
 
-The packages have these scenes in `bin/assets/scenes`, and the repository has them in `assets/scenes`. Each opens on its own and names its render camera and resolution in its render settings. In the folder of the package on Windows:
+The packages have these scenes in `bin/assets/scenes`, and the repository has them in `assets/scenes`, except the three larger ones: Cloud, GlassMugOfBeads and YarnSpiral are in the [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples) repository. Each opens on its own and names its render camera and resolution in its render settings. In the folder of the package on Windows:
 
 ```powershell
 .\prism_render.bat --scene bin\assets\scenes\BackdropToys.usda --camera /World/Camera --output toys.png
@@ -137,9 +137,10 @@ On Linux and macOS:
 | ![A yellow, a red and a green wall on a grey backdrop](../images/samples/BackdropWalls.jpg){ width="120" loading=lazy } | `BackdropWalls.usda` | Coloured walls on the backdrop, and the light they bounce onto it | `/World/Camera` |
 | ![A glass mug of orange beads on a dark table](../images/samples/GlassMugOfBeads.jpg){ width="120" loading=lazy } | `GlassMugOfBeads.usda` | A glass mug of gel beads: refraction and coloured absorption | `/World/Camera` |
 | ![A shaderball with a red metallic paint](../images/samples/ShaderballCarPaint.jpg){ width="120" loading=lazy } | `ShaderballCarPaint.usda` | A red car paint on the Standard Shader Ball | `/standard_shader_ball_scene/camera` |
-| ![Strands of striped yarn around a hole](../images/samples/YarnSpiral.jpg){ width="120" loading=lazy } | `YarnSpiral.usda` | A ball of self-striping yarn seen into its centre: instanced hair curves and depth of field ([how it was made](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md)) | `/World/Wide` |
+| ![Strands of striped yarn around a hole](../images/samples/YarnSpiral.jpg){ width="120" loading=lazy } | `YarnSpiral.usda` | A ball of self-striping yarn seen into its centre: instanced hair curves and depth of field ([how it was made](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/YarnSpiral/README.md)) | `/World/Wide` |
+| <!-- The picture: ../images/samples/Cloud.jpg --> | `Cloud.usda` | A valley between two walls of cloud in the evening sun: [OpenVDB volumes](../volumes.md) ([how it was made](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/Cloud/README.md)) | `/World/Inside` |
 
-The licences are in [assets/ATTRIBUTION.md](https://github.com/joaovbs96/prism-rt/blob/main/assets/ATTRIBUTION.md).
+The licences are in [assets/ATTRIBUTION.md](https://github.com/joaovbs96/prism-rt/blob/main/assets/ATTRIBUTION.md), and those of the larger scenes in the [ATTRIBUTION.md of their repository](https://github.com/joaovbs96/prism-rt-samples/blob/main/ATTRIBUTION.md).
 
 ## Next
 

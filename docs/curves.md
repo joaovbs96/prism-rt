@@ -8,7 +8,7 @@ PrismRT renders USD `BasisCurves` as round tubes, for hair, fur, grass, cables a
   <figcaption markdown="span">Yarn made of instanced hair curves, with the MaterialX hair material: the cameras `Wide` and `CloseUp` of a [sample scene](site/quickstart.md#sample-scenes).
     <span data-k="Author">PrismRT</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), copyright 2026 João Vítor Silva</span>
-    <span data-k="Source">In the repository, `assets/scenes/YarnSpiral.usda` ([how it was made and credits](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md))</span>
+    <span data-k="Source">In the samples repository, `scenes/YarnSpiral.usda` ([how it was made and credits](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/YarnSpiral/README.md))</span>
   </figcaption>
 </figure>
 
@@ -169,7 +169,7 @@ From the PrismRT package, use `prism_render.bat` or `./prism_render.sh` in place
   </figcaption>
 </figure>
 
-For a full scene, open `assets/scenes/YarnSpiral.usda`, which is also in the packages ([sample scenes](site/quickstart.md#sample-scenes)).
+For a full scene, open `bin/assets/scenes/YarnSpiral.usda` in the package ([sample scenes](site/quickstart.md#sample-scenes)).
 
 In Python, curves come from arrays. Each entry of `counts` is one curve, and `widths` are diameters:
 

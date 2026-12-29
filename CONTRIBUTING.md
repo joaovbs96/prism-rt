@@ -32,12 +32,13 @@ For documentation changes, build the site. It fails on broken links:
 ```
 pip install -r tools/site/requirements.txt
 python tools/docs/fetch_images.py
+python tools/fetch_samples.py
 mkdocs build --strict
 ```
 
 `mkdocs serve` shows a live preview at http://127.0.0.1:8000.
 
-The site's full-size images (the gallery, the guides, the examples and their animations) are in the [prism-rt-images](https://github.com/joaovbs96/prism-rt-images) repository. `docs/images.lock` pins one commit of it, and `tools/docs/fetch_images.py` (Python and git only) checks that commit out into `docs/images/`, which git ignores. `mkdocs build` and `mkdocs serve` run the script first, so the explicit call above is optional; with the pinned commit already there it does nothing and needs no network, and it stops with an error when `docs/images/` holds another commit with local changes or files that are not a checkout. To change an image, commit it to the images repository and update the commit in `docs/images.lock`.
+The site's full-size images (the gallery, the guides, the examples and their animations) are in the [prism-rt-images](https://github.com/joaovbs96/prism-rt-images) repository. `docs/images.lock` pins one commit of it, and `tools/docs/fetch_images.py` (Python and git only) checks that commit out into `docs/images/`, which git ignores. `tools/fetch_samples.py` does the same for the larger sample scenes, which the site offers as downloads: it checks out the commit in `external/samples.lock` into `external/samples/`. `mkdocs build` and `mkdocs serve` run both scripts first, so the explicit calls above are optional; with the pinned commit already there they do nothing and need no network, and they stop with an error when their folder holds another commit with local changes or files that are not a checkout. To change an image, commit it to the images repository and update the commit in `docs/images.lock`.
 
 The example READMEs show small JPGs (at most 1280 pixels wide) next to the scripts. After a change to the full-size renders, `python tools/docs/make_example_jpgs.py` writes them again from `docs/images/examples/python/` (it needs Pillow and NumPy). The README header, `docs/readme/`, the diagrams of the pages, `docs/diagrams/`, and the animated WebPs of the examples stay in this repository.
 

@@ -123,7 +123,7 @@ hide:
   <figcaption markdown="span">**Ball of yarn**
     <span data-k="Author">PrismRT</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), copyright 2026 João Vítor Silva</span>
-    <span data-k="Source">In the repository, `assets/scenes/YarnSpiral.usda` ([how it was made and credits](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md))</span>
+    <span data-k="Source">In the samples repository, `scenes/YarnSpiral.usda` ([how it was made and credits](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/YarnSpiral/README.md))</span>
     <span data-k="About">Instanced [hair curves](../curves.md) with the MaterialX hair material and depth of field</span>
   </figcaption>
 </figure>
