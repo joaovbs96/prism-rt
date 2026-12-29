@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Packs the sample scenes into zips: one for each scene, and one with all of them.
+"""Packs the sample scenes and materials into zips: one for each, and one with all of them.
 
     package_samples.py --version <version> --out <dir>
 
-- prismrt-sample-<name>-<version>.zip is the folder of one scene. <name> is the scene's name in lower case with
-  hyphens: InOneWeekend is in-one-weekend. A new scene needs no change here.
-- prismrt-samples-<version>.zip has the folders of all scenes and a README.md that lists them.
+- prismrt-sample-<name>-<version>.zip is the folder of one scene or material. <name> is its name in lower case with
+  hyphens: InOneWeekend is in-one-weekend. A new one needs no change here.
+- prismrt-samples-<version>.zip has the folders scenes and materials with all of them, and a README.md that lists them.
 
-Each zip has one top-level folder, named like the zip. The scenes are those of the samples repository, which
-tools/fetch_samples.py fetches into external/samples: scenes/<Name>/<Name>.usda with every file that it needs,
-README.md and LICENSE.md. The files come from the commit that is checked out (HEAD), never from the working folder,
+Each zip has one top-level folder, named like the zip. The samples are those of the samples repository,
+which tools/fetch_samples.py fetches into external/samples: scenes/<Name>/<Name>.usda and materials/<name>/<name>.mtlx
+with every file that they need, README.md and LICENSE.md. The files come from the commit that is checked out (HEAD), never from the working folder,
 so a leftover or an edit that is not committed is not packed. The same commit gives the same zips with the same zlib.
 
-Fails when the scenes are not fetched, when a scene has no README.md or LICENSE.md, names a file outside its folder
-or one that is not there, or names no camera in its render settings, when a file is neither used by its scene nor
-named in its README.md, when a file of the project holds a path of somebody's computer, or when a zip is larger than
+Fails when the samples are not fetched, when one has no README.md or LICENSE.md, names a file outside its folder or
+one that is not there, when a scene names no camera in its render settings, when a file is neither used by its sample
+nor named in its README.md, when a file of the project holds a path of somebody's computer, or when a zip is larger than
 MAX_SIZE. A binary layer (.usdc) is packed but not read: tools/package_viewer.py lets OpenUSD look for the files that
 these name.
 """
@@ -39,7 +39,7 @@ import fetch_samples  # noqa: E402
 PAGE = "https://joaovbs96.github.io/prism-rt/samples/"
 MAX_SIZE = 60 * 1000 * 1000
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
-TEXTS = ("README.md", "LICENSE.md")  # of every scene
+TEXTS = ("README.md", "LICENSE.md")  # of every sample
 MACHINE_PATH = re.compile(rb"/(?:Users|home)/|[a-z]:\\Users\\|file://", re.I)
 
 # The parts of a .usda file: comments and strings (skipped), asset paths, prims and brackets.
@@ -60,10 +60,14 @@ class Layer(NamedTuple):
     sublayers: list[str]
 
 
-class Scene(NamedTuple):
-    name: str    # InOneWeekend, the name of its folder
-    title: str   # what it shows
-    camera: str  # the one of its render settings
+class Sample(NamedTuple):
+    path: str         # scenes/InOneWeekend, its folder
+    title: str        # what it shows
+    camera: str = ""  # of a scene: the one of its render settings
+
+    @property
+    def name(self) -> str:
+        return posixpath.basename(self.path)
 
 
 def read_usda(text: str) -> Layer:
@@ -127,17 +131,17 @@ def resolve(path: str, named: str, files) -> list[str]:
 
 
 def committed_files(repository: Path) -> dict[str, bytes]:
-    """The files of the scenes and README.md in HEAD, as they are in the repository."""
+    """The files of the samples and README.md in HEAD, as they are in the repository."""
     result = subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", "--format=tar", "HEAD",
-                             "README.md", "scenes"], cwd=repository, capture_output=True)
+                             "README.md", *fetch_samples.KINDS], cwd=repository, capture_output=True)
     if result.returncode:
         raise PackError(f"git archive: {result.stderr.decode(errors='replace').strip()}")
     with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
         return {member.name: archive.extractfile(member).read() for member in archive if member.isfile()}
 
 
-def zip_name(scene: str) -> str:
-    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[^A-Za-z0-9]+", "-", scene).strip("-").lower()
+def zip_name(sample: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[^A-Za-z0-9]+", "-", sample).strip("-").lower()
 
 
 def others(files) -> tuple[str, ...]:
@@ -145,9 +149,10 @@ def others(files) -> tuple[str, ...]:
     return tuple(file.removesuffix("ATTRIBUTION.md") for file in files if file.endswith("/ATTRIBUTION.md"))
 
 
-def read_scene(name: str, files: dict[str, bytes]) -> Scene:
-    """Checks the files of a scene's folder, by their paths in it."""
-    main = f"{name}.usda"
+def read_sample(path: str, files: dict[str, bytes]) -> Sample:
+    """Checks the files of the folder of a scene or a material, by their paths in it."""
+    kind, name = path.split("/")
+    main = name + (".usda" if kind == "scenes" else ".mtlx")
     missing = [file for file in (main, *TEXTS) if file not in files]
     if missing:
         raise PackError(f"{name} has no {', '.join(missing)}")
@@ -164,6 +169,12 @@ def read_scene(name: str, files: dict[str, bytes]) -> Scene:
     if unused:
         raise PackError(f"{name} does not use these files, and its README.md does not name them: {', '.join(unused)}")
 
+    title = re.match(r"# .+\n\n(.+)\n", readme)
+    if not title:
+        raise PackError(f"{name}: its README.md does not start with a title and what it shows")
+    if kind == "materials":
+        return Sample(path, title[1])
+
     cameras, layers = [], [main]
     for layer in layers:
         if layer.endswith(".usda"):
@@ -173,28 +184,31 @@ def read_scene(name: str, files: dict[str, bytes]) -> Scene:
     render = re.search(r"\brel camera = <([^>]+)>", files[main].decode("utf-8"))
     if not render or render[1] not in cameras:
         raise PackError(f"{name}: its render settings name none of its cameras ({', '.join(cameras) or 'it has none'})")
-    title = re.match(r"# .+\n\n(.+)\n", readme)
-    if not title:
-        raise PackError(f"{name}: its README.md does not start with a title and what the scene shows")
-    return Scene(name, title[1], render[1])
+    return Sample(path, title[1], render[1])
 
 
-def readme_of_all(scenes: list[Scene], version: str) -> str:
-    rows = "".join(f"| [{scene.name}]({scene.name}/README.md) | {scene.title} | `{scene.camera}` |\n" for scene in scenes)
+def readme_of_all(samples: list[Sample], version: str) -> str:
+    scenes = "".join(f"| [{sample.name}]({sample.path}/README.md) | {sample.title} | `{sample.camera}` |\n"
+                     for sample in samples if sample.camera)
+    materials = "".join(f"| [{sample.name}]({sample.path}/README.md) | {sample.title} |\n"
+                        for sample in samples if not sample.camera)
     return f"""# PrismRT sample scenes
 
-For PrismRT {version}. More about the scenes: <{PAGE}>
+For PrismRT {version}. More about the samples: <{PAGE}>
 
 | Scene | Shows | Main camera |
 | --- | --- | --- |
-{rows}
-The `README.md` in the folder of a scene has the command that renders it, and `LICENSE.md` its credits and licence.
-Keep the files of a scene together: it finds them relative to its own place.
+{scenes}
+| Material | Shows |
+| --- | --- |
+{materials}
+The `README.md` in each folder has the command that renders the scene or the material, and `LICENSE.md` its credits and
+licence. Keep the files of a folder together: a sample finds them relative to its own place.
 """
 
 
 def check(archive: Path) -> None:
-    """The finished zip: one folder, every file that a scene names in it, no path of a computer, not too large."""
+    """The finished zip: one folder, every file that a sample names in it, no path of a computer, not too large."""
     if archive.stat().st_size > MAX_SIZE:
         raise PackError(f"{archive.name} has {archive.stat().st_size} bytes, more than {MAX_SIZE}")
     with zipfile.ZipFile(archive) as opened:
@@ -222,30 +236,29 @@ def write(archive: Path, contents: dict[str, bytes]) -> Path:
 
 
 def pack(version: str, out: Path, samples: Path = fetch_samples.SAMPLES.dest) -> dict[str, Path]:
-    """Writes the zips of the scenes in the checkout `samples`. Returns them by the scene's name in the zip, and the
-    one with every scene as "all"."""
+    """Writes the zips of the samples in the checkout `samples`. Returns them by the sample's name in the zip, and
+    the one with every sample as "all"."""
     files = committed_files(samples)
     listed = files.pop("README.md").decode("utf-8")
     folders: dict[str, dict[str, bytes]] = {}
     for path, data in files.items():
-        _, name, *rest = path.split("/", 2)
+        kind, name, *rest = path.split("/", 2)
         if not rest:
-            raise PackError(f"{path} is in no scene's folder")
-        folders.setdefault(name, {})[rest[0]] = data
+            raise PackError(f"{path} is in no sample's folder")
+        folders.setdefault(f"{kind}/{name}", {})[rest[0]] = data
     # In the order of the repository's README.md, which has to list each.
-    absent = [name for name in folders if f"(scenes/{name}/README.md)" not in listed]
+    absent = [folder for folder in folders if f"]({folder})" not in listed]
     if absent:
         raise PackError(f"the README.md of the samples does not list {', '.join(sorted(absent))}")
-    scenes = [read_scene(name, folders[name])
-              for name in sorted(folders, key=lambda name: listed.index(f"(scenes/{name}/README.md)"))]
-    if len({zip_name(scene.name) for scene in scenes}) != len(scenes):
-        raise PackError("two scenes have the same name")
+    found = [read_sample(folder, folders[folder])
+             for folder in sorted(folders, key=lambda folder: listed.index(f"]({folder})"))]
+    if len({zip_name(sample.name) for sample in found}) != len(found):
+        raise PackError("two samples have the same name")
     out.mkdir(parents=True, exist_ok=True)
-    zips = {zip_name(scene.name): write(out / f"prismrt-sample-{zip_name(scene.name)}-{version}.zip", folders[scene.name])
-            for scene in scenes}
-    everything = {path.removeprefix("scenes/"): data for path, data in files.items()}
-    everything["README.md"] = readme_of_all(scenes, version).encode("utf-8")
-    return zips | {"all": write(out / f"prismrt-samples-{version}.zip", everything)}
+    zips = {zip_name(sample.name): write(out / f"prismrt-sample-{zip_name(sample.name)}-{version}.zip", folders[sample.path])
+            for sample in found}
+    files["README.md"] = readme_of_all(found, version).encode("utf-8")
+    return zips | {"all": write(out / f"prismrt-samples-{version}.zip", files)}
 
 
 def main() -> int:

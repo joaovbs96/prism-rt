@@ -78,12 +78,15 @@ if(PRISM_INSTALL_ASSETS)
         endif()
     endforeach()
 endif()
-# The sample scenes, each in its folder with its credits and licence. When they are not fetched, only the copies
-# that assets/scenes keeps.
+# The sample scenes and materials, each in its folder with its credits and licence. When they are not fetched, only the
+# copies in assets/scenes and assets/materials.
 if(PRISM_SAMPLES)
     install(DIRECTORY "${PRISM_SAMPLES_ROOT}/scenes/" DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/scenes")
+    install(DIRECTORY "${PRISM_SAMPLES_ROOT}/materials/" DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/materials")
 else()
     install(DIRECTORY assets/scenes/ DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/scenes")
+    install(FILES assets/materials/open_pbr_car_paint.mtlx
+        DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/materials/open_pbr_car_paint")
 endif()
 install(FILES assets/ATTRIBUTION.md DESTINATION "${CMAKE_INSTALL_BINDIR}/assets")
 if(PRISM_BUILD_HYDRA)

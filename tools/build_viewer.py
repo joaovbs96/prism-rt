@@ -108,17 +108,17 @@ def rust_folders() -> list[Path]:
             for name, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"))]
 
 
-def check_sample_cards(source: Path, scenes: list[Path]) -> None:
-    """Every sample scene the packages ship has a name and a picture in the viewer (src/main.rs, KNOWN_SAMPLES), or is on
-    its list of scenes without a card (SAMPLES_WITHOUT_CARD)."""
+def check_sample_cards(source: Path, samples: list[Path]) -> None:
+    """Every sample scene and material the packages ship has a name and a picture in the viewer (src/main.rs, KNOWN_SAMPLES), or is on
+    its list of samples without a card (SAMPLES_WITHOUT_CARD)."""
     code = (source / "src/main.rs").read_text(encoding="utf-8")
-    cards = re.findall(r'\("([^"]+\.usda)",\s*"[^"]+",\s*include_bytes!\("\.\./([^"]+)"\)\)', code)
-    known = {scene for scene, picture in cards if (source / picture).is_file()}
+    cards = re.findall(r'\("([^"]+\.(?:usda|mtlx))",\s*"[^"]+",\s*include_bytes!\("\.\./([^"]+)"\)\)', code)
+    known = {sample for sample, picture in cards if (source / picture).is_file()}
     left_out = re.search(r"SAMPLES_WITHOUT_CARD[^=]*=\s*\[([^\]]*)\]", code)
-    known |= set(re.findall(r'"([^"]+\.usda)"', left_out[1] if left_out else ""))
-    missing = sorted(path.name for path in scenes if path.name not in known)
+    known |= set(re.findall(r'"([^"]+\.(?:usda|mtlx))"', left_out[1] if left_out else ""))
+    missing = sorted(path.name for path in samples if path.name not in known)
     if missing:
-        raise SystemExit(f"Check that every sample scene has a card: the viewer lacks {', '.join(missing)}")
+        raise SystemExit(f"Check that every sample has a card: the viewer lacks {', '.join(missing)}")
 
 
 def build_viewer(source: Path, host: Path, rust: str, args) -> Path:
@@ -231,7 +231,7 @@ def main() -> int:
     check_host_crates(viewer, pins["host_repository"], host)
     if args.host_source:
         os.environ.update(redirect(pins["host_repository"], host))
-    check_sample_cards(viewer, fetch_samples.scenes())
+    check_sample_cards(viewer, fetch_samples.scenes() + fetch_samples.materials())
     prefix = args.root / f"prism-viewer-{git_head(viewer)[:7]}-{git_head(host)[:7]}"
     install(viewer, host, build_viewer(viewer, host, pins["rust"], args), build_host(host, args), prefix)
     check_no_local_paths(prefix, (viewer, host, args.work_dir, args.prism_build, *rust_folders(),

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The scenes that assets/scenes keeps for the tests and examples, and the car paint of assets/materials, are the same
-files as in the sample scenes (tools/fetch_samples.py). Skipped (exit code 77) when these are not fetched.
+files as in the samples (tools/fetch_samples.py). Skipped (exit code 77) when these are not fetched.
 
 usage: kept_samples_test.py
 """
@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-SCENES = ROOT / "external/samples/scenes"
+SAMPLES = ROOT / "external/samples"
 KEPT = [*(ROOT / "assets/scenes").iterdir(), ROOT / "assets/materials/open_pbr_car_paint.mtlx"]
 
 
@@ -19,14 +19,14 @@ def content(path: Path) -> bytes:
 
 
 def main() -> int:
-    if not list(SCENES.glob("*/*.usda")):
+    if not list(SAMPLES.glob("scenes/*/*.usda")):
         print("skipped: the sample scenes are not fetched (tools/fetch_samples.py)")
         return 77
     problems = []
     for kept in sorted(KEPT):
-        found = list(SCENES.glob(f"*/{kept.name}"))
+        found = list(SAMPLES.glob(f"{kept.parent.name}/*/{kept.name}"))
         if len(found) != 1:
-            problems.append(f"{len(found)} sample scenes have {kept.name}")
+            problems.append(f"{len(found)} samples have {kept.name}")
         elif content(found[0]) != content(kept):
             problems.append(f"{kept.relative_to(ROOT)} differs from {found[0].relative_to(ROOT)}")
     if problems:

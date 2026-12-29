@@ -113,9 +113,12 @@ RULES = (
     ("+", "bin/assets/ATTRIBUTION.md"),
     # Each sample has its credits and licence. Its README repeats them.
     ("+", "bin/assets/scenes/*/LICENSE.md"),
+    ("+", "bin/assets/materials/*/LICENSE.md"),
     # What only explains a sample.
     ("-", "bin/assets/scenes/*/README.md"),
     ("-", "bin/assets/scenes/*/*.jpg"),
+    ("-", "bin/assets/materials/*/README.md"),
+    ("-", "bin/assets/materials/*/*.jpg"),
     ("-", "bin/assets/scenes/*/make_*"),
     ("+", "bin/assets/**"),
     ("+", PRISM_LIBRARY),
@@ -527,10 +530,11 @@ def check_programs(folder: Path, system: System) -> None:
     if system is not WINDOWS and b"parent process exited" not in (tree / "bin/hydra_viewport_host").read_bytes():
         raise SystemExit("the viewer's host does not watch its parent process")
     assets = tree / "bin/assets"
-    # Also the repository's scenes, so that one that the package lacks is noticed.
+    # Also the repository's samples, so that one that the package lacks is noticed.
     names = {scene.stem for scene in (*fetch_samples.scenes(ROOT), *assets.glob("scenes/*/*.usda"))}
     samples = [assets / "scenes" / name / f"{name}.usda" for name in sorted(names)]
-    samples += assets.glob("scenes/*/*.mtlx")
+    names = {material.stem for material in (*fetch_samples.materials(ROOT), *assets.glob("materials/*/*.mtlx"))}
+    samples += [assets / "materials" / name / f"{name}.mtlx" for name in sorted(names)]
     others = [ROOT / "tests/hydra/fixtures/scene_plugins" / name for name, _ in SCENE_PLUGIN_FIXTURES]
     others += [ROOT / "tests/obj/textured.mtl"]
     if (tree / "usd/plugin/usd/usdObj").is_dir():
@@ -546,8 +550,7 @@ def check_programs(folder: Path, system: System) -> None:
             raise SystemExit(f"the package's own scenes give warnings:\n{said}")
         for scene in others:
             run([start, "--check", scene], environment)
-        shaderball = [assets / "scenes/ShaderballCarPaint/ShaderballCarPaint.usda",
-                      "/standard_shader_ball_scene/camera"]
+        shaderball = [tree / system.lib / "resources/material_preview.usda", "/standard_shader_ball_scene/camera"]
         scripts = ((SAMPLES_CHECK, samples, ""), (HYDRA_CHECK, shaderball, "converged"))
         for text, words, expected in scripts:
             script = home / "check.py"

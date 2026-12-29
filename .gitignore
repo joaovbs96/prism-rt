@@ -23,5 +23,5 @@ __pycache__/
 /site/
 # The site's images: a checkout of the images repository (tools/docs/fetch_images.py)
 /docs/images/
-# The sample scenes: a checkout of their repository (tools/fetch_samples.py)
+# The sample scenes and materials: a checkout of their repository (tools/fetch_samples.py)
 /external/samples/

@@ -1020,8 +1020,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # is not black.
     set(_samples)
     foreach(_sample "YarnSpiral:/World/Wide" "Cloud:/World/Inside" "GlassMugOfBeads:/World/Camera"
-            "ShaderballCarPaint:/standard_shader_ball_scene/camera" "BackdropToys:/World/Camera"
-            "BackdropWalls:/World/Camera")
+            "BackdropToys:/World/Camera" "BackdropWalls:/World/Camera")
         string(REGEX REPLACE ":.*" "" _name "${_sample}")
         if(_name IN_LIST PRISM_SAMPLES AND (PRISM_ENABLE_OPENVDB OR NOT _name STREQUAL "Cloud"))
             list(APPEND _samples "${_sample}")
@@ -1049,6 +1048,21 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             COMMAND prism_compare_images "${prism_parity_sample_${_name}_dir}/cli/image.exr"
                 --expect-mean 0 --mean-tolerance 1000 --min-peak 0.05)
         set_tests_properties(prism_sample_${_name}_not_black PROPERTIES FIXTURES_REQUIRED prism_parity_sample_${_name})
+    endforeach()
+
+    # The sample materials, on the shaderball: the picture is not black, and not the magenta of a material that fails.
+    foreach(_name IN LISTS PRISM_SAMPLE_MATERIALS)
+        set(_image "${CMAKE_BINARY_DIR}/sample_materials/${_name}.exr")
+        add_test(NAME prism_sample_material_${_name}
+            COMMAND PrismRT --material "${PRISM_SAMPLES_ROOT}/materials/${_name}/${_name}.mtlx" --width 64 --height 64
+                --spp 16 --seed 7 ${_prism_fixed_sampling} --device cpu --output "${_image}")
+        set_tests_properties(prism_sample_material_${_name} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1"
+            FAIL_REGULAR_EXPRESSION "error material" FIXTURES_SETUP prism_sample_material_${_name})
+        add_test(NAME prism_sample_material_${_name}_not_black
+            COMMAND prism_compare_images "${_image}" --expect-mean 0 --mean-tolerance 1000 --min-peak 0.05)
+        set_tests_properties(prism_sample_material_${_name}_not_black PROPERTIES
+            FIXTURES_REQUIRED prism_sample_material_${_name})
     endforeach()
 
     # Nested dielectrics: each

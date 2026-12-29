@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Tests tools/package_samples.py on a small made-up samples repository: a zip for each scene, which is the scene's
-folder, and one with all of them and a README.md. Files that are not committed are not packed, the same commit gives
+"""Tests tools/package_samples.py on a small made-up samples repository: a zip for each scene and material, which
+is its folder, and one with all of them and a README.md. Files that are not committed are not packed, the same commit gives
 the same bytes, and a missing file, an absolute path, a stray file and a zip that is too large fail. The fetched
-sample scenes are packed too, when they are there. Also the buttons of the website (tools/site/hooks.py).
+samples are packed too, when they are there. Also the buttons of the website (tools/site/hooks.py).
 
 usage: package_samples_test.py
 """
@@ -43,7 +43,7 @@ def "Render" { def RenderSettings "Settings" { rel camera = <%s> } }
 """
 README = "# %s\n\n%s\n\n![Picture](picture.jpg)\n"
 FILES = {
-    "README.md": "[Ball](scenes/USDBall2/README.md) [Box](scenes/PlainBox/README.md)",
+    "README.md": "[Ball](scenes/USDBall2) [Box](scenes/PlainBox) [Gold](materials/pale_gold)",
     "LICENSE": "a text",
     "scenes/PlainBox/PlainBox.usda": SCENE % ("A box.", "", "asset a = @PlainBox_sky.exr@", "/World/Near"),
     "scenes/PlainBox/PlainBox_sky.exr": "sky",
@@ -64,6 +64,11 @@ FILES = {
     "scenes/USDBall2/ball/ATTRIBUTION.md": "theirs",
     "scenes/USDBall2/README.md": README % ("USDBall2", "A ball."),
     "scenes/USDBall2/LICENSE.md": "its licence",
+    "materials/pale_gold/pale_gold.mtlx": '<materialx><input name="file" type="filename" value="gold.png"/></materialx>',
+    "materials/pale_gold/gold.png": "gold",
+    "materials/pale_gold/README.md": README % ("pale_gold", "A pale gold.") + "picture.jpg",
+    "materials/pale_gold/picture.jpg": "picture",
+    "materials/pale_gold/LICENSE.md": "its licence",
 }
 
 
@@ -128,7 +133,7 @@ def folder(path: str) -> dict[str, str]:
 
 def main() -> int:
     for scene, name in (("CornellBox", "cornell-box"), ("InOneWeekend", "in-one-weekend"), ("Cloud", "cloud"),
-                        ("GlassMugOfBeads", "glass-mug-of-beads"), ("USDBall2", "usd-ball2"), ("two_Words", "two-words")):
+                        ("GlassMugOfBeads", "glass-mug-of-beads"), ("USDBall2", "usd-ball2"), ("open_pbr_car_paint", "open-pbr-car-paint")):
         check(package_samples.zip_name(scene) == name, f"the name of {scene}")
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory).resolve()
@@ -138,15 +143,16 @@ def main() -> int:
         zips = package_samples.pack("1.2.3", base / "zips", samples)
         check({name: archive.name for name, archive in zips.items()} == {
             "plain-box": "prismrt-sample-plain-box-1.2.3.zip", "usd-ball2": "prismrt-sample-usd-ball2-1.2.3.zip",
-            "all": "prismrt-samples-1.2.3.zip"}, f"the zips are {zips}")
+            "pale-gold": "prismrt-sample-pale-gold-1.2.3.zip", "all": "prismrt-samples-1.2.3.zip"}, f"the zips are {zips}")
         check(contents(zips["plain-box"]) == folder("scenes/PlainBox/"), "a scene's zip is its folder")
         check(contents(zips["usd-ball2"]) == folder("scenes/USDBall2/"), "a scene's zip is its folder with the folders in it")
+        check(contents(zips["pale-gold"]) == folder("materials/pale_gold/"), "a material's zip is its folder")
         everything = contents(zips["all"])
         readme = everything.pop("README.md")
-        check(everything == folder("scenes/"), f"all scenes: {sorted(everything)}")
-        rows = ("| [USDBall2](USDBall2/README.md) | A ball. | `/Shot` |\n"
-                "| [PlainBox](PlainBox/README.md) | A box. | `/World/Near` |\n")
-        check(rows in readme and "PrismRT 1.2.3" in readme, readme)
+        check(everything == {name: text for name, text in FILES.items() if "/" in name}, f"all samples: {sorted(everything)}")
+        rows = ("| [USDBall2](scenes/USDBall2/README.md) | A ball. | `/Shot` |\n"
+                "| [PlainBox](scenes/PlainBox/README.md) | A box. | `/World/Near` |\n")
+        check(rows in readme and "| [pale_gold](materials/pale_gold/README.md) | A pale gold. |\n" in readme and "PrismRT 1.2.3" in readme, readme)
 
         again = package_samples.pack("1.2.3", base / "again", samples)
         check(all(again[name].read_bytes() == archive.read_bytes() for name, archive in zips.items()), "the same bytes")
@@ -160,12 +166,15 @@ def main() -> int:
             "none of its cameras": {box: FILES[box].replace("</World/Near>", "</World/Gone>")},
             "does not use these files": {"scenes/PlainBox/stray.exr": "stray"},
             "a path of a computer": {"scenes/PlainBox/PlainBox_sky.exr": "file://somebody/sky.exr"},
-            "in no scene's folder": {"scenes/Flat.usda": FILES[box]},
-            "does not list Fog": {"scenes/Fog/Fog.usda": FILES[box]},
-            "Fog has no Fog.usda, LICENSE.md": {"README.md": FILES["README.md"] + "(scenes/Fog/README.md)",
+            "scenes/Flat.usda is in no sample's folder": {"scenes/Flat.usda": FILES[box]},
+            "materials/flat.mtlx is in no sample's folder": {"materials/flat.mtlx": "<materialx/>"},
+            "names gone.png, which is not there": {
+                "materials/pale_gold/pale_gold.mtlx": FILES["materials/pale_gold/pale_gold.mtlx"].replace("gold.png", "gone.png")},
+            "does not list scenes/Fog": {"scenes/Fog/Fog.usda": FILES[box]},
+            "Fog has no Fog.usda, LICENSE.md": {"README.md": FILES["README.md"] + "[Fog](scenes/Fog)",
                                                 "scenes/Fog/README.md": "fog"},
             "does not start with a title": {"scenes/PlainBox/README.md": "picture.jpg"},
-            "same name": {"README.md": FILES["README.md"] + "(scenes/Plain-Box/README.md)"} | {
+            "same name": {"README.md": FILES["README.md"] + "[Box](scenes/Plain-Box)"} | {
                 f"scenes/Plain-Box/{name.replace('PlainBox.usda', 'Plain-Box.usda')}": text
                 for name, text in folder("scenes/PlainBox/").items()},
         }

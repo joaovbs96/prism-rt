@@ -1,12 +1,12 @@
 # Sample scenes
 
-Each zip has a scene with all its files, a `README.md` that says how it was made and how to render it, and its licence. Unpack it, open a terminal in its folder and render, for example:
+Each zip has a scene or a [material](#materials) with all its files, a `README.md` that says how it was made and how to render it, and its licence. Unpack it, open a terminal in its folder and render. For a scene, for example:
 
 ```
 prismrt --scene YarnSpiral.usda --camera /World/Wide --output yarn.png
 ```
 
-`prismrt` comes with `pip install prismrt`; the [Quickstart](quickstart.md#sample-scenes) has the command for a package. The packages already contain these scenes. Select a picture to see it full screen.
+`prismrt` comes with `pip install prismrt`; the [Quickstart](quickstart.md#sample-scenes) has the command for a package. The packages already contain all of them. Select a picture to see it full screen.
 
 <!-- sample: all -->
 
@@ -103,30 +103,6 @@ A glass mug of gel beads on a dark table.
 - **Material:** OpenPBR glass and gel. The beads get their colour from absorption inside them, so thick parts are darker.
 - **Light and camera:** three area lights, one of them linked to the mug alone (USD light linking), and depth of field.
 - **Rendering:** light passes many surfaces here, so it takes longer than the simple scenes.
-</div>
-
-<div class="pr-scene" markdown>
-<div class="pr-scene__head" markdown>
-## ShaderballCarPaint
-<div class="pr-scene__get" markdown>
-CC BY 4.0<br>Created with AI assistance
-{ .pr-scene__facts }
-
-<!-- sample: shaderball-car-paint -->
-</div>
-</div>
-<figure class="pr-scene__main" markdown="span">
-  ![A shader ball with a red metallic paint](../images/samples/ShaderballCarPaint/camera.jpg){ loading=lazy }
-  <figcaption markdown="span">**ShaderballCarPaint** <span data-k="Camera">`/standard_shader_ball_scene/camera`</span></figcaption>
-</figure>
-
-A red car paint on the Standard Shader Ball of the USD Working Group.
-
-- **Material:** an OpenPBR surface with metallic flakes and a smooth clear coat. The flakes come from MaterialX noise nodes; there are no textures. The paint is a `.mtlx` file of its own, to use in other scenes.
-- **USD:** the scene is built from the layers of the shader ball and references the material file.
-- **Rendering:** quick.
-
-Guides: [Author a material](../materials_tutorial.md), [Preview a material](../material_preview.md).
 </div>
 
 <div class="pr-scene" markdown>
@@ -241,4 +217,38 @@ Five green quads under a sky: a very small scene for a first try.
 - **Material:** OpenPBR surfaces (MaterialX), all the same matte green.
 - **Light:** a gradient sky on a dome light.
 - **Rendering:** quick.
+</div>
+
+## Materials
+
+A material is a MaterialX file without a scene. In its folder, render it on PrismRT's own [shaderball](../material_preview.md):
+
+```
+prismrt --material open_pbr_car_paint.mtlx --output paint.png
+```
+
+[PrismRT Viewer](../viewer.md) opens the file too.
+
+<div class="pr-scene" markdown>
+<div class="pr-scene__head" markdown>
+### open_pbr_car_paint
+<div class="pr-scene__get" markdown>
+CC BY 4.0<br>Created with AI assistance
+{ .pr-scene__facts }
+
+<!-- sample: open-pbr-car-paint -->
+</div>
+</div>
+<figure class="pr-scene__main" markdown="span">
+  ![A shaderball with a red metallic paint](../images/samples/materials/open_pbr_car_paint.jpg){ loading=lazy }
+  <figcaption markdown="span">**open_pbr_car_paint** <span data-k="Geometry">[Standard Shader Ball](https://github.com/usd-wg/assets/tree/main/full_assets/StandardShaderBall), Chris Rydalch, USD Working Group assets, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span></figcaption>
+</figure>
+
+A red car paint with metallic flakes under a smooth clear coat.
+
+- **Material:** an OpenPBR surface. The flakes come from MaterialX noise nodes; there are no textures.
+- **Settings:** the colours and the roughness of the paint and the flakes, and the size, number and tilt of the flakes, are inputs of its node graph.
+- **Rendering:** quick.
+
+Guides: [Author a material](../materials_tutorial.md), [Preview a material](../material_preview.md).
 </div>

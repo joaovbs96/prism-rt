@@ -30,7 +30,7 @@ The marble document is included unmodified.
 | `examples/python/03_turntable/turntable.webp`, `examples/python/05_progressive_preview/progressive.webp`, `examples/python/20_simulation_motion_blur/simulation_motion_blur.webp` | PrismRT renders of the InOneWeekend scene and of the example's simulation: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2025-2026 João Vítor Silva. |
 | `tools/package/viewer/artwork/wizard-*.png` | The render `samples/YarnSpiral/Wide.jpg` of the [prism-rt-images](https://github.com/joaovbs96/prism-rt-images) repository, cropped and darkened, with the PrismRT logo: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2026 João Vítor Silva. |
 
-The sample scenes are in the [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples) repository, each in a folder of its own whose `LICENSE.md` has its credits and licence. The files of `scenes` listed here are copies of three of them, for the tests and examples. An installation with the sample scenes has their folders in `scenes` instead of the copies.
+The sample scenes and materials are in the [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples) repository, each in a folder of its own whose `LICENSE.md` has its credits and licence. The files of `scenes` listed here are copies of three of them, and `materials/open_pbr_car_paint.mtlx` is another, for the tests and examples. An installation with the samples has their folders in `scenes` and `materials` instead of the copies.
 
 The source code is licensed under the Apache License 2.0 (see [LICENSE](../LICENSE)).
 

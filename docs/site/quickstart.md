@@ -133,14 +133,23 @@ On Linux and macOS:
 | ![Strands of striped yarn around a hole](../images/samples/YarnSpiral.jpg){ width="120" loading=lazy } | [YarnSpiral](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/YarnSpiral/README.md) | A ball of self-striping yarn seen into its centre: instanced hair curves and depth of field | `/World/Wide` |
 | <!-- The picture: ../images/samples/Cloud.jpg --> | [Cloud](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/Cloud/README.md) | A valley between two walls of cloud in the evening sun: [OpenVDB volumes](../volumes.md) | `/World/Inside` |
 | ![A glass mug of orange beads on a dark table](../images/samples/GlassMugOfBeads.jpg){ width="120" loading=lazy } | [GlassMugOfBeads](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/GlassMugOfBeads/README.md) | A glass mug of gel beads: refraction and coloured absorption | `/World/Camera` |
-| ![A shaderball with a red metallic paint](../images/samples/ShaderballCarPaint.jpg){ width="120" loading=lazy } | [ShaderballCarPaint](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/ShaderballCarPaint/README.md) | A red car paint on the Standard Shader Ball | `/standard_shader_ball_scene/camera` |
 | ![Many small coloured spheres around a large metal and a glass one](../images/samples/InOneWeekend.jpg){ width="120" loading=lazy } | [InOneWeekend](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/InOneWeekend/README.md) | A field of small spheres with glass, metal and matte ones | `/World/Camera` |
 | ![A box with a green and a red wall, two grey blocks and a ceiling light](../images/samples/CornellBox.jpg){ width="120" loading=lazy } | [CornellBox](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/CornellBox/README.md) | The Cornell box | `/World/Camera` |
 | ![A red ball, a yellow ball and a blue cube on a white backdrop](../images/samples/BackdropToys.jpg){ width="120" loading=lazy } | [BackdropToys](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/BackdropToys/README.md) | Three toys on the [studio backdrop](../backdrop.md) | `/World/Camera` |
 | ![A yellow, a red and a green wall on a grey backdrop](../images/samples/BackdropWalls.jpg){ width="120" loading=lazy } | [BackdropWalls](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/BackdropWalls/README.md) | Coloured walls on the backdrop, and the light they bounce onto it | `/World/Camera` |
 | ![Five green squares under a pale sky](../images/samples/QuadTest.jpg){ width="120" loading=lazy } | [QuadTest](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/QuadTest/README.md) | Five green quads under a sky | `/World/Camera` |
 
-The scenes are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The credits of each are in the `LICENSE.md` of its folder.
+The packages also have a material in `bin/assets/materials`, in a folder of its own like the scenes. Render it on the built-in [shaderball](../material_preview.md):
+
+```sh
+./prism_render.sh --material bin/assets/materials/open_pbr_car_paint/open_pbr_car_paint.mtlx --output paint.png
+```
+
+| | Material | Shows |
+| --- | --- | --- |
+| ![A shaderball with a red metallic paint](../images/samples/open_pbr_car_paint.jpg){ width="120" loading=lazy } | [open_pbr_car_paint](https://github.com/joaovbs96/prism-rt-samples/blob/main/materials/open_pbr_car_paint/README.md) | A red car paint with flakes and a clear coat: OpenPBR without textures |
+
+The scenes and the material are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The credits of each are in the `LICENSE.md` of its folder.
 
 ## Next
 

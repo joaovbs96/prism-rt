@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests tools/pinned_checkout.py and tools/fetch_samples.py with a small repository of its own, without the network:
 a checkout of the pinned commit, a move to another pin, and an error that changes nothing for a folder with other
-files, local changes or another commit. Also the check that an installation has the scenes.
+files, local changes or another commit. Also the check that an installation has the samples.
 
 usage: fetch_samples_test.py
 """
@@ -35,6 +35,8 @@ def commit(folder: Path, text: str) -> str:
     (folder / "scenes/Cloud").mkdir(parents=True, exist_ok=True)
     (folder / "scenes/Cloud/Cloud.usda").write_text(text)
     (folder / "scenes/Cloud/fog.vdb").write_text(text)
+    (folder / "materials/gold").mkdir(parents=True, exist_ok=True)
+    (folder / "materials/gold/gold.mtlx").write_text(text)
     git(folder, "add", ".")
     git(folder, "commit", "--quiet", "-m", "files")
     return git(folder, "rev-parse", "HEAD")
@@ -94,14 +96,19 @@ def main() -> int:
             check([file.name for file in folder.iterdir()] == ["file.txt"], "other files stay as they are")
 
         assets = base / "assets"
-        fails("scenes/Cloud/Cloud.usda, scenes/Cloud/fog.vdb", fetch_samples.check_installed, assets, dest)
+        fails("materials/gold/gold.mtlx, scenes/Cloud/Cloud.usda, scenes/Cloud/fog.vdb", fetch_samples.check_installed, assets, dest)
         (assets / "scenes/Cloud").mkdir(parents=True)
         for name in ("Cloud/Cloud.usda", "Cloud/fog.vdb"):
             (assets / "scenes" / name).write_text("installed")
+        fails("lacks materials/gold/gold.mtlx.", fetch_samples.check_installed, assets, dest)
+        (assets / "materials/gold").mkdir(parents=True)
+        (assets / "materials/gold/gold.mtlx").write_text("installed")
         fetch_samples.check_installed(assets, dest)
         fails("the sample scenes", fetch_samples.check_installed, assets, base / "gone")
         (assets / "scenes/Cloud.usda").write_text("installed")
-        fails("outside the folders of the scenes: Cloud.usda", fetch_samples.check_installed, assets, dest)
+        (assets / "materials/gold.mtlx").write_text("installed")
+        fails("outside the folders of the samples: materials/gold.mtlx, scenes/Cloud.usda", fetch_samples.check_installed,
+              assets, dest)
 
         root = base / "root"
         kept, fetched = root / "assets/scenes/Box.usda", root / "external/samples/scenes/Box/Box.usda"
@@ -111,8 +118,15 @@ def main() -> int:
         check(fetch_samples.scenes(root) == [fetched], f"every scene once: {fetch_samples.scenes(root)}")
         fetched.unlink()
         check(fetch_samples.scenes(root) == [kept], "the kept copies without the fetched scenes")
+        kept, fetched = root / "assets/materials/open_pbr_car_paint.mtlx", root / "external/samples/materials/gold/gold.mtlx"
+        check(fetch_samples.materials(root) == [kept], "the kept copy without the fetched materials")
+        fetched.parent.mkdir(parents=True)
+        for file in (fetched, fetched.with_name("part.mtlx")):
+            file.write_text("a material")
+        check(fetch_samples.materials(root) == [fetched], f"every material once: {fetch_samples.materials(root)}")
 
     check("CornellBox" in [scene.stem for scene in fetch_samples.scenes()], "the repository's scenes")
+    check(all(material.is_file() for material in fetch_samples.materials()), "the repository's materials")
     print("fetch samples: ok")
     return 0
 
