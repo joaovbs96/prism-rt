@@ -437,6 +437,24 @@ def test_package(folder: Path, package: Path) -> None:
     check(pictures.VIEWER == package_viewer.SYSTEM.start, f"the viewer's package starts with {package_viewer.SYSTEM.start}")
 
 
+def test_linux_package(package: Path) -> None:
+    """The check of tools/package_linux.py takes a good picture and refuses one whose materials are missing."""
+    if pictures.WINDOWS:  # its launcher is a shell script
+        return
+    import package_linux
+    good = (package / "good.png").read_bytes()
+    package_linux.check_render(package)
+    for name, colour in (("one magenta", lambda x, y: (1, 0, 1)), ("magenta surfaces", lambda x, y: (max(box(x, y)), 0, max(box(x, y))))):
+        (package / "good.png").write_bytes(png(paint(colour)))
+        try:
+            package_linux.check_render(package)
+        except SystemExit as error:
+            check("wrong picture" in str(error), f"{name}: the picture is the reason, not {error}")
+        else:
+            check(False, f"a package that renders {name} is refused")
+    (package / "good.png").write_bytes(good)
+
+
 def main() -> int:
     test_rules()
     test_window()
@@ -449,6 +467,7 @@ def main() -> int:
         stand_ins(package)
         test_usdview(Path(folder), package)
         test_no_driver(Path(folder))
+        test_linux_package(package)
         test_package(Path(folder), package)
     print("package pictures: ok")
     return 0
