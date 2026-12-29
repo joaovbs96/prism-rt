@@ -94,9 +94,23 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes")
     file(WRITE "${CMAKE_BINARY_DIR}/sample-scenes/ShaderballCarPaint.usda" "${_prism_sample_text}")
     install(FILES "${CMAKE_BINARY_DIR}/sample-scenes/ShaderballCarPaint.usda"
         DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/scenes")
-    # Its material, and the licences of the samples.
+    # The larger samples beside them, when they are fetched.
+    if(PRISM_LARGER_SAMPLES)
+        install(DIRECTORY "${PRISM_SAMPLES_ROOT}/scenes/" DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/scenes")
+    endif()
+    # The material of the shader ball sample, and the credits of the samples in one file.
     install(FILES assets/materials/open_pbr_car_paint.mtlx DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/materials")
-    install(FILES assets/ATTRIBUTION.md DESTINATION "${CMAKE_INSTALL_BINDIR}/assets")
+    set(_prism_credits "${CMAKE_CURRENT_SOURCE_DIR}/assets/ATTRIBUTION.md")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_prism_credits}")
+    file(READ "${_prism_credits}" _prism_credits_text)
+    if(PRISM_LARGER_SAMPLES)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PRISM_SAMPLES_ROOT}/ATTRIBUTION.md")
+        file(READ "${PRISM_SAMPLES_ROOT}/ATTRIBUTION.md" _prism_larger_credits)
+        string(REGEX REPLACE "^# [^\n]*" "\n## The prism-rt-samples repository" _prism_larger_credits "${_prism_larger_credits}")
+        string(APPEND _prism_credits_text "${_prism_larger_credits}")
+    endif()
+    file(WRITE "${CMAKE_BINARY_DIR}/sample-scenes/ATTRIBUTION.md" "${_prism_credits_text}")
+    install(FILES "${CMAKE_BINARY_DIR}/sample-scenes/ATTRIBUTION.md" DESTINATION "${CMAKE_INSTALL_BINDIR}/assets")
 endif()
 if(PRISM_BUILD_HYDRA)
     # hdPrism and hdPrismImaging sit four levels below the library directory

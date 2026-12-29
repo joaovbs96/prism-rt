@@ -1,5 +1,5 @@
 // Draws the pictures of PrismRT Viewer's installers from the logo, assets/logo/PrismRT_logo.svg,
-// and a render, assets/scenes/YarnSpiral/wide.jpg:
+// and a render, external/samples/scenes/YarnSpiral/wide.jpg (tools/fetch_samples.py):
 //
 //     swift tools/package/viewer/artwork/make_artwork.swift [folder]
 //
@@ -220,7 +220,7 @@ func background(_ scale: CGFloat) -> CGImage {
 // ---- The setup program's pages
 
 let yarn = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(
-    root.appendingPathComponent("assets/scenes/YarnSpiral/wide.jpg") as CFURL, nil)!, 0, nil)!
+    root.appendingPathComponent("external/samples/scenes/YarnSpiral/wide.jpg") as CFURL, nil)!, 0, nil)!
 
 /// The panel beside the first and the last page: the full height of a render, with the logo on a dark foot.
 func panel(_ width: CGFloat, _ height: CGFloat) -> CGImage {
