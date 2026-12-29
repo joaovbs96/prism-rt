@@ -20,7 +20,7 @@ The images go to the current folder. The [examples README](https://github.com/jo
 | --- | --- | --- |
 | ![01_quickstart_usd](../images/examples/python/01_quickstart_usd/quickstart.png){ width="160" } | [01_quickstart_usd](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/01_quickstart_usd) | Load a USD file, render it, and read the AOVs |
 | ![02_scene_from_numpy](../images/examples/python/02_scene_from_numpy/procedural.png){ width="160" } | [02_scene_from_numpy](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/02_scene_from_numpy) | Build a scene from arrays, with instances, lights and a camera |
-| | [22_procedural_hair](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/22_procedural_hair) | Grow hair as curves from NumPy arrays |
+| ![22_procedural_hair](../images/examples/python/22_procedural_hair/hair.png){ width="160" } | [22_procedural_hair](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/22_procedural_hair) | Grow hair as curves from NumPy arrays |
 | ![07_scene_from_dict](../images/examples/python/07_scene_from_dict/from_dict.png){ width="160" } | [07_scene_from_dict](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/07_scene_from_dict) | Describe a scene as a dictionary and add a glTF model |
 | ![09_usd_unsaved_edits](../images/examples/python/09_usd_unsaved_edits/usd_after.png){ width="160" } | [09_usd_unsaved_edits](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/09_usd_unsaved_edits) | Render a USD stage with unsaved edits |
 

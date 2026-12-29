@@ -50,6 +50,7 @@ IMAGES = [
     "18_click_to_focus/rack_focus.png",
     "19_denoise_budget/denoise_budget.png",
     "20_simulation_motion_blur/bounce/frame_0003.png",
+    "22_procedural_hair/hair.png",
 ]
 
 
