@@ -117,6 +117,17 @@ hide:
   </figcaption>
 </figure>
 
+<figure class="pr-compare" markdown="span">
+  ![A ball of striped yarn around a hole, filling the picture](../images/gallery/yarn_spiral.jpg){ loading=lazy data-label="Wide" }
+  ![A close view of the hole, with single fibres](../images/gallery/yarn_spiral_closeup.jpg){ loading=lazy data-label="Close-up" }
+  <figcaption markdown="span">**Ball of yarn**
+    <span data-k="Author">PrismRT</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), copyright 2026 João Vítor Silva</span>
+    <span data-k="Source">In the repository, `assets/scenes/YarnSpiral.usda` ([how it was made and credits](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md))</span>
+    <span data-k="About">Instanced [hair curves](../curves.md) with the MaterialX hair material and depth of field</span>
+  </figcaption>
+</figure>
+
 <figure markdown="span">
   ![Four plates reflecting three spherical lights of different sizes](../images/gallery/veach_mis.jpg){ loading=lazy }
   <figcaption markdown="span">**Veach, MIS**
@@ -308,6 +319,17 @@ Pictures written by the [Python examples](python-examples.md), which render on t
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
     <span data-k="Device">CPU, 1920 × 1440, not denoised</span>
     <span data-k="About">sin(r) / r as a surface coloured by height</span>
+  </figcaption>
+</figure>
+
+<figure markdown="span">
+  ![A patch of thin straw-coloured blades on a grey ground](../images/examples/python/22_procedural_hair/hair.png){ loading=lazy }
+  <figcaption markdown="span">**Curves from NumPy**
+    <span data-k="Example">[22_procedural_hair](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/22_procedural_hair)</span>
+    <span data-k="Author">PrismRT</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
+    <span data-k="Device">CPU, 1920 × 1080, not denoised</span>
+    <span data-k="About">2000 curves with a diffuse material</span>
   </figcaption>
 </figure>
 
