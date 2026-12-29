@@ -229,7 +229,7 @@ To remove the viewer on Windows, open **Settings > Apps** and uninstall **PrismR
 
 ## About and licences
 
-The info button or `F1` opens the **About** window. It shows the version of the viewer, the PrismRT build, the versions of OpenUSD, MaterialX and the other main libraries, the device in use and the system.
+The info button or `F1` opens the **About** window. It shows the version of the viewer, the PrismRT build, the versions of OpenUSD, MaterialX and the other main libraries, the device in use, how the frames reach the window and the system. The frames are shared on the graphics card where the renderer and the window use the same one. Otherwise they go through memory, which is slower but shows the same picture.
 
 **Copy details** puts this information on the clipboard, with the compiler and the devices PrismRT was built for. Paste it into a problem report. It holds no file names or paths.
 
