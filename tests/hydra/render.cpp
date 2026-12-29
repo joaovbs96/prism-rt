@@ -596,6 +596,8 @@ int main(int argc, char** argv) {
                 optional.emplace_back(prism::settings::key::denoiseInterval, VtValue(std::stoi(argv[i])));
             else if (option == "--denoise-prefilter")
                 optional.emplace_back(prism::settings::key::denoisePrefilter, VtValue(std::string(argv[i]) == "true"));
+            else if (option == "--denoise-memory-budget-mib")
+                optional.emplace_back(prism::settings::key::denoiseMemoryBudgetMiB, VtValue(std::stoi(argv[i])));
             else if (option == "--light-selection") lightSelection = argv[i];
             else if (option == "--default-dome") {
                 const std::string value = argv[i];

@@ -450,6 +450,58 @@ void denoisedCoverage(prism::Renderer const& renderer)
     check(bounded, "the denoised colour stays within its coverage");
 }
 
+// The denoiser's memory limit in a running progressive render: the samples go
+// on, and the image is the one of a render with that limit from the start.
+void denoiseMemory(prism::Renderer const& renderer)
+{
+    TestScene test = build(renderer);
+    test.scene.commit();
+    prism::SessionOptions options = sessionOptions(test.camera);
+    options.aovs = {prism::Aov::Color, prism::Aov::Denoised};
+    options.denoise = prism::DenoiseSettings{};
+    options.denoise->memoryBudgetMiB = -1;
+    bool refused = false;
+    try {
+        renderer.createSession(test.scene, options).render();
+    } catch (prism::Error const&) {
+        refused = true;
+    }
+    check(refused, "a negative denoiser memory is refused");
+    options.denoise->memoryBudgetMiB = 0;
+    options.settings.samples = 16;
+    prism::DenoiseSettings limited = *options.denoise;
+    limited.memoryBudgetMiB = 512;
+    prism::Session session = renderer.createSession(test.scene, options);
+    // The limit changes in the callback, between two passes. Callbacks come at
+    // most ten times a second: the wait makes the next pass call again.
+    double before = 0.0;
+    uint64_t accumulations = 0;
+    session.start([&](prism::ProgressInfo const& info) {
+        if (before > 0.0 || info.samples >= info.targetSamples) return true;
+        if (info.samples >= 1.0) {
+            before = info.samples;
+            accumulations = session.status().accumulations;
+            session.setDenoise(limited);
+        } else std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        return true;
+    });
+    const prism::SessionStatus status = session.wait();
+    check(before > 0.0, "the limit changes while the render runs");
+    check(status.state == prism::SessionState::Converged && status.accumulations == accumulations,
+          "a new denoiser memory limit keeps the samples");
+    options.denoise = limited;
+    prism::Session whole = renderer.createSession(test.scene, options);
+    whole.start();
+    whole.wait();
+    const prism::Image changed = session.aov(prism::Aov::Denoised), expected = whole.aov(prism::Aov::Denoised);
+    bool same = !expected.empty() && changed.width() == expected.width() && changed.height() == expected.height();
+    for (unsigned y = 0; same && y < expected.height(); ++y)
+        for (unsigned x = 0; x < expected.width(); ++x)
+            same = same && std::equal(at(expected, x, y), at(expected, x, y) + 3, at(changed, x, y));
+    check(same, "the image is the one of a render with the limit from the start");
+    check(session.options().denoise->memoryBudgetMiB == 512, "the session holds the new limit");
+}
+
 int main(int argc, char** argv)
 {
     const std::filesystem::path output = argc > 1 ? argv[1] : std::filesystem::temp_directory_path() / "prism_session_test";
@@ -461,6 +513,7 @@ int main(int argc, char** argv)
         misuse(renderer);
         explicitDevice();
         denoisedCoverage(renderer);
+        denoiseMemory(renderer);
         // Several renderers in one process, in other working spaces.
         const prism::Renderer acescg(options("ACEScg"));
         TestScene test = build(acescg);

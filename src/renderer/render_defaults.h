@@ -23,6 +23,7 @@
 
 #include "color/untagged_color.h"
 #include "material/materialx/media_units.h"
+#include "core/denoise_memory_limit.h"
 #include "core/df_table_filter.h"
 #include "core/environment_variables.h"
 
@@ -75,6 +76,7 @@ struct EnvironmentSettings {
     int keepPassScratch = -1;
     // PRISM_PREVIEW_HOLD_MS, 0-2000; -1 when unset (prism:preview:holdMs).
     int previewHoldMs = -1;
+    int denoiseMemoryBudgetMiB = kDenoiseMemoryBudgetMiB;  // PRISM_DENOISE_MEMORY_BUDGET_MIB; 0: no limit
 };
 
 // Hardware threads a CPU pass leaves free at most (prism:device:cpuReservedThreads).
@@ -239,6 +241,13 @@ inline EnvironmentSettings const& FromEnvironment()
             result.cpuReservedThreadsSet = true;
         }
         if (const char* v = text("PRISM_KEEP_PASS_SCRATCH")) result.keepPassScratch = std::string_view(v) != "0";
+        if (const char* v = text("PRISM_DENOISE_MEMORY_BUDGET_MIB")) {
+            char* end = nullptr;
+            const long long mib = std::strtoll(v, &end, 10);
+            if (end != v && !*end && mib >= 0) result.denoiseMemoryBudgetMiB = ClampDenoiseMemoryBudgetMiB(mib);
+            else std::fprintf(stderr, "PrismRT: PRISM_DENOISE_MEMORY_BUDGET_MIB must be 0 (no limit) or a number of MiB; using %d\n",
+                              kDenoiseMemoryBudgetMiB);
+        }
         if (const char* v = text("PRISM_PREVIEW_HOLD_MS")) result.previewHoldMs = int(std::clamp(std::atoll(v), 0ll, 2000ll));
         return result;
     }();

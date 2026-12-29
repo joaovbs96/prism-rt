@@ -1948,6 +1948,21 @@
    ],
    "header": "prism/options.h"
   },
+  "prism::DefaultDenoiseMemoryBudgetMiB": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "int",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/settings.h"
+  },
   "prism::DefaultDomeTexture": {
    "kind": "function",
    "overloads": [
@@ -1997,6 +2012,13 @@
    "type": "bool",
    "default": "true",
    "index": 1,
+   "header": "prism/settings.h"
+  },
+  "prism::DenoiseSettings::memoryBudgetMiB": {
+   "kind": "field",
+   "type": "int",
+   "default": "DefaultDenoiseMemoryBudgetMiB()",
+   "index": 3,
    "header": "prism/settings.h"
   },
   "prism::DenoiseSettings::operator==": {
@@ -2318,6 +2340,13 @@
    "type": "double",
    "default": "1.0",
    "index": 19,
+   "header": "prism/environment_defaults.h"
+  },
+  "prism::EnvironmentDefaultValues::denoiseMemoryBudgetMiB": {
+   "kind": "field",
+   "type": "int",
+   "default": "1024",
+   "index": 21,
    "header": "prism/environment_defaults.h"
   },
   "prism::EnvironmentDefaultValues::device": {
@@ -11948,6 +11977,13 @@
    "constexpr": true,
    "header": "prism/defaults.h"
   },
+  "prism::defaults::kDenoiseMemoryBudgetMiB": {
+   "kind": "variable",
+   "type": "int",
+   "value": "1024",
+   "constexpr": true,
+   "header": "prism/defaults.h"
+  },
   "prism::defaults::kDfTableSdkFilter": {
    "kind": "variable",
    "type": "bool",
@@ -14122,49 +14158,49 @@
    "kind": "field",
    "type": "std::optional<BackdropStyle>",
    "default": null,
-   "index": 64,
+   "index": 65,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::backdropAzimuth": {
    "kind": "field",
    "type": "std::optional<double>",
    "default": null,
-   "index": 67,
+   "index": 68,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::backdropLightBounce": {
    "kind": "field",
    "type": "std::optional<BackdropLightBounce>",
    "default": null,
-   "index": 68,
+   "index": 69,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::backdropShape": {
    "kind": "field",
    "type": "std::optional<BackdropShape>",
    "default": null,
-   "index": 65,
+   "index": 66,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::backdropUpAxis": {
    "kind": "field",
    "type": "std::optional<UpAxis>",
    "default": null,
-   "index": 66,
+   "index": 67,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::bvhQuality": {
    "kind": "field",
    "type": "std::optional<BvhQuality>",
    "default": null,
-   "index": 51,
+   "index": 52,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::cacheEnabled": {
    "kind": "field",
    "type": "std::optional<bool>",
    "default": null,
-   "index": 58,
+   "index": 59,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::causticPass": {
@@ -14178,70 +14214,70 @@
    "kind": "field",
    "type": "std::optional<std::string>",
    "default": null,
-   "index": 59,
+   "index": 60,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::colorDisplay": {
    "kind": "field",
    "type": "std::optional<std::string>",
    "default": null,
-   "index": 61,
+   "index": 62,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::colorOutputSpace": {
    "kind": "field",
    "type": "std::optional<std::string>",
    "default": null,
-   "index": 63,
+   "index": 64,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::colorView": {
    "kind": "field",
    "type": "std::optional<std::string>",
    "default": null,
-   "index": 62,
+   "index": 63,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::colorWorkingSpace": {
    "kind": "field",
    "type": "std::optional<std::string>",
    "default": null,
-   "index": 60,
+   "index": 61,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::compileMode": {
    "kind": "field",
    "type": "std::optional<MaterialOptions::CompileMode>",
    "default": null,
-   "index": 55,
+   "index": 56,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::cpuReservedThreads": {
    "kind": "field",
    "type": "std::optional<int>",
    "default": null,
-   "index": 44,
+   "index": 45,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::cpuWorkerPriority": {
    "kind": "field",
    "type": "std::optional<CpuWorkerPriority>",
    "default": null,
-   "index": 43,
+   "index": 44,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::curveAcceleration": {
    "kind": "field",
    "type": "std::optional<CurveAcceleration>",
    "default": null,
-   "index": 72,
+   "index": 73,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::defaultCurveWidth": {
    "kind": "field",
    "type": "std::optional<double>",
    "default": null,
-   "index": 71,
+   "index": 72,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::denoise": {
@@ -14249,6 +14285,13 @@
    "type": "std::optional<bool>",
    "default": null,
    "index": 40,
+   "header": "prism/usd_render_settings.h"
+  },
+  "prism::usd::ResolvedRenderSettings::denoiseMemoryBudgetMiB": {
+   "kind": "field",
+   "type": "std::optional<int>",
+   "default": null,
+   "index": 43,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::denoisePrefilter": {
@@ -14283,14 +14326,14 @@
    "kind": "field",
    "type": "std::optional<int>",
    "default": null,
-   "index": 48,
+   "index": 49,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::displacementMaxFaces": {
    "kind": "field",
    "type": "std::optional<int>",
    "default": null,
-   "index": 49,
+   "index": 50,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::domeCameraVisibility": {
@@ -14360,7 +14403,7 @@
    "kind": "field",
    "type": "std::vector<std::string>",
    "default": null,
-   "index": 69,
+   "index": 70,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::includedPurposes": {
@@ -14395,7 +14438,7 @@
    "kind": "field",
    "type": "std::optional<std::string>",
    "default": null,
-   "index": 54,
+   "index": 55,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::maxDepth": {
@@ -14416,7 +14459,7 @@
    "kind": "field",
    "type": "std::optional<std::string>",
    "default": null,
-   "index": 57,
+   "index": 58,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::mediumGuiding": {
@@ -14430,7 +14473,7 @@
    "kind": "field",
    "type": "std::optional<float>",
    "default": null,
-   "index": 52,
+   "index": 53,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::mnee": {
@@ -14535,7 +14578,7 @@
    "kind": "field",
    "type": "std::optional<SharedTangents>",
    "default": null,
-   "index": 50,
+   "index": 51,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::sobolGroups": {
@@ -14549,28 +14592,28 @@
    "kind": "field",
    "type": "std::optional<bool>",
    "default": null,
-   "index": 53,
+   "index": 54,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::subdivisionBudgetFaces": {
    "kind": "field",
    "type": "std::optional<int>",
    "default": null,
-   "index": 47,
+   "index": 48,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::subdivisionLevel": {
    "kind": "field",
    "type": "std::optional<int>",
    "default": null,
-   "index": 45,
+   "index": 46,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::subdivisionMaxFaces": {
    "kind": "field",
    "type": "std::optional<int>",
    "default": null,
-   "index": 46,
+   "index": 47,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::textureFiltering": {
@@ -14598,7 +14641,7 @@
    "kind": "field",
    "type": "std::optional<std::string>",
    "default": null,
-   "index": 56,
+   "index": 57,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::view": {
@@ -14612,7 +14655,7 @@
    "kind": "field",
    "type": "std::vector<std::string>",
    "default": null,
-   "index": 70,
+   "index": 71,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::WaitForBackgroundWork": {

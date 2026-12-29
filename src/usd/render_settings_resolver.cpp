@@ -148,6 +148,9 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
         out.denoiseQuality = parsed;
     }
     boolean(key::denoisePrefilter, &out.denoisePrefilter);
+    integer(key::denoiseMemoryBudgetMiB, &out.denoiseMemoryBudgetMiB);
+    if (out.denoiseMemoryBudgetMiB && *out.denoiseMemoryBudgetMiB < 0)
+        Invalid(std::string(key::denoiseMemoryBudgetMiB) + " must be nonnegative (0: no limit)");
     number(key::timeLimitSeconds, &out.timeLimitSeconds);
     boolean(key::textureStreaming, &out.textureStreaming);
     integer(key::gpuTextureBudgetMiB, &out.gpuTextureBudgetMiB);
@@ -432,6 +435,7 @@ void ResolvedRenderSettings::ApplyTo(SessionOptions& options) const
     if (options.denoise) {
         if (denoiseQuality) options.denoise->quality = *denoiseQuality;
         if (denoisePrefilter) options.denoise->prefilter = *denoisePrefilter;
+        if (denoiseMemoryBudgetMiB) options.denoise->memoryBudgetMiB = *denoiseMemoryBudgetMiB;
     }
     if (settingsPrim.empty()) return;
     if (view.width > 0 && view.height > 0) {

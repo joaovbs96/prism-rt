@@ -439,7 +439,8 @@ public:
     // A copy: the setters below may change the options from other threads.
     SessionOptions options() const;
     // Changes take effect at the next render; a progressive render restarts
-    // its accumulation with them.
+    // its accumulation with them. A setDenoise that changes only the memory
+    // limit keeps the accumulation: the next denoise uses it.
     void setSettings(RenderSettings const& settings);
     void setCamera(CameraId camera);
     void setCamera(CameraDesc const& camera);

@@ -1330,6 +1330,12 @@
    "readonly": false,
    "type": "bool"
   },
+  "prismrt.DenoiseSettings.memory_budget_mib": {
+   "default": 1024,
+   "kind": "property",
+   "readonly": false,
+   "type": "int"
+  },
   "prismrt.DenoiseSettings.prefilter": {
    "default": true,
    "kind": "property",
@@ -9757,6 +9763,11 @@
    "kind": "property",
    "readonly": true,
    "type": "bool | None"
+  },
+  "prismrt.usd.ResolvedRenderSettings.denoise_memory_budget_mib": {
+   "kind": "property",
+   "readonly": true,
+   "type": "int | None"
   },
   "prismrt.usd.ResolvedRenderSettings.denoise_prefilter": {
    "kind": "property",

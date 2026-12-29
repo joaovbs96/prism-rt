@@ -2754,6 +2754,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         # (prism links it privately on macOS).
         target_link_libraries(prism_denoise_test PRIVATE PrismRT::core OpenImageDenoise)
         add_test(NAME prism_denoise_test COMMAND prism_denoise_test)
+        # The denoiser's memory limit, in a process of its own (it reads OIDN's report).
+        add_test(NAME prism_denoise_memory COMMAND prism_denoise_test --memory)
         set(_prism_denoise_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/denoise.usda")
         set(_prism_denoise_dir "${CMAKE_BINARY_DIR}/denoise")
         set(_prism_denoise_view --camera /World/Camera --width 96 --height 64 --max-depth 12 --no-progress

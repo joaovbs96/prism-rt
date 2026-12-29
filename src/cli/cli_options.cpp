@@ -313,6 +313,10 @@ void help() {
         "                 denoised. prism:denoise:enabled true in the render settings means replace\n"
         "  --denoise-quality fast|balanced|high (default high)\n"
         "  --denoise-prefilter true|false (default true: denoise the albedo and normal guides first)\n"
+        "  --denoise-memory-budget-mib N (default $PRISM_DENOISE_MEMORY_BUDGET_MIB, else 1024: the\n"
+        "                 denoiser's own working memory, not the whole process's. Less memory takes\n"
+        "                 a little more time; 0 is unlimited, and 512 the smallest that has an\n"
+        "                 effect. Not read by the Vulkan denoiser)\n"
         "\n"
         "Color (prism:color:*):\n"
         "  --ocio-config FILE|URI (default $OCIO, else ocio://studio-config-latest)\n"
@@ -570,6 +574,7 @@ Options parse(int argc, char** argv) {
                 throw std::runtime_error("--denoise-quality takes fast, balanced or high");
         }
         else if (key == "--denoise-prefilter") o.denoiseSettings.prefilter = boolean(key, value);
+        else if (key == "--denoise-memory-budget-mib") o.denoiseSettings.memoryBudgetMiB = integer(key, value);
         else if (key == "--gpu-texture-budget-mib") o.gpuTextureBudgetMiB = integer(key, value);
         else if (key == "--gpu-texture-precision") o.gpuTexturePrecision = integer(key, value);
         else if (key == "--gpu-texture-filter") o.gpuTextureFilter = value;
@@ -729,6 +734,8 @@ void validate(Options const& o) {
     if (!std::isfinite(o.renderExposure)) throw std::runtime_error("--exposure must be finite");
     if (!(o.timeLimit >= 0) || !std::isfinite(o.timeLimit))
         throw std::runtime_error("--time-limit must be a nonnegative number of seconds");
+    if (o.denoiseSettings.memoryBudgetMiB < 0)
+        throw std::runtime_error("--denoise-memory-budget-mib must be nonnegative (0: no limit)");
     if (o.gpuTextureBudgetMiB < 0)
         throw std::runtime_error("--gpu-texture-budget-mib must be nonnegative (0: automatic)");
     if (!prism::defaults::ValidCurveWidth(o.defaultCurveWidth))
@@ -765,7 +772,8 @@ const char* SettingFlag(std::string_view name) {
         {key::domeCameraVisibilityAttribute, "--dome-camera-visibility"}, {key::pixelCenters, "--pixel-centers"},
         {key::pixelFilter, "--pixel-filter"},
         {key::denoiseEnabled, "--denoise"}, {key::denoiseQuality, "--denoise-quality"},
-        {key::denoisePrefilter, "--denoise-prefilter"}, {key::timeLimitSeconds, "--time-limit"},
+        {key::denoisePrefilter, "--denoise-prefilter"}, {key::denoiseMemoryBudgetMiB, "--denoise-memory-budget-mib"},
+        {key::timeLimitSeconds, "--time-limit"},
         {key::textureStreaming, "--texture-streaming"}, {key::gpuTextureBudgetMiB, "--gpu-texture-budget-mib"},
         {key::gpuTexturePrecision, "--gpu-texture-precision"}, {key::gpuTextureFilter, "--gpu-texture-filter"},
         {key::sssFallback, "--sss-fallback"}, {key::materialxRepairs, "--materialx-repairs"},
@@ -839,6 +847,7 @@ void applyResolvedSettings(prism::usd::ResolvedRenderSettings const& r, Options&
     if (r.denoise && *r.denoise) o.denoise = "replace";
     set(r.denoiseQuality, o.denoiseSettings.quality);
     set(r.denoisePrefilter, o.denoiseSettings.prefilter);
+    set(r.denoiseMemoryBudgetMiB, o.denoiseSettings.memoryBudgetMiB);
     set(r.timeLimitSeconds, o.timeLimit);
     set(r.textureStreaming, o.textureStreaming);
     set(r.gpuTextureBudgetMiB, o.gpuTextureBudgetMiB);

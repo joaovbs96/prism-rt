@@ -129,6 +129,7 @@ struct ResolvedRenderSettings {
     std::optional<bool> denoise;                         // prism:denoise:enabled: the colour is denoised
     std::optional<DenoiseQuality> denoiseQuality;        // prism:denoise:quality
     std::optional<bool> denoisePrefilter;                // prism:denoise:prefilter
+    std::optional<int> denoiseMemoryBudgetMiB;           // prism:denoise:memoryBudgetMiB
     std::optional<CpuWorkerPriority> cpuWorkerPriority;  // prism:device:cpuWorkerPriority
     std::optional<int> cpuReservedThreads;               // prism:device:cpuReservedThreads
 

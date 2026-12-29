@@ -284,6 +284,18 @@ int RunAuthoredSettingsTests()
             delegate.SetRenderSetting(interval, VtValue(16));
             delegate.SetRenderSetting(quality, VtValue(std::string("high")));
             delegate.SetRenderSetting(prefilter, VtValue(true));
+            // The denoiser's memory: 0 is no limit, a smaller limit than 512 is 512.
+            const TfToken memory("prism:denoise:memoryBudgetMiB");
+            const VtValue previousMemory = delegate.GetRenderSetting(memory);
+            for (auto const &[given, held] : {std::pair(2048, 2048), std::pair(0, 0), std::pair(512, 512), std::pair(1, 512)}) {
+                delegate.SetRenderSetting(memory, VtValue(given));
+                Require(delegate.GetRenderSetting(memory).UncheckedGet<int>() == held,
+                        "The denoiser memory " + std::to_string(given) + " is not held as " + std::to_string(held));
+            }
+            delegate.SetRenderSetting(memory, VtValue(-1));
+            Require(delegate.GetRenderSetting(memory).UncheckedGet<int>() == 512,
+                    "A negative denoiser memory replaced the previous value");
+            delegate.SetRenderSetting(memory, previousMemory);
             const HdAovDescriptor aov = delegate.GetDefaultAovDescriptor(TfToken("denoised"));
             Require(aov.format == HdFormatFloat32Vec4 && aov.clearValue.IsHolding<GfVec4f>(),
                     "The denoised AOV is not float RGBA");
@@ -541,7 +553,8 @@ int RunAuthoredSettingsTests()
                 prism::settings::key::cacheBudgetGB, prism::settings::key::shaderCacheBudgetGB,
                 prism::settings::key::sessionCacheGB, prism::settings::key::cacheMinFreeGB,
                 prism::settings::key::cacheMaxAgeDays, prism::settings::key::shaderCacheMaxAgeDays,
-                prism::settings::key::cacheRecentUseHours, prism::settings::key::cpuReservedThreads};
+                prism::settings::key::cacheRecentUseHours, prism::settings::key::cpuReservedThreads,
+                prism::settings::key::denoiseMemoryBudgetMiB};
             WarningCatcher refusals;
             for (prism::settings::Range const &range : prism::settings::kRanges) {
                 const std::string name = range.key;
@@ -1019,6 +1032,70 @@ int RunGpuPresentationSettingTests()
     return 0;
 }
 
+// prism:denoise:memoryBudgetMiB: the environment variable replaces the built-in default, an authored
+// value takes precedence over the variable and the host's over both. Run with the variable unset
+// and set (CTest).
+int RunDenoiseMemorySettingTests()
+{
+    try {
+        const TfToken key(prism::settings::key::denoiseMemoryBudgetMiB);
+        auto current = [&key](PrismTaskDelegate const &delegate) {
+            return delegate.GetRenderSetting(key).UncheckedGet<int>();
+        };
+        const char *variable = std::getenv("PRISM_DENOISE_MEMORY_BUDGET_MIB");
+        const int fromEnvironment = variable ? std::atoi(variable) : prism::defaults::kDenoiseMemoryBudgetMiB;
+
+        // The prim's value, then the host's.
+        auto authored = TfCreateRefPtr(new CountingSceneIndex());
+        authored->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+        HdRenderSettingsSchema::Builder builder;
+        builder.SetNamespacedSettings(HdRetainedContainerDataSource::New(
+                   key, HdRetainedTypedSampledDataSource<int>::New(1536)))
+            .SetActive(HdRetainedTypedSampledDataSource<bool>::New(true));
+        authored->Add(SdfPath("/Settings"), HdPrimTypeTokens->renderSettings,
+                      HdRetainedContainerDataSource::New(HdRenderSettingsSchema::GetSchemaToken(), builder.Build()));
+        PrismTaskDelegate delegate;
+        Require(current(delegate) == fromEnvironment, "The denoiser's memory limit does not start from the default");
+        delegate.SetTerminalSceneIndex(AsPlugin(authored));
+        delegate.Update();
+        Require(current(delegate) == 1536, "The authored memory limit does not replace the default");
+        delegate.SetRenderSetting(key, VtValue(768));
+        Require(current(delegate) == 768, "The host's memory limit does not replace the authored one");
+        delegate.SetRenderSetting(key, VtValue(-1));
+        Require(current(delegate) == 768, "A negative memory limit replaced the previous one");
+
+        // The CLI: the flag, then the prim's value, then the variable, then the built-in default.
+        auto commandLine = [&key](std::vector<std::string> flags, bool prim) {
+            std::vector<std::string> storage{"PrismRT", "--scene", "scene.usda", "--camera", "/Camera"};
+            storage.insert(storage.end(), flags.begin(), flags.end());
+            std::vector<char *> argv;
+            for (auto &argument : storage) argv.push_back(argument.data());
+            cli::Options options = cli::parse(int(argv.size()), argv.data());
+            VtDictionary settings;
+            if (prim) settings[key.GetString()] = VtValue(1536);
+            cli::applyRenderSettings(settings, options);
+            cli::validate(options);
+            return options.denoiseSettings.memoryBudgetMiB;
+        };
+        const std::string flag = "--denoise-memory-budget-mib";
+        Require(commandLine({}, false) == fromEnvironment, "The CLI's memory limit does not start from the default");
+        Require(commandLine({}, true) == 1536, "The CLI does not take the authored memory limit");
+        Require(commandLine({flag, "768"}, true) == 768, "The flag does not replace the authored memory limit");
+        Require(commandLine({flag, "0"}, true) == 0, "The flag cannot turn the memory limit off");
+        bool refused = false;
+        try {
+            commandLine({flag, "-1"}, false);
+        } catch (std::exception const &) {
+            refused = true;
+        }
+        Require(refused, "The CLI takes a negative memory limit");
+    } catch (std::exception const &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
+
 // One set of defaults (include/prism/defaults.h) for every front end: the
 // CLI's options, the Hydra delegate's settings and their descriptors, and the
 // C++ API's structs (Python's are the same structs; tests/python/test_defaults.py).
@@ -1144,6 +1221,15 @@ int RunDefaultsDriftTests()
              std::string(prism::CausticPassModeName(environment.causticPass)), "caustic pass descriptor (PRISM_CAUSTIC_PASS)");
         for (int value : {cli.gpuTextureBudgetMiB, hydra.gpuTextureBudgetMiB, api.gpuTextureBudgetMiB})
             same(value, environment.gpuTextureBudgetMiB, "GPU texture budget");
+        for (int value : {cli.denoiseSettings.memoryBudgetMiB, hydra.denoiseSettings.memoryBudgetMiB,
+                          prism::DenoiseSettings{}.memoryBudgetMiB,
+                          descriptor(key::denoiseMemoryBudgetMiB).UncheckedGet<int>()})
+            same(value, environment.denoiseMemoryBudgetMiB, "denoiser memory (PRISM_DENOISE_MEMORY_BUDGET_MIB)");
+        if (const char *set = std::getenv("PRISM_DENOISE_MEMORY_BUDGET_MIB"))
+            same(environment.denoiseMemoryBudgetMiB, prism::defaults::ClampDenoiseMemoryBudgetMiB(std::atoll(set)),
+                 "PRISM_DENOISE_MEMORY_BUDGET_MIB is read");
+        else
+            same(environment.denoiseMemoryBudgetMiB, 1024, "denoiser memory without the variable");
         for (int value : {cli.gpuTexturePrecision, hydra.gpuTexturePrecision, api.gpuTexturePrecision})
             same(value, environment.gpuTexturePrecision, "GPU texture precision");
         prism::GpuTextureFilter cliFilter = prism::GpuTextureFilter::Hardware;

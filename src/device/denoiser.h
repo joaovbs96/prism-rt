@@ -37,6 +37,12 @@ using prism::DenoiseSettings;
 PRISM_INTERNAL_API const char* ToString(DenoiseQuality quality);
 PRISM_INTERNAL_API bool ParseDenoiseQuality(std::string_view text, DenoiseQuality* quality);
 
+// DenoiseSettings::memoryBudgetMiB as OIDN's filter parameter maxMemoryMB, on the
+// CPU and the Metal device. OIDN splits larger images into overlapping tiles;
+// the overlap covers all a pixel depends on, so the image stays the same.
+// Without a limit (-1) OIDN splits only images of more than 2160 x 2160 pixels.
+PRISM_INTERNAL_API int OidnMaxMemoryMB(DenoiseSettings const& settings);
+
 // The images of one denoise on the host: width x height pixels, top row
 // first, `stride` floats per pixel of which the first three are used (RGB,
 // or the normal's XYZ). The albedo and normal may be null (not used).
@@ -104,6 +110,8 @@ public:
     // Denoises host images. Calls may come from any thread and are
     // serialized. Throws std::runtime_error when the backend fails.
     virtual void Denoise(DenoiseRequest const& request) = 0;
+    // The filters kept for the next call (OIDN's Metal device; 0: not counted).
+    virtual size_t HeldFilters() const { return 0; }
 };
 
 // Denoises the coverage of an image with shadow catchers, whose shadows are in

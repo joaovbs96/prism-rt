@@ -146,6 +146,7 @@ void BindModule(nb::module_& m)
             d["separate_dome"] = defaults::kSeparateDome;
             d["viewport_denoise"] = defaults::kViewportDenoise;
             d["final_denoise"] = defaults::kFinalDenoise;
+            d["denoise_memory_budget_mib"] = defaults::kDenoiseMemoryBudgetMiB;
             return d;
         },
         "The built-in defaults of every front end (include/prism/defaults.h), by snake_case name.");
@@ -177,6 +178,7 @@ void BindModule(nb::module_& m)
             d["cpu_worker_priority"] = nb::cast(e.cpuWorkerPriority);
             d["cpu_reserved_threads"] = e.cpuReservedThreads;
             d["keep_pass_scratch"] = e.keepPassScratch;
+            d["denoise_memory_budget_mib"] = e.denoiseMemoryBudgetMiB;
             return d;
         },
         "The defaults the PRISM_* environment variables give (EnvironmentDefaults()), by snake_case name.");

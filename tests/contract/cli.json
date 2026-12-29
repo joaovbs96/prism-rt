@@ -58,6 +58,7 @@
     "defocusAngle": 0,
     "denoise": "none",
     "denoiseHdr": true,
+    "denoiseMemoryBudgetMiB": 1024,
     "denoisePrefilter": true,
     "denoiseQuality": "high",
     "device": "auto",
@@ -184,6 +185,7 @@
     "defocusAngle": 0,
     "denoise": "none",
     "denoiseHdr": true,
+    "denoiseMemoryBudgetMiB": 1024,
     "denoisePrefilter": true,
     "denoiseQuality": "high",
     "device": "auto",
@@ -312,6 +314,7 @@
     "defocusAngle": 0,
     "denoise": "none",
     "denoiseHdr": true,
+    "denoiseMemoryBudgetMiB": 1024,
     "denoisePrefilter": true,
     "denoiseQuality": "high",
     "device": "auto",
@@ -1166,6 +1169,21 @@
    ],
    "effects": {
     "denoise": "replace"
+   }
+  },
+  "--denoise-memory-budget-mib 3": {
+   "flag": "--denoise-memory-budget-mib",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--denoise-memory-budget-mib",
+    "3"
+   ],
+   "effects": {
+    "denoiseMemoryBudgetMiB": 3
    }
   },
   "--denoise-prefilter false": {

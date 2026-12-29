@@ -40,6 +40,8 @@ void BindSessionSettings(nb::module_& m)
         .en("quality", &DenoiseSettings::quality)
         .rw("hdr", &DenoiseSettings::hdr)
         .rw("prefilter", &DenoiseSettings::prefilter)
+        .rw("memory_budget_mib", &DenoiseSettings::memoryBudgetMiB,
+            "The denoiser's own working memory in MiB, not the whole process's. 0: no limit; 1 to 511 count as 512.")
         .finish();
     Struct<Shutter>(m, "Shutter").rw("open", &Shutter::open).rw("close", &Shutter::close).finish();
     Struct<RenderSettings> renderSettings(m, "RenderSettings", "Sampling and integrator settings of a session.");

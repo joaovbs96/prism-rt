@@ -297,6 +297,7 @@ struct Session::Impl {
     RenderResult render(ProgressCallback const& progress);
     // Changed options restart a progressive render's accumulation.
     void restartProgressive();
+    void resumeProgressive();
     void progressiveLoop();
     session::ProgressiveEngine::Outcome runProgressive(SessionOptions const& options, bool restart,
                                                       ProgressCallback const& callback);

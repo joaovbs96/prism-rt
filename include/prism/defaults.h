@@ -106,6 +106,10 @@ inline constexpr bool kTextureStreaming = true;
 // GPU texture filtering (hardware or reference; PRISM_GPU_TEXTURE_FILTER).
 inline constexpr const char* kGpuTextureFilter = "hardware";
 
+// The working memory of Open Image Denoise's filters in MiB (0: no limit;
+// PRISM_DENOISE_MEMORY_BUDGET_MIB, prism:denoise:memoryBudgetMiB).
+inline constexpr int kDenoiseMemoryBudgetMiB = 1024;
+
 // The CPU device's passes leave this many hardware threads to the host and
 // the render loop (PRISM_CPU_RESERVED_THREADS, prism:device:cpuReservedThreads).
 inline constexpr int kCpuReservedThreads = 2;

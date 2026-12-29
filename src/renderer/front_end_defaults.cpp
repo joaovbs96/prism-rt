@@ -55,10 +55,13 @@ EnvironmentDefaultValues const& EnvironmentDefaults()
         result.keepPassScratch = environment.keepPassScratch == 1;
         result.defaultCurveWidth = environment.defaultCurveWidth;
         result.curveAcceleration = environment.curveAcceleration;
+        result.denoiseMemoryBudgetMiB = environment.denoiseMemoryBudgetMiB;
         return result;
     }();
     return values;
 }
+
+int DefaultDenoiseMemoryBudgetMiB() { return EnvironmentDefaults().denoiseMemoryBudgetMiB; }
 
 RenderSettings RenderSettings::FromEnvironment() { return RenderSettings(); }
 
