@@ -15,7 +15,7 @@ A `prism:` attribute that is not a setting is ignored with a warning. With the C
 
 Hydra hosts build their settings UI from the delegate's descriptors, which list every setting; with `PRISM_HYDRA_SETTINGS=basic` (the usdview launchers set it) they list only the everyday settings. Every setting works in any host by its key either way. In usdview, **Prism > Render Settings...** lists all of them; other hosts can read the full list, as JSON with each setting's group, label, type, default, choices and, for numbers, range, from the read-only setting `prism:device:settingDescriptors`.
 
-Houdini's Solaris reads two dialog scripts generated from the same list, in the `soho/parameters` folder of `houdini_plugins`: add `lib/usd/plugins/prism/houdini_plugins` of the PrismRT package or an installed build (`tools/houdini_plugins` of the source tree) to `HOUDINI_PATH`. The render delegate loads only into a host with the same OpenUSD version, so build it with Houdini's OpenUSD ([Build PrismRT](building.md)). It has not been tried in Houdini. `HdPrismRendererPlugin_Global.ds` gives the Render Settings LOP every setting as a `prism:*` attribute, in folders by group (`renderingColorSpace` is the LOP's own), and `HdPrismRendererPlugin_Viewport.ds` puts the everyday settings in the viewport's display options. Houdini's sliders take one range, so a setting with soft bounds shows those, and steps are not carried over. `tools/generate_houdini_settings.py` rewrites both files after a settings change; a test fails until it does.
+For Houdini's Solaris there are ready-made dialogs with these settings: see [Houdini](#houdini).
 
 The **Range** column gives the values a numeric setting takes: values outside it are clamped, except where the Meaning says otherwise. The slider and step are hints for editors. The JSON list carries them as the optional keys `min`, `max`, `softMin`, `softMax` and `step` of a numeric (`int` or `float`) descriptor, each present only when the setting has that bound; a host that ignores them keeps working. The **Change** column tells what a Hydra viewport does when the setting changes:
 
@@ -26,6 +26,7 @@ The **Range** column gives the values a numeric setting takes: values outside it
 | Textures | The GPU textures are prepared again |
 | Materials | Every material is prepared again |
 | Meshes | Every mesh is converted or built again |
+| Curves | The curves are built again, and the meshes with them |
 | Scene | The scene is built again |
 | None | The setting applies from now on and the render continues |
 
@@ -213,7 +214,7 @@ The image a viewport shows while you move the camera, before the full render. [P
 
 Hydra's own `enableInteractive` setting (`HdRenderSettingsTokens`, true by default; batch hosts set it false) also turns the preview off: there is a preview only when both `enableInteractive` and `prism:preview:enabled` are true. `prism:preview:enabled` is for interactive hosts that stay interactive (progressive passes, tiles, camera changes) but want full-resolution frames, for example a host that captures stills from the viewport after a camera jump. The C++ and Python sessions have the same switch, `ProgressiveOptions::previewEnabled` (`preview_enabled`), also true by default.
 
-**Filtered previews.** In an interactive host the preview is filtered (`prism:preview:mode` `filtered`): one sample per pixel of a short path trace (direct light and up to three more bounces, or `prism:paths:maxDepth` when lower), through the pixel centres. An edge-aware filter then smooths it, guided by the surface each pixel's centre ray hits: its normal and its distance from the camera, so shadows stay soft and placed as in the render and silhouettes and creases stay sharp. Its noise does not depend on `prism:seed`, so a still camera shows the same image every frame. Fine shading detail is smoothed, and reflections and refractions in mirrors and glass are softened.
+**Filtered previews.** In an interactive host the preview is filtered (`prism:preview:mode` `filtered`): one sample per pixel of a short path trace (direct light and up to three more bounces, or `prism:paths:maxDepth` when lower), through the pixel centres. An edge-aware filter then smooths it, guided by the surface each pixel's centre ray hits: its normal and its distance from the camera, so shadows stay soft and placed as in the render and silhouettes and creases stay sharp. Its noise does not depend on `prism:sampling:seed`, so a still camera shows the same image every frame. Fine shading detail is smoothed, and reflections and refractions in mirrors and glass are softened.
 
 The first full-resolution pass replaces a filtered preview tile by tile as tiles finish; with `prism:preview:holdMs` above 0 it replaces it whole, for at most that long. Filtered previews are sized to `prism:preview:targetMs` between `prism:preview:minScale` of the viewport and the full viewport (`prism:preview:maxDimension`, when set, caps them). A GPU's first preview is at most 1024 pixels. A camera move does not abandon a filtered preview: it is finished and shown, then the next one starts from the new camera, so a camera that keeps moving still shows frames at the floor's size. The CPU preview that covers a GPU's preparation is filtered too, so a viewport that opens a scene shows a filtered preview first.
 
@@ -251,16 +252,32 @@ See [Colour management](color_management.md).
 | `prism:hydra:nativeTasks` | false (`PRISM_HYDRA_NATIVE_TASKS`; the usdview launchers set it to 1) | | Hydra | None | True: PrismRT's own tasks show the image, pick and highlight the selection in place of the host's stock Hydra tasks (`HdxAovInputTask`, `HdxPickFromRenderBufferTask`, `HdxColorizeSelectionTask`). False: the host keeps its stock tasks |
 | `prism:hydra:gpuPresentation` | true (`PRISM_HYDRA_GPU_PRESENTATION`) | | Hydra | None | Keeps the picture on the GPU: filtered previews are copied into the viewport's textures on the graphics card, where the viewport draws on the card that renders: the Vulkan device's with OpenGL (Windows and Linux) and the Metal device's with Metal (macOS), with PrismRT's own tasks (`prism:hydra:nativeTasks`) or the host's stock ones. A host with a viewport of its own finds what it needs in [For a program with its own viewport](hydra_internals.md#for-a-program-with-its-own-viewport). Everything else goes through host memory, and the statistic `presentationFallbackReason` names why. PrismRT checks the first pictures in each piece of shared memory; if the graphics driver copies one wrongly, or three in a row too late, the previews go through host memory for the rest of the session, with one warning. A single late picture goes through host memory alone. Switching the setting off and on again tries once more. False: every preview is read back from the card and uploaded to the viewport |
 | `prism:hydra:hostThreadPriority` | `auto` (`PRISM_HYDRA_HOST_THREAD_PRIORITY`) | | Hydra | None | `auto`, `above`, `highest` or `normal`: the priority of the host thread that runs the render pass while an interactive render is unconverged, on Windows. `auto` is one step above normal. `normal` leaves the thread alone |
-| `prism:hydra:keepPassScratch` | true in interactive hosts, false when `enableInteractive` is false (`PRISM_KEEP_PASS_SCRATCH`) | | Hydra | None | Keeps the render's working storage between camera moves at the same size, so a new render starts sooner. False frees it at each restart. The image is the same. The storage costs 20 bytes per pixel, 80 with denoising, per renderer (the `passScratchBytes` statistic reports it, [docs/hydra_internals.md](hydra_internals.md#memory-held-between-renders)); set it to false in hosts that render stills |
+| `prism:hydra:keepPassScratch` | true in interactive hosts, false when `enableInteractive` is false (`PRISM_KEEP_PASS_SCRATCH`) | | Hydra | None | Keeps the render's working storage between camera moves at the same size, so a new render starts sooner. False frees it at each restart. The image is the same. The storage costs 20 bytes per pixel, 80 with denoising, per renderer (the `passScratchBytes` statistic reports it, see [Memory held between renders](hydra_internals.md#memory-held-between-renders)); set it to false in hosts that render stills |
 | `prism:hydra:imageRevision` | read-only | | Hydra | None | The number of the `imageRevision` statistic, for hosts that read it often ([Skipping an `Execute`](hydra_internals.md#skipping-an-execute)) |
 
-The setting applies to hosts that create the renderer from a scene index, such as usdview and other `UsdImagingGLEngine` applications, and is read when the host creates its tasks: with it false then, the stock tasks are left as they are, and turning it on afterwards needs the renderer created again (switch renderers, or set `PRISM_HYDRA_NATIVE_TASKS` before starting the host). Tasks created with it true switch at the next frame when it changes. A host that builds its own render index (`HdRenderIndex::New` with an `HdxTaskController`) always runs its stock tasks.
+`prism:hydra:nativeTasks` applies to hosts that create the renderer from a scene index, such as usdview and other `UsdImagingGLEngine` applications, and is read when the host creates its tasks: with it false then, the stock tasks are left as they are, and turning it on afterwards needs the renderer created again (switch renderers, or set `PRISM_HYDRA_NATIVE_TASKS` before starting the host). Tasks created with it true switch at the next frame when it changes. A host that builds its own render index (`HdRenderIndex::New` with an `HdxTaskController`) always runs its stock tasks.
 
 The default is false, so a host keeps its own tasks. The usdview launchers (`run_usdview` and the packages' `usdview`) set `PRISM_HYDRA_NATIVE_TASKS=1`, because the stock selection task cannot highlight single instances (below). A value the host sets takes precedence, then the variable (`1`, `true`, `on` or `yes` mean true; anything else, false), then the default. Set the variable to `0` before the launcher to run usdview with the stock tasks.
 
 **Host thread priority.** While the CPU device renders, its threads keep every core busy. A host thread that waits by yielding the processor (a graphics driver's texture upload or present) then gets a core back only after a scheduler quantum, so a viewport frame can take far longer than its work. With `prism:hydra:hostThreadPriority` `auto` (the default) the thread that runs PrismRT's render pass is one step above normal while an interactive render is unconverged. The thread is raised only when it runs the pass repeatedly (a host's render loop), only from normal priority, and is set back when the render converges, pauses or stops, unless the host changed its priority meanwhile. Batch hosts (`enableInteractive` false) and other platforms are never changed. `normal` turns this off; `above` and `highest` choose the level.
 
 With the stock tasks the viewport shows the `color` AOV, denoised when `prism:denoise:enabled` is true, with the finished tiles of a pass. Picking works as with PrismRT's tasks: prims, native instances and point instances. The stock selection task highlights selected prims, including whole point instancers, but not single native or point instances: its instance decoding does not match the encoding of OpenUSD's selection tracker (OpenUSD 26.08 and 26.11), whatever the renderer. PrismRT's tasks also highlight single instances and faces, pick by exact rays through the scene during low-resolution previews, and upload only the tiles that changed. Only PrismRT's selection task uses the `prism:selection:*` outline settings; the stock one uses the host's.
+
+## Houdini
+
+PrismRT has dialog scripts that show its settings in Houdini's Solaris. They have not been tried in Houdini.
+
+1. Build the render delegate with Houdini's OpenUSD ([Build PrismRT](building.md)). It loads only into a host with the same OpenUSD version.
+2. Add the folder `houdini_plugins` to `HOUDINI_PATH`. It is `lib/usd/plugins/prism/houdini_plugins` in the PrismRT package and in an installed build, and `tools/houdini_plugins` in the source tree.
+
+| File in `soho/parameters` | Shows |
+| --- | --- |
+| `HdPrismRendererPlugin_Global.ds` | Every setting in the Render Settings LOP, as `prism:*` attributes in folders by group. `renderingColorSpace` is the LOP's own |
+| `HdPrismRendererPlugin_Viewport.ds` | The everyday settings in the viewport's display options |
+
+Houdini's sliders have one range: a setting with a slider range in the tables above shows that one. Steps are not carried over.
+
+If you change the settings in PrismRT's source, run `tools/generate_houdini_settings.py` to write both files again. A test fails until you do.
 
 ## Other options
 
@@ -376,7 +393,7 @@ PrismRT: strict mode: 1 material problem
 | A material fails to load | Image written, exit status 1 | No image, exit status 1 |
 | A material texture is missing or unreadable | Image written, exit status 0 | No image, exit status 1 |
 | A dome or rect light texture is missing | Image written, exit status 0 | No image, exit status 1 |
-| A UDIM texture has no tiles | Image written, exit status 0, no message | No image, exit status 1 |
+| A UDIM texture has no tiles | Image written without the texture, exit status 0, with a warning | No image, exit status 1 |
 | The surface output of a USD material is connected to something that does not exist, or `outputs:surface` to a shader without an `info:id` (another renderer's) | Image written with `displayColor`, exit status 0, no message | No image, exit status 1 |
 | A [file format plugin of your own](gltf.md#loaders) drops or replaces data of a glTF or OBJ file (command line, Python) | Image written, exit status 0 | No image, exit status 1 |
 
