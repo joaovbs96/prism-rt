@@ -597,6 +597,8 @@ These keywords belong to the renderer. The settings of a render are keywords of 
 
 Several renderers can exist in one process.
 
+Do not fork a process that has rendered: a child made with `multiprocessing`'s `fork` method crashes when it renders, and a child made with `os.fork()` hangs when it exits. Use the `spawn` start method, or call `prism.release_cache()` just before the fork.
+
 ## Scene options
 
 Keywords of `r.create_scene()`:
