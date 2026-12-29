@@ -154,7 +154,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Python wheels: USD's default dome.** A scene without lights looked several times brighter from the `prismrt` wheels than from the packages, the command line and usdview: the wheels lit it with PrismRT's own sky. They now carry USD's default dome texture and use it ([docs/site/usd_support.md](docs/site/usd_support.md#default-dome)).
 - **Pictures with a wrong size in their header.** A damaged image file of a few kilobytes can claim millions of pixels, and loading it used to take all of the machine's memory or end in `std::bad_alloc`. A picture that needs more than half of the physical memory, or more than OpenImageIO's own limit, is now refused before anything is allocated. For the formats OpenImageIO reads, the message names the file, the size and the memory it would need. As a texture it counts as a file that cannot be read, also for `--strict`.
 - **Command line: an image that cannot be written.** An `--output` or render product with an unknown extension, or in a folder that cannot be written, now stops the run before the scene loads. The error came after the whole render, which was lost. It lists the formats.
-- **Command line: clearer errors.** A scene without a camera to render lists its cameras and the ways to give one, and an unknown option at the end of the line is named as unknown.
+- **Command line: clearer errors.** A scene without a camera to render lists its cameras and the ways to give one, and an unknown option at the end of the line is named as unknown. An error about a value names the option, a wrong camera path lists the cameras, and a view along `--camera-up` says so.
 
 ## 1.0.1 - 2026-12-17
 

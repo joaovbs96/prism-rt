@@ -48,3 +48,22 @@ fails(no_camera_obj "names no camera to render" --scene "${TESTS}/obj/textured.o
 fails(unknown_option_last "Unknown option: --sppp" ${quad} ${camera} --sppp)
 fails(missing_value "Missing value for --spp" ${quad} ${camera} --spp)
 fails(missing_value_cache "Missing value for --cache-dir" ${quad} ${camera} --cache-dir)
+
+# Values that an option cannot take
+fails(not_a_number "--exposure takes a number: abc" ${quad} ${camera} --exposure abc)
+fails(not_whole "--max-depth takes a whole number: abc" ${quad} ${camera} --max-depth abc)
+fails(option_as_value "--seed takes a whole number, at least 0: --no-banner" ${quad} ${camera} --seed --no-banner)
+fails(time_code "--time takes a number: now" ${quad} ${camera} --time now)
+fails(triple "--camera-position takes three numbers x,y,z: 1,2" ${quad} --camera-position 1,2)
+fails(triple_number "--env-color takes a number: red" ${quad} ${camera} --env-color 1,red,1)
+fails(no_samples "--spp must be at least 1: 0" ${quad} ${camera} --spp 0)
+fails(negative_clamp "--max-direct-radiance must be at least 0: -2" ${quad} ${camera} --max-direct-radiance -2)
+fails(field_of_view "--vfov must be above 0" ${quad} --camera-position 0,0,4 --camera-target 0,0,0 --vfov 0)
+
+# Cameras
+fails(wrong_camera "The scene has no camera /World/Cam (its cameras: /World/Camera)" ${quad} --camera /World/Cam)
+fails(looking_down "give another one, such as --camera-up 0,0,-1"
+    ${quad} --camera-position 0,4,0 --camera-target 0,0,0)
+fails(looking_along_z "give another one, such as --camera-up 0,1,0"
+    ${quad} --camera-position 0,0,4 --camera-target 0,0,0 --camera-up 0,0,1)
+fails(no_camera_path "--camera takes a prim path: my camera (its cameras: /World/Camera)" ${quad} --camera "my camera")

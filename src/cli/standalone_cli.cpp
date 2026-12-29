@@ -348,6 +348,8 @@ int runStandaloneCli(int argc, char** argv) {
                     (isObj ? "" : "--camera with a camera of the file, ") + "--camera-position x,y,z with "
                     "--camera-target x,y,z, or --backdrop light, which frames the scene by itself");
             // A glTF scene's --camera names one of its cameras (picked after it loads).
+            if (stage && !o.camera.empty() && !SdfPath::IsValidPathString(o.camera))
+                throw std::runtime_error("--camera takes a prim path: " + o.camera + ListCameras(stage));
             view.camera = o.camera.empty() || nativeGltf ? SdfPath() : SdfPath(o.camera);
             // The authored data window applies to the requested size.
             view.width = o.width;
@@ -468,6 +470,9 @@ int runStandaloneCli(int argc, char** argv) {
         // :responsivity, which scales the colour as the Hydra delegate's
         // exposure compensation does), or the explicit look-at camera.
         auto stageCamera = [&](prism::output::RenderProductRequest const& view, prism::Shutter const& motion) {
+            const UsdPrim prim = stage->GetPrimAtPath(view.camera);
+            if (!prim || !prim.IsA<UsdGeomCamera>())
+                throw std::runtime_error("The scene has no camera " + view.camera.GetString() + ListCameras(stage));
             prism::CameraDesc desc = prism::usd::LoadCamera(stage, view.camera, time, motion);
             // The file's vertical field of view (or magnification) with the image's aspect ratio.
             if (isGltf) desc.horizontalAperture = desc.verticalAperture * float(view.width) / float(view.height);
