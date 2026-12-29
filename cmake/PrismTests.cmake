@@ -2359,6 +2359,15 @@ set_tests_properties(prism_package_viewer_test PROPERTIES PASS_REGULAR_EXPRESSIO
 add_test(NAME prism_package_samples_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_samples_test.py")
 set_tests_properties(prism_package_samples_test PROPERTIES PASS_REGULAR_EXPRESSION "package samples: ok")
+# The larger sample scenes (tools/fetch_samples.py). The car paint is in both repositories.
+add_test(NAME prism_fetch_samples_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/fetch_samples_test.py")
+set_tests_properties(prism_fetch_samples_test PROPERTIES PASS_REGULAR_EXPRESSION "fetch samples: ok")
+if(PRISM_LARGER_SAMPLES)
+    add_test(NAME prism_samples_same_car_paint
+        COMMAND ${CMAKE_COMMAND} -E compare_files --ignore-eol "${PRISM_SAMPLES_ROOT}/materials/open_pbr_car_paint.mtlx"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/materials/open_pbr_car_paint.mtlx")
+endif()
 # The disk image of the viewer for macOS (tools/disk_image.py); macOS itself reads one back.
 add_test(NAME prism_disk_image_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/disk_image_test.py")
