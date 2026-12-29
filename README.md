@@ -31,6 +31,8 @@
 - **Light transport**: subsurface scattering, absorbing and nested dielectrics, caustics, dispersion, adaptive sampling.
 - **Output**: [denoising](https://joaovbs96.github.io/prism-rt/denoising/), AOVs, multi-part EXR, OpenColorIO [colour management](https://joaovbs96.github.io/prism-rt/color_management/).
 
+**New in 1.1**: curves and hair, volumes, shadow catchers, filtered previews while the camera moves, and the PrismRT Viewer. See [What's new](https://joaovbs96.github.io/prism-rt/whats-new/).
+
 Points do not render yet. See the [known limitations](https://joaovbs96.github.io/prism-rt/roadmap/).
 
 ## Try it with Python
@@ -40,13 +42,31 @@ pip install prismrt
 ```
 
 ```python
+import numpy as np
 import prismrt as prism
 
-result = prism.preview_material("standard_surface_marble_solid.mtlx", samples=64)
-prism.io.write("marble.png", result)
+r = prism.Renderer()
+scene = r.create_scene()
+
+points = np.array([[-3, -3, 0], [3, -3, 0], [3, 3, 0], [-3, 3, 0]], np.float32)
+indices = np.array([[0, 1, 2], [0, 2, 3]], np.int32)
+
+scene.add_material(diffuse=(0.5, 0.5, 0.5), name="grey")
+scene.add_material(diffuse=(0.8, 0.2, 0.1), name="red")
+scene.add_mesh(points, indices=indices, name="floor_mesh")
+scene.add_instance("floor_mesh", materials=["grey"], name="floor")
+scene.add_spheres(np.array([[0, 0, 0.5]], np.float32), np.array([0.5], np.float32), name="ball_shape")
+scene.add_instance("ball_shape", materials=["red"], name="ball")
+scene.add_light("sphere", intensity=10, transform=prism.translate(1, -1, 3), name="lamp")
+scene.add_environment(color=(0.25, 0.5, 0.75))
+scene.add_camera(prism.Camera.look_at((0, -4, 2.5), (0, 0, 0.4), up=(0, 0, 1), vertical_fov=40), name="main")
+scene.commit()
+
+result = prism.render(scene, "main", width=640, height=360, samples=64)
+prism.io.write("first.png", result)
 ```
 
-This renders a MaterialX material on a shader ball. The wheel does not include [this file](assets/materials/standard_surface_marble_solid.mtlx): download it, or use any `.mtlx` file. The wheels need Python 3.12 or later. See the [Python package](https://joaovbs96.github.io/prism-rt/python/) and the [examples](https://joaovbs96.github.io/prism-rt/python-examples/).
+This renders a red ball on a grey floor and needs no files. `prism.preview_material("marble.mtlx")` renders your own MaterialX file on a shader ball. The wheels need Python 3.12 or later. See the [Python package](https://joaovbs96.github.io/prism-rt/python/) and the [examples](https://joaovbs96.github.io/prism-rt/python-examples/).
 
 ## Try it in PrismRT Viewer
 

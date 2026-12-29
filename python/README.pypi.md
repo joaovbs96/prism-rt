@@ -6,6 +6,8 @@
 
 `prismrt` is the Python package of PrismRT. Build a scene from NumPy arrays or load a USD, glTF or OBJ file, render it on the CPU, Vulkan or Metal, and get the images back as NumPy arrays. Materials are MaterialX OpenPBR, Standard Surface, glTF PBR and UsdPreviewSurface, plus custom networks of MaterialX BSDF nodes, all compiled through NVIDIA MDL. pbrt-v4 and Mitsuba 3 scenes open through two optional OpenUSD file-format plugins that ship in the wheel.
 
+New in 1.1: curves and hair, OpenVDB volumes such as clouds, smoke and fire, and shadow catchers. The wheel now also installs the `prismrt` command. See [What's new](https://joaovbs96.github.io/prism-rt/whats-new/).
+
 ## Install
 
 ```
@@ -69,6 +71,12 @@ To preview a MaterialX material on a shader ball, pass your own `.mtlx` file:
 ```python
 result = prism.preview_material("marble.mtlx")
 prism.io.write("marble.png", result)
+```
+
+To render a scene file without writing Python, use the `prismrt` command:
+
+```
+prismrt --scene scene.usda --camera /World/Camera --output out.png
 ```
 
 ## Documentation
