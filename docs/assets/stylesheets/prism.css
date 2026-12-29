@@ -1996,6 +1996,10 @@ body[data-md-color-scheme="slate"] .pr-404 .pr-404__big {
   align-items: center;
   gap: 0.4rem;
 }
+/* The download button of a sample scene, in a line of text. */
+.pr-sample {
+  --pr-sbh: 1.6rem;
+}
 .pr-downloads__row > span:first-child {
   min-width: 6.5rem;
 }
