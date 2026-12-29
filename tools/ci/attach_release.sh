@@ -5,14 +5,19 @@
 # the same asset code; only --publish (the gh calls) differs. A published
 # release is never changed: it must have these assets already.
 #
-#   attach_release.sh --version <version> --tag <tag> --packages <dir> --wheels <dir> [--publish]
+# --require-published, for a run that goes on to PyPI: the release must be
+# published with these assets. A missing release or a draft stops the run, and
+# nothing is attached.
+#
+#   attach_release.sh --version <version> --tag <tag> --packages <dir> --wheels <dir>
+#                     [--publish [--require-published]]
 #
 # The assets are written to a fresh folder under RUNNER_TEMP (or the system
 # temporary folder): never into the checkout, whose tracked assets/ folder is
 # not empty. GH_TOKEN and GH_REPO must be set with --publish.
 set -eu
 
-version= tag= packages= wheels= publish=
+version= tag= packages= wheels= publish= required=
 while [ $# -gt 0 ]; do
   case $1 in
   --version) version=$2; shift 2 ;;
@@ -20,12 +25,14 @@ while [ $# -gt 0 ]; do
   --packages) packages=$2; shift 2 ;;
   --wheels) wheels=$2; shift 2 ;;
   --publish) publish=1; shift ;;
+  --require-published) required=1; shift ;;
   *) echo "attach_release.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
 for value in "$version" "$tag" "$packages" "$wheels"; do
   [ -n "$value" ] || { echo "attach_release.sh: --version, --tag, --packages and --wheels are required" >&2; exit 2; }
 done
+[ -z "$required" ] || [ -n "$publish" ] || { echo "attach_release.sh: --require-published needs --publish" >&2; exit 2; }
 
 here=$(dirname "$0")
 out=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/release-assets.XXXXXX")
@@ -37,9 +44,14 @@ if [ -z "$publish" ]; then
 fi
 
 sums=prismrt-$version-SHA256SUMS.txt
+unpublished() {
+  echo "::error::the release of $tag is $1: run with github-release alone, compare its files and publish it, then run with publish-pypi" >&2
+  exit 1
+}
 attach() {
   if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2> "$out.error"); then
     if [ "$draft" = true ]; then
+      [ -z "$required" ] || unpublished "still a draft"
       gh release upload "$tag" "$out"/* --clobber
     else
       gh release download "$tag" --pattern "$sums" --output - > "$out.sums" || return 1
@@ -49,6 +61,7 @@ attach() {
       exit 0
     fi
   elif grep -qx 'release not found' "$out.error"; then
+    [ -z "$required" ] || unpublished missing
     gh release create "$tag" "$out"/* --draft --verify-tag --title "PrismRT ${tag#v}" --notes ""
   else
     cat "$out.error" >&2

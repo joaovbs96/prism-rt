@@ -25,16 +25,16 @@ name: Release
 # A release takes two publishing runs on the tag:
 # 1. github-release only: attaches the checked files to a draft release. Compare
 #    them, add the notes and publish the release.
-# 2. github-release and publish-pypi: finds the release published with the same
-#    files (or stops), then uploads the wheels to PyPI.
+# 2. github-release and publish-pypi: checks that the release is published with
+#    the same files, then uploads the wheels to PyPI. It stops before the upload,
+#    and attaches nothing, when the release is missing, a draft or has other files.
 # Nothing waits between the two jobs of the second run: the environment "pypi"
-# asks for no approval. With both inputs in the first run, the wheels would be
-# on PyPI before anybody compared the files, and PyPI never replaces a file.
+# asks for no approval. PyPI never replaces a file.
 #
 # If an upload to PyPI fails half way, rerun the failed job of that run: it
 # uploads the same wheels again. There is no skip-existing: it would also pass
-# over a wheel that PyPI has with other contents. If a file on PyPI is wrong, the
-# way out is a new version.
+# over a wheel that PyPI has with other contents. If the rerun stops at a wheel
+# that is already on PyPI, or a file there is wrong, the way out is a new version.
 #
 # The upload to PyPI uses trusted publishing: it must run in this file, in
 # the environment "pypi", with an OIDC token (no API token is stored), and it
@@ -61,7 +61,7 @@ on:
   workflow_dispatch:
     inputs:
       publish-pypi:
-        description: Upload the wheels to PyPI (the run must be on a vX.Y.Z tag)
+        description: Upload the wheels to PyPI (needs github-release and the published release of the vX.Y.Z tag)
         type: boolean
         default: false
       github-release:
@@ -166,9 +166,9 @@ jobs:
           PUBLISH_PYPI: ${{ inputs.publish-pypi }}
           GITHUB_RELEASE: ${{ inputs.github-release }}
         run: |
-          # The draft release comes before PyPI: PyPI alone is refused.
+          # The GitHub release comes before PyPI: PyPI alone is refused.
           [ "$PUBLISH_PYPI" != true ] || [ "$GITHUB_RELEASE" = true ] ||
-            { echo "::error::publish-pypi needs github-release: the draft release with its assets comes first"; exit 1; }
+            { echo "::error::publish-pypi needs github-release: the published release is checked first"; exit 1; }
           case $REF in
           refs/tags/v*) ;;
           *) echo "::error::publishing needs a run on a vX.Y.Z tag, not $REF"; exit 1 ;;
@@ -399,18 +399,24 @@ jobs:
         run: sh tools/ci/verify_attestations.sh "$GITHUB_REPOSITORY" "$SHA" "$SOURCE_REF" packages wheels
       # The packages as built (named by the tag's version), the wheels of each
       # platform in one zip and the checksums of every asset, attached to the
-      # draft release. The same script as the rehearsal in the dists job.
-      - name: Draft release with the assets
+      # draft release. The same script as the rehearsal in the dists job. A run
+      # that goes on to PyPI attaches nothing: the release must be published
+      # with these files.
+      - name: Draft release with the assets, or the published one before PyPI
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: sh tools/ci/attach_release.sh --version "${TAG#v}" --tag "$TAG" --packages packages --wheels wheels --publish
+          PUBLISH_PYPI: ${{ inputs.publish-pypi }}
+        run: |
+          options=(--publish)
+          [ "$PUBLISH_PYPI" != true ] || options+=(--require-published)
+          sh tools/ci/attach_release.sh --version "${TAG#v}" --tag "$TAG" --packages packages --wheels wheels "${options[@]}"
 
   pypi:
     name: Publish to PyPI
-    # After the release job, which stops when the published release has other
-    # files. No approval comes in between: see the two runs above.
+    # After the release job, which passes only when the release is published with
+    # the same files. No approval comes in between: see the two runs above.
     needs: [version, dists, github-release]
     if: >-
       !cancelled() && needs.dists.result == 'success' &&

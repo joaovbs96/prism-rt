@@ -2,7 +2,8 @@
 """Tests tools/ci/attach_release.sh with stand-ins for gh and for the assets:
 a missing release is made as a draft, a draft gets the files again, a
 published one is not changed and must have the same checksums, and an error of
-gh is tried again, never taken for a missing release. Skips without sh.
+gh is tried again, never taken for a missing release. With --require-published,
+only a published release with the same checksums passes. Skips without sh.
 
 usage: attach_release_test.py
 """
@@ -47,7 +48,7 @@ def check(condition: bool, what: str) -> None:
 
 
 def attach(shell: str, base: Path, release: str = "", published: str = "these files", errors: int = 0,
-           publish: bool = True) -> tuple[int, list[str], str]:
+           publish: bool = True, required: bool = False) -> tuple[int, list[str], str]:
     """The script's exit status, its gh calls and its output."""
     box = Path(tempfile.mkdtemp(dir=base))
     for name, text in STAND_INS.items():
@@ -60,7 +61,8 @@ def attach(shell: str, base: Path, release: str = "", published: str = "these fi
                        PATH=str(box / "bin") + os.pathsep + os.environ["PATH"])
     environment.pop("GITHUB_STEP_SUMMARY", None)
     result = subprocess.run([shell, (box / "attach_release.sh").as_posix(), "--version", "1.2.3", "--tag", "v1.2.3",
-                             "--packages", "packages", "--wheels", "wheels", *(["--publish"] if publish else [])],
+                             "--packages", "packages", "--wheels", "wheels", *(["--publish"] if publish else []),
+                             *(["--require-published"] if required else [])],
                             env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     calls = (box / "calls").read_text(encoding="utf-8").splitlines() if (box / "calls").exists() else []
     return result.returncode, calls, result.stdout
@@ -81,6 +83,15 @@ def main() -> int:
             ("an error is not a missing release", dict(errors=1), 0, ["view", "view", "create"]),
             ("an error that stays fails the run", dict(errors=9), 1, ["view"] * 3),
             ("a rehearsal calls no gh", dict(publish=False), 0, []),
+            ("before PyPI: a missing release stops the run", dict(required=True), 1, ["view"]),
+            ("before PyPI: a draft stops the run", dict(release="true", required=True), 1, ["view"]),
+            ("before PyPI: a published release with these files passes", dict(release="false", required=True), 0,
+             ["view", "download"]),
+            ("before PyPI: other files stop the run", dict(release="false", published="other files", required=True), 1,
+             ["view", "download"]),
+            ("before PyPI: an error is tried again", dict(release="false", errors=1, required=True), 0,
+             ["view", "view", "download"]),
+            ("before PyPI: a rehearsal is refused", dict(publish=False, required=True), 2, []),
         )
         for what, options, expected, commands in cases:
             status, calls, output = attach(shell, Path(folder), **options)
