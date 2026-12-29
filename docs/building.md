@@ -40,7 +40,7 @@ CMake looks for DXC in `PRISM_DXC`, `PRISM_DXC_EXECUTABLE`, the Vulkan SDK and t
 
 ## Dependencies
 
-[`tools/deps.json`](../tools/deps.json) is the only list of versions. The sources are not patched. [Supported versions](site/supported-versions.md) lists the versions of the packages and the policy for other versions.
+The build scripts take the versions from [`tools/deps.json`](../tools/deps.json). Those of the libraries are the ones of the [prebuilt bundle](dependency_bundle.md), and a test compares the two lists. The sources are not patched. [Supported versions](site/supported-versions.md) lists the versions of the packages and the policy for other versions.
 
 | Dependency | Required | Windows | Linux | macOS |
 | --- | --- | --- | --- | --- |
@@ -64,13 +64,31 @@ git clone --recursive https://github.com/joaovbs96/prism-rt.git
 
 ## 2. Build the dependencies
 
-You can download them instead: the prebuilt bundle has every library of the table above except vk_oidn and nanobind, and replaces this step and step 3. The script checks the files and prints their folder as its last line:
+You can download them instead: the prebuilt bundle has every library of the table above except vk_oidn and nanobind, and replaces this step and step 3. The script checks the files and prints their folder as its last line. Put that folder in place of `<bundle>`.
 
-```
-python tools/fetch_deps.py --profile full
+On Linux (on macOS, use the preset `bundle-macos` and the folder `build-mac`):
+
+```sh
+python3 tools/fetch_deps.py --profile full
+export PRISM_DEPS_PREFIX=<bundle>
+cmake --preset bundle-linux -DPRISM_ENABLE_OPENVDB=ON
+cmake --build build-linux
+. ./prism_env.sh
+build-linux/PrismRT --list-devices
 ```
 
-Set the environment variable `PRISM_DEPS_PREFIX` to that folder and configure with the preset `bundle-windows`, `bundle-linux` or `bundle-macos` in step 4. See [Updating the dependency bundle](dependency_bundle.md).
+On Windows, `Python3_ROOT_DIR` selects the bundle's own Python:
+
+```powershell
+python tools\fetch_deps.py --profile full
+$env:PRISM_DEPS_PREFIX = "<bundle>"
+cmake --preset bundle-windows -DPRISM_ENABLE_OPENVDB=ON "-DPython3_ROOT_DIR=<bundle>\python"
+cmake --build build --config RelWithDebInfo
+. .\prism_env.ps1
+build\RelWithDebInfo\PrismRT.exe --list-devices
+```
+
+`PRISM_ENABLE_OPENVDB` turns on [volumes](volumes.md). See also [Updating the dependency bundle](dependency_bundle.md).
 
 To build them yourself, run the commands in this order. `<deps>` is the folder for the results. `<work>` is a temporary folder: OpenUSD needs about 20 GB there.
 
@@ -168,7 +186,9 @@ You can also pass the CMake variables directly: `pxr_DIR`, `MaterialX_DIR`, `Ope
 | `prism-hydra-linux` | Linux | `build-linux` |
 | `prism-hydra-mac` | macOS | `build-mac` |
 | `prism-standalone` | Windows, without the Hydra delegate | |
-| `bundle-windows`, `bundle-linux`, `bundle-macos` | The Hydra delegate with the prebuilt bundle | as the presets above |
+| `bundle-windows`, `bundle-linux`, `bundle-macos` | The Hydra delegate with the [prebuilt bundle](#2-build-the-dependencies) | as the presets above |
+
+The `prism-*` presets build without volumes. To render them, build OpenVDB in step 2 and add `-DPRISM_ENABLE_OPENVDB=ON` when you configure.
 
 Run `prism_env.ps1` or `prism_env.sh` in each new terminal before you start a program from the build folder. For a build folder with another name, set `PRISM_BUILD_DIR` to it first (absolute, or relative to the script). In an installed copy, both scripts ignore the variable.
 
