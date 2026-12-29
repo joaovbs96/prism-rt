@@ -3,6 +3,7 @@
 #include "material_service_impl.h"
 
 #include "core/exit_guard.h"
+#include "renderer/runtime.h"
 #include "material/materialx/document_file.h"
 
 namespace prism::materials {
@@ -151,6 +152,9 @@ void MaterialService::WaitForPrewarm()
 std::thread StartEarlyPrewarm(prism::RendererOptions options)
 {
     if (!options.materials.prewarm || options.materials.materialxLibraries.empty()) return {};
+    // Before the thread asks for the cache folder: the first to ask settles it for the process, and
+    // the renderer these options are for may come later.
+    prism::Runtime::Instance().Configure(options);
     return std::thread([options = std::move(options)] {
         try {
             prism::load_profile::Scope profile("materials.early_start");

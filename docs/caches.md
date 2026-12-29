@@ -56,6 +56,7 @@ PrismRT cleans the cache in the background after the first scene load that uses 
 - It never removes a file that a running PrismRT uses. Several processes can share the cache.
 - The grace period protects recently used files from the budget, not from the free-space limit.
 - When disk space is low, PrismRT removes old files, then stops writing optional files and prints a warning. The render continues.
+- Materials need the cache folder. If it cannot be written, or less than 1 GiB is free, the scene's materials are lost: a warning names the folder, and the command line exits with status 1. Select another folder with `--cache-dir` or `PRISM_CACHE_DIR`, or [turn the cache off](#turn-the-cache-off).
 - With a session write cap, files written above the cap are removed when the run ends. Use it for very large scenes that you render once.
 
 ## Turn the cache off

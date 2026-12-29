@@ -117,7 +117,8 @@ add_library(PrismRT::core ALIAS prism_frontend)
 # The command-line program (src/cli/cli_program.h), a static library: the
 # PrismRT executable and the Python package's `prismrt` command run it.
 add_library(prism_cli STATIC src/cli/cli_program.cpp src/cli/standalone_cli.cpp src/cli/cli_options.cpp
-    src/cli/progress_printer.cpp src/cli/clear_cache.cpp src/cli/cache_commands.cpp src/cli/startup_banner.cpp)
+    src/cli/progress_printer.cpp src/cli/clear_cache.cpp src/cli/cache_commands.cpp src/cli/startup_banner.cpp
+    src/cli/usd_messages.cpp)
 target_link_libraries(prism_cli PUBLIC prism_gltf prism_obj prism prism_io prism_usd)
 set_target_properties(prism_cli PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(PrismRT src/cli/main.cpp)

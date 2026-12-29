@@ -114,7 +114,7 @@ def errors():
     fails(output / "broken.gltf", view, "Failed to parse glTF file: ")
     fails(output / "broken.glb", view, "Failed to parse glTF file: ")
     fails(output / "broken.obj", view, "Scene contains no renderable geometry")
-    fails(options, [], "--scene and an explicit camera source are required")
+    fails(options, [], "The scene names no camera to render")
     fails(options, [*view, "--render-settings", "/Render"], "--render-settings requires a USD scene")
     fails(tests / "obj" / "pbr.obj", ["--camera", "camera"], "--camera prim paths require a USD scene")
 

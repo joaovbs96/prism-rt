@@ -53,6 +53,8 @@ With `--dome-camera-visibility false`, `--output` now writes an alpha channel. A
 
 A USD material whose surface shader PrismRT does not know now counts as failed: the object is magenta, the message names the material and the shader, and the exit status is 1. The image is still written, unless you pass `--strict`. 1.0 rendered the object in its `displayColor` with exit status 0. Correct the shader's `info:id`, or remove the material binding to get the `displayColor` back. C++, Python and Hydra also show magenta.
 
+A `--display` or `--view` that the OpenColorIO config does not have now stops the run with exit status 1. 1.0 warned and used the default. A name from the scene's render settings still only warns.
+
 ## Render devices
 
 | 1.1 does this | To get the 1.0 behaviour |

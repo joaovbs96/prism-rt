@@ -289,7 +289,14 @@ size_t AddVolumes(Scene& scene, UsdStageRefPtr const& stage, LoadOptions const& 
             }
             fields.push_back(std::move(source));
         }
-        if (auto desc = volumes::MakeVolumeDesc(path, fields, stage->GetPathResolverContext(), materialFields)) {
+        std::vector<std::string> missingFiles;
+        const auto desc = volumes::MakeVolumeDesc(path, fields, stage->GetPathResolverContext(), materialFields, &missingFiles);
+        for (std::string const& file : missingFiles) {
+            // Strict mode only: the default renders without the field, with a warning.
+            prism::logging::ProblemScope problemScope(path);
+            prism::logging::ReportProblem("", "volume file '" + file + "' not found", true);
+        }
+        if (desc) {
             InstanceDesc instance;
             instance.prototype = scene.addVolume(*desc);
             const GfMatrix4d world = transforms.GetLocalToWorldTransform(prim);
@@ -458,8 +465,10 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
                 file.Get(&asset, time);
                 params.texture = ResolvedLightTexture(asset, stage->GetPathResolverContext());
                 params.textureColorSpace = spaceOf(tags.texture, color::UntaggedColorInput::LightTexture);
-                // Strict mode only: the default has always lit without the texture, silently.
                 if (!asset.GetAssetPath().empty() && params.texture.empty()) {
+                    std::cerr << "PrismRT: could not resolve the texture '" << asset.GetAssetPath() << "' of the light "
+                              << placed.path << "; the light is rendered without it\n";
+                    // Strict mode only: the default has always lit without the texture.
                     prism::logging::ProblemScope problemScope(placed.path.GetString());
                     prism::logging::ReportProblem(asset.GetAssetPath(),
                         "texture file not found; the light is rendered without it", true);

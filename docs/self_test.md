@@ -50,7 +50,7 @@ One text file: a readable summary, then the same content as JSON.
 - The operating system, the CPU and its threads, and the memory size.
 - For each Vulkan GPU: name, vendor, driver and driver version, API version, memory, and the extensions, limits and features PrismRT uses. For Metal, the device name.
 - The names (not the values) of the `PRISM_*`, `VK_*` and `OCIO` environment variables that are set.
-- Each test's result, numbers, error messages and the renderer's warnings.
+- Each test's result, numbers, error messages and what the renderer printed meanwhile (at most 30 lines).
 
 The user, host and domain names of the machine are removed from every text. From a line with a path or an e-mail address, the rest of the line is removed too (the file name of a PrismRT source file is kept: it says where a shader failed). Read the file before you share it.
 

@@ -176,7 +176,7 @@ These settings change the noise and speed, not the converged image, except `maxD
 | `prism:device:cacheRecentUseHours` | -1 (`PRISM_CACHE_RECENT_USE_HOURS`) | -1 to 36500 | `--cache-recent-use-hours` | None | Files used within this many hours stay even above the size limit. 0 turns this off; -1 means 24 |
 | `prism:device:cacheMinFreeGB` | 0 (`PRISM_CACHE_MIN_FREE_GB`) | 0 to 1048576 | `--cache-min-free-gb` | None | Disk space the caches leave free, in GiB; 0 is automatic |
 | `prism:device:gpuPreparationPreview` | true (`PRISM_GPU_PREPARATION_PREVIEW`) | | Hydra | None | Renders on the CPU while the GPU prepares the scene |
-| `prism:device:cpuReservedThreads` | 2 (`PRISM_CPU_RESERVED_THREADS`) | 0 to 1024 | `--cpu-reserved-threads` | None | CPU threads a render leaves free for the host, 0 or more (at least one thread always renders). A value outside the range is not clamped in Hydra, which warns once and keeps the previous count; the command line and a RenderSettings prim there report an error for a negative one. The image is the same |
+| `prism:device:cpuReservedThreads` | 2 (`PRISM_CPU_RESERVED_THREADS`) | 0 to 1024 | `--cpu-reserved-threads` | None | CPU threads a render leaves free for the host, 0 or more (at least one thread always renders). The command line leaves none free unless a flag, a RenderSettings prim or the variable says so. A value outside the range is not clamped in Hydra, which warns once and keeps the previous count; the command line and a RenderSettings prim there report an error for a negative one. The image is the same |
 | `prism:device:cpuWorkerPriority` | `normal` (`PRISM_CPU_WORKER_PRIORITY`) | | `--cpu-worker-priority` | None | `normal` or `below`: the CPU render threads' priority on Windows. `below` keeps other programs responsive at some cost in render speed on a busy machine. The image is the same; no effect on other platforms |
 | `prism:device:gpuPreparationPreviewMaxMiB` | 8192 (`PRISM_GPU_PREPARATION_PREVIEW_MAX_MIB`) | 0 and up | Hydra | None | Skips that preview for scenes with more CPU geometry than this; 0 never skips |
 | `prism:device:backgroundPreparation` | `publish` | | Hydra | None | What PrismRT prepares between the host's calls: `off`, `publish` or `full`. See [Third-party hosts](hydra_internals.md#third-party-hosts) |
@@ -413,6 +413,7 @@ PrismRT: strict mode: 1 material problem
 | A material fails to load | Image written, exit status 1 | No image, exit status 1 |
 | A material texture is missing or unreadable | Image written, exit status 0 | No image, exit status 1 |
 | A dome or rect light texture is missing | Image written, exit status 0 | No image, exit status 1 |
+| The `.vdb` file of a volume is missing | Image written without the volume, exit status 0 | No image, exit status 1 |
 | A UDIM texture has no tiles | Image written without the texture, exit status 0, with a warning | No image, exit status 1 |
 | The surface output of a USD material is connected to something that does not exist, or `outputs:surface` to a shader without an `info:id` (another renderer's) | Image written with `displayColor`, exit status 0, no message | No image, exit status 1 |
 | A [file format plugin of your own](gltf.md#loaders) drops or replaces data of a glTF or OBJ file (command line, Python) | Image written, exit status 0 | No image, exit status 1 |

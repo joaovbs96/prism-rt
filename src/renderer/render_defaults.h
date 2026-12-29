@@ -69,6 +69,7 @@ struct EnvironmentSettings {
     CpuWorkerPriority cpuWorkerPriority = CpuWorkerPriority::Normal;
     // PRISM_CPU_RESERVED_THREADS: hardware threads a CPU pass leaves free.
     int cpuReservedThreads = kCpuReservedThreads;
+    bool cpuReservedThreadsSet = false; // the variable is set, if only to the default
     // PRISM_KEEP_PASS_SCRATCH (0 or 1); -1 when unset: the front end's own
     // default (on in interactive Hydra hosts).
     int keepPassScratch = -1;
@@ -233,7 +234,10 @@ inline EnvironmentSettings const& FromEnvironment()
             std::fprintf(stderr, "PrismRT: PRISM_DEVICE must be auto, cpu, vulkan or metal; using auto\n");
         if (const char* v = text("PRISM_CPU_WORKER_PRIORITY"); v && !ParseCpuWorkerPriority(v, &result.cpuWorkerPriority))
             std::fprintf(stderr, "PrismRT: PRISM_CPU_WORKER_PRIORITY must be normal or below; using normal\n");
-        if (const char* v = text("PRISM_CPU_RESERVED_THREADS")) result.cpuReservedThreads = ClampCpuReservedThreads(std::atoll(v));
+        if (const char* v = text("PRISM_CPU_RESERVED_THREADS")) {
+            result.cpuReservedThreads = ClampCpuReservedThreads(std::atoll(v));
+            result.cpuReservedThreadsSet = true;
+        }
         if (const char* v = text("PRISM_KEEP_PASS_SCRATCH")) result.keepPassScratch = std::string_view(v) != "0";
         if (const char* v = text("PRISM_PREVIEW_HOLD_MS")) result.previewHoldMs = int(std::clamp(std::atoll(v), 0ll, 2000ll));
         return result;

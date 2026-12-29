@@ -1072,10 +1072,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_self_test_report COMMAND prism_self_test_report_test)
     set_tests_properties(prism_self_test_report PROPERTIES ENVIRONMENT "${_prism_test_environment}")
     add_test(NAME prism_cli_self_test
-        COMMAND PrismRT --self-test "${CMAKE_BINARY_DIR}/cli_self_test_$<CONFIG>.txt")
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_self_test_$<CONFIG>.txt
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_output.cmake)
     set_tests_properties(prism_cli_self_test PROPERTIES
-        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DISABLE_METAL=1"
-        PASS_REGULAR_EXPRESSION "Result: passed" TIMEOUT 900)
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DISABLE_METAL=1" TIMEOUT 900)
     add_test(NAME prism_cli_self_test_keeps_files
         COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
             -DOUTPUT=${CMAKE_BINARY_DIR}/cli_self_test_keeps_$<CONFIG>.usda
@@ -1897,6 +1898,42 @@ add_test(NAME prism_cli_profile
         "-DCAMERA=--camera /World/Camera" "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_profile"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_profile.cmake")
 set_tests_properties(prism_cli_profile PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+set(_prism_cpu_threads_compare)
+if(TARGET prism_compare_images)
+    set(_prism_cpu_threads_compare -DCOMPARE=$<TARGET_FILE:prism_compare_images>)
+endif()
+add_test(NAME prism_cli_cpu_threads
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_cpu_threads" ${_prism_cpu_threads_compare}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_cpu_threads.cmake")
+set_tests_properties(prism_cli_cpu_threads PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+if(TARGET prism_usd)
+    add_executable(prism_early_prewarm_cache_test tests/unit/sdk/early_prewarm_cache_test.cpp)
+    target_link_libraries(prism_early_prewarm_cache_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
+    add_test(NAME prism_early_prewarm_cache_test COMMAND prism_early_prewarm_cache_test)
+    set_tests_properties(prism_early_prewarm_cache_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
+add_test(NAME prism_cli_cache_unusable
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/QuadTest.usda" "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_cache_unusable"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_cache_unusable.cmake")
+set_tests_properties(prism_cli_cache_unusable PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+add_test(NAME prism_cli_warnings
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DASSETS=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes" "-DTESTS=${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_warnings"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_warnings.cmake")
+set_tests_properties(prism_cli_warnings PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+add_test(NAME prism_cli_help_scene_formats COMMAND PrismRT --help)
+set_tests_properties(prism_cli_help_scene_formats PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+    PASS_REGULAR_EXPRESSION "USD, glTF, GLB, OBJ; pbrt-v4 .*Mitsuba 3 .*docs/scene_plugins.md")
+add_test(NAME prism_cli_errors
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DASSETS=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes" "-DTESTS=${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_errors" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_errors.cmake")
+set_tests_properties(prism_cli_errors PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
 add_executable(prism_strict_mode_test tests/unit/scene/strict_mode_test.cpp)
 target_link_libraries(prism_strict_mode_test PRIVATE prism)
 add_test(NAME prism_strict_mode_test COMMAND prism_strict_mode_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/strict")
@@ -1936,7 +1973,7 @@ foreach(_case
     string(REPLACE ";" " " _camera_text "${_camera}")
     set(_strict_args -DPRISMRT=$<TARGET_FILE:PrismRT> "-DSCENE=${_prism_strict_dir}/${_scene}"
         "-DCAMERA=${_camera_text}" "-DOUTPUT=${CMAKE_BINARY_DIR}/strict_${_name}")
-    # What the default run renders around without a word (a dome or light texture that is
+    # What the default run renders around with exit status 0 (a dome or light texture that is
     # missing, a UDIM family without tiles, a surface without a shader for PrismRT): only --strict fails on it.
     if(_name MATCHES "^usd_(dome_missing|light_texture_missing|udim_no_tiles|surface_dangling|surface_other_renderer)$")
         list(APPEND _strict_args -DSTRICT_ONLY=1)

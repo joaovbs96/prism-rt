@@ -4840,6 +4840,15 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
     set_tests_properties(prism_hydra_volume_updates PROPERTIES FIXTURES_REQUIRED prism_volume_fixture
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
 
+    # --strict fails on the missing file.
+    add_test(NAME prism_cli_strict_volume_missing
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+            "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/volume_missing_file.usda"
+            "-DCAMERA=--camera /World/Camera" "-DOUTPUT=${CMAKE_BINARY_DIR}/strict_volume_missing" -DSTRICT_ONLY=1
+            -DEXPECT_MATERIAL=/World/Group/Cloud -DEXPECT_FILE=./no_such_file.vdb
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_strict.cmake")
+    set_tests_properties(prism_cli_strict_volume_missing PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        TIMEOUT 300)
     # Warnings of both front ends: a missing file, an ignored field, motion while the shutter is open.
     configure_file(tests/hydra/fixtures/volume_moving.usda.in "${_prism_volume_fixture}/volume_moving.usda" COPYONLY)
     foreach(_case "missing_file:volume_missing_file.usda:does not resolve"

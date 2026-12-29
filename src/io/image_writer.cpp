@@ -332,6 +332,9 @@ void WriteImage(std::string const &path, Image const &image,
     const std::string extension = Lower(Utf8(Utf8Path(path).extension()));
     const bool floatFile = (extension == ".tif" || extension == ".tiff") && (fileBits == 0 || fileBits == 32);
     if (!floatFile) EncodeForDisplay(encoded.data(), pixels, channels, color);
+    // Radiance files are usually read as scene-linear light, an environment's for example.
+    if ((extension == ".hdr" || extension == ".rgbe") && warnings)
+        warnings->push_back(path + " holds the display colours, clipped at 1, not scene-linear values (EXR and float TIFF do)");
     // 8-bit formats hold no data window: a crop is written as its pixels.
     OIIO::ImageSpec spec(image.width, image.height, channels, OIIO::TypeDesc::FLOAT);
     // OpenImageIO applies the dither only where it converts to 8 bits; a data

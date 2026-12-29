@@ -7,6 +7,7 @@
 #include "progress_printer.h"
 #include "startup_banner.h"
 #include "cache_commands.h"
+#include "usd_messages.h"
 #include <prism/backdrop.h>
 #include <prism/gltf.h>
 #include <prism/io.h>
@@ -37,9 +38,11 @@
 #include "usd/material_service/material_service.h"
 #include "material/material_environment.h"
 #include "selftest/self_test.h"
+#include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdRender/settings.h>
+#include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/sdf/fileFormat.h>
 #include <pxr/base/plug/plugin.h>
@@ -59,12 +62,18 @@
 #include <set>
 #include <tuple>
 #include <type_traits>
+#include <OpenImageIO/imageio.h>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
 #include "core/progress.h"
 #include "core/utf8_path.h"
 #include "core/render_profile.h"
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 PXR_NAMESPACE_USING_DIRECTIVE
 
 using namespace cli;
@@ -92,6 +101,59 @@ SdfPath FindGltfStageCamera(UsdStageRefPtr const& stage, std::string const& name
         infos.push_back(camera.info);
     }
     return cameras[size_t(&prism::gltf::FindCamera(infos, name) - infos.data())].path;
+}
+
+// " (its cameras: ...)" with the prim paths of the stage's cameras, for a message.
+std::string ListCameras(UsdStageRefPtr const& stage)
+{
+    if (!stage) return {};
+    constexpr size_t kListed = 20;
+    std::vector<std::string> names;
+    for (UsdPrim const& prim : stage->Traverse(UsdTraverseInstanceProxies()))
+        if (prim.IsA<UsdGeomCamera>()) names.push_back(prim.GetPath().GetString());
+    if (names.empty()) return " (it has no cameras)";
+    std::string list;
+    for (size_t i = 0; i < std::min(names.size(), kListed); ++i) list += (i ? ", " : "") + names[i];
+    if (names.size() > kListed) list += " and " + std::to_string(names.size() - kListed) + " more";
+    return " (its cameras: " + list + ")";
+}
+
+// Whether the process may write the file or the folder. On Windows only a file's read-only
+// attribute counts: its access rights show when the image is written.
+bool MayWrite(std::filesystem::path const& path)
+{
+#ifdef _WIN32
+    return _waccess(path.c_str(), 2) == 0;
+#else
+    return access(path.c_str(), W_OK) == 0;
+#endif
+}
+
+// Throws when an image cannot be written to `output`: its extension names no format, or the
+// file or the nearest folder that exists cannot be written. The missing folders are made when
+// the image is written.
+void CheckOutput(std::string const& output)
+{
+    const std::filesystem::path path = prism::Utf8Path(output);
+    auto fail = [&](std::string const& why) { throw std::runtime_error("Cannot write image " + output + ": " + why); };
+    std::error_code error;
+    if (std::filesystem::is_directory(path, error)) fail("it is a folder");
+    if (!OIIO::ImageOutput::create(output)) {
+        (void)OIIO::geterror();
+        const std::string extension = prism::Utf8(path.extension());
+        std::string formats;
+        for (auto const& format : prism::cli::ImageOutputFormats()) formats += (formats.empty() ? "" : ", ") + format;
+        fail((extension.empty() ? "the name has no extension" : "'" + extension + "' is not an image format it can write") +
+             " (formats: " + formats + ")");
+    }
+    if (std::filesystem::exists(path, error)) {
+        if (!MayWrite(path)) fail("the file cannot be written");
+        return;
+    }
+    std::filesystem::path folder = std::filesystem::absolute(path, error).parent_path();
+    while (!std::filesystem::exists(folder, error) && folder.has_relative_path()) folder = folder.parent_path();
+    if (!std::filesystem::is_directory(folder, error)) fail(prism::Utf8(folder) + " is not a folder");
+    if (!MayWrite(folder)) fail("the folder " + prism::Utf8(folder) + " cannot be written");
 }
 
 }
@@ -223,6 +285,7 @@ int runStandaloneCli(int argc, char** argv) {
                     if (!o.renderSettings.empty()) throw std::runtime_error("--render-settings requires a USD scene");
                     if (isObj && !o.camera.empty())
                         throw std::runtime_error("--camera prim paths require a USD scene");
+                    const prism::cli::UsdMessagesPause pause;
                     stage = prism::usd::OpenSceneFile(prism::Utf8Path(o.scene), o.gltfVariant, o.strict);
                     if (isGltf && !o.camera.empty()) o.camera = FindGltfStageCamera(stage, o.camera).GetString();
                 } else {
@@ -283,8 +346,12 @@ int runStandaloneCli(int argc, char** argv) {
             if (job) view = job->base;
             if (!preview && !backdropCamera && o.camera.empty() && !explicitCamera) o.camera = view.camera.GetString();
             if (!preview && !backdropCamera && o.camera.empty() && !explicitCamera)
-                throw std::runtime_error("--scene and an explicit camera source are required (see --help)");
+                throw std::runtime_error("The scene names no camera to render" + ListCameras(stage) + ". Give " +
+                    (isObj ? "" : "--camera with a camera of the file, ") + "--camera-position x,y,z with "
+                    "--camera-target x,y,z, or --backdrop light, which frames the scene by itself");
             // A glTF scene's --camera names one of its cameras (picked after it loads).
+            if (stage && !o.camera.empty() && !SdfPath::IsValidPathString(o.camera))
+                throw std::runtime_error("--camera takes a prim path: " + o.camera + ListCameras(stage));
             view.camera = o.camera.empty() || nativeGltf ? SdfPath() : SdfPath(o.camera);
             // The authored data window applies to the requested size.
             view.width = o.width;
@@ -328,6 +395,11 @@ int runStandaloneCli(int argc, char** argv) {
             const std::string clipped = prism::output::ClipDataWindowToImage(view);
             if (!clipped.empty()) std::cerr << "PrismRT: " << clipped << '\n';
         }
+        // Before the scene loads: a render whose image cannot be written is lost. The GPU program
+        // report writes none.
+        const char* programReport = std::getenv("PRISM_GPU_PROGRAM_REPORT");
+        if (!(programReport && *programReport == '1'))
+            for (auto const& view : views) CheckOutput(view.output);
         const UsdTimeCode time = o.time ? UsdTimeCode(*o.time) : UsdTimeCode::Default();
         // Colour options from the flags and render settings; the config
         // defaults to the renderer's ($OCIO).
@@ -385,6 +457,14 @@ int runStandaloneCli(int argc, char** argv) {
         // Before anything loads: materials, lights and textures convert into
         // the working space as they are read.
         const prism::ColorInfo color = renderer.color();
+        // A display or view the config lacks falls back to a default, with a warning that lists
+        // the known ones: right for a scene's settings, not for a mistyped option.
+        if (o.given.count("--display") && !o.color.display.empty() && color.display != o.color.display)
+            throw std::runtime_error("--display: the OpenColorIO config has no display '" + o.color.display +
+                                     "' (its displays are listed above)");
+        if (o.given.count("--view") && !o.color.view.empty() && color.view != o.color.view)
+            throw std::runtime_error("--view: the display '" + color.display + "' has no view '" + o.color.view +
+                                     "' (its views are listed above)");
         if (o.banner) prism::cli::WriteBanner(prism::cli::BannerColorBlock(color));
         const double stageSeconds = seconds();
         for (auto const& view : views) {
@@ -400,6 +480,9 @@ int runStandaloneCli(int argc, char** argv) {
         // :responsivity, which scales the colour as the Hydra delegate's
         // exposure compensation does), or the explicit look-at camera.
         auto stageCamera = [&](prism::output::RenderProductRequest const& view, prism::Shutter const& motion) {
+            const UsdPrim prim = stage->GetPrimAtPath(view.camera);
+            if (!prim || !prim.IsA<UsdGeomCamera>())
+                throw std::runtime_error("The scene has no camera " + view.camera.GetString() + ListCameras(stage));
             prism::CameraDesc desc = prism::usd::LoadCamera(stage, view.camera, time, motion);
             // The file's vertical field of view (or magnification) with the image's aspect ratio.
             if (isGltf) desc.horizontalAperture = desc.verticalAperture * float(view.width) / float(view.height);
@@ -453,7 +536,6 @@ int runStandaloneCli(int argc, char** argv) {
         }
         // Before the scene loads its textures (GPU texture copies).
         prism::device::RequestTextureCopiesFor(o.device);
-        const char* programReport = std::getenv("PRISM_GPU_PROGRAM_REPORT");
         const char* earlySetting = std::getenv("PRISM_CLI_EARLY_DEVICE");
         // A GPU device is created while the scene loads: it then compiles
         // shaders as the materials compile. PRISM_CLI_EARLY_DEVICE=0 and the
@@ -655,8 +737,6 @@ int runStandaloneCli(int argc, char** argv) {
         // each view.
         prism::SessionOptions sessionOptions;
         sessionOptions.device = o.device;
-        sessionOptions.progressive.cpuWorkerPriority = o.cpuWorkerPriority;
-        sessionOptions.progressive.cpuReservedThreads = o.cpuReservedThreads;
         prism::RenderSettings& settings = sessionOptions.settings;
         settings.samples = o.samples;
         settings.adaptiveThreshold = o.adaptiveThreshold;
@@ -688,6 +768,7 @@ int runStandaloneCli(int argc, char** argv) {
         sessionOptions.materialAovs = materialAovNames;
         progress.Stage("Creating the render device");
         prism::Session session = renderer.createSession(scene, sessionOptions);
+        prism::detail::SessionAccess::setRenderThreads(session, o.ReservedThreads(), o.cpuWorkerPriority);
         progress.Stage("");
         const prism::DeviceInfo deviceInfo = session.device();
         std::cout << "Rendering on " << DeviceName(deviceInfo.kind) << " device: " << deviceInfo.name << '\n';
@@ -801,6 +882,7 @@ int runStandaloneCli(int argc, char** argv) {
         const prism::RendererStats stats = renderer.stats();
         const char* profileEnv = std::getenv("PRISM_PROFILE");
         if (o.profile || (profileEnv && *profileEnv == '1')) {
+        const auto renderThreads = prism::detail::SessionAccess::renderThreads(session);
         std::cout << "[PrismProfile] {\"stageSeconds\":" << stageSeconds
                   << ",\"loadSeconds\":" << loadSeconds
                   << ",\"renderSeconds\":" << renderSeconds
@@ -810,6 +892,8 @@ int runStandaloneCli(int argc, char** argv) {
                   << ",\"outputSeconds\":" << outputSeconds
                   << ",\"denoiseMilliseconds\":" << denoiseMilliseconds
                   << ",\"denoiser\":\"" << denoiserName << "\""
+                  << ",\"renderThreads\":" << renderThreads.concurrency
+                  << ",\"renderThreadPriority\":\"" << prism::CpuWorkerPriorityName(renderThreads.priority) << "\""
                   << ",\"textureFiltering\":\"" << o.textureFiltering << "\""
                   << ",\"texturePrepareCalls\":" << stats.texturePrepareCalls
                   << ",\"textureMemoryCacheHits\":" << stats.textureMemoryCacheHits
