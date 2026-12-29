@@ -204,15 +204,15 @@ renderer = prism.Renderer(renderer_options)
 
 scene_options = prism.SceneOptions.from_environment()
 file.apply_to(scene_options)
-scene = renderer.create_scene(scene_options)
-prism.usd.load(scene, "shot.usda", included_purposes=file.included_purposes,
+shot = renderer.create_scene(scene_options)
+prism.usd.load(shot, "shot.usda", included_purposes=file.included_purposes,
                binding_purposes=file.material_binding_purposes)
-scene.commit()
+shot.commit()
 
 options = prism.SessionOptions.from_environment()
 file.apply_to(options)          # device, render settings, denoising, resolution, data window
 options.camera_desc = prism.usd.load_camera("shot.usda", file.view.camera)
-session = renderer.create_session(scene, options, samples=64)   # your own values last
+session = renderer.create_session(shot, options, samples=64)   # your own values last
 ```
 
 - The result has the prim's `view` (camera, resolution, data window), its raster `products` (output path and vars), `included_purposes`, `material_binding_purposes`, `rendering_color_space`, and one attribute per `prism:*` setting that applies to a render: `None` unless the prim authors it.
@@ -229,7 +229,7 @@ for product in file.products:
     options.pixel_aspect_ratio = product.pixel_aspect_ratio
     options.conform_policy = product.conform_policy
     options.aovs = list(dict.fromkeys(var.aov for var in product.vars if var.aov is not None))
-    result = renderer.create_session(scene, options).render()
+    result = renderer.create_session(shot, options).render()
     warnings = prism.usd.write_product(product, result)   # renderer: the one that rendered it
 ```
 
@@ -292,6 +292,8 @@ See [In-memory textures](in_memory_textures.md).
 ### Textures from arrays
 
 ```python
+tiles = (np.indices((256, 256)) // 32).sum(axis=0) % 2
+array = np.where(tiles[..., None], (230, 180, 30), (30, 60, 160)).astype(np.uint8)   # (256, 256, 3)
 scene.set_image("checker", array, color_space="srgb_texture")
 ```
 
@@ -323,16 +325,16 @@ A list of `(time, value)` pairs is a time-sampled value. Transforms, mesh points
 Declare material values as outputs and render them as images. [`bake.mtlx`](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/assets/bake.mtlx) and [`paint.mtlx`](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/assets/paint.mtlx) are in `examples/python/assets`. Both are standard surface materials, so the same input names serve for the floor and the ball:
 
 ```python
-scene = r.create_scene(material_outputs={"base_color": "base_color",         # a surface shader input
-                                         "roughness": "specular_roughness"})  # for every material
-# ... the first render's setup, with the ball's material from paint.mtlx
-ball = scene.add_material(mtlx_file="paint.mtlx", name="paint")
-scene.set_materials("ball", [ball])
-mat = scene.add_material(mtlx_file="bake.mtlx", name="bake",
-                         outputs={"normal_ts": "NG_bake/normalmap1/in"})  # a MaterialX element path
-scene.set_materials("floor", [mat])
-scene.commit()
-session = r.create_session(scene, device="cpu", width=1024, height=1024, camera="main", aovs=[],
+aov_scene = r.create_scene(material_outputs={"base_color": "base_color",         # a surface shader input
+                                             "roughness": "specular_roughness"})  # for every material
+# ... the first render's setup, on aov_scene; then the materials of the ball and the floor
+ball = aov_scene.add_material(mtlx_file="paint.mtlx", name="paint")
+aov_scene.set_materials("ball", [ball])
+mat = aov_scene.add_material(mtlx_file="bake.mtlx", name="bake",
+                             outputs={"normal_ts": "NG_bake/normalmap1/in"})  # a MaterialX element path
+aov_scene.set_materials("floor", [mat])
+aov_scene.commit()
+session = r.create_session(aov_scene, device="cpu", width=1024, height=1024, camera="main", aovs=[],
                            material_aovs=["base_color", "roughness", "normal_ts"], samples=1)
 result = session.render()
 roughness = np.asarray(result.material_aovs["roughness"])   # (1024, 1024, 1) float32
@@ -345,7 +347,7 @@ prism.io.write("bake.exr", result, multi_part=True)
 - `r.create_scene(material_outputs=...)` declares outputs for every material that has the source, including USD, glTF and OBJ materials. A USD path names the NodeGraph, the shader and the input: `"NG/Mul/in2"`.
 - Values are taken once, at the first hit of each pixel centre. Samples, exposure and denoising do not affect them.
 - Misses and materials without the output give 0. An output that fails to compile gives NaN and a diagnostic.
-- `scene.material_outputs("bake")` returns the type, channel count and validity of each output. In a progressive session, read the AOVs with `session.material_aov(name)`.
+- `aov_scene.material_outputs("bake")` returns the type, channel count and validity of each output. In a progressive session, read the AOVs with `session.material_aov(name)`.
 
 <figure class="pr-compare" markdown="span">
   ![A glossy blue ball on a checkered floor, lit](images/guides/python_material_aov_beauty.jpg){ loading=lazy data-label="colour" }
@@ -384,7 +386,7 @@ params.update()                           # scene.commit()
 ## Dictionaries
 
 ```python
-scene = prism.Scene.from_dict(r, {
+small_scene = prism.Scene.from_dict(r, {
     "materials": {"red": {"diffuse": (0.8, 0.1, 0.1)}},
     "meshes": {"floor_mesh": {"points": points, "indices": indices}},
     "instances": {"floor": {"prototype": "floor_mesh", "materials": [{"ref": "red"}]}},
@@ -392,10 +394,10 @@ scene = prism.Scene.from_dict(r, {
     "environments": {"sky": {"color": (0.05, 0.05, 0.05)}},
     "cameras": {"main": {"look_at": {"eye": (0, 0, 5), "target": (0, 0, 0), "vertical_fov": 40}}},
 })
-scene.commit()
+small_scene.commit()
 ```
 
-The sections are `materials`, `meshes`, `spheres`, `curves`, `volumes`, `instances`, `lights`, `environments` and `cameras`; `options` holds the scene's options. The entries are the keywords of the `add_*` calls. A section is a dictionary by name, or a list of entries with `name`. References are names or `{"ref": name}`, in any order. Errors name the key path, such as `scene.instances['floor'].materials[0]`. `scene.to_dict()` returns the same form.
+The sections are `materials`, `meshes`, `spheres`, `curves`, `volumes`, `instances`, `lights`, `environments` and `cameras`; `options` holds the scene's options. The entries are the keywords of the `add_*` calls. A section is a dictionary by name, or a list of entries with `name`. References are names or `{"ref": name}`, in any order. Errors name the key path, such as `scene.instances['floor'].materials[0]`. `small_scene.to_dict()` returns the same form.
 
 ## Sessions, progress and cancellation
 
@@ -464,19 +466,19 @@ UNLIT = """<?xml version="1.0"?>
   <surfacematerial name="bake_unlit" type="material"><input name="surfaceshader" type="surfaceshader" nodename="unlit" /></surfacematerial>
 </materialx>"""
 
-r = prism.Renderer(working_space="lin_rec709")
-scene = r.create_scene()
-scene.add_material(mtlx_string=UNLIT, name="bake_unlit")           # an unlit material: emission_color is the value
-scene.add_mesh(np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], np.float32),
-               indices=np.array([[0, 1, 2], [0, 2, 3]], np.int32),
-               uvs=np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32), name="quad")
-scene.add_instance("quad", materials=["bake_unlit"], name="quad_instance")
+bake_renderer = prism.Renderer(working_space="lin_rec709")
+bake_scene = bake_renderer.create_scene()
+bake_scene.add_material(mtlx_string=UNLIT, name="bake_unlit")      # an unlit material: emission_color is the value
+bake_scene.add_mesh(np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], np.float32),
+                    indices=np.array([[0, 1, 2], [0, 2, 3]], np.int32),
+                    uvs=np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32), name="quad")
+bake_scene.add_instance("quad", materials=["bake_unlit"], name="quad_instance")
 # an orthographic camera that sees exactly the unit quad (apertures are in tenths of a unit)
-scene.add_camera(prism.Camera.look_at((0.5, 0.5, 1), (0.5, 0.5, 0), up=(0, 1, 0), projection="orthographic",
-                                      horizontal_aperture=10, vertical_aperture=10), name="bake")
-scene.commit()
-session = r.create_session(
-    scene, device="cpu", width=1280, height=1280, camera="bake", aovs=["color"],
+bake_scene.add_camera(prism.Camera.look_at((0.5, 0.5, 1), (0.5, 0.5, 0), up=(0, 1, 0), projection="orthographic",
+                                           horizontal_aperture=10, vertical_aperture=10), name="bake")
+bake_scene.commit()
+session = bake_renderer.create_session(
+    bake_scene, device="cpu", width=1280, height=1280, camera="bake", aovs=["color"],
     samples=1, adaptive_threshold=0.0,
     pixel_sampling=prism.PixelSampling.Center,
     texture_filtering=prism.TextureFiltering.Bilinear)
@@ -508,9 +510,10 @@ prism.io.write("bake.exr", result)
 
 ### UV layouts
 
-A session with `uv_layout=` renders texels directly, without a camera. Here the mesh also has `counts` and `uvs`:
+A session with `uv_layout=` renders texels directly, without a camera. This one uses the first render's `scene`, with its floor as polygons:
 
 ```python
+counts = np.array([3, 3], np.int32)      # the vertices of each face
 mat = scene.add_material(mtlx_file="paint.mtlx", outputs=["base_color", "specular_roughness"])
 scene.add_mesh(points, indices=indices, counts=counts, uvs=uvs, name="body")
 inst = scene.add_instance("body", materials=[mat])
