@@ -1050,7 +1050,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         set_tests_properties(prism_sample_${_name}_not_black PROPERTIES FIXTURES_REQUIRED prism_parity_sample_${_name})
     endforeach()
 
-    # The sample materials, on the shaderball: the picture is not black, and not the magenta of a material that fails.
+    # The sample materials, on the shaderball. The mean of an area inside the ball, left of its opening, is the
+    # material's own: the ball without the material and the background alone are far from it.
+    set(_prism_sample_material_means "open_pbr_car_paint|0.235")
     foreach(_name IN LISTS PRISM_SAMPLE_MATERIALS)
         set(_image "${CMAKE_BINARY_DIR}/sample_materials/${_name}.exr")
         add_test(NAME prism_sample_material_${_name}
@@ -1059,9 +1061,21 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         set_tests_properties(prism_sample_material_${_name} PROPERTIES
             ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1"
             FAIL_REGULAR_EXPRESSION "error material" FIXTURES_SETUP prism_sample_material_${_name})
-        add_test(NAME prism_sample_material_${_name}_not_black
-            COMMAND prism_compare_images "${_image}" --expect-mean 0 --mean-tolerance 1000 --min-peak 0.05)
-        set_tests_properties(prism_sample_material_${_name}_not_black PROPERTIES
+        set(_mean 0)
+        set(_tolerance 1000)
+        foreach(_case IN LISTS _prism_sample_material_means)
+            if(_case MATCHES "^${_name}\\|(.+)$")
+                set(_mean "${CMAKE_MATCH_1}")
+                set(_tolerance 0.05)
+            endif()
+        endforeach()
+        if(_mean EQUAL 0)
+            message(WARNING "No expected mean for the sample material ${_name} (cmake/PrismRenderTests.cmake)")
+        endif()
+        add_test(NAME prism_sample_material_${_name}_on_ball
+            COMMAND prism_compare_images "${_image}" --expect-mean ${_mean} --mean-tolerance ${_tolerance}
+                --min-peak 0.05 --crop 11 11 20 27)
+        set_tests_properties(prism_sample_material_${_name}_on_ball PROPERTIES
             FIXTURES_REQUIRED prism_sample_material_${_name})
     endforeach()
 
