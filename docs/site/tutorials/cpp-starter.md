@@ -145,7 +145,7 @@ scene.commit();
 ```
 
 ```
-cmake -S examples/cpp/hello_render -B build-hello -DHELLO_RENDER_USD=ON "-DCMAKE_PREFIX_PATH=<prefix>;<OpenUSD prefix>;<dependency prefixes>"
+cmake -S examples/cpp/hello_render -B build-hello -DHELLO_RENDER_USD=ON -DCMAKE_PREFIX_PATH=<prefix>
 cmake --build build-hello --config RelWithDebInfo
 build-hello/hello_usd scene.usda /World/Camera out.ppm
 ```
@@ -157,7 +157,7 @@ On Windows, the program is `build-hello\RelWithDebInfo\hello_usd.exe`.
   <figcaption markdown="span">`hello_usd assets/scenes/CornellBox.usda /World/Camera out.ppm`, with `samples = 1024`; the example uses 64.</figcaption>
 </figure>
 
-Use the OpenUSD build that PrismRT was built with or, with a release package, an OpenUSD install of the same version ([C++ SDK](../../sdk.md#use-it-from-a-release-package)). The dependency prefixes are those of MaterialX, the image libraries, Embree, oneTBB and OpenSubdiv. Python 3.12 with its development files is also necessary.
+With an install of your own build, CMake finds the OpenUSD that PrismRT was built with. A release package has no OpenUSD headers: use `"-DCMAKE_PREFIX_PATH=<prefix>;<OpenUSD prefix>"` with an OpenUSD install of the same version ([C++ SDK](../../sdk.md#use-it-from-a-release-package)). Python 3.12 with its development files is also necessary.
 
 ## Next
 

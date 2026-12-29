@@ -467,6 +467,7 @@ A session can render an input of a MaterialX material, for example the base colo
 
 - `Scene::diagnostics()` lists the problems of the last commit, such as failed materials and missing textures.
 - `SceneOptions::strict` makes `commit()` throw on these problems. It is off by default: `commit()` succeeds, a failed material renders with the magenta error material, and `Scene::diagnostics()` holds an `Error` entry for it. This default is part of the 1.x contract, as are the [command-line exit status](site/cli.md#exit-status) and the Hydra delegate's behaviour (warnings, no strict mode).
+- A `MaterialXFile` whose `path` does not exist is different: every `commit()` throws `NotFound` until you remove the material or the file exists.
 - `RendererOptions::log` receives the renderer's and the devices' messages, from any thread. Without it, they go to the standard error stream. `logLevel` filters them, and `debugCategories` (`"mdl"`, `"gpu"`, `"lights"`) adds debug output.
 - `commit()` also prints each diagnostic to the standard error stream; read them from `Scene::diagnostics()`.
 
