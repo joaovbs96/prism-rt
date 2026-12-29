@@ -514,7 +514,7 @@ jobs:
 
       - name: Check the docs against tools/deps.json
         run: python3 tools/check_deps.py
-      - name: Fetch the larger sample scenes
+      - name: Fetch the sample scenes
         run: python3 tools/ci/retry.py -- python3 tools/fetch_samples.py
       - name: Check that GitHub has the viewer's commits
         run: python3 tools/ci/check_viewer_commits.py
@@ -764,7 +764,7 @@ jobs:
           env -i HOME="$HOME" PATH=/usr/bin:/bin PRISM_DEVICE=cpu PRISM_CACHE_DIR="$dir/cache" \
             "./$top/list_devices.sh"
           env -i HOME="$HOME" PATH=/usr/bin:/bin PRISM_DEVICE=cpu PRISM_CACHE_DIR="$dir/cache" \
-            "./$top/prism_render.sh" --scene "$dir/$top/bin/assets/scenes/CornellBox.usda" --camera /World/Camera \
+            "./$top/prism_render.sh" --scene "$dir/$top/bin/assets/scenes/CornellBox/CornellBox.usda" --camera /World/Camera \
             --spp 4 --adaptive-threshold 0 --width 128 --height 128 --output "$dir/smoke.png"
           test -s "$dir/smoke.png"
           # VERSION.txt names the commit and the version (no dev suffix).

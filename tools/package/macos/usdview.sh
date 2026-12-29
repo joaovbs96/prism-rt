@@ -15,6 +15,6 @@ export PRISM_USDVIEW_COLOR_CORRECTION="${PRISM_USDVIEW_COLOR_CORRECTION:-openCol
 export PRISM_USDVIEW_DEFAULT_DOME_LIGHT="${PRISM_USDVIEW_DEFAULT_DOME_LIGHT:-on}"
 if [ $# -eq 0 ] || [ "${1#-}" != "$1" ]; then
     exec "$PRISM_PKG/python/bin/python3" "$PRISM_PKG/usd/bin/usdview" \
-        "$PRISM_PKG/bin/assets/scenes/CornellBox.usda" --camera /World/Camera "$@" --renderer PrismRT
+        "$PRISM_PKG/bin/assets/scenes/CornellBox/CornellBox.usda" --camera /World/Camera "$@" --renderer PrismRT
 fi
 exec "$PRISM_PKG/python/bin/python3" "$PRISM_PKG/usd/bin/usdview" "$@" --renderer PrismRT

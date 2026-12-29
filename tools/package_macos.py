@@ -568,7 +568,7 @@ def check_render(package: Path) -> None:
     with tempfile.TemporaryDirectory() as directory:
         image = Path(directory) / "check.exr"
         result = subprocess.run(
-            [str(package / "prism_render.sh"), "--scene", str(package / "bin/assets/scenes/CornellBox.usda"),
+            [str(package / "prism_render.sh"), "--scene", str(package / "bin/assets/scenes/CornellBox/CornellBox.usda"),
              "--camera", "/World/Camera", "--device", "cpu", "--width", "32", "--height", "32", "--spp", "1",
              "--denoise", "none", "--output", str(image)],
             env={**os.environ, "PRISM_CACHE_DIR": str(Path(directory) / "cache")},

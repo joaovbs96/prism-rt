@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 WINDOWS, MACOS = sys.platform == "win32", sys.platform == "darwin"
-SCENE, CAMERA = "bin/assets/scenes/CornellBox.usda", "/World/Camera"
+SCENE, CAMERA = "bin/assets/scenes/CornellBox/CornellBox.usda", "/World/Camera"
 # What people start in the viewer's package (tools/package_viewer.py).
 VIEWER = ("PrismRT Viewer.exe" if WINDOWS else
           "PrismRT Viewer.app/Contents/MacOS/prismrt-viewer" if MACOS else "prism_viewer.sh")

@@ -41,7 +41,7 @@
 # layer holds Rust and the viewer's crates. It clones both at the commits of
 # tools/deps.json ("viewer"); --viewer-source and --viewer-host-source name
 # clones of your own at these commits (.git a folder). --skip-viewer leaves out
-# the viewer's package. The package needs the larger sample scenes (tools/fetch_samples.py).
+# the viewer's package. The package needs the sample scenes (tools/fetch_samples.py).
 # The archives are named prismrt-<version>-linux-x86_64 and
 # prismrt-viewer-<version>-linux-x86_64, their top-level folders
 # prismrt-<version> and prismrt-viewer-<version>; tools/ci/package_version.py
@@ -125,7 +125,7 @@ fi
 [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] ||
     echo "warning: uncommitted changes in $repo are not built (HEAD is)" >&2
 
-# The larger sample scenes go into the package, not into the wheels.
+# The sample scenes go into the package, not into the wheels.
 samples=0
 case "$package:$until" in
 1: | 1:prism-usdview | 1:package-usdview*)

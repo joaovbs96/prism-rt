@@ -150,8 +150,8 @@ run_package() {  # run_package <log> <command...>
 }
 
 # 4. The Cornell box twice on --device auto, the same pixels.
-scene=$package/bin/assets/scenes/CornellBox.usda
-[ -f "$scene" ] || fail "the package has no bin/assets/scenes/CornellBox.usda"
+scene=$package/bin/assets/scenes/CornellBox/CornellBox.usda
+[ -f "$scene" ] || fail "the package has no bin/assets/scenes/CornellBox/CornellBox.usda"
 render_args=(--scene "$scene" --camera /World/Camera --width 64 --height 64 --spp 4 --adaptive-threshold 0
              --seed 0)
 for name in a b; do
@@ -230,7 +230,7 @@ rm -rf "$work/moved package"
 mkdir -p "$(dirname "$moved")"
 mv "$package" "$moved"
 package=$moved
-scene=$package/bin/assets/scenes/CornellBox.usda
+scene=$package/bin/assets/scenes/CornellBox/CornellBox.usda
 render_args[1]=$scene
 run_package "$logs/render_moved.log" "$package/bin/PrismRT" "${render_args[@]}" --device auto \
         --output "$work/renders/moved.exr" ||

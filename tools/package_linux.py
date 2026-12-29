@@ -292,7 +292,7 @@ def check_render(package: Path) -> None:
     with tempfile.TemporaryDirectory() as directory:
         image = Path(directory) / "check.exr"
         result = subprocess.run(
-            [str(package / "prism_render.sh"), "--scene", str(package / "bin/assets/scenes/CornellBox.usda"),
+            [str(package / "prism_render.sh"), "--scene", str(package / "bin/assets/scenes/CornellBox/CornellBox.usda"),
              "--camera", "/World/Camera", "--device", "cpu", "--width", "32", "--height", "32", "--spp", "1",
              "--denoise", "none", "--output", str(image)],
             env={**os.environ, "PRISM_CACHE_DIR": str(Path(directory) / "cache")},
@@ -379,7 +379,7 @@ def check_usdview(package: Path) -> None:
         script = Path(directory) / "usdview_check.py"
         script.write_text(USDVIEW_CHECK, encoding="utf-8")
         result = subprocess.run([str(package / "prism_python.sh"), str(script),
-                                 str(package / "bin/assets/scenes/CornellBox.usda"), "/World/Camera"],
+                                 str(package / "bin/assets/scenes/CornellBox/CornellBox.usda"), "/World/Camera"],
                                 env=environment, capture_output=True, text=True, errors="replace", timeout=600)
         if result.returncode != 0:
             raise SystemExit(f"the package's usdview modules, Qt or delegate failed ({result.returncode}):\n"
@@ -485,9 +485,6 @@ def main() -> int:
     for name in ("libprism.so", "libprism_usd.so"):
         copy_file(stage_lib / name, package / "lib" / name, copied)
     copy_tree(stage_lib / "resources", package / "lib/resources", copied)
-    # A sample scene names the resources by the installed library directory.
-    sample = package / "bin/assets/scenes/ShaderballCarPaint.usda"
-    sample.write_bytes(sample.read_bytes().replace(b"/lib64/resources/", b"/lib/resources/"))
     if usdview:
         copy_tree(stage_lib / "usd/plugins", package / "lib/usd/plugins", copied)
     for optional in ("vk_oidn",):

@@ -283,7 +283,7 @@ if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -F
 & cmake --install $BuildDir --config $Configuration --prefix $stage | Out-Null
 if ($LASTEXITCODE) { throw "cmake --install failed: $LASTEXITCODE" }
 & (Join-Path $PythonRoot "python.exe") -I (Join-Path $PSScriptRoot "fetch_samples.py") --installed (Join-Path $stage "bin\assets")
-if ($LASTEXITCODE) { throw "The package needs the larger sample scenes (python tools\fetch_samples.py)" }
+if ($LASTEXITCODE) { throw "The package needs the sample scenes (python tools\fetch_samples.py)" }
 New-Item -ItemType Directory -Path (Join-Path $pkg "bin") | Out-Null
 Copy-Item -LiteralPath (Join-Path $stage "bin\PrismRT.exe") -Destination (Join-Path $pkg "bin")
 # The shared core and USD module, used by PrismRT.exe and hdPrism.dll alike.
@@ -756,7 +756,7 @@ $savedCache = $env:PRISM_CACHE_DIR
 $env:PRISM_CACHE_DIR = Join-Path $checkDir "cache"
 $savedPreference = $ErrorActionPreference; $ErrorActionPreference = "Continue"
 try {
-    & (Join-Path $pkg "prism_render.bat") --scene (Join-Path $pkg "bin\assets\scenes\CornellBox.usda") `
+    & (Join-Path $pkg "prism_render.bat") --scene (Join-Path $pkg "bin\assets\scenes\CornellBox\CornellBox.usda") `
         --camera /World/Camera --device cpu --width 32 --height 32 --spp 1 --denoise none `
         --output (Join-Path $checkDir "check.exr") *> $checkLog
     $checkExit = $LASTEXITCODE
