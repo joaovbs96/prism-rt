@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Tests tools/package_samples.py on a small made-up repository, and one with larger scenes: a zip for each scene and one with all,
-each with the files that its scenes name at the places where they look for them, the README's commands and
-cameras, and the credits of these files only. Files that are not committed are not packed, the same commit
-gives the same bytes, and a missing file, an absolute path, a stray file and a zip that is too large fail.
-The repository's own scenes are packed too, where git can read it. Also the buttons of the website
-(tools/site/hooks.py).
+"""Tests tools/package_samples.py on a small made-up samples repository: a zip for each scene, which is the scene's
+folder, and one with all of them and a README.md. Files that are not committed are not packed, the same commit gives
+the same bytes, and a missing file, an absolute path, a stray file and a zip that is too large fail. The fetched
+sample scenes are packed too, when they are there. Also the buttons of the website (tools/site/hooks.py).
 
 usage: package_samples_test.py
 """
@@ -43,42 +41,29 @@ def Xform "World" (
 }
 def "Render" { def RenderSettings "Settings" { rel camera = <%s> } }
 """
+README = "# %s\n\n%s\n\n![Picture](picture.jpg)\n"
 FILES = {
-    "assets/scenes/PlainBox.usda": SCENE % ("A box.", "", "asset a = @PlainBox_sky.exr@", "/World/Near"),
-    "assets/scenes/PlainBox_sky.exr": "sky",
-    # A folder of its own, tiles, and files outside assets/scenes, one of them named by another.
-    "assets/scenes/USDBall2.usda": SCENE % (
-        "A ball.", "@../../resources/ball/camera.usda@",
-        "asset a = @./USDBall2/tile.<UDIM>.exr@\n asset b = @../materials/paint.mtlx@", "/Shot"),
-    "assets/scenes/USDBall2/tile.1001.exr": "one",
-    "assets/scenes/USDBall2/tile.1002.exr": "two",
-    "assets/scenes/USDBall2/notes.md": "notes",
-    "assets/materials/paint.mtlx": '<materialx fileprefix="maps/"><image name="i"><input name="file" type="filename" '
-                                   'value="paint.png"/></image></materialx>',
-    "assets/materials/maps/paint.png": "paint",
-    "assets/materials/unused.mtlx": "<materialx/>",
-    "resources/ball/camera.usda": 'def Camera "Shot" {}',
-    # Somebody else's file, as it came.
-    "resources/ball/theirs.usda": "# file://them",
-    "resources/ball/ATTRIBUTION.md": "theirs",
-    "resources/ball/LICENCE": "CC BY text",
-    "assets/ATTRIBUTION.md": "| Asset | Source | Licence |\n|---|---|---|\n"
-                             "| The ball in `resources/ball` | See [this](../resources/ball/ATTRIBUTION.md). | CC BY 4.0 |\n"
-                             "| `scenes/USDBall2.usda`, `scenes/PlainBox.usda` | Free. The ball that `USDBall2.usda` "
-                             "names is not. |\n| `materials/unused.mtlx` | Unused. |\n",
-    "resources/shaderball/LICENCE": "CC BY text",
-    "LICENSE": "Apache text",
-    "NOTICE": "PrismRT\nCopyright 2000 Somebody\n",
-}
-# The repository of the larger scenes. The material and the picture are not for the zips.
-LARGER = {
-    "scenes/Fog.usda": SCENE % ("Fog.", "", "asset a = @Fog/fog.vdb@", "/World/Near"),
-    "scenes/Fog/fog.vdb": "fog",
-    "materials/paint.mtlx": "<materialx/>",
-    "images/Fog.jpg": "picture",
-    "ATTRIBUTION.md": "# Attribution\n\nAll files in this repository are under CC BY 4.0. They were made.\n\n"
-                      "| Item | Credits |\n|---|---|\n| `scenes/Fog.usda`, `scenes/Fog/`, `images/Fog.jpg` | Somebody. Method: A. B. |\n"
-                      "| `materials/paint.mtlx` | Somebody else |\n",
+    "README.md": "[Ball](scenes/USDBall2/README.md) [Box](scenes/PlainBox/README.md)",
+    "LICENSE": "a text",
+    "scenes/PlainBox/PlainBox.usda": SCENE % ("A box.", "", "asset a = @PlainBox_sky.exr@", "/World/Near"),
+    "scenes/PlainBox/PlainBox_sky.exr": "sky",
+    "scenes/PlainBox/picture.jpg": "picture",
+    "scenes/PlainBox/README.md": README % ("PlainBox", "A box."),
+    "scenes/PlainBox/LICENSE.md": "its licence",
+    # Tiles, a layer of somebody else, and a material that names another file.
+    "scenes/USDBall2/USDBall2.usda": SCENE % (
+        "A ball.", "@./ball/camera.usda@", "asset a = @./tile.<UDIM>.exr@\n asset b = @paint.mtlx@", "/Shot"),
+    "scenes/USDBall2/tile.1001.exr": "one",
+    "scenes/USDBall2/tile.1002.exr": "two",
+    "scenes/USDBall2/paint.mtlx": '<materialx fileprefix="maps/"><image name="i"><input name="file" type="filename" '
+                                  'value="paint.png"/></image></materialx>',
+    "scenes/USDBall2/maps/paint.png": "paint",
+    "scenes/USDBall2/ball/camera.usda": 'def Camera "Shot" {}',
+    # Somebody else's files, as they came.
+    "scenes/USDBall2/ball/theirs.usda": "# file://them",
+    "scenes/USDBall2/ball/ATTRIBUTION.md": "theirs",
+    "scenes/USDBall2/README.md": README % ("USDBall2", "A ball."),
+    "scenes/USDBall2/LICENSE.md": "its licence",
 }
 
 
@@ -95,10 +80,10 @@ def git(folder: Path, *args: str) -> None:
                    check=True, capture_output=True)
 
 
-def repository(base: Path, changes: dict[str, str] | None = None, own: dict[str, str] = FILES) -> Path:
+def repository(base: Path, changes: dict[str, str] | None = None) -> Path:
     root = Path(tempfile.mkdtemp(dir=base))
     git(root, "init", "--quiet")
-    for name, text in (own | (changes or {})).items():
+    for name, text in (FILES | (changes or {})).items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text, encoding="utf-8", newline="\n")
     git(root, "add", ".")
@@ -136,96 +121,71 @@ def check_buttons(zips: dict[str, Path]) -> None:
     check(len(said) == 1 and "other" in said[0], f"a button without a scene is a warning: {said}")
 
 
+def folder(path: str) -> dict[str, str]:
+    """The made-up files of a folder by their paths in it."""
+    return {name.removeprefix(path): text for name, text in FILES.items() if name.startswith(path)}
+
+
 def main() -> int:
-    for path, name in (("CornellBox", "cornell-box"), ("InOneWeekend", "in-one-weekend"), ("Cloud", "cloud"),
-                       ("GlassMugOfBeads", "glass-mug-of-beads"), ("USDBall2", "usd-ball2"), ("two_Words", "two-words")):
-        check(package_samples.scene_name(f"assets/scenes/{path}.usda") == name, f"the name of {path}")
+    for scene, name in (("CornellBox", "cornell-box"), ("InOneWeekend", "in-one-weekend"), ("Cloud", "cloud"),
+                        ("GlassMugOfBeads", "glass-mug-of-beads"), ("USDBall2", "usd-ball2"), ("two_Words", "two-words")):
+        check(package_samples.zip_name(scene) == name, f"the name of {scene}")
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory).resolve()
-        root = repository(base)
-        (root / "assets/scenes/USDBall2/leftover.exr").write_text("leftover")
-        (root / "assets/scenes/PlainBox.usda").write_text("an edit")
-        zips = package_samples.pack("1.2.3", base / "zips", root, None)
+        samples = repository(base)
+        (samples / "scenes/USDBall2/leftover.exr").write_text("leftover")
+        (samples / "scenes/PlainBox/PlainBox.usda").write_text("an edit")
+        zips = package_samples.pack("1.2.3", base / "zips", samples)
         check({name: archive.name for name, archive in zips.items()} == {
             "plain-box": "prismrt-sample-plain-box-1.2.3.zip", "usd-ball2": "prismrt-sample-usd-ball2-1.2.3.zip",
             "all": "prismrt-samples-1.2.3.zip"}, f"the zips are {zips}")
-        plain, ball, everything = (contents(zips[name]) for name in ("plain-box", "usd-ball2", "all"))
+        check(contents(zips["plain-box"]) == folder("scenes/PlainBox/"), "a scene's zip is its folder")
+        check(contents(zips["usd-ball2"]) == folder("scenes/USDBall2/"), "a scene's zip is its folder with the folders in it")
+        everything = contents(zips["all"])
+        readme = everything.pop("README.md")
+        check(everything == folder("scenes/"), f"all scenes: {sorted(everything)}")
+        rows = ("| [USDBall2](USDBall2/README.md) | A ball. | `/Shot` |\n"
+                "| [PlainBox](PlainBox/README.md) | A box. | `/World/Near` |\n")
+        check(rows in readme and "PrismRT 1.2.3" in readme, readme)
 
-        check(plain.keys() == {"PlainBox.usda", "PlainBox_sky.exr", "README.txt", "ATTRIBUTION.md",
-                               "LICENSE-Apache-2.0.txt"}, f"a scene without outside files: {sorted(plain)}")
-        check(plain["PlainBox.usda"] == FILES["assets/scenes/PlainBox.usda"], "the scene is the committed one")
-        check("Cameras: /World/Near, /World/Far\n" in plain["README.txt"] and "A box." in plain["README.txt"] and
-              "prismrt --scene PlainBox.usda --camera /World/Near --output plain-box.png" in plain["README.txt"],
-              plain["README.txt"])
-        check(plain["ATTRIBUTION.md"] == "# Attribution\n\n- `PlainBox.usda`: Free.\n- `PlainBox_sky.exr`: PrismRT's own. "
-              "Apache License 2.0. Copyright 2000 Somebody.\n", plain["ATTRIBUTION.md"])
-
-        outside = {"assets/materials/paint.mtlx", "assets/materials/maps/paint.png", "resources/ball/camera.usda",
-                   "resources/ball/ATTRIBUTION.md", "resources/ball/LICENCE"}
-        own = {name for name in FILES if name.startswith("assets/scenes/USDBall2")}
-        texts = {"README.txt", "ATTRIBUTION.md", "LICENSE-Apache-2.0.txt", "LICENSE-CC-BY-4.0.txt"}
-        check(ball.keys() == outside | own | texts, f"a scene with outside files: {sorted(ball)}")
-        check("Cameras: /Shot, /World/Far, /World/Near\n" in ball["README.txt"], ball["README.txt"])
-        check("- `resources/ball/`: See [resources/ball/ATTRIBUTION.md](resources/ball/ATTRIBUTION.md). CC BY 4.0.\n"
-              in ball["ATTRIBUTION.md"] and "The ball that" in ball["ATTRIBUTION.md"], ball["ATTRIBUTION.md"])
-        scenes = {name for name in FILES if name.startswith("assets/scenes/")}
-        check(everything.keys() == outside | scenes | texts, f"all scenes: {sorted(everything)}")
-
-        again = package_samples.pack("1.2.3", base / "again", root, None)
+        again = package_samples.pack("1.2.3", base / "again", samples)
         check(all(again[name].read_bytes() == archive.read_bytes() for name, archive in zips.items()), "the same bytes")
         check_buttons(zips)
 
-        larger = repository(base, own=LARGER)
-        (larger / "scenes/Fog/leftover.vdb").write_text("leftover")
-        zips = package_samples.pack("1.2.3", base / "larger", root, larger)
-        check(zips.keys() == {"fog", "plain-box", "usd-ball2", "all"}, f"with a larger scene: {zips}")
-        fog, every = contents(zips["fog"]), contents(zips["all"])
-        check(fog.keys() == {"Fog.usda", "Fog/fog.vdb", "README.txt", "ATTRIBUTION.md", "LICENSE-CC-BY-4.0.txt"},
-              f"a larger scene: {sorted(fog)}")
-        credit = "`{0}Fog.usda`, `{0}Fog/`: These files are under CC BY 4.0. They were made. Somebody. Method: A. B.\n"
-        check(fog["ATTRIBUTION.md"] == "# Attribution\n\n- " + credit.format(""), fog["ATTRIBUTION.md"])
-        check(every.keys() == everything.keys() | {"assets/scenes/Fog.usda", "assets/scenes/Fog/fog.vdb"},
-              f"all scenes with a larger one: {sorted(every)}")
-        check(every["ATTRIBUTION.md"].startswith(everything["ATTRIBUTION.md"].partition("- `assets/materials/maps")[0])
-              and credit.format("assets/scenes/") in every["ATTRIBUTION.md"] and "else" not in every["ATTRIBUTION.md"],
-              every["ATTRIBUTION.md"])
-        for expected, changes in {"in both repositories": {"scenes/PlainBox.usda": "a"},
-                                  "do not say": {"ATTRIBUTION.md": "# Attribution"}}.items():
-            try:
-                package_samples.pack("1.2.3", base / "bad", root, repository(base, changes, LARGER))
-                said = "nothing"
-            except package_samples.PackError as error:
-                said = str(error)
-            check(expected in said, f"{expected}: it said {said}")
-
-        plain_scene = FILES["assets/scenes/PlainBox.usda"]
+        box = "scenes/PlainBox/PlainBox.usda"
         bad = {
-            "which is not there": {"assets/scenes/PlainBox.usda": plain_scene.replace("PlainBox_sky", "gone")},
-            "no relative path": {"assets/scenes/PlainBox.usda": plain_scene.replace("PlainBox_sky", "/disk/sky")},
-            "none of its cameras": {"assets/scenes/PlainBox.usda": plain_scene.replace("</World/Near>", "</World/Gone>")},
-            "no scene has these files": {"assets/scenes/stray.exr": "stray"},
-            "a path of a computer": {"assets/scenes/PlainBox_sky.exr": "file://somebody/sky.exr"},
-            "same name": {"assets/scenes/Plain-Box.usda": plain_scene},
+            "which is not there": {box: FILES[box].replace("PlainBox_sky", "gone")},
+            "names ../USDBall2/tile.1001.exr": {box: FILES[box].replace("PlainBox_sky", "../USDBall2/tile.1001")},
+            "no relative path": {box: FILES[box].replace("PlainBox_sky", "/disk/sky")},
+            "none of its cameras": {box: FILES[box].replace("</World/Near>", "</World/Gone>")},
+            "does not use these files": {"scenes/PlainBox/stray.exr": "stray"},
+            "a path of a computer": {"scenes/PlainBox/PlainBox_sky.exr": "file://somebody/sky.exr"},
+            "in no scene's folder": {"scenes/Flat.usda": FILES[box]},
+            "does not list Fog": {"scenes/Fog/Fog.usda": FILES[box]},
+            "Fog has no Fog.usda, LICENSE.md": {"README.md": FILES["README.md"] + "(scenes/Fog/README.md)",
+                                                "scenes/Fog/README.md": "fog"},
+            "does not start with a title": {"scenes/PlainBox/README.md": "picture.jpg"},
+            "same name": {"README.md": FILES["README.md"] + "(scenes/Plain-Box/README.md)"} | {
+                f"scenes/Plain-Box/{name.replace('PlainBox.usda', 'Plain-Box.usda')}": text
+                for name, text in folder("scenes/PlainBox/").items()},
         }
         for expected, changes in bad.items():
             try:
-                package_samples.pack("1.2.3", base / "bad", repository(base, changes), None)
+                package_samples.pack("1.2.3", base / "bad", repository(base, changes))
                 said = "nothing"
             except package_samples.PackError as error:
                 said = str(error)
             check(expected in said, f"{expected}: it said {said}")
         limit, package_samples.MAX_SIZE = package_samples.MAX_SIZE, 100
         try:
-            package_samples.pack("1.2.3", base / "large", root, None)
+            package_samples.pack("1.2.3", base / "large", samples)
             check(False, "a zip that is too large passed")
         except package_samples.PackError as error:
             check("more than 100" in str(error), str(error))
         package_samples.MAX_SIZE = limit
 
-        # A source archive, or a container without the repository, has no commit to pack.
-        if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "HEAD"], capture_output=True).returncode == 0:
-            fetched = package_samples.fetch_samples.SAMPLES.dest
-            package_samples.pack("1.2.3", base / "own", ROOT, fetched if (fetched / ".git").exists() else None)
+        if (package_samples.fetch_samples.SAMPLES.dest / ".git").exists():
+            package_samples.pack("1.2.3", base / "own")
     print("package samples: ok")
     return 0
 

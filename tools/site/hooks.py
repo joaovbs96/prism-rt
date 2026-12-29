@@ -15,7 +15,7 @@ The site reuses docs/ in place. These things need help:
 * The full-size images live in a separate repository. tools/docs/fetch_images.py
   checks it out into docs/images/ at the commit that docs/images.lock pins; the
   build runs it first and fails if it cannot. tools/fetch_samples.py does the
-  same for the larger sample scenes (external/samples.lock).
+  same for the sample scenes (external/samples.lock).
 
 * Site-only pages live in docs/site/ but are published at the top level
   (docs/site/gallery.md becomes /gallery/, docs/site/cli.md becomes /cli/).
@@ -357,7 +357,7 @@ def _add_samples(files, config):
     cache = os.path.join(_repo_root, "build", "site-samples")
     _samples.clear()
     try:
-        _samples.update(package_samples.pack(config.extra["version"], Path(cache, _SAMPLES_FOLDER), Path(_repo_root)))
+        _samples.update(package_samples.pack(config.extra["version"], Path(cache, _SAMPLES_FOLDER)))
     except package_samples.PackError as e:
         raise PluginError("package_samples.py: " + str(e))
     for archive in _samples.values():
