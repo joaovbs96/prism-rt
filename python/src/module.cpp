@@ -11,6 +11,20 @@
 
 #include "bindings.h"
 
+#ifdef __linux__
+#include <tbb/global_control.h>
+// Classic TBB gives its version here, oneTBB only in version.h. That header is
+// not read for classic TBB: it could be the one of a oneTBB in the system.
+#if !defined(TBB_INTERFACE_VERSION) && __has_include(<tbb/version.h>)
+#include <tbb/version.h>
+#endif
+// tbb::attach came with oneTBB 2021.6. Older versions, classic TBB among them,
+// do not open libtcm (oneTBB 2021.11 and later do) and need no handle.
+#if defined(TBB_INTERFACE_VERSION) && TBB_INTERFACE_VERSION >= 12060
+#define PRISM_KEEP_TBB_UNTIL_PROCESS_END
+#endif
+#endif
+
 namespace prism::python {
 
 namespace {
@@ -197,10 +211,39 @@ void BindModule(nb::module_& m)
 
 } // namespace prism::python
 
+#ifdef PRISM_KEEP_TBB_UNTIL_PROCESS_END
+namespace {
+
+// Keeps oneTBB's scheduler, and with it the libraries oneTBB opened, until the
+// process is gone. oneTBB opens libtcm.so.1 where the system has one. exit()
+// first drops the main thread's reference to the scheduler and then runs
+// libtcm's own exit handler, while the last worker thread to end closes libtcm:
+// the main thread then runs code that is no longer mapped and the process ends
+// with SIGSEGV, after a complete render. Programs that show USD stages through
+// Hydra, usdview and usdrecord among them, never close libtcm, and the command
+// line ends well.
+//
+// Taken at the interpreter's exit and not at import: a handle held earlier
+// would fix the scheduler's stack size, make tbb::finalize fail for other
+// users of oneTBB in the process, and be inherited by forked children.
+void KeepTbbUntilProcessEnd()
+{
+    nb::module_::import_("atexit").attr("register")(nb::cpp_function([] {
+        static auto* handle = new tbb::task_scheduler_handle(tbb::attach{});  // leaked on purpose
+        (void)handle;
+    }));
+}
+
+} // namespace
+#endif
+
 NB_MODULE(_prism, m)
 {
     // Objects the interpreter still holds at exit are released by the process.
     nb::set_leak_warnings(false);
     prism::python::WatchPythonExit();
+#ifdef PRISM_KEEP_TBB_UNTIL_PROCESS_END
+    KeepTbbUntilProcessEnd();
+#endif
     prism::python::BindModule(m);
 }
