@@ -157,7 +157,18 @@ A material that needs more than PrismRT supports gives a warning, and the volume
 | --- | --- | --- |
 | `prism:paths:maxVolumeDepth` (`--max-volume-depth`) | 1024 | Scattering events per path in volumes, 0 to 1024. 0 only darkens what is behind; 1 is single scattering. `maxDepth` does not limit them |
 
-In C++ the field is `RenderSettings::maxVolumeDepth`, in Python `max_volume_depth`. Dense white clouds need many events: a low value makes them darker.
+In C++ the field is `RenderSettings::maxVolumeDepth`, in Python `max_volume_depth`. Dense white clouds need many events: a low value makes them darker:
+
+<figure class="pr-compare" markdown="span">
+  ![A ball of fog, dark grey](images/guides/volume_depth_1.jpg){ loading=lazy data-label="1" }
+  ![The same ball, light grey](images/guides/volume_depth_16.jpg){ loading=lazy data-label="16" }
+  ![The same ball, almost white](images/guides/volume_depth_1024.jpg){ loading=lazy data-label="1024" }
+  <figcaption markdown="span">One ball of fog with `maxVolumeDepth` 1, 16 and 1024 (the default). It is the grid of the [Python example](#from-python), denser and white, with a distant light added.
+    <span data-k="Device">CPU, 256 samples per pixel</span>
+    <span data-k="Author">PrismRT</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
+  </figcaption>
+</figure>
 
 ## From Python
 
@@ -187,6 +198,14 @@ scene.commit()
 session = r.create_session(scene, width=256, height=256, camera=camera, samples=64)
 prism.io.write("sphere.png", session.render(), r)
 ```
+
+<figure markdown="span">
+  ![A soft orange-brown ball, dense in the middle, in front of a pale blue background](images/guides/volume_python.jpg){ loading=lazy width="400" }
+  <figcaption markdown="span">The example's picture, rendered here at 512 × 512 with 512 samples per pixel, on the CPU.
+    <span data-k="Author">PrismRT</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
+  </figcaption>
+</figure>
 
 For a file, use `scene.add_volume("cloud.vdb", grid_name="density")`.
 
