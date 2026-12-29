@@ -458,8 +458,10 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
                 file.Get(&asset, time);
                 params.texture = ResolvedLightTexture(asset, stage->GetPathResolverContext());
                 params.textureColorSpace = spaceOf(tags.texture, color::UntaggedColorInput::LightTexture);
-                // Strict mode only: the default has always lit without the texture, silently.
                 if (!asset.GetAssetPath().empty() && params.texture.empty()) {
+                    std::cerr << "PrismRT: could not resolve the texture '" << asset.GetAssetPath() << "' of the light "
+                              << placed.path << "; the light is rendered without it\n";
+                    // Strict mode only: the default has always lit without the texture.
                     prism::logging::ProblemScope problemScope(placed.path.GetString());
                     prism::logging::ReportProblem(asset.GetAssetPath(),
                         "texture file not found; the light is rendered without it", true);

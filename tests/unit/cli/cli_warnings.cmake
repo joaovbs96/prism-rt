@@ -28,3 +28,7 @@ endfunction()
 # Radiance files hold display colours.
 warns(radiance image.hdr "image.hdr holds the display colours, clipped at 1" "${ASSETS}/QuadTest.usda")
 warns(png image.png "" "${ASSETS}/QuadTest.usda")
+
+# The missing texture of a rect light
+warns(light_texture light.exr "could not resolve the texture './textures/missing_light.exr' of the light /World/PanelLight"
+    "${TESTS}/strict/strict_light_texture_missing.usda")

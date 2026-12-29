@@ -159,6 +159,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Radiance (`.hdr`) output: a warning.** These files hold display colours clipped at 1, not the scene-linear values other programs expect. Writing one now says so; the files are the same ([docs/color_management.md](docs/color_management.md#outputs)).
 - **Command line: `--cache-dir` with `PRISM_CACHE_DIR` set.** Now and then the variable won over the option, depending on which thread asked for the folder first.
 - **A cache folder that cannot be written.** The loss of a scene's materials now gives one warning, which names the folder and what to do, instead of several for each material ([docs/caches.md](docs/caches.md#cleaning)).
+- **USD: the missing texture of a rect light.** The command line, the C++ SDK and Python now name the file and the light. They rendered the light without its texture and without a message.
 
 ## 1.0.1 - 2026-12-17
 

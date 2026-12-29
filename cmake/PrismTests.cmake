@@ -1969,7 +1969,7 @@ foreach(_case
     string(REPLACE ";" " " _camera_text "${_camera}")
     set(_strict_args -DPRISMRT=$<TARGET_FILE:PrismRT> "-DSCENE=${_prism_strict_dir}/${_scene}"
         "-DCAMERA=${_camera_text}" "-DOUTPUT=${CMAKE_BINARY_DIR}/strict_${_name}")
-    # What the default run renders around without a word (a dome or light texture that is
+    # What the default run renders around with exit status 0 (a dome or light texture that is
     # missing, a UDIM family without tiles, a surface without a shader for PrismRT): only --strict fails on it.
     if(_name MATCHES "^usd_(dome_missing|light_texture_missing|udim_no_tiles|surface_dangling|surface_other_renderer)$")
         list(APPEND _strict_args -DSTRICT_ONLY=1)
