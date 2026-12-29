@@ -212,10 +212,13 @@
       var item = items[current];
       var thumb = item.img;
       image.removeAttribute("src");  // never the previous picture under the new caption
-      image.width = thumb.getAttribute("width");
-      image.height = thumb.getAttribute("height");
-      image.style.setProperty("--pr-w", thumb.getAttribute("width"));
-      image.style.setProperty("--pr-r", thumb.getAttribute("width") / thumb.getAttribute("height"));
+      // The size of the file: data-size where the page gives the image a width of its own.
+      var size = thumb.dataset.size ? thumb.dataset.size.split("x") :
+        [thumb.getAttribute("width"), thumb.getAttribute("height")];
+      image.width = size[0];
+      image.height = size[1];
+      image.style.setProperty("--pr-w", size[0]);
+      image.style.setProperty("--pr-r", size[0] / size[1]);
       image.alt = thumb.alt;
       image.src = item.href;
       title.textContent = item.title;
@@ -376,6 +379,15 @@
       if (!root.contains(e.target)) show(false);
     });
   });
+
+  // Videos have controls (tools/site/hooks.py). They start by themselves only
+  // for visitors who did not ask their system for less motion.
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    document.querySelectorAll("video[autoplay]").forEach(function (video) {
+      video.autoplay = false;
+      video.pause();
+    });
+  }
 
   document.querySelectorAll(".pr-compare").forEach(compare);
   // Figures in the documents open in the viewer too: wrap each image that has no link of its own.

@@ -128,16 +128,16 @@ On Linux and macOS:
 ./prism_render.sh --scene bin/assets/scenes/BackdropToys.usda --camera /World/Camera --output toys.png
 ```
 
-| Scene | Shows | Camera |
-| --- | --- | --- |
-| `CornellBox.usda` | The Cornell box | `/World/Camera` |
-| `InOneWeekend.usda` | A field of small spheres with glass, metal and matte ones | `/World/Camera` |
-| `QuadTest.usda` | Five green quads under a sky | `/World/Camera` |
-| `BackdropToys.usda` | Three toys on the [studio backdrop](../backdrop.md) | `/World/Camera` |
-| `BackdropWalls.usda` | Coloured walls on the backdrop, and the light they bounce onto it | `/World/Camera` |
-| `GlassMugOfBeads.usda` | A glass mug of gel beads: refraction and coloured absorption | `/World/Camera` |
-| `ShaderballCarPaint.usda` | A red car paint on the Standard Shader Ball | `/standard_shader_ball_scene/camera` |
-| `YarnSpiral.usda` | A ball of self-striping yarn seen into its centre: instanced hair curves and depth of field ([how it was made](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md)) | `/World/Wide` |
+| | Scene | Shows | Camera |
+| --- | --- | --- | --- |
+| ![A box with a green and a red wall, two grey blocks and a ceiling light](../images/samples/CornellBox.jpg){ width="120" loading=lazy } | `CornellBox.usda` | The Cornell box | `/World/Camera` |
+| ![Many small coloured spheres around a large metal and a glass one](../images/samples/InOneWeekend.jpg){ width="120" loading=lazy } | `InOneWeekend.usda` | A field of small spheres with glass, metal and matte ones | `/World/Camera` |
+| ![Five green squares under a pale sky](../images/samples/QuadTest.jpg){ width="120" loading=lazy } | `QuadTest.usda` | Five green quads under a sky | `/World/Camera` |
+| ![A red ball, a yellow ball and a blue cube on a white backdrop](../images/samples/BackdropToys.jpg){ width="120" loading=lazy } | `BackdropToys.usda` | Three toys on the [studio backdrop](../backdrop.md) | `/World/Camera` |
+| ![A yellow, a red and a green wall on a grey backdrop](../images/samples/BackdropWalls.jpg){ width="120" loading=lazy } | `BackdropWalls.usda` | Coloured walls on the backdrop, and the light they bounce onto it | `/World/Camera` |
+| ![A glass mug of orange beads on a dark table](../images/samples/GlassMugOfBeads.jpg){ width="120" loading=lazy } | `GlassMugOfBeads.usda` | A glass mug of gel beads: refraction and coloured absorption | `/World/Camera` |
+| ![A shaderball with a red metallic paint](../images/samples/ShaderballCarPaint.jpg){ width="120" loading=lazy } | `ShaderballCarPaint.usda` | A red car paint on the Standard Shader Ball | `/standard_shader_ball_scene/camera` |
+| ![Strands of striped yarn around a hole](../images/samples/YarnSpiral.jpg){ width="120" loading=lazy } | `YarnSpiral.usda` | A ball of self-striping yarn seen into its centre: instanced hair curves and depth of field ([how it was made](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md)) | `/World/Wide` |
 
 The licences are in [assets/ATTRIBUTION.md](https://github.com/joaovbs96/prism-rt/blob/main/assets/ATTRIBUTION.md).
 
