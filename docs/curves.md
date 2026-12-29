@@ -2,6 +2,16 @@
 
 PrismRT renders USD `BasisCurves` as round tubes, for hair, fur, grass, cables and yarn. It works on the CPU, Vulkan and Metal, in usdview, on the command line, and from C++ and Python.
 
+<figure class="pr-compare" markdown="span">
+  ![A ball of striped yarn around a hole, filling the picture](images/gallery/yarn_spiral.jpg){ loading=lazy data-label="Wide" }
+  ![A close view of the hole, with single fibres](images/gallery/yarn_spiral_closeup.jpg){ loading=lazy data-label="CloseUp" }
+  <figcaption markdown="span">Yarn made of instanced hair curves, with the MaterialX hair material: the cameras `Wide` and `CloseUp` of a [sample scene](site/quickstart.md#sample-scenes).
+    <span data-k="Author">PrismRT</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), copyright 2026 João Vítor Silva</span>
+    <span data-k="Source">In the repository, `assets/scenes/YarnSpiral.usda` ([how it was made and credits](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md))</span>
+  </figcaption>
+</figure>
+
 ## What is read from USD
 
 | Attribute | Support |
@@ -150,6 +160,17 @@ PrismRT --scene hair.usda --camera /World/Camera --width 512 --height 512 --outp
 
 From the PrismRT package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`.
 
+<figure markdown="span">
+  ![Three times the same three wavy locks: blond, brown and almost black](images/guides/hair_melanin.jpg){ loading=lazy }
+  <figcaption markdown="span">The example with a `melanin_concentration` of 0.25, 0.6 (as above) and 2. The locks are thick, so that their shape is easy to see. Hair needs thousands of thin curves.
+    <span data-k="Device">CPU, 512 samples per pixel</span>
+    <span data-k="Author">PrismRT</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
+  </figcaption>
+</figure>
+
+For a full scene, open `assets/scenes/YarnSpiral.usda`, which is also in the packages ([sample scenes](site/quickstart.md#sample-scenes)).
+
 In Python, curves come from arrays. Each entry of `counts` is one curve, and `widths` are diameters:
 
 ```python
@@ -169,6 +190,17 @@ scene.commit()
 session = r.create_session(scene, width=256, height=256, camera=camera, samples=64)
 prism.io.write("curve.png", session.render(), r)
 ```
+
+[Example 22](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/22_procedural_hair) grows 2000 thin curves from arrays. It uses a plain diffuse material, so they look like dry grass:
+
+<figure markdown="span">
+  ![A patch of thin straw-coloured blades on a grey ground](images/examples/python/22_procedural_hair/hair.png){ loading=lazy }
+  <figcaption markdown="span">Example 22.
+    <span data-k="Device">CPU, 256 samples per pixel</span>
+    <span data-k="Author">PrismRT</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
+  </figcaption>
+</figure>
 
 In C++, fill a `CurvesDesc` and call `Scene::addCurves` ([C++ SDK](sdk.md#geometry)).
 
