@@ -6,7 +6,7 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 
 ## Third-party hosts
 
-`prism_hydra_host_contract_test` checks the behaviour in this section.
+[`examples/cpp/hydra_host`](https://github.com/joaovbs96/prism-rt/tree/main/examples/cpp/hydra_host) is a small complete host to copy. `prism_hydra_host_contract_test` checks the behaviour in this section.
 
 ### Settings and alpha
 
