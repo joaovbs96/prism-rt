@@ -260,8 +260,31 @@ static std::filesystem::path TextureFile(const char* user, std::string const& te
     const std::filesystem::path path = Utf8Path(texture);
     std::error_code error;
     if (!std::filesystem::exists(path, error))
-        Throw(ErrorCode::NotFound, std::string(user) + " texture does not exist: " + texture);
+        Throw(ErrorCode::NotFound, std::string(user) + " texture " +
+                                       (error ? "cannot be read (" + error.message() + ")" : "does not exist") + ": " +
+                                       texture);
     return path;
+}
+
+// The images the edited lights and environments read, before the commit
+// compiles materials and converts meshes.
+void Scene::Impl::checkLightingTextures(uint32_t edits)
+{
+    if (Has(edits, DirtyKind::Environment))
+        environments.forEach([&](uint64_t handle, EnvironmentDesc& desc) {
+            // A backdrop's dome replaces the scene's environments.
+            if (backdrop && !backdrop->sceneEnvironments && !backdrop->environments.count(handle)) return;
+            if (desc.kind == EnvironmentDesc::Kind::LatLong) {
+                if (!std::filesystem::exists(Utf8Path(desc.texture)))
+                    Throw(ErrorCode::NotFound, "Environment does not exist: " + desc.texture);
+            } else if (desc.kind == EnvironmentDesc::Kind::Dome && !desc.texture.empty()) {
+                TextureFile("Dome", desc.texture);
+            }
+        });
+    if (Has(edits, DirtyKind::Light))
+        lights.forEach([&](uint64_t, LightDesc& desc) {
+            if (desc.shape == LightDesc::Shape::Rect && !desc.texture.empty()) TextureFile("Light", desc.texture);
+        });
 }
 
 // Environments, in order; several add up.
@@ -298,8 +321,6 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
             environment = std::make_unique<ConstantColorBackground>(texture.get());
             storage->textures.push_back(std::move(texture));
         } else if (desc.kind == EnvironmentDesc::Kind::LatLong) {
-            if (!std::filesystem::exists(Utf8Path(desc.texture)))
-                Throw(ErrorCode::NotFound, "Environment does not exist: " + desc.texture);
             auto texture = std::make_unique<ImageTexture<Color3>>(Utf8Path(desc.texture), desc.textureColorSpace, colorManagement);
             texture->adjustExposure(desc.exposure);
             environment = std::make_unique<EnvironmentMap>(texture.get(), toWorking(desc.color, desc.colorSpace) *
@@ -309,8 +330,7 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
             // As the delegate's domes: over the cache's importance tables.
             std::shared_ptr<Texture<Color3>> texture = whiteEnvironment;
             if (!desc.texture.empty())
-                texture = std::make_shared<ImageTexture<Color3>>(TextureFile("Dome", desc.texture), desc.textureColorSpace,
-                                                                 colorManagement);
+                texture = std::make_shared<ImageTexture<Color3>>(Utf8Path(desc.texture), desc.textureColorSpace, colorManagement);
             const Color3 multiplier = toWorking(desc.color, desc.colorSpace) * (desc.intensity * std::exp2(desc.exposure));
             const Matrix4d inverse = Nearest(desc.transform).inverse();
             std::array<float, 9> linear;
@@ -503,9 +523,7 @@ std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement co
         light.shadowLinkBit = bit(storage->shadowCategories, desc.shadowLinkCategory);
         if (desc.shape == LightDesc::Shape::Rect && !desc.texture.empty()) {
             auto& image = images[{desc.texture, desc.textureColorSpace}];
-            if (!image)
-                image = std::make_shared<ImageTexture<Color3>>(TextureFile("Light", desc.texture), desc.textureColorSpace,
-                                                               textures);
+            if (!image) image = std::make_shared<ImageTexture<Color3>>(Utf8Path(desc.texture), desc.textureColorSpace, textures);
             light.texture = image;
         }
         storage->lights.push_back(std::move(light));
@@ -896,6 +914,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             return result;
         }
     }
+
+    checkLightingTextures(edits);
 
     // Loading timeline spans of the commit's phases (PRISM_LOAD_PROFILE).
     std::optional<prism::load_profile::Scope> phase;

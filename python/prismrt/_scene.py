@@ -39,6 +39,11 @@ _KIND_SUFFIX = {"material": "mat", "mesh": "mesh", "instance": "inst", "spheres"
 _KIND_PLURAL = {"mesh": "meshes", "spheres": "spheres", "curves": "curves"}
 
 
+def _parameter_fields(entry) -> list[str]:
+    # A mesh's name is the scene's name for it, which stays.
+    return [field for field in type(entry.desc)._fields if (entry.kind, field) != ("mesh", "name")]
+
+
 class SceneParameters:
     """A traverse-like view of a scene's named objects: ``params["key.intensity"]``
     reads a copy of a description field (a ``transform`` or ``camera_to_world``
@@ -52,13 +57,13 @@ class SceneParameters:
     def _split(self, key: str):
         name, _, field = key.rpartition(".")
         entry = self._scene._entries.get(name)
-        if entry is None or entry.desc is None or field not in type(entry.desc)._fields:
+        if entry is None or entry.desc is None or field not in _parameter_fields(entry):
             raise KeyError(key)
         return entry, field
 
     def keys(self) -> list[str]:
         return [f"{entry.name}.{field}" for entry in self._scene._entries.values() if entry.desc is not None
-                for field in type(entry.desc)._fields]
+                for field in _parameter_fields(entry)]
 
     def __iter__(self):
         return iter(self.keys())
@@ -496,6 +501,8 @@ class Scene:
         if entry.desc is None:
             raise InvalidArgumentError(f"'{entry.name}' was added by a loader: only its transform, visibility "
                                        "and materials (instances) can change through prismrt")
+        if entry.kind == "mesh" and "name" in fields:
+            raise TypeError("update_mesh: a mesh keeps the name it was added with")
         if entry.kind == "mesh" and set(fields) == {"points"}:
             arrays = {}
             self._mesh_desc(entry.desc, fields, arrays)

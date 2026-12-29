@@ -92,6 +92,12 @@ def test_malformed_mesh_is_named(renderer):
     other.add_instance("list")
     with pytest.raises(prism.InvalidArgumentError, match="^mesh <list>: triangle 0 has a vertex index out of range"):
         other.commit()
+    # The name stays: it is no parameter.
+    assert "wrong.name" not in scene.params and "wrong.points" in scene.params
+    with pytest.raises(KeyError):
+        scene.params["wrong.name"] = "other"
+    with pytest.raises(TypeError, match="keeps the name"):
+        scene.update_mesh("wrong", name="other")
     # The name is the dictionary's key, not a field.
     assert "name" not in scene.to_dict()["meshes"]["wrong"]
     scene.update_mesh("wrong", face_vertex_indices=[0, 1, 2])

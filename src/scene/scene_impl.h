@@ -525,6 +525,7 @@ struct Scene::Impl {
     std::shared_ptr<Material> finishCompile(CompileJob& job);
     void compileAll(std::vector<CompileJob>& jobs, std::function<void(size_t)> const& finished);
     CommitResult commit(ProgressCallback const& progress);
+    void checkLightingTextures(uint32_t edits);
     std::shared_ptr<EnvironmentStorage> buildEnvironment(std::shared_ptr<const color::ColorManagement> const& color);
     std::shared_ptr<LightStorage> buildLights(color::ColorManagement const& color);
     std::shared_ptr<const volume::VolumeSet> buildVolumes();
