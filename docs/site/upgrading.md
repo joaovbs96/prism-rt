@@ -55,6 +55,8 @@ A USD material whose surface shader PrismRT does not know now counts as failed: 
 
 A `--display` or `--view` that the OpenColorIO config does not have now stops the run with exit status 1. 1.0 warned and used the default. A name from the scene's render settings still only warns.
 
+`--strict`, C++ `SceneOptions::strict` and Python `strict=True` now also stop at a volume whose `.vdb` file is missing. Without them, the image is written without the volume, with a warning.
+
 ## Render devices
 
 | 1.1 does this | To get the 1.0 behaviour |
