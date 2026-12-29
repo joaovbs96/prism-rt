@@ -39,7 +39,7 @@ Configure with `-DCMAKE_PREFIX_PATH=<prefix>`. The core library needs no other p
 
 ## Use it from a release package
 
-Each release package (Windows, Linux and macOS) carries the SDK: the headers in `include/prism`, the import libraries on Windows (`lib\prism.lib`, `lib\prism_usd.lib`) and the CMake package in `lib/cmake/Prism`. The libraries it names are the package's own (`bin\prism.dll` on Windows, `lib/libprism.so` and `lib/libprism.dylib` elsewhere), so a program built against the package runs with the package's dependencies and nothing else.
+The PrismRT package of each system (Windows, Linux and macOS) carries the SDK: the headers in `include/prism`, the import libraries on Windows (`lib\prism.lib`, `lib\prism_usd.lib`) and the CMake package in `lib/cmake/Prism`. The libraries it names are the package's own (`bin\prism.dll` on Windows, `lib/libprism.so` and `lib/libprism.dylib` elsewhere), so a program built against the package runs with the package's dependencies and nothing else.
 
 ```
 cmake -S my_tool -B build -DCMAKE_PREFIX_PATH=<extracted package folder>

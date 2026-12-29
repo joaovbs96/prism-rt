@@ -12,7 +12,7 @@ and version; prismrt requires each companion at exactly that version. No
 other file may be there (the single wheel and local linux_x86_64 wheels are
 not uploaded). The wheel holding the prism library carries that library's
 licences (build_wheel.PRISM_LIBRARY_LICENSES), each Linux wheel the licence of
-every library in it (wheel_linux.LIBRARY_LICENSES), and the wheels hold the
+every library in it (build_wheel.LIBRARY_LICENSES), and the wheels hold the
 files of the options CI builds with and USD's default dome texture
 (OPTION_FILES). --tag also checks that the
 version is the tag's (vX.Y.Z).
@@ -30,8 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from build_wheel import (DEFAULT_DOME_TEXTURE, PRISM_LIBRARY, PRISM_LIBRARY_LICENSES,  # noqa: E402
-                         read_version, ships_file_formats)
-from wheel_linux import libraries_without_licence  # noqa: E402
+                         libraries_without_licence, read_version, ships_file_formats)
 
 PLATFORMS = ("win_amd64", "manylinux_2_28_x86_64", "macosx_14_0_arm64")
 COMPANIONS = ("prismrt_core", "prismrt_mdl", "prismrt_denoiser")
@@ -79,7 +78,7 @@ def unlicensed_libraries(names: list[str]) -> list[str]:
     packages: dict[str, list[str]] = {}
     for name in names:
         package, _, file = name.partition("/")
-        if not package.endswith(".dist-info"):
+        if not package.endswith(".dist-info") and not file.endswith((".dll", ".dylib", ".exe", ".pyd")):
             packages.setdefault(package, []).append(file)
     return [f"{package}/{problem}" for package, files in sorted(packages.items())
             for problem in libraries_without_licence(files)]

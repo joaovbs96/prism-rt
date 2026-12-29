@@ -30,17 +30,10 @@ Other launchers
   prism_python.bat   The package's Python with PrismRT's Python module (import
                      prismrt) and OpenUSD's (import pxr); arguments go to Python, e.g.
                        prism_python.bat -c "import prismrt; print(prismrt.__version__)"
-  prism_viewer.bat   PrismRT Viewer (preview): a small window that shows USD scenes
-                     and MaterialX materials (.mtlx) rendered by PrismRT. Open a
-                     file with its Open button, drag one onto the window or this
-                     launcher, or start one of the sample scenes.
-                     Drag a file with & in its path onto the window: Windows
-                     cuts such a path when it starts a .bat file.
-                     bin\prismrt-viewer.exe can also be started directly.
-                     It writes its log files, viewer.log and host.log, to a
-                     folder for each run in %TEMP%\prismrt-viewer, and removes
-                     that folder when it closes, unless there was an error.
   list_devices.bat   Lists the render devices PrismRT can use.
+
+PrismRT Viewer, a small window for USD scenes and MaterialX materials, is a
+download of its own: https://joaovbs96.github.io/prism-rt/viewer/
 
 Requirements
 ------------
@@ -52,8 +45,6 @@ Requirements
     on a Radeon RX 9070 XT on Windows. Other AMD GPUs, AMD on Linux and Intel
     GPUs are not tested yet. Without a suitable GPU, PrismRT renders on the
     CPU.
-  - PrismRT Viewer needs a graphics driver with OpenGL 4.5, also when PrismRT
-    renders on the CPU.
   - The Microsoft Visual C++ runtime DLLs are bundled.
   - About 1 GB of free disk space once extracted.
 
@@ -128,11 +119,6 @@ which lists every component.
     (MIT, Apache 2.0 or Boost), stb_image and stb_image_write (MIT or
     public domain), tinyply (public domain) and tinyexr with OpenEXR code
     (BSD 3-clause)
-  - PrismRT Viewer and its Hydra host, Apache 2.0, with the Rune UI framework,
-    Rust crates and the Rust standard library (MIT, Apache 2.0, BSD, Zlib and
-    similar), the Inter and IBM Plex Mono fonts (SIL Open Font License 1.1) and
-    icons from Tabler Icons (MIT); see
-    licenses\PrismRT-Viewer-third-party-notices.txt
   - Intel Embree, Apache 2.0
   - Intel Open Image Denoise (CPU device), Apache 2.0
   - NVIDIA vk_oidn (Open Image Denoise's network as Vulkan compute, the GPU

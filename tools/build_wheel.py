@@ -348,6 +348,35 @@ def check_scene_plugins(python: Path, render: Path) -> None:
                                  f"{run.stdout}{run.stderr}")
 
 
+# Hydra without a window or an OpenGL context: OpenUSD lists the PrismRT delegate, which renders a camera (the second
+# argument) of a stage (the first) on the CPU until it converges.
+HYDRA_CHECK = """
+import sys, time
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdImagingGL
+plugins = UsdImagingGL.Engine.GetRendererPlugins()
+assert "HdPrismRendererPlugin" in plugins, plugins
+parameters = UsdImagingGL.Engine.Parameters()
+parameters.gpuEnabled = False
+parameters.rendererPluginId = "HdPrismRendererPlugin"
+engine = UsdImagingGL.Engine(parameters)
+assert engine.GetCurrentRendererId() == "HdPrismRendererPlugin", engine.GetCurrentRendererId()
+stage = Usd.Stage.Open(sys.argv[1])
+assert UsdGeom.Camera.Get(stage, sys.argv[2]), f"{sys.argv[1]} has no camera {sys.argv[2]}"
+engine.SetCameraPath(Sdf.Path(sys.argv[2]))
+engine.SetRenderViewport(Gf.Vec4d(0, 0, 32, 32))
+engine.SetRendererSetting("prism:sampling:samples", 2)
+params = UsdImagingGL.RenderParams()
+deadline = time.monotonic() + 240
+while True:
+    engine.Render(stage.GetPseudoRoot(), params)
+    if engine.IsConverged():
+        break
+    assert time.monotonic() < deadline, "the delegate did not converge"
+    time.sleep(0.05)
+print("delegate", engine.GetRendererDisplayName("HdPrismRendererPlugin"), "converged")
+"""
+
+
 # A small file for each format of the glTF and OBJ plugins (tools/build_usd_fileformats.py), with
 # textures: the .glb holds its own, the .obj names files.
 FILE_FORMAT_FIXTURES = ("tests/gltf/embedded.glb", "tests/obj/textured.obj")
@@ -843,6 +872,72 @@ class LicenseFolder:
             raise SystemExit("licences not found: " + ", ".join(self.absent))
 
 
+# The licence of each bundled library and program: (library_name's name for it, the start of the licence's path in
+# licenses/; a second one for a library that may also come from the system).
+LIBRARY_LICENSES = tuple((re.compile(name), starts) for name, *starts in (
+    (r"prism(_usd)?|_prism(_usd)?|hdPrism(Imaging)?", "PrismRT-LICENSE"),
+    (r"usd_\w+|usdShaders|sdrGlslfx|hio\w+|hdStorm|hdEmbree|usd\w*Validators", "OpenUSD-LICENSE"),
+    (r"usdPbrt", "usdPbrt-LICENSE"),
+    (r"usdMitsuba", "usdMitsuba-LICENSE"),
+    (r"usdGltf|usdObj|fileformatUtils", "usd-fileformats-LICENSE"),
+    (r"openvdb", "OpenVDB-LICENSE"),
+    (r"MaterialX\w+", "MaterialX-LICENSE"),
+    (r"osd[CG]PU", "OpenSubdiv-LICENSE"),
+    (r"tbb\w*", "oneTBB-LICENSE"),
+    (r"embree\d+", "Embree-LICENSE"),
+    (r"OpenImageDenoise\w*", "OpenImageDenoise-LICENSE"),
+    (r"mdl_sdk|nv_openimageio", "MDL-SDK-LICENSE"),
+    (r"dxc|dxcompiler|dxil", "DXC-LICENSE"),
+    (r"vulkan", "Vulkan-Loader-LICENSE"),
+    (r"gomp", "GCC-runtime-"),
+    (r"OpenImageIO(_Util)?", "image-libraries/openimageio/"),
+    (r"OpenColorIO", "image-libraries/opencolorio/"),
+    (r"OpenEXR(Core|Util)?|Iex|IlmThread", "image-libraries/openexr/"),
+    (r"Imath", "image-libraries/imath/"),
+    (r"ktx", "image-libraries/ktx/"),
+    (r"png\d*", "image-libraries/libpng/"),
+    (r"z", "image-libraries/zlib/"),
+    (r"z-ng", "zlib-ng-"),
+    (r"zstd", "image-libraries/zstd/", "zstd-"),
+    (r"expat", "image-libraries/expat/"),
+    (r"(turbo)?jpeg\d*", "image-libraries/libjpeg-turbo/"),
+    (r"tiff", "image-libraries/tiff/"),
+    (r"webp\w*|sharpyuv", "image-libraries/libwebp/"),
+    (r"deflate", "image-libraries/libdeflate/"),
+    (r"openjph", "image-libraries/openjph/"),
+    (r"fmt", "image-libraries/fmt/"),
+    (r"minizip(-ng)?", "image-libraries/minizip-ng/"),
+    (r"pystring", "image-libraries/pystring/"),
+    (r"yaml-cpp", "image-libraries/yaml-cpp/"),
+))
+
+
+def library_name(file: str) -> str | None:
+    """The name of a library's file without "lib", "-prism" (wheel_linux.private_name), the version and the suffix:
+    OpenColorIO for OpenColorIO_2_6.dll and for libOpenColorIO.2.6.dylib. None for a file that is neither one nor DXC."""
+    match = re.fullmatch(r"(?:lib)?(.+?)(?:[-_.]\d[\d_.]*)?(?:-prism)?(?:\.abi3)?(?:\.so(?:\.\d+)*|\.dylib|\.dll|\.pyd)"
+                         r"|(dxc)(?:\.exe)?", file.rsplit("/", 1)[-1])
+    return (match.group(1) or match.group(2)) if match else None
+
+
+def libraries_without_licence(files) -> list[str]:
+    """The libraries (and DXC) among `files`, the paths in a package, that come without their licence file, or that
+    LIBRARY_LICENSES does not know. Microsoft's runtime has none."""
+    files = sorted(files)
+    problems = []
+    for file in files:
+        name = library_name(file)
+        if name is None or MSVC_RUNTIME.match(file.rsplit("/", 1)[-1]):
+            continue
+        starts = next((tuple(f"licenses/{start}" for start in starts) for pattern, starts in LIBRARY_LICENSES
+                       if pattern.fullmatch(name)), None)
+        if starts is None:
+            problems.append(f"{file}: no licence known (LIBRARY_LICENSES)")
+        elif not any(other.startswith(starts) for other in files):
+            problems.append(f"{file}: no {' or '.join(starts)}*")
+    return problems
+
+
 def openvdb_licenses(runtime: dict) -> list[tuple[Path, ...]]:
     """Where the build's OpenVDB holds its licence and those of the code it
     carries (Blosc, FastLZ, LZ4, Imath's half). Empty for a build without
@@ -977,10 +1072,10 @@ MSVC_RUNTIME_MINIMUM = {msvc_minimum!r}
 '''
 
 
-def write_path_marker(stages: list[Path], marker: Path) -> None:
-    """prism_paths.txt beside prism.dll: the longest path of the wheels' files
-    relative to site-packages (each stage), with its leading separator. The
-    install root is two levels above bin (site-packages)."""
+def write_path_marker(stages: list[Path], marker: Path, root: str = r"..\..") -> None:
+    """prism_paths.txt beside prism.dll: the longest path of the files relative
+    to `root`, with its leading separator. For the wheels that is site-packages
+    (each stage), two levels above bin."""
     longest_required = longest_all = 0
     for stage in stages:
         for path in stage.rglob("*"):
@@ -988,9 +1083,9 @@ def write_path_marker(stages: list[Path], marker: Path) -> None:
                 continue
             relative = "\\" + path.relative_to(stage).as_posix().replace("/", "\\")
             longest_all = max(longest_all, len(relative))
-            if not re.match(r"^\\prismrt(_\w+)?\\licenses\\", relative):
+            if not re.match(r"^\\(prismrt(_\w+)?\\)?licenses\\", relative):
                 longest_required = max(longest_required, len(relative))
-    marker.write_text(f"root=..\\..\nrequired={longest_required}\nall={longest_all}\n", encoding="ascii")
+    marker.write_text(f"root={root}\nrequired={longest_required}\nall={longest_all}\n", encoding="ascii")
 
 
 PRISMRT_SUMMARY = ("Physically based path tracer for USD, glTF and OBJ scenes, with MaterialX materials compiled "

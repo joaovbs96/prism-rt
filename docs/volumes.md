@@ -69,7 +69,7 @@ def Xform "World"
 PrismRT --scene cloud.usda --camera /World/Camera --output cloud.png
 ```
 
-From a package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`.
+From the PrismRT package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`.
 
 The camera above looks down -Z from 6 units away. Move it to fit the size of your grid.
 

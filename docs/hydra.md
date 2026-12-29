@@ -1,6 +1,6 @@
 # Hydra render delegate
 
-PrismRT is a Hydra render delegate (hdPrism). It renders in usdview and usdrecord, and loads into other Hydra applications whose OpenUSD matches ([Other Hydra hosts](#other-hydra-hosts)). The release packages include usdview and an hdPrism built for it. This page covers usdview, batch renders from `RenderSettings` prims, and the AOVs.
+PrismRT is a Hydra render delegate (hdPrism). It renders in usdview and usdrecord, and loads into other Hydra applications whose OpenUSD matches ([Other Hydra hosts](#other-hydra-hosts)). The PrismRT package includes usdview and an hdPrism built for it. This page covers usdview, batch renders from `RenderSettings` prims, and the AOVs.
 
 ## Open a scene in usdview
 

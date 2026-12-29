@@ -2,22 +2,21 @@
 """Builds the relocatable PrismRT macOS package (a folder and a tarball).
 
     python3 tools/package_macos.py [--build-dir build-mac] [--out <dir>] [--commit HEAD] [--package-version V]
-                                   [--python <python prefix>] [--site-packages <dir>]
-                                   [--viewer-root <dir> | --skip-viewer] [--skip-archive]
+                                   [--python <python prefix>] [--site-packages <dir>] [--skip-archive]
 
 The macOS counterpart of tools/package_windows.ps1, with the same layout and
 launchers (tools/package/macos): installs PrismRT from an existing build
 (the PrismRT command line, libprism, libprism_usd, the Hydra delegate and its
 usdview plug-in, the prismrt Python module on the same libraries), copies
 OpenUSD with usdview and the pbrt-v4 and Mitsuba 3 plugins, and the glTF and
-OBJ ones where tools/deps.json ships them (build_wheel.SCENE_PLUGINS), the MaterialX libraries, the MDL SDK, DXC,
-PrismRT Viewer (tools/package_viewer.py), a private
-Python (a relocatable python-build-standalone
-install, ``--python``) with PySide6, PyOpenGL, NumPy and OpenColorIO
-(``--site-packages``, the versions tools/deps.json names), writes the
-launchers, README, VERSION.txt and the licences, and archives the folder as
-``prismrt-<version>-macos-arm64.tar.gz``, whose top-level folder is
+OBJ ones where tools/deps.json ships them (build_wheel.SCENE_PLUGINS), the
+MaterialX libraries, the MDL SDK, DXC, a private Python (a relocatable
+python-build-standalone install, ``--python``) with PySide6, PyOpenGL, NumPy
+and OpenColorIO (``--site-packages``, the versions tools/deps.json names),
+writes the launchers, README, VERSION.txt and the licences, and archives the
+folder as ``prismrt-<version>-macos-arm64.tar.gz``, whose top-level folder is
 ``prismrt-<version>`` (the version as tools/ci/package_version.py gives it).
+tools/package_viewer.py makes PrismRT Viewer's package from the folder.
 
 Every Mach-O file outside the private Python is made relocatable as in the
 wheel (tools/wheel_macos.py): the libraries they need are found by walking
@@ -47,7 +46,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "ci")]
 from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, LicenseFolder, check_file_formats,  # noqa: E402
                          check_no_embedded_build_paths, check_no_local_paths, check_scene_plugins, dependency_bundle,
                          embree_root, installed_license, nanobind_licenses, oidn_licenses, onetbb_root, openvdb_licenses,
@@ -55,26 +54,10 @@ from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, License
                          scene_plugin_library_folders, scene_plugin_licenses, scene_plugins, ships_file_formats, usd_library_entries,
                          usdview_licenses)
 from wheel_macos import (CONVERTER, DXC_LIBRARY, MDL_LIBRARIES, LoadCommands, Walker, check, install_name, is_macho,  # noqa: E402
-                         relink, strip_and_sign)
-import package_viewer  # noqa: E402
+                         is_program, relink, strip_and_sign)
+from package_version import package_label, version_at  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def package_label(commit: str, given: str | None) -> tuple[str, str]:
-    """(version, label). The label names the archive and its top-level folder: the version for a
-    release build, else <version>-dev-g<sha> (tools/ci/package_version.py). CI passes it
-    (--package-version, from the workflow's ref: a shallow clone or a container cannot see the
-    tags); a local build takes it from the tags. VERSION.txt names the version only."""
-    sys.path.insert(0, str(ROOT / "tools/ci"))
-    import package_version
-    version = package_version.version_at(commit)
-    if given is None:
-        return version, package_version.label(commit, None)
-    sha = package_version.git("rev-parse", "--short=7", f"{commit}^{{commit}}").strip()
-    if given not in (version, f"{version}-dev-g{sha}"):
-        raise SystemExit(f"--package-version {given} is neither {version} nor {version}-dev-g{sha}")
-    return version, given
 TEMPLATES = ROOT / "tools/package/macos"
 LAUNCHERS = ("env_setup.sh", "usdview.sh", "prism_render.sh", "list_devices.sh", "python.sh", "README.txt")
 # The site-packages distributions usdview needs (PySide6's Essentials only).
@@ -239,14 +222,12 @@ def main() -> int:
     parser.add_argument("--python", type=Path, help="the private Python's prefix (default: the build's)")
     parser.add_argument("--site-packages", type=Path, required=True,
                         help="a site-packages holding " + ", ".join(DISTRIBUTIONS))
-    package_viewer.add_options(parser)
     parser.add_argument("--skip-archive", action="store_true")
     args = parser.parse_args()
     check_no_embedded_build_paths(args.build_dir.resolve(), "package")
     if sys.platform != "darwin":
         raise SystemExit("package_macos.py builds the macOS package")
 
-    viewer = package_viewer.viewer_root(args)
     build = args.build_dir.resolve()
     out = (args.out or build / "package").resolve()
     runtime = json.loads((build / "prism-runtime.json").read_text(encoding="utf-8"))
@@ -292,9 +273,6 @@ def main() -> int:
         copy_file(stage / "lib" / name, package / "lib" / name, copied)
     copy_tree(stage / "lib/resources", package / "lib/resources", copied)
     copy_tree(stage / "lib/usd/plugins", package / "lib/usd/plugins", copied)
-    if viewer:
-        for name in (package_viewer.VIEWER, package_viewer.HOST):
-            copy_file(viewer / "bin" / name, package / "bin" / name, copied)
     # The C++ SDK (docs/sdk.md): the public headers and the CMake package (find_package(Prism CONFIG))
     # of libprism and libprism_usd, which name the libraries in lib.
     subprocess.run(["cmake", "--install", str(build), "--component", "prism_sdk", "--prefix", str(package)],
@@ -397,7 +375,7 @@ def main() -> int:
     roots = [source for source, target in copied.items()
              if not target.is_relative_to(python_package) and is_macho(target)]
     for source in roots:
-        walker.walk(source, executable=source in (dxc,) or target_is_executable(copied[source]))
+        walker.walk(source, executable=source in (dxc,) or is_program(copied[source]))
     if oidn:
         for module in sorted(oidn.glob("libOpenImageDenoise_device_*.dylib")):
             if not module.is_symlink():
@@ -456,18 +434,14 @@ def main() -> int:
         f"  Python {python_dir[len('python'):]}, PySide6 {distribution_version(venv_python, 'PySide6')}"))
     if "{" in versions or "'" in versions:
         raise SystemExit("the README's dependency versions are not plain versions:\n" + versions)
-    for name in LAUNCHERS + (package_viewer.LAUNCHERS if viewer else ()):
+    for name in LAUNCHERS:
         text = (TEMPLATES / name).read_text(encoding="utf-8").replace("@PRISM_DEPENDENCY_VERSIONS@", versions)
-        if not viewer:
-            text = package_viewer.readme_without_viewer(text)
         (package / name).write_text(text, encoding="utf-8")
-        (package / name).chmod(0o755 if name.endswith((".sh", ".command")) and name != "env_setup.sh" else 0o644)
+        (package / name).chmod(0o755 if name.endswith(".sh") and name != "env_setup.sh" else 0o644)
     (package / "VERSION.txt").write_text(f"{sha}\nversion {version}\n", encoding="ascii")
     # VERSION.txt names CMakeLists.txt's version, never another value held in `version`.
-    sys.path.insert(0, str(ROOT / "tools/ci"))
-    import package_version
-    if version != package_version.version_at(args.commit):
-        raise SystemExit(f"VERSION.txt would name {version!r}, not {package_version.version_at(args.commit)}")
+    if version != version_at(args.commit):
+        raise SystemExit(f"VERSION.txt would name {version!r}, not {version_at(args.commit)}")
     # prismrt's configuration: paths relative to lib/python/prismrt
     # (prismrt/_dll.py); env_setup.sh sets the same variables first.
     # The version pxr reports, from the build: tools/deps.json's may have a
@@ -503,8 +477,6 @@ MSVC_RUNTIME_MINIMUM = None
     if (ROOT / "NOTICE").is_file():
         take("PrismRT-NOTICE", ROOT / "NOTICE")
     take("THIRD_PARTY_NOTICES", ROOT / "THIRD_PARTY_NOTICES.md")
-    if viewer:
-        package_viewer.copy_licenses(viewer, licenses)
     take("StandardShaderBall", ROOT / "resources/shaderball/LICENCE")
     take("OpenUSD", *installed_license(usd_root, "openusd", "LICENSE.txt"))
     take("OpenUSD-NOTICE", *installed_license(usd_root, "openusd", "NOTICE.txt"))
@@ -573,8 +545,6 @@ MSVC_RUNTIME_MINIMUM = None
     check_render(package)
     check_scene_plugins(package / "python.sh", package / "prism_render.sh")
     check_file_formats(package / "python.sh", package / "prism_render.sh", ships_file_formats())
-    if viewer:
-        package_viewer.check_viewer(package, version)
     remove_bytecode(package)
     check_no_local_paths(package, (package, build), "package")
 
@@ -607,16 +577,6 @@ def check_render(package: Path) -> None:
         warnings = [line for line in log.splitlines() if "MaterialX libraries" in line]
         if warnings:
             raise SystemExit("the packaged command line warns:\n  " + "\n  ".join(warnings))
-
-
-def target_is_executable(path: Path) -> bool:
-    """Main executables (MH_EXECUTE) resolve @executable_path against themselves."""
-    try:
-        with open(path, "rb") as f:
-            header = f.read(16)
-    except OSError:
-        return False
-    return len(header) == 16 and header[:4] == b"\xcf\xfa\xed\xfe" and int.from_bytes(header[12:16], "little") == 2
 
 
 def distribution_version(python: Path, name: str) -> str:

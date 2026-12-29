@@ -6,7 +6,7 @@
 PrismRT --scene scene.usda --camera /World/Camera --spp 256 --output render.exr
 ```
 
-In a package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`. In a build, first run `. .\prism_env.ps1` (`. ./prism_env.sh` on Linux and macOS). The sample scenes and materials are in `assets` in the repository and in `bin/assets` in a package.
+In the PrismRT package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`. In a build, first run `. .\prism_env.ps1` (`. ./prism_env.sh` on Linux and macOS). The sample scenes and materials are in `assets` in the repository and in `bin/assets` in the package.
 
 ## Examples
 

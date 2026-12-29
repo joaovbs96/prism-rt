@@ -32,7 +32,7 @@ A scene with no lights, no dome light and no emissive geometry or volume gets th
 
 ## Should I use usdview or PrismRT Viewer?
 
-The packages have both, and both render with PrismRT's Hydra delegate. usdview is OpenUSD's own viewer: it shows the prims, properties and layers of a stage and plays its animation. [PrismRT Viewer](../viewer.md) is a small window for one scene or material, with PrismRT's settings in a menu. It is a preview.
+Both render with PrismRT's Hydra delegate. usdview is OpenUSD's own viewer: it shows the prims, properties and layers of a stage and plays its animation. It is in the PrismRT package. [PrismRT Viewer](../viewer.md) is a small window for one scene or material, with PrismRT's settings in a menu. It is a preview, and a download of its own.
 
 ## Which device renders my scene?
 

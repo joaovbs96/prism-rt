@@ -24,7 +24,7 @@ $env:PRISM_OIDN_RUNTIME = "<deps>\oidn-2.5.1\bin"
 # $env:PRISM_USD_MITSUBA_ROOT = "<deps root>\usd-mitsuba-1.0.0-<commit>"
 # Optional glTF and OBJ plugins, built by tools/build_usd_fileformats.py: packaged if tools/deps.json ships them.
 # $env:PRISM_USD_FILEFORMATS_ROOT = "<deps root>\usd-fileformats-<version>-<commit>"
-# Optional PrismRT Viewer for tools/package_windows.ps1, built by tools/build_viewer.py.
+# Optional PrismRT Viewer for tools/package_viewer.py, built by tools/build_viewer.py.
 # $env:PRISM_VIEWER_ROOT = "<deps root>\prism-viewer-<commit>-<commit>"
 # The image libraries (OpenImageIO, OpenColorIO and what they read; tools/deps.json image_deps).
 $env:PRISM_IMAGE_DEPS_PREFIX = "<deps>\image-deps-oiio<version>-ocio<version>"

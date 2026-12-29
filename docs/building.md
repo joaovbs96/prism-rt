@@ -154,7 +154,7 @@ Copy `cmake/PrismLocalDependencies.cmake.example` to `cmake/PrismLocalDependenci
 | `PRISM_NANOBIND_ROOT` | nanobind |
 | `PRISM_USD_PBRT_ROOT`, `PRISM_USD_MITSUBA_ROOT` | The [scene plugins](scene_plugins.md) |
 | `PRISM_USD_FILEFORMATS_ROOT` | The [glTF and OBJ plugins](deployment.md#gltf-and-obj-plugins), to test PrismRT with them |
-| `PRISM_VIEWER_ROOT` | [PrismRT Viewer](deployment.md#prismrt-viewer), for the package script |
+| `PRISM_VIEWER_ROOT` | [PrismRT Viewer](deployment.md#prismrt-viewer), to make its package |
 
 On Windows, also copy `prism_local_env.ps1.example` to `prism_local_env.ps1`. It sets the folders that programs need at run time. Git ignores both copies.
 

@@ -5,7 +5,7 @@
 # those removed, and it runs on any such machine as well.
 #
 #   package_no_gpu_test.sh [--usdview] [--compare <prism_compare_images>] [--sdk <dir>]
-#                          [--sdk-release <dir>] <package archive> <work dir>
+#                          [--sdk-release <dir>] [--viewer <its archive>] <package archive> <work dir>
 #
 # 1. Unpacks the archive into <work dir>/package.
 # 2. Fails if the system has libvulkan.so.1 or libGL.so.1 (ldconfig -p, and
@@ -33,32 +33,34 @@
 #    and renders on the CPU, and the missing component's message.
 # 9. Moves the package to another folder, whose name has a space: the Cornell
 #    box again, the same pixels, and with --sdk-release step 8 again.
-# 10. If the package has PrismRT Viewer: its launcher, there, says the version.
+# 10. With --viewer <its archive> (tools/package_viewer.py): unpacks PrismRT Viewer's package into a folder
+#    whose name has a space; its launcher says the version.
 #
 # The logs of each step stay in <work dir>/logs.
 set -euo pipefail
 
-usdview=0 compare=prism_compare_images sdk="" sdk_release=""
+usdview=0 compare=prism_compare_images sdk="" sdk_release="" viewer=""
 while [ $# -gt 0 ]; do
     case $1 in
         --usdview) usdview=1; shift ;;
         --compare) compare=$2; shift 2 ;;
         --sdk) sdk=$2; shift 2 ;;
         --sdk-release) sdk_release=$2; shift 2 ;;
+        --viewer) viewer=$2; shift 2 ;;
         -*) echo "unknown option $1" >&2; exit 2 ;;
         *) break ;;
     esac
 done
 if [ $# -ne 2 ]; then
     echo "usage: $0 [--usdview] [--compare <prism_compare_images>] [--sdk <dir>] [--sdk-release <dir>]" \
-         "<package archive> <work dir>" >&2
+         "[--viewer <its archive>] <package archive> <work dir>" >&2
     exit 2
 fi
 archive=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 mkdir -p "$2"
 work=$(cd "$2" && pwd)
 logs=$work/logs
-rm -rf "$work/package" "$work/moved package" "$work/renders" "$work/sdk" "$work/sdk-release" "$logs"
+rm -rf "$work/package" "$work/moved package" "$work/viewer package" "$work/renders" "$work/sdk" "$work/sdk-release" "$logs"
 mkdir -p "$work/package" "$work/renders" "$work/cache" "$work/home" "$logs"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -239,8 +241,11 @@ pass "the moved package renders the same image"
 [ -z "$sdk_release" ] || check_sdk_release "$logs/sdk_release_moved.log" "the moved package"
 
 # 10. The viewer opens Vulkan and the window system only for its window.
-if [ -f "$package/prism_viewer.sh" ]; then
-    "$package/prism_viewer.sh" --version > "$logs/viewer.log" 2>&1 && grep -qF "(preview)" "$logs/viewer.log" ||
+if [ -n "$viewer" ]; then
+    mkdir "$work/viewer package"
+    tar --no-same-owner -xzf "$viewer" -C "$work/viewer package"
+    launcher=$(echo "$work/viewer package"/prismrt-viewer-*/prism_viewer.sh)
+    "$launcher" --version > "$logs/viewer.log" 2>&1 && grep -qF "(preview)" "$logs/viewer.log" ||
         { cat "$logs/viewer.log" >&2; fail "prism_viewer.sh --version does not say its version"; }
     pass "$(cat "$logs/viewer.log")"
 fi

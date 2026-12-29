@@ -1872,10 +1872,13 @@ body[data-md-color-scheme="slate"] .pr-404 .pr-404__big {
 [data-md-color-scheme="slate"] .pr-downloads {
   --pr-on-link: #0b0c10;
 }
-.pr-downloads__version {
-  margin: 0 0 0.6rem;
+.pr-downloads__name {
+  margin: 0 0 0.4rem;
   color: var(--pr-muted);
   font-size: 0.8rem;
+}
+.pr-downloads__name strong {
+  color: var(--pr-text);
 }
 .md-typeset .pr-downloads ul,
 .pr-downloads ul {

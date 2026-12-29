@@ -4,7 +4,7 @@ Render a first image with a package, with Python, or from a source build.
 
 ## From a package
 
-Download the package for your system from [Releases](https://github.com/joaovbs96/prism-rt/releases) and extract it. On Windows, extract it to a [short folder](get-started/install.md#keep-the-path-short). On macOS, first run `xattr -dr com.apple.quarantine prismrt-<version>`.
+[Download PrismRT](get-started/install.md#download) for your system and extract it. On Windows, extract it to a [short folder](get-started/install.md#keep-the-path-short). On macOS, first run `xattr -dr com.apple.quarantine prismrt-<version>`.
 
 In the `prismrt-<version>` folder on Windows:
 
@@ -43,13 +43,9 @@ Open a scene in usdview, with PrismRT already selected (on Windows, `.\usdview.b
 ./usdview.sh scene.usda
 ```
 
-For a simpler window, open it in PrismRT Viewer, which is a preview (on Windows, `.\prism_viewer.bat scene.usda`):
+For a simpler window, use [PrismRT Viewer](../viewer.md), which is a preview and a download of its own.
 
-```sh
-./prism_viewer.sh scene.usda
-```
-
-See the [command line](cli.md), [usdview and Hydra](../hydra.md) and [PrismRT Viewer](../viewer.md).
+See the [command line](cli.md) and [usdview and Hydra](../hydra.md).
 
 ## From pip
 

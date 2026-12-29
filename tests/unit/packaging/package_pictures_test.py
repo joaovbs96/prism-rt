@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests tools/check_package_pictures.py: its rules with made-up pictures of the Cornell box, the
-lines that fail a program, the usdview launchers that it changes, and its results with a package of
+lines that fail a program, the usdview launchers that it changes, and its results with packages of
 stand-ins that show a good picture, show nothing at exit code 0, have no graphics driver, or are missing.
 
 usage: package_pictures_test.py
@@ -21,6 +21,9 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools"))
+import package_viewer  # noqa: E402
+
 SCRIPT = ROOT / "tools" / "check_package_pictures.py"
 spec = importlib.util.spec_from_file_location("check_package_pictures", SCRIPT)
 pictures = importlib.util.module_from_spec(spec)
@@ -168,7 +171,7 @@ def test_launchers(folder: Path) -> None:
         pictures.WINDOWS = not system
         work = folder / (system or "windows")
         work.mkdir()
-        copy, _ = pictures.Check(ROOT / "tools/package" / system, work, {}, 1).usdview_launcher(work)
+        copy, _ = pictures.Check(ROOT / "tools/package" / system, None, work, {}, 1).usdview_launcher(work)
         lines, original = (p.read_text(encoding="utf-8").splitlines() for p in (copy, ROOT / "tools/package" / system / name))
         changed = [line for line, before in zip(lines, original) if line != before]
         check(len(lines) == len(original) and all("PICTURE_CHECK_" in line for line in changed), f"other lines of {name} changed")
@@ -202,6 +205,16 @@ def test_session(folder: Path) -> None:
     os.environ["PATH"] = path
 
 
+# The viewer's stand-in, and the script with its name: Windows runs no script under the name of a program.
+VIEWER = "viewer.bat" if sys.platform == "win32" else "viewer.sh"
+START = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("check_package_pictures", sys.argv.pop(1))
+pictures = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pictures)
+pictures.VIEWER = sys.argv.pop(1)
+sys.exit(pictures.main())
+"""
 NO_DRIVER = {"qt": "windows", "opengl": "1.1.0, GDI Generic", "opengl_es": False}
 STAND_IN = """
 import json, os, shutil, sys
@@ -237,7 +250,7 @@ def stand_ins(package: Path) -> None:
     (package / "good.png").write_bytes(png(paint(box)))
     (package / "black.png").write_bytes(png(paint(lambda x, y: (0, 0, 0))))
     (package / "magenta.png").write_bytes(png(paint(lambda x, y: (1, 0, 1))))
-    for name in ("prism_render", "prism_viewer", "usdview"):
+    for name in ("prism_render", "usdview", "viewer"):
         if pictures.WINDOWS:
             usdview = ' "%PRISM_PKG%usdview.py"' if name == "usdview" else ""
             (package / f"{name}.bat").write_text(f'@"{sys.executable}" -I "%~dp0stand_in.py" {name}{usdview} %*\r\n', encoding="utf-8")
@@ -286,7 +299,7 @@ def test_usdview(folder: Path, package: Path) -> None:
     )
     out = folder / "usdview"
     env = pictures.clean_environment(out, {})
-    checker = pictures.Check(package, out, env, 60)
+    checker = pictures.Check(package, None, out, env, 60)
     checker.reference = pictures.cells(paint(box))
     for i, (facts, picture, line, code, expected, settings, result, text) in enumerate(cases):
         (package / "case.json").write_text(json.dumps({"facts": facts, "picture": picture, "line": line, "code": code}), encoding="utf-8")
@@ -376,9 +389,10 @@ def test_no_driver(folder: Path) -> None:
 
 
 def test_package(folder: Path, package: Path) -> None:
-    def run(name: str, *options: str) -> tuple[int, str]:
-        done = subprocess.run([sys.executable, "-I", str(SCRIPT), str(package), "--out", str(folder / name), "--session", "desktop",
-                               "--only", "*/prism_viewer-*", *options], capture_output=True, text=True, encoding="ascii", errors="replace",
+    def run(name: str, *options: str, viewer: tuple[str, ...] = ("--viewer", str(package))) -> tuple[int, str]:
+        done = subprocess.run([sys.executable, "-I", "-c", START, str(SCRIPT), VIEWER, str(package), *viewer, "--out", str(folder / name),
+                               "--session", "desktop", "--only", "*/prism_viewer-*", *options],
+                              capture_output=True, text=True, encoding="ascii", errors="replace",
                               env={**os.environ, "DISPLAY": ":0", "PYTHONUTF8": "1"}, timeout=120)
         summary = folder / name / "summary.txt"
         return done.returncode, done.stdout + done.stderr + (summary.read_text(encoding="utf-8") if summary.is_file() else "")
@@ -410,17 +424,17 @@ def test_package(folder: Path, package: Path) -> None:
     (package / "viewer.txt").write_text("1.1 viewer start\n", encoding="utf-8")
     code, text = run("silent viewer", *both, "--allow-not-run", "desktop/*")
     check(code == 1 and "failed     desktop/prism_viewer-cpu" in text, f"a viewer that shows and says nothing fails (exit {code}):\n{text}")
-    for launcher in package.glob("prism_viewer.*"):
-        launcher.unlink()
+    (package / VIEWER).unlink()
     code, text = run("missing", *both, "--allow-not-run", "desktop/*")
-    check(code == 1 and "the package has no prism_viewer" in text, f"a missing launcher fails (exit {code}):\n{text}")
+    check(code == 1 and f"the viewer's package has no {VIEWER}" in text, f"a missing viewer fails (exit {code}):\n{text}")
     (package / "case.json").write_text(json.dumps({"facts": {}, "picture": "", "line": "Library not loaded: \u65e5", "code": 1}), encoding="utf-8")
     code, text = run("other letters", "--only", "desktop/usdview-storm")
     check(code == 1 and "Library not loaded: \u65e5" in text, f"letters outside the console's code page do no harm (exit {code}):\n{text}")
     code, text = run("nothing", "--only", "desktop/usdveiw-*")
     check(code == 2 and "names no check" in text, f"a pattern without a match is an error (exit {code}):\n{text}")
-    code, text = run("no viewer", "--no-viewer")
-    check(code == 0 and "not run    desktop/prism_viewer-cpu" in text, f"a package can be without the viewer (exit {code}):\n{text}")
+    code, text = run("no viewer", viewer=())
+    check(code == 2 and "not run    desktop/prism_viewer-cpu" in text, f"without its package the viewer is not run (exit {code}):\n{text}")
+    check(pictures.VIEWER == package_viewer.SYSTEM.start, f"the viewer's package starts with {package_viewer.SYSTEM.start}")
 
 
 def main() -> int:

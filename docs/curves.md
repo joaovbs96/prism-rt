@@ -148,7 +148,7 @@ Render it:
 PrismRT --scene hair.usda --camera /World/Camera --width 512 --height 512 --output hair.png
 ```
 
-From a package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`.
+From the PrismRT package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`.
 
 In Python, curves come from arrays. Each entry of `counts` is one curve, and `widths` are diameters:
 

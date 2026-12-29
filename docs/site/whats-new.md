@@ -33,7 +33,7 @@ The changes of 1.1 that you are likely to notice, grouped by what you do. If you
 
 | New | How to use it | Reference |
 | --- | --- | --- |
-| **PrismRT Viewer (preview).** A small window for USD scenes and MaterialX materials | Run `prism_viewer.bat` in the Windows package, `prism_viewer.sh` in the others | [PrismRT Viewer](../viewer.md) |
+| **PrismRT Viewer (preview).** A small window for USD scenes and MaterialX materials | [Download it](../viewer.md#get-it) and install it. It is a package of its own | [PrismRT Viewer](../viewer.md) |
 | **Hydra hosts keep their own tasks**, and stock picking and selection work | Automatic. `prism:hydra:nativeTasks` chooses PrismRT's tasks | [Hydra settings](../hydra_settings.md#hydra-prismhydra) |
 | **Tiles show as they finish** for hosts that read the colour AOV | Automatic | [Hydra internals](../hydra_internals.md#interactive-rendering) |
 | **A converged render is of the current scene and camera** | Read `IsConverged()`, then the `renderError` statistic | [Converged images](../hydra_internals.md#converged-images) |

@@ -20,7 +20,7 @@
         <h1><img src="{{ 'assets/prism-logo-white.png' | url }}" width="640" height="141" alt="PrismRT"></h1>
         <p class="pr-lede">A path tracer for OpenUSD, glTF and OBJ scenes with MaterialX materials, on the CPU and the GPU.</p>
         <div class="pr-actions">
-          {{ pr_download_button(('get-started/install/' | url) ~ '#download') | safe }}
+          {{ pr_download_button(('get-started/install/' | url) ~ '#download', ('viewer/' | url) ~ '#get-it') | safe }}
           <a class="pr-btn" href="{{ 'quickstart/' | url }}">Quickstart</a>
           <div class="pr-install">
             <a class="pr-install__text" href="https://pypi.org/project/prismrt/" title="prismrt on PyPI" aria-label="prismrt on PyPI"><code>pip install prismrt</code></a>
@@ -90,7 +90,7 @@
     <div class="pr-use">
       <div>
         <h3>Hydra render delegate</h3>
-        <p>hdPrism renders in usdview and in other Hydra applications with a matching OpenUSD. The packages include usdview. On Windows, run <code>usdview.bat</code>.</p>
+        <p>hdPrism renders in usdview and in other Hydra applications with a matching OpenUSD. The PrismRT package includes usdview. On Windows, run <code>usdview.bat</code>.</p>
         <p class="pr-more"><a href="{{ 'hydra/' | url }}">Hydra render delegate</a></p>
       </div>
 <pre class="pr-code highlight"><code>{% filter pr_code("text") %}./usdview.sh scene.usda{% endfilter %}</code></pre>
@@ -99,10 +99,10 @@
     <div class="pr-use">
       <div>
         <h3>PrismRT Viewer</h3>
-        <p>A small window for USD scenes and MaterialX materials, as a preview. Every package has it. On Windows, run <code>prism_viewer.bat</code>.</p>
-        <p class="pr-more"><a href="{{ 'viewer/' | url }}">PrismRT Viewer</a> <a href="{{ 'get-started/install/' | url }}#download">Download</a></p>
+        <p>A small window for USD scenes and MaterialX materials, as a preview. It is a download of its own.</p>
+        <p class="pr-more"><a href="{{ 'viewer/' | url }}">PrismRT Viewer</a> <a href="{{ 'viewer/' | url }}#get-it">How to start it</a></p>
       </div>
-<pre class="pr-code highlight"><code>{% filter pr_code("text") %}./prism_viewer.sh scene.usda{% endfilter %}</code></pre>
+      <div class="pr-downloads">{{ pr_viewer_buttons() | safe }}</div>
     </div>
 
     <div class="pr-use">

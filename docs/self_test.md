@@ -11,7 +11,7 @@ PrismRT --self-test [report file]
 python -m prismrt.self_test [report file]
 ```
 
-In a package, use `prism_render.bat --self-test` or `./prism_render.sh --self-test`. Without a file name the report is `prismrt-self-test-<date>-<time>.txt` in the current folder (in the temporary folder if the current one cannot be written). A file that is not a self-test report is never replaced.
+In the PrismRT package, use `prism_render.bat --self-test` or `./prism_render.sh --self-test`. Without a file name the report is `prismrt-self-test-<date>-<time>.txt` in the current folder (in the temporary folder if the current one cannot be written). A file that is not a self-test report is never replaced.
 
 The exit code is 0 when no test failed, and 1 when a test failed or did not come back, or no report could be written.
 

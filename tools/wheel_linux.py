@@ -420,65 +420,6 @@ SYSTEM_LICENSES = (
 )
 
 
-# The licence file of each bundled library and program: (its name without
-# "-prism" and ".so.<version>", the start of the licence's path in licenses/;
-# a second one for a library that may also come from the system).
-LIBRARY_LICENSES = tuple((re.compile(name), tuple(f"licenses/{start}" for start in starts)) for name, *starts in (
-    (r"libprism(_usd)?|_prism(_usd)?|hdPrism(Imaging)?|PrismRT", "PrismRT-LICENSE"),
-    (r"libusd_\w+|usdShaders|sdrGlslfx|hio\w+|hdStorm|hdEmbree|usd\w*Validators", "OpenUSD-LICENSE"),
-    (r"usdPbrt", "usdPbrt-LICENSE"),
-    (r"usdMitsuba", "usdMitsuba-LICENSE"),
-    (r"libusdGltf|libusdObj|libfileformatUtils", "usd-fileformats-LICENSE"),
-    (r"libopenvdb", "OpenVDB-LICENSE"),
-    (r"libMaterialX\w+", "MaterialX-LICENSE"),
-    (r"libosd[CG]PU", "OpenSubdiv-LICENSE"),
-    (r"libtbb\w*", "oneTBB-LICENSE"),
-    (r"libembree\d+", "Embree-LICENSE"),
-    (r"libOpenImageDenoise\w*", "OpenImageDenoise-LICENSE"),
-    (r"libmdl_sdk|nv_openimageio", "MDL-SDK-LICENSE"),
-    (r"dxc|libdxcompiler", "DXC-LICENSE"),
-    (r"libgomp", "GCC-runtime-"),
-    (r"libOpenImageIO(_Util)?", "image-libraries/openimageio/"),
-    (r"libOpenColorIO", "image-libraries/opencolorio/"),
-    (r"lib(OpenEXR(Core|Util)?|Iex|IlmThread)(-[\d_]+)?", "image-libraries/openexr/"),
-    (r"libImath(-[\d_]+)?", "image-libraries/imath/"),
-    (r"libktx", "image-libraries/ktx/"),
-    (r"libpng\d*", "image-libraries/libpng/"),
-    (r"libz", "image-libraries/zlib/"),
-    (r"libz-ng", "zlib-ng-"),
-    (r"libzstd", "image-libraries/zstd/", "zstd-"),
-    (r"libexpat", "image-libraries/expat/"),
-    (r"lib(turbo)?jpeg", "image-libraries/libjpeg-turbo/"),
-    (r"libtiff", "image-libraries/tiff/"),
-    (r"libwebp\w*|libsharpyuv", "image-libraries/libwebp/"),
-    (r"libdeflate", "image-libraries/libdeflate/"),
-    (r"libopenjph", "image-libraries/openjph/"),
-    (r"libfmt", "image-libraries/fmt/"),
-    (r"libminizip(-ng)?", "image-libraries/minizip-ng/"),
-    (r"libpystring", "image-libraries/pystring/"),
-    (r"libyaml-cpp", "image-libraries/yaml-cpp/"),
-))
-
-
-def libraries_without_licence(files) -> list[str]:
-    """The libraries (and DXC) among `files`, the paths in a wheel's package
-    folder, that come without their licence file, or that LIBRARY_LICENSES
-    does not know."""
-    files = sorted(files)
-    problems = []
-    for file in files:
-        match = re.fullmatch(r"(.+?)(-prism)?(\.abi3)?\.so(\.\d+)*", file.rsplit("/", 1)[-1])
-        name = match.group(1) if match else "dxc" if file.endswith("/dxc") else None
-        if name is None:
-            continue
-        licences = next((starts for pattern, starts in LIBRARY_LICENSES if pattern.fullmatch(name)), None)
-        if licences is None:
-            problems.append(f"{file}: no licence known (LIBRARY_LICENSES)")
-        elif not any(other.startswith(licences) for other in files):
-            problems.append(f"{file}: no {' or '.join(licences)}*")
-    return problems
-
-
 def main(args, build_wheel) -> int:
     import json
     patchelf = shutil.which("patchelf")
@@ -695,7 +636,7 @@ def main(args, build_wheel) -> int:
         raise SystemExit("bundle check failed:\n  " + "\n  ".join(problems))
     for name in names:
         root = site / name
-        licenses.absent += [f"{name}/{problem}" for problem in libraries_without_licence(
+        licenses.absent += [f"{name}/{problem}" for problem in build_wheel.libraries_without_licence(
             path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())]
     licenses.check()
 

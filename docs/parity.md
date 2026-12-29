@@ -91,10 +91,10 @@ The CPU tests, including every CPU parity check above, run on Windows, Linux and
 
 The command line, the C++ SDK and the Python package render on the CPU on a machine with no GPU, GPU driver, Vulkan loader or OpenGL. The `auto` device falls back to the CPU and says why; a named GPU device is an error that names the missing loader.
 
-- **Linux.** Each package and wheel is tested in a clean image without a Vulkan loader or OpenGL: every library resolves, the Cornell box renders the same pixels twice, `--device vulkan` fails with the loader's message, and a program built against the public headers renders through the SDK.
+- **Linux.** The PrismRT package and each wheel are tested in a clean image without a Vulkan loader or OpenGL: every library resolves, the Cornell box renders the same pixels twice, `--device vulkan` fails with the loader's message, and a program built against the public headers renders through the SDK.
 - **Windows.** PrismRT loads the Vulkan loader and the denoiser's GPU libraries only when a device needs them; a test checks that they are not loaded at start-up.
 
-The usdview in the packages needs OpenGL for its own viewport.
+The usdview in the PrismRT package needs OpenGL for its own viewport.
 
 ## Check it yourself
 

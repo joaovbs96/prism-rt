@@ -308,7 +308,7 @@
   }
 
   /* ---- Download buttons --------------------------------------------------
-     Marks the package for the visitor's system (the buttons are plain links
+     Marks the packages for the visitor's system (the buttons are plain links
      and work without this). */
 
   function system() {

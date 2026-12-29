@@ -2313,12 +2313,15 @@ set_tests_properties(prism_wheel_resources_test PROPERTIES PASS_REGULAR_EXPRESSI
 add_test(NAME prism_package_licences_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_licenses_test.py")
 set_tests_properties(prism_package_licences_test PROPERTIES PASS_REGULAR_EXPRESSION "package licences: ok")
-# The viewer's part of the Linux and macOS packages, on a made-up prefix.
+# PrismRT Viewer's packages for the three systems (tools/package_viewer.py), made from small made-up packages.
 add_test(NAME prism_package_viewer_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_viewer_test.py")
 set_tests_properties(prism_package_viewer_test PROPERTIES PASS_REGULAR_EXPRESSION "package viewer: ok")
-# The viewer's sources are not public and CI's log is: neither their builds nor
-# Git may print there, and no key stays on the disk.
+# The disk image of the viewer for macOS (tools/disk_image.py); macOS itself reads one back.
+add_test(NAME prism_disk_image_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/disk_image_test.py")
+set_tests_properties(prism_disk_image_test PROPERTIES PASS_REGULAR_EXPRESSION "disk image: ok")
+# The viewer builds from clones at the commits of tools/deps.json, or from checkouts at these commits.
 add_test(NAME prism_viewer_sources_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/viewer_sources_test.py")
 set_tests_properties(prism_viewer_sources_test PROPERTIES PASS_REGULAR_EXPRESSION "viewer sources: ok")
@@ -2345,6 +2348,11 @@ add_test(NAME prism_attach_release_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/attach_release_test.py")
 set_tests_properties(prism_attach_release_test PROPERTIES
     PASS_REGULAR_EXPRESSION "attach release: ok" SKIP_RETURN_CODE 77)
+# Which workflow must have attested each of its files (tools/ci/verify_attestations.sh).
+add_test(NAME prism_verify_attestations_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/verify_attestations_test.py")
+set_tests_properties(prism_verify_attestations_test PROPERTIES
+    PASS_REGULAR_EXPRESSION "verify attestations: ok" SKIP_RETURN_CODE 77)
 # The CI's retries (tools/ci/retry.py): the backoff, the step summary, the prefix of a failed attempt.
 add_test(NAME prism_ci_retry_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/ci_retry_test.py")

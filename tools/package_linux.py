@@ -2,8 +2,7 @@
 """Builds the relocatable PrismRT Linux package (a folder and a tarball).
 
     python3 tools/package_linux.py [--build-dir build-linux] [--out <dir>] [--commit HEAD] [--package-version V]
-                                   [--python <python prefix>] [--viewer-root <dir> | --skip-viewer]
-                                   [--no-usdview] [--skip-archive]
+                                   [--python <python prefix>] [--no-usdview] [--skip-archive]
 
 The Linux counterpart of tools/package_macos.py and tools/package_windows.ps1,
 with the same layout and launchers (tools/package/linux): installs PrismRT
@@ -12,17 +11,17 @@ Hydra delegate and its usdview plug-in, and the Python package prismrt with
 its extension modules), copies OpenUSD with usdview and the pbrt-v4 and Mitsuba 3
 plugins, and the glTF and OBJ ones where tools/deps.json ships them
 (build_wheel.SCENE_PLUGINS), the MaterialX libraries,
-the MDL SDK, DXC, PrismRT Viewer (tools/package_viewer.py), a private CPython
-with PySide6, PyOpenGL, NumPy and
+the MDL SDK, DXC, a private CPython with PySide6, PyOpenGL, NumPy and
 OpenColorIO (``--python``, default the build's: a CPython
 with a shared libpython whose site-packages hold the distributions
 tools/deps.json names), writes the launchers, README,
 VERSION.txt and the licences, and archives the folder as
 ``prismrt-<version>-linux-x86_64.tar.gz``, whose top-level folder is
 ``prismrt-<version>`` (the version as tools/ci/package_version.py gives it).
+tools/package_viewer.py makes PrismRT Viewer's package from the folder.
 
 ``--no-usdview`` writes the command-line package instead, archived as
-``prismrt-<version>-linux-x86_64-cli.tar.gz``: no usdview, no viewer, no Hydra delegate
+``prismrt-<version>-linux-x86_64-cli.tar.gz``: no usdview, no Hydra delegate
 (a delegate without a Hydra application to load it) and no private Python.
 Its prismrt runs on a CPython 3.12 or later of the system (the extension
 modules use the stable ABI and link no libpython), through
@@ -57,9 +56,9 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, SCENE_PLUGIN_FIXTURES, SHADER_PACK,  # noqa: E402
-                         LicenseFolder, check_file_formats, check_no_embedded_build_paths, check_no_local_paths,
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "ci")]
+from build_wheel import (EMBREE_LICENSE_FOLDERS, HYDRA_CHECK, ONETBB_LICENSE_FOLDERS, SCENE_PLUGIN_FIXTURES,  # noqa: E402
+                         SHADER_PACK, LicenseFolder, check_file_formats, check_no_embedded_build_paths, check_no_local_paths,
                          check_scene_plugins, dependency_bundle, embree_root, installed_license,
                          nanobind_licenses, oidn_licenses, onetbb_root, openvdb_licenses, python_entries,
                          python_license, remove_bytecode,
@@ -68,7 +67,7 @@ from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, SCENE_P
 import wheel_linux  # noqa: E402
 from wheel_linux import (MDL_LIBRARIES, SYSTEM_LICENSES, Dynamic, Walker, check, dxc_library, file_name,  # noqa: E402
                          is_elf, private_name, relink, run, strip_symbols)
-import package_viewer  # noqa: E402
+from package_version import package_label, version_at  # noqa: E402
 
 # Licences of the system libraries the package bundles besides the wheel's.
 SYSTEM_LICENSES = SYSTEM_LICENSES + (
@@ -100,22 +99,6 @@ wheel_linux.SYSTEM = re.compile(
 assert "libpython" not in wheel_linux.SYSTEM.pattern
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def package_label(commit: str, given: str | None) -> tuple[str, str]:
-    """(version, label). The label names the archive and its top-level folder: the version for a
-    release build, else <version>-dev-g<sha> (tools/ci/package_version.py). CI passes it
-    (--package-version, from the workflow's ref: a shallow clone or a container cannot see the
-    tags); a local build takes it from the tags. VERSION.txt names the version only."""
-    sys.path.insert(0, str(ROOT / "tools/ci"))
-    import package_version
-    version = package_version.version_at(commit)
-    if given is None:
-        return version, package_version.label(commit, None)
-    sha = package_version.git("rev-parse", "--short=7", f"{commit}^{{commit}}").strip()
-    if given not in (version, f"{version}-dev-g{sha}"):
-        raise SystemExit(f"--package-version {given} is neither {version} nor {version}-dev-g{sha}")
-    return version, given
 TEMPLATES = ROOT / "tools/package/linux"
 LAUNCHERS = ("env_setup.sh", "usdview.sh", "prism_render.sh", "list_devices.sh", "prism_python.sh", "README.txt")
 # The command-line package's launchers: (template, name in the package).
@@ -373,37 +356,14 @@ def check_scene_plugins_no_pxr(python: Path, render: Path) -> None:
 
 # The usdview check of the package with usdview, on Qt's offscreen platform (no
 # display needed): usdview's modules and the Qt modules it imports load, a
-# QApplication starts, OpenUSD lists the PrismRT delegate, and the delegate
-# renders the Cornell box through UsdImagingGL on the CPU without a GL context
-# until it converges.
+# QApplication starts, and the PrismRT delegate renders the Cornell box
+# (build_wheel.HYDRA_CHECK).
 USDVIEW_CHECK = """
-import sys, time
-from pxr import Gf, Sdf, Usd, UsdImagingGL
 import pxr.Usdviewq.appController
 from PySide6 import QtCore, QtGui, QtOpenGL, QtOpenGLWidgets, QtWidgets
 app = QtWidgets.QApplication(["usdview-check", "-platform", "offscreen"])
 print("Qt", QtCore.qVersion(), "platform", app.platformName())
-plugins = UsdImagingGL.Engine.GetRendererPlugins()
-assert "HdPrismRendererPlugin" in plugins, plugins
-parameters = UsdImagingGL.Engine.Parameters()
-parameters.gpuEnabled = False
-parameters.rendererPluginId = "HdPrismRendererPlugin"
-engine = UsdImagingGL.Engine(parameters)
-assert engine.GetCurrentRendererId() == "HdPrismRendererPlugin", engine.GetCurrentRendererId()
-stage = Usd.Stage.Open(sys.argv[1])
-engine.SetCameraPath(Sdf.Path(sys.argv[2]))
-engine.SetRenderViewport(Gf.Vec4d(0, 0, 32, 32))
-engine.SetRendererSetting("prism:sampling:samples", 2)
-params = UsdImagingGL.RenderParams()
-deadline = time.monotonic() + 240
-while True:
-    engine.Render(stage.GetPseudoRoot(), params)
-    if engine.IsConverged():
-        break
-    assert time.monotonic() < deadline, "the delegate did not converge"
-    time.sleep(0.05)
-print("delegate", engine.GetRendererDisplayName("HdPrismRendererPlugin"), "converged")
-"""
+""" + HYDRA_CHECK
 
 
 def check_usdview(package: Path) -> None:
@@ -460,7 +420,6 @@ def main() -> int:
     parser.add_argument("--package-version", help="the version in the archive's name (tools/ci/package_version.py; "
                         "default: from the commit's tags)")
     parser.add_argument("--python", type=Path, help="the private Python's prefix (default: the build's)")
-    package_viewer.add_options(parser)
     parser.add_argument("--no-usdview", action="store_true",
                         help="the command-line package: no usdview, Hydra delegate or private Python")
     parser.add_argument("--skip-archive", action="store_true")
@@ -487,7 +446,6 @@ def main() -> int:
     sha = run("git", "-C", str(ROOT), "rev-parse", "--short=7", f"{args.commit}^{{commit}}").strip()
     version, label = package_label(args.commit, args.package_version)
     usdview = not args.no_usdview
-    viewer = package_viewer.viewer_root(args) if usdview else None
     if usdview:
         python_root = (args.python or Path(runtime["pythonRoot"]).parent).resolve()
         python = python_root / "bin/python3"
@@ -664,12 +622,6 @@ def main() -> int:
              if (site_package is None or not target.is_relative_to(site_package)) and is_elf(target)]
     for source in roots:
         walker.walk(source)
-    if viewer:
-        # Its host has no run path (tools/build_viewer.py): its libraries are those of the build.
-        walker.library_path += [folder for folder in runtime["libraryDirs"].split(":") if folder]
-        for name in (package_viewer.VIEWER, package_viewer.HOST):
-            copy_file(viewer / "bin" / name, package / "bin" / name, copied)
-            walker.walk(viewer / "bin" / name)
     if oidn:
         for modulefile in sorted(oidn.glob(OIDN_MODULE)):
             if not modulefile.is_symlink():
@@ -755,19 +707,14 @@ def main() -> int:
           if usdview else ())))
     if "{" in versions or "'" in versions:
         raise SystemExit("the README's dependency versions are not plain versions:\n" + versions)
-    launchers = LAUNCHERS + ((package_viewer.LAUNCHER,) if viewer else ())
-    for template, name in ((n, n) for n in launchers) if usdview else CLI_LAUNCHERS:
+    for template, name in ((n, n) for n in LAUNCHERS) if usdview else CLI_LAUNCHERS:
         text = (TEMPLATES / template).read_text(encoding="utf-8").replace("@PRISM_DEPENDENCY_VERSIONS@", versions)
-        if not viewer:
-            text = package_viewer.readme_without_viewer(text)
         (package / name).write_text(text, encoding="utf-8")
         (package / name).chmod(0o755 if name.endswith(".sh") and name != "env_setup.sh" else 0o644)
     (package / "VERSION.txt").write_text(f"{sha}\nversion {version}\n", encoding="ascii")
     # VERSION.txt names CMakeLists.txt's version, never another value held in `version`.
-    sys.path.insert(0, str(ROOT / "tools/ci"))
-    import package_version
-    if version != package_version.version_at(args.commit):
-        raise SystemExit(f"VERSION.txt would name {version!r}, not {package_version.version_at(args.commit)}")
+    if version != version_at(args.commit):
+        raise SystemExit(f"VERSION.txt would name {version!r}, not {version_at(args.commit)}")
 
     # 7. Licences where the dependencies ship them.
     folder = LicenseFolder(package / "licenses")
@@ -776,9 +723,6 @@ def main() -> int:
     take("PrismRT", ROOT / "LICENSE")
     take("PrismRT-NOTICE", ROOT / "NOTICE")
     take("THIRD_PARTY_NOTICES", ROOT / "THIRD_PARTY_NOTICES.md")
-    if viewer:
-        package_viewer.copy_licenses(viewer, licenses)
-        package_viewer.copy_desktop_files(viewer, package)
     take("StandardShaderBall", ROOT / "resources/shaderball/LICENCE")
     absent += scene_plugin_licenses(scene, licenses)
     for component, candidates, required in prefix_licenses(usd_root, Path(runtime["materialXRoot"]), mdl_root,
@@ -874,8 +818,6 @@ def main() -> int:
     if usdview:
         check_scene_plugins(package / "prism_python.sh", package / "prism_render.sh")
         check_usdview(package)
-        if viewer:
-            package_viewer.check_viewer(package, version)
     else:
         check_scene_plugins_no_pxr(package / "prism_python.sh", package / "prism_render.sh")
     check_file_formats(package / "prism_python.sh", package / "prism_render.sh", ships_file_formats())
