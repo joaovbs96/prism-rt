@@ -23,6 +23,7 @@
 
 #include "color/untagged_color.h"
 #include "material/materialx/media_units.h"
+#include "core/denoise_memory_limit.h"
 #include "core/df_table_filter.h"
 #include "core/environment_variables.h"
 
@@ -163,14 +164,6 @@ inline int ClampFaces(long long faces) { return int(std::clamp(faces, 1ll, (long
 inline int ClampGpuTextureBudgetMiB(long long mib)
 {
     return mib <= 0 ? 0 : int(std::clamp(mib, (long long)kMinGpuTextureBudgetMiB, (long long)INT_MAX));
-}
-
-// The denoiser's working memory is 0 (no limit) or at least this: OIDN's
-// smallest tiles need nearly as much, so a lower limit would not be kept.
-inline constexpr int kMinDenoiseMemoryBudgetMiB = 512;
-inline int ClampDenoiseMemoryBudgetMiB(long long mib)
-{
-    return mib <= 0 ? 0 : int(std::clamp(mib, (long long)kMinDenoiseMemoryBudgetMiB, (long long)INT_MAX));
 }
 
 // The built-in defaults with the environment variables applied, read once.

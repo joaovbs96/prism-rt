@@ -2,7 +2,7 @@
 
 #include "denoiser.h"
 #include "core/delay_load.h"
-#include "renderer/render_defaults.h"
+#include "core/denoise_memory_limit.h"
 
 #if PRISM_HAS_OIDN
 #include <OpenImageDenoise/oidn.hpp>
