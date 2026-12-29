@@ -55,6 +55,25 @@ void RaiseError(ErrorCode code, const char* message)
 
 [[noreturn]] void Throw(ErrorCode code, std::string const& message) { throw prism::Error(code, message); }
 
+void SetField(nb::handle object, nb::handle name, nb::handle value)
+{
+    if (PyObject_SetAttr(object.ptr(), name.ptr(), value.ptr()) == 0) return;
+    nb::python_error error;
+    if (!error.matches(PyExc_TypeError)) throw error;
+    const std::string text = nb::cast<std::string>(nb::str(error.value()));
+    std::string message = nb::cast<std::string>(object.type().attr("__name__")) + "." +
+                          nb::cast<std::string>(nb::str(name)) + ": ";
+    // The setter's signature in nanobind's message: "(self, arg: float, /) -> None".
+    constexpr std::string_view begin = "(self, arg: ", end = ", /)";
+    const size_t first = text.find(begin);
+    const size_t last = first == std::string::npos ? first : text.find(end, first);
+    message += last == std::string::npos
+        ? text
+        : "expected " + text.substr(first + begin.size(), last - first - begin.size()) + ", got " +
+              nb::cast<std::string>(value.type().attr("__name__"));
+    throw nb::type_error(message.c_str());
+}
+
 std::string Normalized(std::string_view name)
 {
     std::string out;
@@ -76,6 +95,8 @@ void BindModule(nb::module_& m)
             PyErr_SetString(PyExc_RuntimeError, Utf8Text(error.what()).c_str());
         }
     });
+    m.def("_set_field", &SetField, "object"_a, "name"_a, "value"_a.none(),
+          "object.name = value; a TypeError names the field (the package's keywords).");
     m.def("_set_error_classes", [](nb::dict classes) { ErrorClasses() = classes; },
           "Hands over the exception classes by code name (prismrt/errors.py).");
 

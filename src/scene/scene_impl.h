@@ -333,6 +333,9 @@ struct Scene::Impl {
     struct MeshEntry {
         MeshDesc desc;
         uint64_t version = 0;
+        // The faces the conversion leaves out (mesh::MalformedFaceCount), counted once per version.
+        uint64_t facesChecked = 0;
+        size_t malformedFaces = 0;
     };
     struct SpheresEntry {
         SpheresDesc desc;
@@ -522,6 +525,7 @@ struct Scene::Impl {
     std::shared_ptr<Material> finishCompile(CompileJob& job);
     void compileAll(std::vector<CompileJob>& jobs, std::function<void(size_t)> const& finished);
     CommitResult commit(ProgressCallback const& progress);
+    void checkLightingTextures(uint32_t edits);
     std::shared_ptr<EnvironmentStorage> buildEnvironment(std::shared_ptr<const color::ColorManagement> const& color);
     std::shared_ptr<LightStorage> buildLights(color::ColorManagement const& color);
     std::shared_ptr<const volume::VolumeSet> buildVolumes();

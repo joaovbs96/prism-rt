@@ -145,26 +145,23 @@ void USDMesh::emit(prism::Scene& scene, LinkCategories const& categories,
         Shape const& shape = *m_shapes[i];
         if (!shape.source) continue;
         prism::MeshDesc desc = MeshDescOf(shape, m_motionTimes);
-        if (desc.faceVertexCounts.count) {
-            // The scene's conversion drops these faces silently: the same warnings as Hydra's.
+        // The commit's diagnostics name the mesh by its path (its malformed faces, as Hydra's warning).
+        desc.name = shape.prim.GetPath().GetString();
+        if (desc.faceVertexCounts.count && desc.subdivision.scheme != prism::SubdivisionDesc::Scheme::None) {
+            // The scene's conversion drops the refinement silently: the same warning as Hydra's.
             auto const& source = *shape.source;
             const size_t pointCount = desc.points.empty() ? 0 : desc.points.front().value.count;
             const std::span<const int> counts(source.faceVertexCounts.cdata(), source.faceVertexCounts.size());
             const std::span<const int> indices(source.faceVertexIndices.cdata(), source.faceVertexIndices.size());
             const std::span<const int> holes(source.holeIndices.cdata(), source.holeIndices.size());
-            const std::string path = shape.prim.GetPath().GetString();
-            if (desc.subdivision.scheme != prism::SubdivisionDesc::Scheme::None) {
-                prism::subdivision::Input topology;
-                topology.faceVertexCounts = counts;
-                topology.faceVertexIndices = indices;
-                topology.holes = holes;
-                topology.creaseIndices = {source.creaseIndices.cdata(), source.creaseIndices.size()};
-                topology.cornerIndices = {source.cornerIndices.cdata(), source.cornerIndices.size()};
-                if (!prism::subdivision::ValidTopology(topology, pointCount))
-                    std::cerr << prism::mesh::InvalidSubdivisionTopologyWarning(path) << '\n';
-            }
-            if (const size_t malformed = prism::mesh::MalformedFaceCount(counts, indices, holes, pointCount))
-                std::cerr << prism::mesh::MalformedFacesWarning(path, malformed) << '\n';
+            prism::subdivision::Input topology;
+            topology.faceVertexCounts = counts;
+            topology.faceVertexIndices = indices;
+            topology.holes = holes;
+            topology.creaseIndices = {source.creaseIndices.cdata(), source.creaseIndices.size()};
+            topology.cornerIndices = {source.cornerIndices.cdata(), source.cornerIndices.size()};
+            if (!prism::subdivision::ValidTopology(topology, pointCount))
+                std::cerr << prism::mesh::InvalidSubdivisionTopologyWarning(desc.name) << '\n';
         }
         meshes[i] = scene.addMesh(std::move(desc));
     }
