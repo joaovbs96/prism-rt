@@ -38,6 +38,7 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 - An install does not contain OpenUSD or the other libraries. `prism_env` in its `bin` folder reads `prism-runtime.json`, which records the dependency folders of the build: run it before the programs.
 - On Windows, the folders of those libraries must be on `PATH` and in `PXR_USD_WINDOWS_DLL_PATH`.
 - `PRISM_INSTALL_ASSETS=ON` also installs the environment, material and texture folders.
+- The sample scenes are installed in `bin/assets/scenes`, each in a folder of its own with its licence, when `tools/fetch_samples.py` has fetched them. Without them, only the three `.usda` files of `assets/scenes` and their skies are installed there.
 - Configure packages with `-DPRISM_EMBED_BUILD_PATHS=OFF`, so that the library does not contain the path of your DXC. `prism_binary_build_paths_test` looks for build paths in the binaries.
 
 `tools/validate_install.ps1` builds in a clean folder, runs the tests, installs, moves the install and runs it again. `-SkipUsdview`, `-BuildDirectory <folder>` and `-Resume` shorten a run.
@@ -248,7 +249,7 @@ The workflows run on GitHub's hosted runners, which have no GPU. `ci.yml` runs o
 | `ci.yml` | Runs the three platform workflows with the full test suite on every push to `main` (never cancelled by a later push) and on request. The packages and wheels of a `main` run are kept for 90 days, those of other runs for 14. The platform workflows attest the build provenance of every package and wheel |
 | `pypi-release.yml` | Runs on a `vX.Y.Z` tag. Builds nothing: takes the packages and wheels of the `ci.yml` run of the tag's commit on `main` (see below), checks the twelve wheels (`tools/ci/check_dists.py`, `twine check`), attaches the packages, the wheels and their checksums to a draft release, and, when asked, uploads the wheels to PyPI with trusted publishing (see below) |
 
-The packages need the larger sample scenes of the [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples) repository, at the commit in `external/samples.lock`. The workflows fetch them with `tools/fetch_samples.py`; do the same before you configure a build for a package. The package scripts stop when the scenes are missing or at another commit. To change a scene, commit it to that repository and update the commit in the lock file.
+The packages need the sample scenes of the [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples) repository, at the commit in `external/samples.lock`. The workflows fetch them with `tools/fetch_samples.py`; do the same before you configure a build for a package. The package scripts stop when the scenes are missing or at another commit. To change a scene, commit it to that repository and update the commit in the lock file. `assets/scenes` keeps copies of CornellBox, InOneWeekend and QuadTest for the tests and examples: change them too, or `prism_kept_samples_test` fails.
 
 The dependency caches of a run on the default branch serve the other branches and tags. The macOS cache keys come from `tools/ci/cache_key.py`, the Windows ones from `tools/ci/export_deps.ps1`. The Windows workflow also keeps the compiled shaders of the [shader pack](building.md#shader-pack) between runs, but not for runs on `main` or on a tag, whose files a release publishes: these compile every shader.
 

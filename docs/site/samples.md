@@ -170,7 +170,7 @@ CC BY 4.0
 The Cornell box, a classic test of light that bounces between walls.
 
 - **Geometry:** eight small meshes.
-- **Material:** four OpenPBR surfaces.
+- **Material:** four OpenPBR surfaces (MaterialX): matte green, red and white, and one that emits light for the lamp.
 - **Rendering:** quick.
 </div>
 
@@ -192,7 +192,7 @@ CC BY 4.0<br>Created with AI assistance
 Three toys on the studio backdrop.
 
 - **Geometry:** two USD `Sphere` prims and a `Cube`.
-- **Material:** `UsdPreviewSurface`.
+- **Material:** three `UsdPreviewSurface` materials, red, yellow and blue, with a soft gloss.
 - **Light:** the scene has none of its own. Its render settings turn on PrismRT's [studio backdrop](../backdrop.md), which brings floor and lights.
 - **Rendering:** quick.
 </div>
@@ -215,7 +215,7 @@ CC BY 4.0<br>Created with AI assistance
 Three coloured walls on the studio backdrop, and the light they throw onto it.
 
 - **Geometry:** three USD `Cube` prims.
-- **Material:** `UsdPreviewSurface`.
+- **Material:** three `UsdPreviewSurface` materials, red, yellow and green, almost matte.
 - **Light:** from PrismRT's [studio backdrop](../backdrop.md), which the scene's render settings turn on.
 - **Rendering:** quick.
 </div>
@@ -238,7 +238,7 @@ CC BY 4.0
 Five green quads under a sky: a very small scene for a first try.
 
 - **Geometry:** five meshes of one quad each.
-- **Material:** OpenPBR surfaces.
+- **Material:** OpenPBR surfaces (MaterialX), all the same matte green.
 - **Light:** a gradient sky on a dome light.
 - **Rendering:** quick.
 </div>

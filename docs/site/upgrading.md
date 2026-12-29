@@ -12,6 +12,7 @@ What can behave differently after you move from 1.0 to 1.1, and how to get the o
 | Build against the C++ SDK | [C++ SDK](#c-sdk) |
 | Run the command line with hidden domes, or check its exit status in scripts | [Command line](#command-line) |
 | Render with a software Vulkan driver, or a scene with thousands of lights | [Render devices](#render-devices) |
+| Render the sample scenes of a package from a script | [Sample scenes](#sample-scenes) |
 | Download the Linux command-line package | [Linux command-line package](#linux-command-line-package) |
 | Build from source, or load hdPrism in your own application | [Versions](#versions) |
 
@@ -70,6 +71,10 @@ A release no longer has `prismrt-<version>-linux-x86_64-cli.tar.gz`. Use one of 
 
 - `pip install prismrt`: its `prismrt` command is the same command line ([The `prismrt` command](../python.md#the-prismrt-command)).
 - `prismrt-<version>-linux-x86_64.tar.gz`: `prism_render.sh` runs the command line, also on a machine without OpenGL, X11 or a Vulkan loader.
+
+## Sample scenes
+
+Each sample scene in a package now has a folder of its own: `bin/assets/scenes/CornellBox.usda` is now `bin/assets/scenes/CornellBox/CornellBox.usda`, and the same for InOneWeekend and QuadTest. Change these paths in your scripts.
 
 ## Package launchers
 

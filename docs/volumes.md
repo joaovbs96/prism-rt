@@ -2,7 +2,7 @@
 
 PrismRT renders OpenVDB volumes: clouds, fog, smoke and fire. This page shows how to set one up. The [USD support page](site/usd_support.md) has the full rules.
 
-For a full scene, open `bin/assets/scenes/Cloud.usda` in the package ([sample scenes](site/quickstart.md#sample-scenes)).
+For a full scene, open `bin/assets/scenes/Cloud/Cloud.usda` in the package ([sample scenes](site/quickstart.md#sample-scenes)).
 
 Fog or coloured glass inside a closed mesh does not need a volume: use a [material](site/usd_support.md#media).
 

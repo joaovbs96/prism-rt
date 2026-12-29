@@ -105,11 +105,11 @@ In each row, the third picture is the difference of the other two, made four tim
 
 </div>
 
-The scenes are `assets/scenes/BackdropWalls.usda` and `assets/scenes/BackdropToys.usda`. These commands make the pictures of the first row, the last one the difference, with OpenImageIO's `oiiotool`:
+The scenes are the [sample scenes](site/samples.md) [BackdropWalls](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/BackdropWalls/README.md) and [BackdropToys](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/BackdropToys/README.md). In the folder of BackdropWalls, these commands make the pictures of the first row, the last one the difference, with OpenImageIO's `oiiotool`:
 
 ```
-PrismRT --scene assets/scenes/BackdropWalls.usda --camera /World/Camera --backdrop light --spp 4096 --adaptive-threshold 0 --denoise none --output color.png
-PrismRT --scene assets/scenes/BackdropWalls.usda --camera /World/Camera --backdrop light --backdrop-light-bounce neutral --spp 4096 --adaptive-threshold 0 --denoise none --output neutral.png
+PrismRT --scene BackdropWalls.usda --camera /World/Camera --backdrop light --spp 4096 --adaptive-threshold 0 --denoise none --output color.png
+PrismRT --scene BackdropWalls.usda --camera /World/Camera --backdrop light --backdrop-light-bounce neutral --spp 4096 --adaptive-threshold 0 --denoise none --output neutral.png
 oiiotool color.png neutral.png --absdiff --mulc 4 -o difference.png
 ```
 

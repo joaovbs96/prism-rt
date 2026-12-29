@@ -62,7 +62,7 @@ The build scripts take the versions from [`tools/deps.json`](../tools/deps.json)
 git clone --recursive https://github.com/joaovbs96/prism-rt.git
 ```
 
-Optional: `python tools/fetch_samples.py` fetches the [larger sample scenes](https://github.com/joaovbs96/prism-rt-samples) into `external/samples`, and the build then installs and tests them too.
+Optional: `python tools/fetch_samples.py` fetches the [sample scenes](https://github.com/joaovbs96/prism-rt-samples) into `external/samples`, and the build then installs and tests them. Without them, it installs only the copies of CornellBox, InOneWeekend and QuadTest in `assets/scenes`.
 
 ## 2. Build the dependencies
 
