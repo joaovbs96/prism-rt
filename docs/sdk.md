@@ -374,7 +374,7 @@ for (prism::usd::RenderProductSpec const& product : file.products) {
 
 ### Batch and progressive rendering
 
-`render()` blocks and returns a `RenderResult`. `prepare()` compiles and uploads before the first render.
+`render()` blocks and returns a `RenderResult`. `prepare()` compiles and uploads before the first render. Only `start()` reads `ProgressiveOptions::cpuReservedThreads` and `cpuWorkerPriority`; `render()` uses every CPU thread that `limits.threads` allows.
 
 `start()` renders in the background: a preview first, then passes that refine the image.
 

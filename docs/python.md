@@ -418,6 +418,7 @@ with session:                                        # cancels and joins at the 
 ```
 
 - `render(on_progress, samples=..., seed=...)` takes a callback and overrides for one call. `set_settings(**fields)` changes them for the session.
+- Only `start()` reads `ProgressiveOptions.cpu_reserved_threads` and `cpu_worker_priority`. `render()` uses every CPU thread that the renderer's `threads` allows.
 - After a cancel, `render()` raises `CancelledError`. An exception in a callback cancels the work and is raised from `render`, `commit` or the next `wait`.
 - Ctrl-C raises `KeyboardInterrupt`. It cancels `render` and `commit`; during `wait`, the render continues.
 - All long calls release the GIL. Callbacks run on other threads.

@@ -79,7 +79,7 @@ The caustic pass and MNEE work on clear or tinted glass without dispersion.
 
 ## CPU threads
 
-`--threads` limits the CPU threads of a render and its loading. In usdview and other viewports, a CPU render leaves two threads free for the program: `prism:device:cpuReservedThreads` changes the number. On Windows, `prism:device:cpuWorkerPriority` set to `below` keeps other programs responsive while a viewport renders.
+`--threads` limits the CPU threads of a render and its loading. In usdview and other viewports, a CPU render leaves two threads free for the program: `prism:device:cpuReservedThreads` changes the number. On Windows, `prism:device:cpuWorkerPriority` set to `below` keeps other programs responsive during a render. The command line reads both settings too, and has `--cpu-reserved-threads` and `--cpu-worker-priority`; without them it renders with every thread.
 
 ## GPU memory
 

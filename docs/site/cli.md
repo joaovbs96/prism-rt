@@ -153,7 +153,7 @@ The backdrop's camera renders unless `--camera` or `--camera-position` is given;
 | `--material FILE` | Renders a `.mtlx` or `.mtl` material on the [shaderball](../material_preview.md), at 512x512 by default |
 | `--material-name NAME` | Selects a material of the file. The default is the first |
 | `--export-mtlx FILE` | Writes the MaterialX document that an `.mtl` material converts to |
-| `--strict` | Stops with an error if a material or texture fails to load |
+| `--strict` | Stops with an error if a material or texture fails to load, or if the `.vdb` file of a volume is missing |
 
 ## Output
 
@@ -190,6 +190,8 @@ EXR files hold linear colour in the working space, or in `--output-space`. Other
 | Option | Effect |
 | --- | --- |
 | `--threads N` | Limits the CPU threads. The default is `PRISM_THREADS`, else all threads |
+| `--cpu-reserved-threads N` | Leaves N CPU threads free for other programs while the CPU renders. The default is 0 |
+| `--cpu-worker-priority below` | On Windows, runs the CPU render threads below normal priority. The default is `normal` |
 | `--no-progress` | Hides the progress line |
 | `--no-banner` | Hides the version header |
 | `--profile` | Prints a `[PrismProfile]` JSON line after the render (stage times, sample counts, texture counters). `PRISM_PROFILE=1` does the same |
@@ -229,7 +231,7 @@ These options do not render.
 | Status | Meaning |
 | --- | --- |
 | 0 | The image was written and every material loaded, or a command that runs alone finished (`--help`, `--version`, `--list-devices`, the cache commands), or no test of `--self-test` failed |
-| 1 | A test of `--self-test` failed or no report could be written; the run failed (a bad option or value, a scene that does not load, no camera), or a material did not load. With `--strict`, also if a texture is missing |
+| 1 | A test of `--self-test` failed or no report could be written; the run failed (a bad option or value, a scene that does not load, no camera), or a material did not load. With `--strict`, also if a texture or the `.vdb` file of a volume is missing |
 
 PrismRT sets no other status; a run that you interrupt ends with the one of your system. Without `--strict`, a run with a failed material still writes the image, with that material in magenta, and exits with status 1. With `--strict` it exits with status 1 before writing an image. The same status applies on every device.
 
