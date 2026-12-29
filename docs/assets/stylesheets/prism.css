@@ -373,6 +373,10 @@ body[data-md-color-scheme="default"] .md-header__button.md-logo .pr-logo--on-lig
   line-height: 1.6;
   color: var(--pr-text);
 }
+/* The message after a copy: dark on light and light on dark, against the page. */
+.md-dialog__inner.md-typeset {
+  color: var(--md-default-bg-color);
+}
 /* Heading scale: 32, 24, 19 and 16px over 16px text, one weight.
    Headings wrap balanced, so no line is left with one word. */
 .md-typeset h1,
