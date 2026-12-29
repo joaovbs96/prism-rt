@@ -33,7 +33,8 @@ void WarnMoving(std::string const& volumePath)
 
 std::optional<VolumeDesc> MakeVolumeDesc(std::string const& volumePath, std::vector<VolumeFieldSource> const& fields,
                                          pxr::ArResolverContext const& context,
-                                         std::vector<std::string> const& materialFields)
+                                         std::vector<std::string> const& materialFields,
+                                         std::vector<std::string>* missingFiles)
 {
     auto const& log = prism::logging::Current();
     auto warn = [&](std::string const& key, std::string const& why) {
@@ -55,9 +56,11 @@ std::optional<VolumeDesc> MakeVolumeDesc(std::string const& volumePath, std::vec
         if (source.file.GetAssetPath().empty()) return fail(what + " has no filePath");
         const std::string file = ResolveFile(source.file, context);
         std::error_code error;
-        if (file.empty() || !std::filesystem::is_regular_file(Utf8Path(file), error))
+        if (file.empty() || !std::filesystem::is_regular_file(Utf8Path(file), error)) {
+            if (missingFiles) missingFiles->push_back(source.file.GetAssetPath());
             return fail("the file '" + source.file.GetAssetPath() +
                         (file.empty() ? "' does not resolve" : "' is not a file on disk"));
+        }
         if (source.fieldIndex > 0)
             warn("index|" + source.name, "fieldIndex " + std::to_string(source.fieldIndex) +
                                              " is ignored (the first grid of that name is read)");

@@ -376,6 +376,7 @@ PrismRT: strict mode: 1 material problem
 | A material fails to load | Image written, exit status 1 | No image, exit status 1 |
 | A material texture is missing or unreadable | Image written, exit status 0 | No image, exit status 1 |
 | A dome or rect light texture is missing | Image written, exit status 0 | No image, exit status 1 |
+| The `.vdb` file of a volume is missing | Image written without the volume, exit status 0 | No image, exit status 1 |
 | A UDIM texture has no tiles | Image written, exit status 0, no message | No image, exit status 1 |
 | The surface output of a USD material is connected to something that does not exist, or `outputs:surface` to a shader without an `info:id` (another renderer's) | Image written with `displayColor`, exit status 0, no message | No image, exit status 1 |
 | A [file format plugin of your own](gltf.md#loaders) drops or replaces data of a glTF or OBJ file (command line, Python) | Image written, exit status 0 | No image, exit status 1 |
