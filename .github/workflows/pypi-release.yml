@@ -2,8 +2,8 @@ name: Release
 
 # Publishes a release: the packages of PrismRT and of PrismRT Viewer for
 # Windows, macOS and Linux and the four split prismrt wheels of each platform.
-# It checks the twelve wheels, publishes them to PyPI and attaches the packages
-# and wheels to a draft GitHub release of the tag.
+# It checks the twelve wheels, attaches the packages and wheels to a draft GitHub
+# release of the tag and, in a later run, publishes the wheels to PyPI.
 #
 # Started by hand on a release tag (vX.Y.Z, the version of CMakeLists.txt).
 # It does not build: it takes the files of the CI run (ci.yml) that built and
@@ -22,8 +22,19 @@ name: Release
 # tag: dispatch this workflow on main with the commit, and tag it once the
 # run is green.
 #
-# A publishing run attaches the checked files to the draft GitHub release
-# first; the upload to PyPI then waits for the reviewers of "pypi".
+# A release takes two publishing runs on the tag:
+# 1. github-release only: attaches the checked files to a draft release. Compare
+#    them, add the notes and publish the release.
+# 2. github-release and publish-pypi: finds the release published with the same
+#    files (or stops), then uploads the wheels to PyPI.
+# Nothing waits between the two jobs of the second run: the environment "pypi"
+# asks for no approval. With both inputs in the first run, the wheels would be
+# on PyPI before anybody compared the files, and PyPI never replaces a file.
+#
+# If an upload to PyPI fails half way, rerun the failed job of that run: it
+# uploads the same wheels again. There is no skip-existing: it would also pass
+# over a wheel that PyPI has with other contents. If a file on PyPI is wrong, the
+# way out is a new version.
 #
 # The upload to PyPI uses trusted publishing: it must run in this file, in
 # the environment "pypi", with an OIDC token (no API token is stored), and it
@@ -398,8 +409,8 @@ jobs:
 
   pypi:
     name: Publish to PyPI
-    # After the draft release, so its assets can be looked at before the
-    # environment's required reviewers approve the upload.
+    # After the release job, which stops when the published release has other
+    # files. No approval comes in between: see the two runs above.
     needs: [version, dists, github-release]
     if: >-
       !cancelled() && needs.dists.result == 'success' &&
