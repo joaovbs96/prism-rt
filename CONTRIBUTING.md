@@ -25,7 +25,7 @@ ctest --test-dir build -C RelWithDebInfo -j 1
 
 `-LE gpu` skips the tests that can use a GPU. [Development](docs/site/development.md) describes the tests of each area and the compatibility checks.
 
-CI builds on Windows and runs the CPU tests on pushes to `main`. Pull requests are built after review, so say which tests you ran, on which platform and device.
+CI builds on Windows, Linux and macOS and runs the CPU tests on pushes to `main`. Pull requests are built after review, so say which tests you ran, on which platform and device.
 
 For documentation changes, build the site. It fails on broken links:
 
