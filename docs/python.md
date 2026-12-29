@@ -373,6 +373,7 @@ params.update()                           # scene.commit()
 
 - `params` keys are `<name>.<field>`, for objects added from Python. Reads return copies.
 - `session.render()` raises `InvalidArgumentError` while edits are uncommitted. `allow_uncommitted=True` renders the last commit instead. `scene.pending_edits` tells you whether there are any.
+- `commit()` raises `NotFoundError` when the texture of a dome or rect light is missing. Correct or remove it and commit again.
 - A progressive session moves to a new commit by itself.
 - Camera edits (`scene.update_camera`) need no commit.
 - `scene.camera(name)` returns a description, which stores its transform as `(time, matrix)` samples. `prism.matrix_at(samples, time=None)` and `prism.Camera.transform(desc, time=None)` return one matrix.
