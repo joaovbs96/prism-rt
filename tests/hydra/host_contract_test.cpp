@@ -452,6 +452,12 @@ public:
         buffer->Unmap();
         return result;
     }
+    // What a host's own tasks ask an AOV for before they map it.
+    VtValue Texture(TfToken const &name) const {
+        HdRenderBuffer *buffer = _controller->GetRenderOutput(name);
+        Require(buffer, "No " + name.GetString() + " AOV");
+        return buffer->GetResource(false);
+    }
     VtDictionary Stats() const { return _delegate->GetRenderStats(); }
     HdRenderDelegate *Delegate() const { return _delegate.Get(); }
     // The scene the render index hands the delegate (SetTerminalSceneIndex).
@@ -1776,6 +1782,32 @@ void QuietLights(std::string const &scene)
     }
     std::cout << "quiet-lights: " << found << " warnings about info:implementationSource\n";
     Require(found == 0, "A light's shader network was read");
+}
+
+// With the CPU device, that is the reason why no picture stays on the graphics card, also for a
+// host that asks the colour buffer for its texture.
+void CpuPresentation(std::string const &scene)
+{
+    const std::string expected = "the CPU device renders";
+    Options options; options.spp = 1;
+    Host host(Open(scene), options);
+    host.Set("prism:hydra:gpuPresentation", VtValue(true));
+    host.RenderToConvergence();
+    Require(host.Texture(HdAovTokens->color).IsEmpty(), "The CPU device gives a texture");
+    VtDictionary stats = host.Stats();
+    std::cout << "cpu-presentation: " << StatString(stats, "presentationFallbackReason") << "\n";
+    Require(StatString(stats, "presentationPath") == "host", "A picture of the CPU device is said to lie on the card");
+    Require(StatString(stats, "presentationFallbackReason") == expected, "The fallback's reason is not the CPU device");
+    auto const answers = stats.find("presentationNoTextures");
+    Require(answers != stats.end() && answers->second.IsHolding<VtDictionary>() &&
+            StatInt(answers->second.UncheckedGet<VtDictionary>(), expected.c_str()) == 1,
+            "The empty answer's reason is not the CPU device");
+    host.Set("prism:hydra:gpuPresentation", VtValue(false));
+    Require(host.Texture(HdAovTokens->color).IsEmpty(), "A texture with the setting off");
+    stats = host.Stats();
+    Require(StatString(stats, "presentationFallbackReason").empty(), "A reason though the setting is off");
+    Require(StatInt(stats.find("presentationNoTextures")->second.UncheckedGet<VtDictionary>(), "the setting is off") == 1,
+            "The empty answer's reason is not the setting");
 }
 
 // A delegate's state as a host queries it: the settings version moves with
@@ -3318,6 +3350,7 @@ int main(int argc, char **argv){
         NewShaders();
         if (mode == "alpha") Alpha(argv[2]);
         else if (mode == "quiet-lights") QuietLights(argv[2]);
+        else if (mode == "cpu-presentation") CpuPresentation(argv[2]);
         else if (mode == "settings-before-index") SettingsBeforeIndex(argv[2]);
         else if (mode == "converge-without-execute") ConvergeWithoutExecute(argv[2]);
         else if (mode == "repeated-execute") RepeatedExecute(argv[2]);
