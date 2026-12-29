@@ -52,7 +52,7 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 - `-Commit` sets the revision in the file name. `-SkipPip` and `-SkipZip` save time while you test.
 - The build must use the Python version of `tools/deps.json`.
 - The package contains a private Python with PySide6, PyOpenGL, numpy, PyOpenColorIO and `prismrt`, and DXC for the GPU kernels.
-- The launchers run `python\prism_python.exe` (`tools/package/prism_python.cpp`), which is `python.exe` with PrismRT's manifest. The manifest makes UTF-8 the code page of the process, so that the package and the scenes can be in folders with any characters.
+- The launchers run `python\prism_python.exe` (`tools/package/prism_python.cpp`), which is `python.exe` with PrismRT's manifest. The manifest makes UTF-8 the code page of the process, so that the package and the scenes can be in folders with accents and other scripts in their names. The launchers fail in a folder with `^`, `%` or `;` in its path.
 
 To check a package, extract it to a folder with a space in its name. Run `list_devices.bat` with a minimal `PATH`, then [check the pictures](#check-the-pictures-of-a-package).
 
@@ -137,7 +137,7 @@ The viewer is a preview and has the version of PrismRT. Its package has only wha
 
 The commands are the same on every system (`python` on Windows).
 
-- `tools/deps.json` (`viewer`) has the viewer's two repositories, their commits and the Rust version. `build_viewer.py` downloads both. `--viewer-source <checkout>` and `--host-source <checkout>` use your own checkouts at these commits.
+- The sources are in two repositories: [prism-rt-viewer](https://github.com/joaovbs96/prism-rt-viewer) and its Hydra host, [hydra-viewport-ipc](https://github.com/joaovbs96/hydra-viewport-ipc). `tools/deps.json` (`viewer`) has their commits and the Rust version. `build_viewer.py` downloads both. `--viewer-source <checkout>` and `--host-source <checkout>` use your own checkouts at these commits.
 - The build needs Rust (`rustup` selects the version) and uses the dependencies of the PrismRT build. On Linux, it also needs the development files of OpenGL and EGL.
 - `build_viewer.py` stops if a crate has a licence that is not on the viewer's list, or no licence text.
 - `PRISM_VIEWER_ROOT` can name the prefix in place of `--viewer-root`. `--out` selects another folder for the package.
@@ -182,7 +182,12 @@ Look at the pictures in the output folder too. Before a release, run the script 
 
 ## Dependency versions
 
-`tools/deps.json` is the only list of versions. These tools read it:
+Two files list the versions:
+
+- `pins.json` in the submodule `external/prism-rt-deps`: the libraries of the [prebuilt bundle](dependency_bundle.md).
+- `tools/deps.json`: the same libraries, for the scripts that build them here, and PrismRT's own pins, such as the minimum versions, nanobind, the Vulkan SDK and the viewer.
+
+`tools/check_deps.py` fails if a library has different versions in the two files. These tools read `tools/deps.json`:
 
 | Tool | Use |
 | --- | --- |
@@ -192,16 +197,15 @@ Look at the pictures in the output folder too. Before a release, run the script 
 
 ### How to upgrade a dependency
 
-1. Change the version and tag in `tools/deps.json`. For an image library, also change its `sha512`; for the Vulkan SDK, its three `sha256` values.
-2. Run `python tools/check_deps.py` and correct the documentation lines that it lists.
-3. Build the dependency again, into a new folder. After a new OpenColorIO, also build OpenUSD (`tools/build_deps_local.ps1 -UsdOnly` on Windows, `tools/ci/build_usd_stack_linux.sh` or `tools/ci/build_usd_stack_macos.sh`).
-4. Change `cmake/PrismLocalDependencies.cmake` and `prism_local_env.ps1` to the new folders.
-5. Configure, build and run all the tests.
-6. After a MaterialX or MDL SDK update, look at the `prism_repair_probe_*` tests. A failure means that a [repair](materialx_compatibility_details.md#regression-checks) is perhaps no longer needed. Set `materialx.library_digest` in `tools/deps.json` to the value that `prism_repair_probe_library_pin` prints.
+1. For a library that `pins.json` lists, first [move to a new bundle](dependency_bundle.md#bump-the-stack).
+2. Change the version and tag in `tools/deps.json`. For an image library, also change its `sha512`; for the Vulkan SDK, its three `sha256` values.
+3. Run `python tools/check_deps.py` and correct the documentation lines that it lists.
+4. Build the dependency again, into a new folder. After a new OpenColorIO, also build OpenUSD (`tools/build_deps_local.ps1 -UsdOnly` on Windows, `tools/ci/build_usd_stack_linux.sh` or `tools/ci/build_usd_stack_macos.sh`).
+5. Change `cmake/PrismLocalDependencies.cmake` and `prism_local_env.ps1` to the new folders.
+6. Configure, build and run all the tests.
+7. After a MaterialX or MDL SDK update, look at the `prism_repair_probe_*` tests. A failure means that a [repair](materialx_compatibility_details.md#regression-checks) is perhaps no longer needed. Set `materialx.library_digest` in `tools/deps.json` to the value that `prism_repair_probe_library_pin` prints.
 
 To build the CI caches again without a version change, raise `stack_revision` in `tools/deps.json`.
-
-The prebuilt stack has the same versions in `external/prism-rt-deps/pins.json`, and `tools/check_deps.py` compares the two files. See [Updating the dependency bundle](dependency_bundle.md) for a new stack.
 
 ### Local dependency stack
 
@@ -242,7 +246,7 @@ The workflows run on GitHub's hosted runners, which have no GPU. `ci.yml` runs o
 | `windows.yml`, `macos.yml` | Fetch the [dependency bundles](dependency_bundle.md#packages-wheels-and-ci) (or build and cache the dependencies in separate jobs, with the input `bundle` off), then build PrismRT, run the CPU tests (`tools/run_ci_tests.py --tier full`), and make and test the two packages and the four split wheels |
 | `linux.yml` | Runs `tools/build_wheels_manylinux.sh --bundle` (or without it and in parts, with the input `bundle` off). The image layers are the cache, kept in a registry with `--cache-from` and `--cache-to`. Makes the wheels and the two packages, and runs the CPU tests in the packages' build (`tools/run_ci_tests.py --tier full`) |
 | `ci.yml` | Runs the three platform workflows with the full test suite on every push to `main` (never cancelled by a later push) and on request. The packages and wheels of a `main` run are kept for 90 days, those of other runs for 14. The platform workflows attest the build provenance of every package and wheel |
-| `pypi-release.yml` | Runs on a `vX.Y.Z` tag. Builds nothing: takes the packages and wheels of the `ci.yml` run of the tag's commit on `main` (see below), checks the twelve wheels (`tools/ci/check_dists.py`, `twine check`), uploads them to PyPI with trusted publishing and attaches the packages, the wheels and their checksums to a draft release (see below) |
+| `pypi-release.yml` | Runs on a `vX.Y.Z` tag. Builds nothing: takes the packages and wheels of the `ci.yml` run of the tag's commit on `main` (see below), checks the twelve wheels (`tools/ci/check_dists.py`, `twine check`), attaches the packages, the wheels and their checksums to a draft release, and, when asked, uploads the wheels to PyPI with trusted publishing (see below) |
 
 The dependency caches of a run on the default branch serve the other branches and tags. The macOS cache keys come from `tools/ci/cache_key.py`, the Windows ones from `tools/ci/export_deps.ps1`. The Windows workflow also keeps the compiled shaders of the [shader pack](building.md#shader-pack) between runs, but not for runs on `main` or on a tag, whose files a release publishes: these compile every shader.
 
@@ -250,7 +254,11 @@ The dependency caches of a run on the default branch serve the other branches an
 
 1. Merge to `main` and wait for its `ci.yml` run to pass. A rerun of failed jobs (`gh run rerun <id> --failed`) keeps the artifacts of the jobs that passed.
 2. Optional rehearsal: run `pypi-release.yml` on `main` with `check-sha` set to the commit. It finds the run, verifies the provenance of every file and runs the wheel checks, and publishes nothing.
-3. Tag the commit `vX.Y.Z` (the version of `CMakeLists.txt`) and run `pypi-release.yml` on the tag with `publish-pypi` and `github-release`.
+3. Tag the commit `vX.Y.Z` (the version of `CMakeLists.txt`) and run `pypi-release.yml` on the tag with `github-release` only. It attaches the files to a draft release.
+4. Compare the files of the draft with the ones you tested, add the notes and publish the release.
+5. Run `pypi-release.yml` on the tag again, with `github-release` and `publish-pypi`. It finds the release with the same files, leaves it as it is, and uploads the wheels to PyPI at once: nothing waits for an approval. PyPI never lets you replace a file.
+
+If the upload to PyPI fails half way, rerun only the failed job (`gh run rerun <id> --failed`): it uploads the same wheels again. This has not been tried, and the job may stop at a wheel that is already on PyPI. The companion wheels go first and `prismrt` last, so until then `pip install prismrt` installs the old version. If a file on PyPI is wrong, release a new version.
 
 The release looks for a successful `ci.yml` run for the push of exactly the tag's commit to `main`, whose six artifacts (`package-windows`, `package-linux`, `package-macos` and `wheels-windows`, `wheels-linux`, `wheels-macos`) have not expired. It stops at once, before any upload, when there is none: the commit is not on `main` (a squash or rebase after the CI run gives a commit that never ran), the run failed or was never made, or its artifacts are older than 90 days. The summary of its first job names the flaky tests of that run (those that failed and passed on the retry): look at them before you publish.
 

@@ -1,6 +1,6 @@
 # Third-party notices
 
-PrismRT is licensed under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). It builds on the third-party components below, each under its own licence. The versions are those of [`tools/deps.json`](tools/deps.json), the project's single list of dependency versions.
+PrismRT is licensed under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). It builds on the third-party components below, each under its own licence. The versions are those of [`tools/deps.json`](tools/deps.json).
 
 "Built from source" components are downloaded and compiled by the build scripts (`tools/build_deps_local.ps1` on Windows; `tools/build_image_deps_linux.sh`, `tools/build_image_deps_macos.sh`, `tools/build_mdl_sdk.sh`, `tools/build_tbb_embree_oidn_linux.sh`, `tools/build_usd_linux.sh` and the other `tools/build_*.sh` scripts on Linux and macOS; `tools/ci/`); "submodule" components are git submodules in `external/`; "in the tree" means code in this repository derived from another project. The packages (`tools/package_windows.ps1`, `tools/package_macos.py`, `tools/package_linux.py`, and `tools/package_viewer.py` for PrismRT Viewer's) and the Python wheel (`tools/build_wheel.py`) copy each component's own licence file into their `licenses` folder; the packaging scripts fail if a licence is missing.
 
