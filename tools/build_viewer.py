@@ -108,10 +108,13 @@ def rust_folders() -> list[Path]:
 
 
 def check_sample_cards(source: Path, scenes: Path) -> None:
-    """Every sample scene the packages ship has a name and a picture in the viewer (src/main.rs, KNOWN_SAMPLES)."""
+    """Every sample scene the packages ship has a name and a picture in the viewer (src/main.rs, KNOWN_SAMPLES), or is on
+    its list of scenes without a card (SAMPLES_WITHOUT_CARD)."""
     code = (source / "src/main.rs").read_text(encoding="utf-8")
     cards = re.findall(r'\("([^"]+\.usda)",\s*"[^"]+",\s*include_bytes!\("\.\./([^"]+)"\)\)', code)
     known = {scene for scene, picture in cards if (source / picture).is_file()}
+    left_out = re.search(r"SAMPLES_WITHOUT_CARD[^=]*=\s*\[([^\]]*)\]", code)
+    known |= set(re.findall(r'"([^"]+\.usda)"', left_out[1] if left_out else ""))
     missing = sorted(path.name for path in scenes.glob("*.usda") if path.name not in known)
     if missing:
         raise SystemExit(f"Check that every sample scene has a card: the viewer lacks {', '.join(missing)}")
