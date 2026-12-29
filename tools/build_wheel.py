@@ -1156,6 +1156,9 @@ def metadata(version: str, name: str = "prismrt", summary: str = PRISMRT_SUMMARY
         "Classifier: Programming Language :: Python :: 3\n"
         "Classifier: Programming Language :: Python :: 3 :: Only\n"
         "Classifier: Programming Language :: Python :: 3.12\n"
+        "Classifier: Programming Language :: Python :: 3.13\n"
+        "Classifier: Programming Language :: Python :: 3.14\n"
+        "Classifier: Programming Language :: Python :: 3.15\n"
         "Classifier: Topic :: Multimedia :: Graphics :: 3D Rendering\n"
         f"Requires-Python: >={MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]}\n"
         + dependencies +
