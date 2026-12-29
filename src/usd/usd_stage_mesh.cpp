@@ -357,8 +357,8 @@ void USDMesh::load(pxr::UsdStageRefPtr const& stage, mdl::Context* mdl_context,
               << "    Mesh placements: " << m_meshPlacements.size() << " (" << instanced
               << " instanced), spheres: " << m_spherePlacements.size()
               << ", curves: " << m_curvePlacements.size() << "\n"
-              << "    Total materials: " << materials.size()
-              << (m_materialJob ? " (the bound MaterialX materials compile meanwhile)" : "") << "\n";
+              << "    Total materials: " << materials.size() + (m_materialJob ? m_materialJob->sources.size() : 0)
+              << (m_materialJob ? " (compiling in the background)" : "") << "\n";
 }
 
 void USDMesh::resolveMaterials(MaterialJob& job)

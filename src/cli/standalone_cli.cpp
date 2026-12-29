@@ -7,6 +7,7 @@
 #include "progress_printer.h"
 #include "startup_banner.h"
 #include "cache_commands.h"
+#include "usd_messages.h"
 #include <prism/backdrop.h>
 #include <prism/gltf.h>
 #include <prism/io.h>
@@ -284,6 +285,7 @@ int runStandaloneCli(int argc, char** argv) {
                     if (!o.renderSettings.empty()) throw std::runtime_error("--render-settings requires a USD scene");
                     if (isObj && !o.camera.empty())
                         throw std::runtime_error("--camera prim paths require a USD scene");
+                    const prism::cli::UsdMessagesPause pause;
                     stage = prism::usd::OpenSceneFile(prism::Utf8Path(o.scene), o.gltfVariant, o.strict);
                     if (isGltf && !o.camera.empty()) o.camera = FindGltfStageCamera(stage, o.camera).GetString();
                 } else {

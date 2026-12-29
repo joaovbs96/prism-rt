@@ -161,6 +161,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A cache folder that cannot be written.** The loss of a scene's materials now gives one warning, which names the folder and what to do, instead of several for each material ([docs/caches.md](docs/caches.md#cleaning)).
 - **USD: the missing texture of a rect light.** The command line, the C++ SDK and Python now name the file and the light. They rendered the light without its texture and without a message.
 - **Strict mode: volumes.** `--strict` (`SceneOptions::strict`, `create_scene(strict=True)`) now also stops at a volume whose `.vdb` file is missing.
+- **Command line: messages for people.** The `PrismRT` program prints the warnings of the scene's USD and materials as `PrismRT: ...`, without a source file and line, and the summary of a loaded USD file counts its materials instead of saying `Total materials: 0`.
 - **Self-test: a list that stays readable.** What the renderer prints during `PrismRT --self-test` goes to the report instead of between the lines of the list.
 
 ## 1.0.1 - 2026-12-17
