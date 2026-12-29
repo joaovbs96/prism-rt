@@ -2105,3 +2105,110 @@ body[data-md-color-scheme="slate"] .pr-404 .pr-404__big {
 .pr-downloads a.pr-chip__text {
   flex: 1;
 }
+
+/* ====================================================================== */
+/* Sample scenes                                                          */
+/* ====================================================================== */
+
+/* A scene: its title beside the download, the picture of its main camera in a
+   wide frame, the other cameras in rows of three, then the text. */
+.md-typeset .pr-scene {
+  margin: 2.6rem 0 0;
+  padding-top: 1.6rem;
+  border-top: 1px solid var(--pr-border);
+}
+.pr-scene__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.6rem 1.2rem;
+}
+.md-typeset .pr-scene__head h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pr-scene__get {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+.md-typeset .pr-scene__get p {
+  margin: 0;
+}
+.md-typeset .pr-scene__facts {
+  color: var(--pr-muted);
+  font-size: 0.65rem;
+  line-height: 1.45;
+  text-align: right;
+}
+.md-typeset .pr-scene figure {
+  width: auto;
+  max-width: none;
+  margin: 0;
+}
+.md-typeset .pr-scene .pr-gallery__open {
+  display: block;
+}
+.md-typeset .pr-scene figure img {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  background: var(--pr-surface);
+}
+.md-typeset .pr-scene .pr-scene__main {
+  margin: 0.9rem 0 0;
+}
+.md-typeset .pr-scene__main figcaption,
+.md-typeset .pr-scene figure br {
+  display: none;
+}
+.pr-scene__more {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.7rem 0.6rem;
+  margin-top: 0.6rem;
+}
+/* Every picture fills a wide frame; one of another shape stands in its middle. */
+.md-typeset .pr-scene figure .pr-gallery__open img {
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+}
+.md-typeset .pr-scene__more figcaption {
+  margin-top: 0.25rem;
+  font-size: 0.65rem;
+}
+.md-typeset .pr-scene__more figcaption strong {
+  font-weight: 500;
+}
+.js .md-typeset .pr-scene [data-k] {
+  display: none;
+}
+.md-typeset .pr-scene > p {
+  margin: 0.9rem 0 0;
+}
+.md-typeset .pr-scene > ul {
+  margin-top: 0.5rem;
+  margin-bottom: 0;
+}
+.md-typeset .pr-scene > ul li {
+  margin-bottom: 0.25rem;
+}
+@media screen and (max-width: 44.9375em) {
+  .pr-scene__get {
+    flex: 1 0 100%;
+    justify-content: space-between;
+  }
+  .md-typeset .pr-scene__facts {
+    text-align: left;
+  }
+  .md-typeset .pr-scene__main .pr-gallery__open img {
+    aspect-ratio: auto;
+  }
+  .pr-scene__more {
+    gap: 0.5rem 0.4rem;
+  }
+}

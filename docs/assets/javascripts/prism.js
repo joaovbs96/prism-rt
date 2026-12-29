@@ -159,7 +159,8 @@
      Images link to their file (tools/site/hooks.py writes the links; the home
      page template writes its own). With JavaScript a link opens a dialog with
      the image and its caption. The images of a page are one group, the home
-     page's strip another, and the images of a comparison a third. */
+     page's strip another, and the images of a comparison a third.
+     On the samples page each scene is a group. */
 
   // A caption's own sentence, without its credit fields.
   function sentence(caption) {
@@ -288,10 +289,10 @@
   }
 
   function gallery(links) {
-    // The strip and the hero are groups of their own; the other images share the page's.
+    // The strip, the hero and each sample scene are groups of their own; the other images share the page's.
     var groups = new Map();
     links.forEach(function (link) {
-      var key = link.closest(".pr-strip, .pr-hero") || document;
+      var key = link.closest(".pr-strip, .pr-hero, .pr-scene") || document;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(link);
     });

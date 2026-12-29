@@ -1,15 +1,244 @@
 # Sample scenes
 
-Each zip has a scene with all its files, a `README.txt` with the commands that render it, and its licences.
+Each zip has a scene with all its files, a `README.md` that says how it was made and how to render it, and its licence. Unpack it, open a terminal in its folder and render, for example:
 
-- `BackdropToys.usda`: three toys on the studio backdrop. <!-- sample: backdrop-toys -->
-- `BackdropWalls.usda`: coloured walls on the studio backdrop. <!-- sample: backdrop-walls -->
-- `Cloud.usda`: a valley of clouds in the evening sun. <!-- sample: cloud -->
-- `CornellBox.usda`: the Cornell box. <!-- sample: cornell-box -->
-- `GlassMugOfBeads.usda`: a glass mug of gel beads. <!-- sample: glass-mug-of-beads -->
-- `InOneWeekend.usda`: a field of small spheres. <!-- sample: in-one-weekend -->
-- `QuadTest.usda`: five green quads under a sky. <!-- sample: quad-test -->
-- `ShaderballCarPaint.usda`: a red car paint on the Standard Shader Ball. <!-- sample: shaderball-car-paint -->
-- `YarnSpiral.usda`: a ball of self-striping yarn. <!-- sample: yarn-spiral -->
+```
+prismrt --scene YarnSpiral.usda --camera /World/Wide --output yarn.png
+```
 
-All scenes in one zip: <!-- sample: all -->
+`prismrt` comes with `pip install prismrt`; the [Quickstart](quickstart.md#sample-scenes) has the command for a package. The packages already contain these scenes. Select a picture to see it full screen.
+
+<!-- sample: all -->
+
+<!-- Each scene is a .pr-scene: the title with the download, the picture of its main camera, the
+     other cameras as small pictures, then the text. The pictures of one scene are a group in the
+     large view (prism.js). A small picture has a width, so the page loads its thumbnail. -->
+
+<div class="pr-scene" markdown>
+<div class="pr-scene__head" markdown>
+## YarnSpiral
+<div class="pr-scene__get" markdown>
+CC BY 4.0<br>Created with AI assistance
+{ .pr-scene__facts }
+
+<!-- sample: yarn-spiral -->
+</div>
+</div>
+<figure class="pr-scene__main" markdown="span">
+  ![A ball of striped yarn around a hole, filling the picture](../images/samples/YarnSpiral/Wide.jpg){ loading=lazy }
+  <figcaption markdown="span">**YarnSpiral: Wide** <span data-k="Camera">`/World/Wide`</span></figcaption>
+</figure>
+<div class="pr-scene__more" markdown>
+<figure markdown="span">![The hole of the ball from close by](../images/samples/YarnSpiral/CloseUp.jpg){ width="400" loading=lazy }<figcaption markdown="span">**CloseUp** <span data-k="Scene">YarnSpiral</span> <span data-k="Camera">`/World/CloseUp`</span></figcaption></figure>
+<figure markdown="span">![Plies, fibres and stray hairs of the yarn](../images/samples/YarnSpiral/Macro.jpg){ width="400" loading=lazy }<figcaption markdown="span">**Macro** <span data-k="Scene">YarnSpiral</span> <span data-k="Camera">`/World/Macro`</span></figcaption></figure>
+<figure markdown="span">![Yellow strands seen from low above them](../images/samples/YarnSpiral/LowYellow.jpg){ width="400" loading=lazy }<figcaption markdown="span">**LowYellow** <span data-k="Scene">YarnSpiral</span> <span data-k="Camera">`/World/LowYellow`</span></figcaption></figure>
+<figure markdown="span">![The ball of yarn, upright](../images/samples/YarnSpiral/Portrait.jpg){ width="400" loading=lazy }<figcaption markdown="span">**Portrait** <span data-k="Scene">YarnSpiral</span> <span data-k="Camera">`/World/Portrait`</span></figcaption></figure>
+<figure markdown="span">![Hairs lit at the edge of the strands](../images/samples/YarnSpiral/EdgeLight.jpg){ width="400" loading=lazy }<figcaption markdown="span">**EdgeLight** <span data-k="Scene">YarnSpiral</span> <span data-k="Camera">`/World/EdgeLight`</span></figcaption></figure>
+<figure markdown="span">![The ring of yarn from the side](../images/samples/YarnSpiral/Side.jpg){ width="400" loading=lazy }<figcaption markdown="span">**Side** <span data-k="Scene">YarnSpiral</span> <span data-k="Camera">`/World/Side`</span></figcaption></figure>
+</div>
+
+A ball of self-striping yarn, about 9.5 cm across, seen into its centre.
+
+- **Geometry:** hair curves (USD `BasisCurves`): about 52,000 short pieces of plied yarn, all instances of 22 different ones, and about 1,500 stray hairs.
+- **Material:** the MaterialX hair shader `chiang_hair_bsdf`. A node graph works out the stripes and the pale flecks along the thread; there are no textures.
+- **Light and camera:** five area lights, a soft dome light, and depth of field.
+- **How it was made:** a program winds the thread like a ball winder. The yarn solver [YarnBall](https://github.com/jerry060599/YarnBall) then lets it settle, so that the loops lie against each other as real yarn does, and the line is covered with fibres ([step by step](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/YarnSpiral/README.md)).
+- **Rendering:** slow, because of the many fine fibres.
+
+Guide: [Curves and hair](../curves.md).
+</div>
+
+<div class="pr-scene" markdown>
+<div class="pr-scene__head" markdown>
+## Cloud
+<div class="pr-scene__get" markdown>
+CC BY 4.0<br>Created with AI assistance
+{ .pr-scene__facts }
+
+<!-- sample: cloud -->
+</div>
+</div>
+<figure class="pr-scene__main" markdown="span">
+  ![A valley between two walls of cloud, lit pink by the evening sun](../images/samples/Cloud/Inside.jpg)
+  <figcaption markdown="span">**Cloud: Inside** <span data-k="Camera">`/World/Inside`</span></figcaption>
+</figure>
+<div class="pr-scene__more" markdown>
+<figure markdown="span">![The valley of clouds from above](../images/samples/Cloud/High.jpg){ width="400" loading=lazy }<figcaption markdown="span">**High** <span data-k="Scene">Cloud</span> <span data-k="Camera">`/World/High`</span></figcaption></figure>
+<figure markdown="span">![Two towers of cloud from close above the deck](../images/samples/Cloud/Low.jpg){ width="400" loading=lazy }<figcaption markdown="span">**Low** <span data-k="Scene">Cloud</span> <span data-k="Camera">`/World/Low`</span></figcaption></figure>
+<figure markdown="span">![A tower of cloud behind the top of a cloud wall](../images/samples/Cloud/Crest.jpg){ width="400" loading=lazy }<figcaption markdown="span">**Crest** <span data-k="Scene">Cloud</span> <span data-k="Camera">`/World/Crest`</span></figcaption></figure>
+<figure markdown="span">![Lit rims of cloud against the sky](../images/samples/Cloud/Rims.jpg){ width="400" loading=lazy }<figcaption markdown="span">**Rims** <span data-k="Scene">Cloud</span> <span data-k="Camera">`/World/Rims`</span></figcaption></figure>
+<figure markdown="span">![The edge of a cloud wall through a long lens](../images/samples/Cloud/Edge.jpg){ width="400" loading=lazy }<figcaption markdown="span">**Edge** <span data-k="Scene">Cloud</span> <span data-k="Camera">`/World/Edge`</span></figcaption></figure>
+<figure markdown="span">![The whole valley of clouds](../images/samples/Cloud/UltraWide.jpg){ width="400" loading=lazy }<figcaption markdown="span">**UltraWide** <span data-k="Scene">Cloud</span> <span data-k="Camera">`/World/UltraWide`</span></figcaption></figure>
+</div>
+
+A valley between two walls of cloud in the evening sun.
+
+- **Volumes:** seven USD `Volume` prims that read OpenVDB files (`OpenVDBAsset`). One unit is one kilometre.
+- **Material:** a MaterialX volume, `volume` with `anisotropic_vdf`. It scatters all light and absorbs none, mostly forwards; `geompropvalue` reads the density.
+- **Light and camera:** a distant light for the sun, a painted sky on a dome light, and depth of field.
+- **How it was made:** a small C++ program writes the clouds as voxels, from big bubbles of rising air down to small billows. It is part of the download ([step by step](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/Cloud/README.md)).
+- **Rendering:** the slowest of the scenes, because light scatters many times in a cloud. For a quick look, add `--width 640 --height 360 --spp 32`.
+
+Guide: [Volumes](../volumes.md).
+</div>
+
+<div class="pr-scene" markdown>
+<div class="pr-scene__head" markdown>
+## GlassMugOfBeads
+<div class="pr-scene__get" markdown>
+CC BY 4.0<br>Created with AI assistance
+{ .pr-scene__facts }
+
+<!-- sample: glass-mug-of-beads -->
+</div>
+</div>
+<figure class="pr-scene__main" markdown="span">
+  ![A glass mug full of coloured beads on a dark table](../images/samples/GlassMugOfBeads/Camera.jpg){ loading=lazy }
+  <figcaption markdown="span">**GlassMugOfBeads** <span data-k="Camera">`/World/Camera`</span></figcaption>
+</figure>
+
+A glass mug of gel beads on a dark table.
+
+- **Geometry:** a mesh mug, and USD `Sphere` prims for the beads, which PrismRT renders as exact spheres.
+- **Material:** OpenPBR glass and gel. The beads get their colour from absorption inside them, so thick parts are darker.
+- **Light and camera:** three area lights, one of them linked to the mug alone (USD light linking), and depth of field.
+- **Rendering:** light passes many surfaces here, so it takes longer than the simple scenes.
+</div>
+
+<div class="pr-scene" markdown>
+<div class="pr-scene__head" markdown>
+## ShaderballCarPaint
+<div class="pr-scene__get" markdown>
+CC BY 4.0<br>Created with AI assistance
+{ .pr-scene__facts }
+
+<!-- sample: shaderball-car-paint -->
+</div>
+</div>
+<figure class="pr-scene__main" markdown="span">
+  ![A shader ball with a red metallic paint](../images/samples/ShaderballCarPaint/camera.jpg){ loading=lazy }
+  <figcaption markdown="span">**ShaderballCarPaint** <span data-k="Camera">`/standard_shader_ball_scene/camera`</span></figcaption>
+</figure>
+
+A red car paint on the Standard Shader Ball of the USD Working Group.
+
+- **Material:** an OpenPBR surface with metallic flakes and a smooth clear coat. The flakes come from MaterialX noise nodes; there are no textures. The paint is a `.mtlx` file of its own, to use in other scenes.
+- **USD:** the scene is built from the layers of the shader ball and references the material file.
+- **Rendering:** quick.
+
+Guides: [Author a material](../materials_tutorial.md), [Preview a material](../material_preview.md).
+</div>
+
+<div class="pr-scene" markdown>
+<div class="pr-scene__head" markdown>
+## InOneWeekend
+<div class="pr-scene__get" markdown>
+CC BY 4.0
+{ .pr-scene__facts }
+
+<!-- sample: in-one-weekend -->
+</div>
+</div>
+<figure class="pr-scene__main" markdown="span">
+  ![Many small coloured spheres around three large ones](../images/samples/InOneWeekend/Camera.jpg){ loading=lazy }
+  <figcaption markdown="span">**InOneWeekend** <span data-k="Camera">`/World/Camera`</span></figcaption>
+</figure>
+
+The last picture of [*Ray Tracing in One Weekend*](https://raytracing.github.io/) by Peter Shirley as a USD scene. The sky is a gradient after the one in the book.
+
+- **Geometry:** 485 USD `Sphere` prims, which PrismRT renders as exact spheres.
+- **Material:** OpenPBR glass, metal and matte surfaces.
+- **Light and camera:** the sky on a dome light, and a little depth of field.
+- **Rendering:** quick.
+</div>
+
+<div class="pr-scene" markdown>
+<div class="pr-scene__head" markdown>
+## CornellBox
+<div class="pr-scene__get" markdown>
+CC BY 4.0
+{ .pr-scene__facts }
+
+<!-- sample: cornell-box -->
+</div>
+</div>
+<figure class="pr-scene__main" markdown="span">
+  ![A box with a green and a red wall, two grey blocks and a ceiling light](../images/samples/CornellBox/Camera.jpg){ loading=lazy }
+  <figcaption markdown="span">**CornellBox** <span data-k="Camera">`/World/Camera`</span></figcaption>
+</figure>
+
+The Cornell box, a classic test of light that bounces between walls.
+
+- **Geometry:** eight small meshes.
+- **Material:** four OpenPBR surfaces.
+- **Rendering:** quick.
+</div>
+
+<div class="pr-scene" markdown>
+<div class="pr-scene__head" markdown>
+## BackdropToys
+<div class="pr-scene__get" markdown>
+CC BY 4.0<br>Created with AI assistance
+{ .pr-scene__facts }
+
+<!-- sample: backdrop-toys -->
+</div>
+</div>
+<figure class="pr-scene__main" markdown="span">
+  ![A red ball, a yellow ball and a blue cube on a white backdrop](../images/samples/BackdropToys/Camera.jpg){ loading=lazy }
+  <figcaption markdown="span">**BackdropToys** <span data-k="Camera">`/World/Camera`</span></figcaption>
+</figure>
+
+Three toys on the studio backdrop.
+
+- **Geometry:** two USD `Sphere` prims and a `Cube`.
+- **Material:** `UsdPreviewSurface`.
+- **Light:** the scene has none of its own. Its render settings turn on PrismRT's [studio backdrop](../backdrop.md), which brings floor and lights.
+- **Rendering:** quick.
+</div>
+
+<div class="pr-scene" markdown>
+<div class="pr-scene__head" markdown>
+## BackdropWalls
+<div class="pr-scene__get" markdown>
+CC BY 4.0<br>Created with AI assistance
+{ .pr-scene__facts }
+
+<!-- sample: backdrop-walls -->
+</div>
+</div>
+<figure class="pr-scene__main" markdown="span">
+  ![A yellow, a red and a green wall on a grey backdrop](../images/samples/BackdropWalls/Camera.jpg){ loading=lazy }
+  <figcaption markdown="span">**BackdropWalls** <span data-k="Camera">`/World/Camera`</span></figcaption>
+</figure>
+
+Three coloured walls on the studio backdrop, and the light they throw onto it.
+
+- **Geometry:** three USD `Cube` prims.
+- **Material:** `UsdPreviewSurface`.
+- **Light:** from PrismRT's [studio backdrop](../backdrop.md), which the scene's render settings turn on.
+- **Rendering:** quick.
+</div>
+
+<div class="pr-scene" markdown>
+<div class="pr-scene__head" markdown>
+## QuadTest
+<div class="pr-scene__get" markdown>
+CC BY 4.0
+{ .pr-scene__facts }
+
+<!-- sample: quad-test -->
+</div>
+</div>
+<figure class="pr-scene__main" markdown="span">
+  ![Five green squares under a pale sky](../images/samples/QuadTest/Camera.jpg){ loading=lazy }
+  <figcaption markdown="span">**QuadTest** <span data-k="Camera">`/World/Camera`</span></figcaption>
+</figure>
+
+Five green quads under a sky: a very small scene for a first try.
+
+- **Geometry:** five meshes of one quad each.
+- **Material:** OpenPBR surfaces.
+- **Light:** a gradient sky on a dome light.
+- **Rendering:** quick.
+</div>
