@@ -38,7 +38,7 @@ Each pool has its own limits.
 | Scene pool maximum age (days) | `PRISM_CACHE_MAX_AGE_DAYS` | `--cache-max-age-days` | 30 (0: no limit) |
 | Installation pool maximum age (days) | `PRISM_SHADER_CACHE_MAX_AGE_DAYS` | `--shader-cache-max-age-days` | 60 (0: no limit) |
 | Recent-use grace (hours) | `PRISM_CACHE_RECENT_USE_HOURS` | `--cache-recent-use-hours` | 24 (0: none) |
-| Minimum free disk space (GiB) | `PRISM_CACHE_MIN_FREE_GB` | `--cache-min-free-gb` | 10% of the volume, from 2 to 10 |
+| Minimum free disk space (GiB) | `PRISM_CACHE_MIN_FREE_GB` | `--cache-min-free-gb` | 10% of the volume, from 2 to 10 (0: the default) |
 | Session write cap (GiB) | `PRISM_SESSION_CACHE_GB` | `--session-cache-gb` | 0 (off) |
 | Cache on or off | `PRISM_CACHE` | `--no-cache` | on |
 | Cache folder | `PRISM_CACHE_DIR` | `--cache-dir` | the platform folder |

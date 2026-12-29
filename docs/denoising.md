@@ -70,7 +70,7 @@ At 1920x1080, vk_oidn needs about 1.5 GiB of GPU memory with `--denoise-prefilte
 - The displayed image is denoised every `interval` passes, and again when the render converges or pauses. `prefilter` applies only when the render converges or pauses.
 - The `color` AOV that a Hydra host reads (`HdRenderBuffer::Map`) is the same denoised image, in any colour format the host allocates. Between denoises it is the last denoise, up to `interval` passes behind the render; after a camera move it is the raw colour until the next denoise. The render statistic `denoisedSamples` gives the passes the last denoise read, 0 before the first. A converged render always holds its final denoise.
 - The accumulation itself stays raw, and so does the rest of the render: the light AOVs, the albedo and the ids. For the raw colour and the denoised one side by side, turn `prism:denoise:enabled` off and bind the `denoised` AOV.
-- The preview during camera moves is not denoised.
+- The denoiser does not run on the preview during camera moves. The `filtered` preview has a filter of its own ([Previews while moving](previews.md)).
 
 ## Environment variables
 

@@ -52,7 +52,7 @@ result = prism.render_backdrop("robot.usd", "dark")
 prism.io.write("robot.png", result)
 ```
 
-`shape="wall"` puts a flat wall in a sharp corner behind the subject instead of the curve (default `"cyclorama"`). `light_bounce="neutral"` keeps the subject's colour off the backdrop ([docs/backdrop.md](backdrop.md#light-bounce)). `azimuth=` turns the backdrop about the up axis, in degrees; `facing=` (in `add_backdrop`) turns its open side to your camera first. `prism.add_backdrop(scene, ...)` adds the backdrop to a scene of your own. [Studio backdrop](backdrop.md) lists the options.
+`shape="wall"` puts a flat wall in a sharp corner behind the subject instead of the curve (default `"cyclorama"`). `light_bounce="neutral"` keeps the subject's colour off the backdrop ([Light bounce](backdrop.md#light-bounce)). `azimuth=` turns the backdrop about the up axis, in degrees; `facing=` (in `add_backdrop`) turns its open side to your camera first. `prism.add_backdrop(scene, ...)` adds the backdrop to a scene of your own. [Studio backdrop](backdrop.md) lists the options.
 
 ## A first render
 
