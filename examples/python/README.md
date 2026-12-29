@@ -10,6 +10,8 @@ You need Python 3.12 or later and NumPy. Install the package:
 pip install prismrt
 ```
 
+This is enough for every example except [09](09_usd_unsaved_edits/), which needs `pxr`: use a build or a release package for it.
+
 Or use a build, from the repository root. On Windows:
 
 ```powershell
