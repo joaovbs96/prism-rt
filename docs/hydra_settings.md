@@ -349,6 +349,16 @@ The domes still light the scene. Objects, volumes and visible lights behind the 
 
 The colour is premultiplied: to lay the image over a photo, add the photo times one minus alpha. Images in usdview, C++ and Python always have an alpha. For a file, write an EXR or a PNG; in a render product, the colour `RenderVar` must be of type `color4f`. An image without alpha, such as a JPEG, shows the transparent parts black and ordinary glass, with the dome behind it.
 
+<figure class="pr-compare" markdown="span">
+  ![Two glass balls laid over a picture of coloured spheres: the glass shows only a pale sky and hides the spheres](images/guides/glass_over_opaque.jpg){ loading=lazy data-label="Opaque glass" }
+  ![The same balls: the spheres show through the clear and the green glass, and the reflections stay](images/guides/glass_over_new.jpg){ loading=lazy data-label="See-through" }
+  <figcaption markdown="span">Two thin-walled glass balls, laid over another render (`assets/scenes/InOneWeekend.usda`). "Opaque glass" has an alpha of 1 and the dome behind the glass, as in PrismRT 1.0. "See-through" is the alpha of 1.1.
+    <span data-k="Device">CPU, 512 samples per pixel</span>
+    <span data-k="Author">PrismRT</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
+  </figcaption>
+</figure>
+
 An image has one alpha per pixel, so it cannot hold everything that glass does to a photo:
 
 - Coloured glass keeps its colour: the alpha follows the colour that the glass lets through least, and the image adds the rest as if a neutral light stood behind the glass, as bright as the domes and lights on average. Over a background of that brightness it is right. Over a darker one the glass is lighter than real glass.
@@ -363,6 +373,16 @@ A pixel is the average of many camera rays. `prism:sampling:pixelFilter` says wh
 
 - `blackmanHarris`, the default: around the pixel's centre, up to 1.5 pixels away on each side and mostly close by (the Blackman-Harris window, 3 pixels wide). Edges are smooth, and thin lines such as hair show fewer steps. Pixels just beside a very bright edge, such as that of a lamp in view, need more samples than with `box`.
 - `box`: evenly over the pixel itself. The sharpest image, with harder steps on thin lines and slanted edges.
+
+<figure class="pr-compare" markdown="span">
+  ![Thin brown blades and a tilted blue square: hard steps along the lines](images/guides/filter_box.jpg){ loading=lazy data-label="box" }
+  ![The same picture with softer lines and edges](images/guides/filter_blackman_harris.jpg){ loading=lazy data-label="blackmanHarris" }
+  <figcaption markdown="span">Curves thinner than a pixel and a slanted edge, enlarged five times.
+    <span data-k="Device">CPU, 256 samples per pixel</span>
+    <span data-k="Author">PrismRT</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
+  </figcaption>
+</figure>
 
 Each ray counts for its own pixel only, so the noise of neighbouring pixels stays independent, which denoising needs. The filter does not change the number of rays.
 
