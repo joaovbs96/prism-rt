@@ -149,7 +149,7 @@ The commands are the same on every system (`python` on Windows).
 
 **macOS.** `tools/disk_image.py` makes the disk image with `hdiutil`. It writes the look of the window (`.DS_Store`: size, background, places of the icons) itself, so it opens no Finder window.
 
-**Pictures.** The icon, the background of the disk image and the pictures of the setup program are in `tools/package/viewer/artwork`. The tall picture of the setup program is cut from `external/samples/scenes/YarnSpiral/wide.jpg` (`tools/fetch_samples.py`). After a change of that render, of the logo (`assets/logo/PrismRT_logo.svg`) or of the website's colours, make them again on a Mac and look at them:
+**Pictures.** The icon, the background of the disk image and the pictures of the setup program are in `tools/package/viewer/artwork`. The tall picture of the setup program is cut from `docs/images/samples/YarnSpiral/Wide.jpg` (`tools/docs/fetch_images.py`). After a change of that render, of the logo (`assets/logo/PrismRT_logo.svg`) or of the website's colours, make them again on a Mac and look at them:
 
 ```sh
 swift tools/package/viewer/artwork/make_artwork.swift
