@@ -90,11 +90,31 @@ prism.io.write("first.exr", result)       # every AOV as a layer, linear floats
 - `device` defaults to `PRISM_DEVICE`, else `"auto"`: the GPU if it can be used, else the CPU ([Devices](#devices)).
 - `samples` defaults to 2048 with adaptive sampling. `adaptive_threshold=0.0` gives every pixel exactly `samples`.
 - `prism.render(scene, "main", width=1280, height=720, samples=64)` commits, creates the session and renders in one call.
+- `create_session` takes every render setting as a keyword. The [render settings](#render-settings) used most are below.
 
 <figure markdown="span">
   ![A red ball on a grey floor under a blue sky](images/guides/python_first.jpg){ loading=lazy width="480" }
   <figcaption markdown="span">`first.png`, rendered on the CPU at 1024 samples per pixel; the script's 64 leave visible grain on the floor.</figcaption>
 </figure>
+
+### Render settings
+
+`create_session` and `prism.render` take the fields of `prism.RenderSettings` as keywords, and `session.set_settings` changes them later. These are used most:
+
+| Keyword | Default | Meaning |
+| --- | --- | --- |
+| `samples` | 2048 | The most samples per pixel |
+| `adaptive_threshold` | 0.01 | The noise at which a pixel stops early; 0 gives every pixel all samples |
+| `time_limit_seconds` | 0 | Stops the render after this time; 0 is no limit |
+| `seed` | 0 | Another seed gives another noise pattern |
+| `max_depth` | 32 | The longest path: 2 is direct light, 3 adds the first bounce |
+| `max_volume_depth` | 1024 | Scattering events in volumes per path |
+| `pixel_filter` | `"blackman_harris"` | `"box"` gives sharper, less smooth edges |
+| `indirect_clamp` | 0 | Limits bright indirect light, against fireflies; 0 is off |
+| `exposure` | 0 | Stops on top of the camera's exposure |
+| `dome_camera_visibility` | `True` | `False` hides the domes from the camera, for a transparent background |
+
+[Settings by front end](settings_reference.md) lists every setting with its Python name, and [Render settings](hydra_settings.md) explains them. `denoise`, `device`, `width`, `height`, `camera` and `aovs` are keywords of `create_session` itself.
 
 ## Images and AOVs
 
@@ -555,6 +575,8 @@ A bake that renders many small materials on Vulkan can run faster with `PRISM_VU
 | `cache_budget_gb`, `shader_cache_budget_gb`, `session_cache_gb`, `cache_max_age_days`, `shader_cache_max_age_days`, `cache_recent_use_hours`, `cache_min_free_gb` | [Cache limits](caches.md), for the whole process |
 
 Other `RendererOptions` fields have no keyword. Set them on an options object and pass it: `o = prism.RendererOptions.from_environment(); o.materials.materialx_repairs = "-thin-walled"; prism.Renderer(o)`.
+
+These keywords belong to the renderer. The settings of a render are keywords of `create_session` ([Render settings](#render-settings)).
 
 `prism.defaults()` returns the built-in defaults, which are the command line's. `prism.environment_defaults()` returns the defaults the `PRISM_*` variables give the option structures (the C++ `EnvironmentDefaults()`). With the same settings, Python and command-line images are identical.
 
