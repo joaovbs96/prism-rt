@@ -24,7 +24,7 @@ We run the test suite on each platform, on the devices below.
 - The packaged usdview and PrismRT Viewer do not open glTF and OBJ files.
 - [OBJ](../obj.md#known-gaps): some MTL statements and vertex colours are ignored.
 - [MaterialX](../materialx_compatibility.md#deliberate-non-repairs): some differences from the specifications remain.
-- Linux: rarely, a program can crash as it ends, after its work is done, when the system's own oneTBB package is installed. The images are complete, but the exit status reports a failure.
+- Linux: rarely, a Python program that uses `prismrt` can crash as it ends, after its work is done, when the system's own oneTBB package is installed. The images are complete, but the exit status reports a failure.
 - Linux: usdview from a source build can stay blank on Wayland with the NVIDIA driver. Set `QT_QPA_PLATFORM=xcb` and `PYOPENGL_PLATFORM=glx`; the package does this by itself.
 - There is no generated API reference. The headers, and `help()` in Python, describe each call.
 
