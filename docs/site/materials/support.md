@@ -28,6 +28,7 @@ A material that fails to load renders magenta, and the log gives the reason. Wit
 | Reflection and transmission | Diffuse, metal, glass, sheen, thin film, coats and mixes |
 | Subsurface scattering | Random walk. The `sssFallback` [setting](../../hydra_settings.md#materials-prismmaterials) (`--sss-fallback true`) renders it as diffuse |
 | Hair | `chiang_hair_bsdf`, on [curves](../../curves.md) |
+| Volumes | Clouds, smoke and fire from OpenVDB files, with a MaterialX `volumematerial`, on every device ([Volumes](../../volumes.md)) |
 | Coloured glass and liquids | Absorption along the path inside the object. Nested dielectrics, such as a liquid in a glass, work |
 | Emission | Emissive surfaces light the scene, including textured emission |
 | Opacity | Cut-outs and fractional opacity, such as leaves, fences and gauze. Opacity does not tint the light that passes: for coloured glass, use transmission |
@@ -58,7 +59,7 @@ A material that fails to load renders magenta, and the log gives the reason. Wit
 
 ## Limitations
 
-- The GPU devices read 2D textures only. A material that reads a 3D texture (an MDL `texture_3d`, such as volume coefficients from a grid) fails to compile on the GPU devices, and the log gives the reason. Render such materials with `--device cpu`.
+- Inside a surface material, the GPU devices read 2D textures only. A surface material that reads a 3D texture (an MDL `texture_3d`) fails to compile on the GPU devices, and the log gives the reason. Render it with `--device cpu`. This is not about [OpenVDB volumes](../../volumes.md): they render on every device.
 
 ## Versions and repairs
 
