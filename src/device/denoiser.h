@@ -110,6 +110,8 @@ public:
     // Denoises host images. Calls may come from any thread and are
     // serialized. Throws std::runtime_error when the backend fails.
     virtual void Denoise(DenoiseRequest const& request) = 0;
+    // The filters kept for the next call (OIDN's Metal device; 0: not counted).
+    virtual size_t HeldFilters() const { return 0; }
 };
 
 // Denoises the coverage of an image with shadow catchers, whose shadows are in

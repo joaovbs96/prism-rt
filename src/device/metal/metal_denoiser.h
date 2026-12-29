@@ -38,6 +38,7 @@ public:
     // After a GPU failure (this one's or an earlier one's: out of memory, a
     // lost device) with OIDN's CPU device, with a warning the first time.
     void Denoise(DenoiseRequest const& request) override;
+    size_t HeldFilters() const override;
     // A GPU denoise failed: the GPU denoiser is not used again.
     bool Failed() const;
     // A whole-image render's accumulation (GpuRenderDevice::RenderImage's

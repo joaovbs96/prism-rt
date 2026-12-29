@@ -83,7 +83,7 @@ The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared 
 | Textured domes seen directly differ slightly | The CPU and the GPU now filter them in the same way | No switch |
 | From the Python wheels, scenes without lights are darker, with the colours of usdview's default dome | Fix: the wheels now use USD's default dome texture, as the packages and the command line do | Pass `default_dome_texture=` with the package's `resources/default_dome/default_dome.hdr` |
 | Skin, thin walls and glass on coarse meshes with smooth normals no longer show grey patches at the edges of shadows | Fix: no light passes between the interpolated and the triangle's surface | No switch |
-| Large images denoised with Metal can differ slightly. Denoising them takes a little longer there and on the CPU, where the image is the same | Open Image Denoise keeps to 1024 MiB of working memory and splits larger images into overlapping tiles | `prism:denoise:memoryBudgetMiB`, `--denoise-memory-budget-mib` or `PRISM_DENOISE_MEMORY_BUDGET_MIB` 0 ([details](../denoising.md#memory)) |
+| Large images denoised with Metal can differ slightly. Denoising them takes a little longer there and on the CPU, where the image is the same. With Metal, denoising many frames in a row in one session is slower | Open Image Denoise keeps to 1024 MiB of working memory and splits larger images into overlapping tiles. With Metal, the memory of the guide images is released after each denoise | `prism:denoise:memoryBudgetMiB`, `--denoise-memory-budget-mib` or `PRISM_DENOISE_MEMORY_BUDGET_MIB` 0 ([details](../denoising.md#memory)) |
 
 Do not expect bit-identical images between versions ([Versioning](versioning.md#not-stable)).
 

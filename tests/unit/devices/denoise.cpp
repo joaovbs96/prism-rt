@@ -464,6 +464,34 @@ int GpuDenoiserTests(DevicePreference preference, DeviceKind kind, std::string c
     std::cout << "Largest difference from the CPU device: " << worst << " (tolerance " << tolerance << ")\n";
     Require(worst <= tolerance, "the " + label + " denoiser differs from OIDN's CPU device");
 
+    // DenoiseSettings::memoryBudgetMiB on OIDN's Metal device: without a limit
+    // the guides' filters stay for the next denoise, with one they are
+    // released, and the image is the same.
+    if (kind == DeviceKind::Metal && gpu->Name() != cpu->Name()) {
+        auto denoise = [&](int memoryBudgetMiB, bool prefilter) {
+            std::vector<float> image(s.noisy.size());
+            DenoiseRequest request;
+            request.width = s.width;
+            request.height = s.height;
+            request.color = {s.noisy.data(), 3};
+            request.albedo = {s.albedo.data(), 3};
+            request.normal = {s.normal.data(), 3};
+            request.output = image.data();
+            request.settings.prefilter = prefilter;
+            request.settings.memoryBudgetMiB = memoryBudgetMiB;
+            gpu->Denoise(request);
+            return image;
+        };
+        const std::vector<float> unlimited = denoise(0, true);
+        Require(gpu->HeldFilters() == 3, "without a memory limit the denoiser does not keep the guides' filters");
+        const std::vector<float> limited = denoise(1024, true);
+        Require(gpu->HeldFilters() == 1, "with a memory limit the denoiser keeps the guides' filters");
+        Require(limited == unlimited, "the memory limit changes the denoised image");
+        denoise(0, true);
+        denoise(1024, false);
+        Require(gpu->HeldFilters() == 1, "a new memory limit does not release the guides' filters");
+    }
+
     // RGBA in place with interleaved guides (the delegate's layout) at
     // another size (new filters): prefiltered albedo and normal, the albedo
     // alone, no guides.

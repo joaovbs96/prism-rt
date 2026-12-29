@@ -105,7 +105,7 @@ struct MetalDenoiser::Impl {
     id<MTLComputePipelineState> resolve = nil;
     oidn::DeviceRef oidnDevice;
     // Filters are kept between calls: committing one again for images of
-    // the same size reuses its memory.
+    // the same size reuses its memory. With a memory limit only the colour's.
     oidn::FilterRef color = {}, albedoFilter = {}, normalFilter = {};
     // Shared storage (host-visible on Apple GPUs), hazard tracked as
     // oidnNewSharedBufferFromMetal requires; `shared` is OIDN's view of it.
@@ -218,10 +218,16 @@ void MetalDenoiser::Impl::filter(unsigned width, unsigned height, DenoiseSetting
                                  bool normal)
 {
     const bool cleanAux = settings.prefilter && albedo;
-    if (cleanAux) {
-        prefilter(albedoFilter, "albedo", kAlbedo, width, height, settings);
-        if (normal) prefilter(normalFilter, "normal", kNormal, width, height, settings);
-    }
+    // Every filter holds graphics memory that maxMemoryMB does not count,
+    // several times its scratch. With a limit a guide's filter goes before the
+    // next one is made; without one they stay, as making them again takes time.
+    const bool release = settings.memoryBudgetMiB > 0;
+    auto guide = [&](oidn::FilterRef& guideFilter, const char* name, ImageSlot slot, bool wanted) {
+        if (wanted) prefilter(guideFilter, name, slot, width, height, settings);
+        if (release) guideFilter = oidn::FilterRef();
+    };
+    guide(albedoFilter, "albedo", kAlbedo, cleanAux);
+    guide(normalFilter, "normal", kNormal, cleanAux && normal);
     if (!color) {
         color = oidnDevice.newFilter("RT");
         check("denoise: cannot create OIDN's RT filter");
@@ -449,6 +455,12 @@ void MetalDenoiser::DenoiseAccumulation(id<MTLBuffer> accumulation, std::vector<
         impl.fail(error.what());
         throw;
     }
+}
+
+size_t MetalDenoiser::HeldFilters() const
+{
+    std::lock_guard lock(m_impl->mutex);
+    return size_t(bool(m_impl->color)) + size_t(bool(m_impl->albedoFilter)) + size_t(bool(m_impl->normalFilter));
 }
 
 bool MetalDenoiser::Failed() const
