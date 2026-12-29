@@ -562,12 +562,14 @@ MSVC_RUNTIME_MINIMUM = None
 def check_render(package: Path) -> None:
     """Renders the bundled Cornell box on the CPU with the package's launcher
     and an empty cache: it must succeed without the warning that the MaterialX
-    libraries differ from the ones the build's repairs were checked against."""
+    libraries differ from the ones the build's repairs were checked against, and
+    the picture must show the box: without its materials it is magenta."""
+    from check_package_pictures import judge, read_png
     with tempfile.TemporaryDirectory() as directory:
-        image = Path(directory) / "check.exr"
+        image = Path(directory) / "check.png"
         result = subprocess.run(
             [str(package / "prism_render.sh"), "--scene", str(package / "bin/assets/scenes/CornellBox.usda"),
-             "--camera", "/World/Camera", "--device", "cpu", "--width", "32", "--height", "32", "--spp", "1",
+             "--camera", "/World/Camera", "--device", "cpu", "--width", "128", "--height", "128", "--spp", "16",
              "--denoise", "none", "--output", str(image)],
             env={**os.environ, "PRISM_CACHE_DIR": str(Path(directory) / "cache")},
             capture_output=True, text=True, errors="replace", timeout=300)
@@ -577,6 +579,9 @@ def check_render(package: Path) -> None:
         warnings = [line for line in log.splitlines() if "MaterialX libraries" in line]
         if warnings:
             raise SystemExit("the packaged command line warns:\n  " + "\n  ".join(warnings))
+        wrong, _ = judge(read_png(image), None)
+        if wrong:
+            raise SystemExit("the packaged command line renders a wrong picture:\n  " + "\n  ".join(wrong) + f"\n{log}")
 
 
 def distribution_version(python: Path, name: str) -> str:
