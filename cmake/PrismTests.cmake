@@ -1925,6 +1925,9 @@ add_test(NAME prism_cli_warnings
         "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_warnings"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_warnings.cmake")
 set_tests_properties(prism_cli_warnings PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+add_test(NAME prism_cli_help_scene_formats COMMAND PrismRT --help)
+set_tests_properties(prism_cli_help_scene_formats PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+    PASS_REGULAR_EXPRESSION "USD, glTF, GLB, OBJ; pbrt-v4 .*Mitsuba 3 .*docs/scene_plugins.md")
 add_test(NAME prism_cli_errors
     COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
         "-DASSETS=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes" "-DTESTS=${CMAKE_CURRENT_SOURCE_DIR}/tests"
