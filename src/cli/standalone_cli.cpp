@@ -768,8 +768,7 @@ int runStandaloneCli(int argc, char** argv) {
         sessionOptions.materialAovs = materialAovNames;
         progress.Stage("Creating the render device");
         prism::Session session = renderer.createSession(scene, sessionOptions);
-        prism::detail::SessionAccess::setRenderThreads(session, o.cpuReservedThreadsSet ? o.cpuReservedThreads : 0,
-                                                       o.cpuWorkerPriority);
+        prism::detail::SessionAccess::setRenderThreads(session, o.ReservedThreads(), o.cpuWorkerPriority);
         progress.Stage("");
         const prism::DeviceInfo deviceInfo = session.device();
         std::cout << "Rendering on " << DeviceName(deviceInfo.kind) << " device: " << deviceInfo.name << '\n';

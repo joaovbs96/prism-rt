@@ -42,6 +42,8 @@ struct Options {
     int cpuReservedThreads = prism::defaults::FromEnvironment().cpuReservedThreads;
     // One of the three names a count: without one, a render of the command line takes every thread.
     bool cpuReservedThreadsSet = prism::defaults::FromEnvironment().cpuReservedThreadsSet;
+    // The count a render of the command line leaves free.
+    int ReservedThreads() const { return cpuReservedThreadsSet ? cpuReservedThreads : 0; }
     std::optional<Float3> cameraPosition, cameraTarget;
     // --gltf-light-scale: multiplies the intensity of glTF punctual lights (docs/gltf.md).
     float gltfLightScale = 1.0f;
