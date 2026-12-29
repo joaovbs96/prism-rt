@@ -110,8 +110,9 @@ RULES = (
     ("-", "*"),
     # The viewer converts .mtl files with the command line and shows the scenes as samples.
     ("+", "bin/PrismRT{exe}"),
-    # The samples' credits, also those that a sample's README repeats.
     ("+", "bin/assets/ATTRIBUTION.md"),
+    # Each sample has its credits and licence. Its README repeats them.
+    ("+", "bin/assets/scenes/*/LICENSE.md"),
     # What only explains a sample.
     ("-", "bin/assets/scenes/*/README.md"),
     ("-", "bin/assets/scenes/*/*.jpg"),
@@ -527,9 +528,9 @@ def check_programs(folder: Path, system: System) -> None:
         raise SystemExit("the viewer's host does not watch its parent process")
     assets = tree / "bin/assets"
     # Also the repository's scenes, so that one that the package lacks is noticed.
-    names = {scene.name for scene in (*fetch_samples.scenes(ROOT), *assets.glob("scenes/*.usda"))}
-    samples = [assets / "scenes" / name for name in sorted(names)]
-    samples += assets.glob("materials/*.mtlx")
+    names = {scene.stem for scene in (*fetch_samples.scenes(ROOT), *assets.glob("scenes/*/*.usda"))}
+    samples = [assets / "scenes" / name / f"{name}.usda" for name in sorted(names)]
+    samples += assets.glob("scenes/*/*.mtlx")
     others = [ROOT / "tests/hydra/fixtures/scene_plugins" / name for name, _ in SCENE_PLUGIN_FIXTURES]
     others += [ROOT / "tests/obj/textured.mtl"]
     if (tree / "usd/plugin/usd/usdObj").is_dir():
@@ -545,7 +546,8 @@ def check_programs(folder: Path, system: System) -> None:
             raise SystemExit(f"the package's own scenes give warnings:\n{said}")
         for scene in others:
             run([start, "--check", scene], environment)
-        shaderball = [assets / "scenes/ShaderballCarPaint.usda", "/standard_shader_ball_scene/camera"]
+        shaderball = [assets / "scenes/ShaderballCarPaint/ShaderballCarPaint.usda",
+                      "/standard_shader_ball_scene/camera"]
         scripts = ((SAMPLES_CHECK, samples, ""), (HYDRA_CHECK, shaderball, "converged"))
         for text, words, expected in scripts:
             script = home / "check.py"
