@@ -3563,7 +3563,7 @@ void MetalDevice::PrepareAhead(SceneManager& scene)
     // one rendering, under the render mutex. Nothing of the rendering state
     // is touched here but the pipelines by digest.
     if (m_onCpu.load()) return;
-    auto data = gpu::BuildGpuScene(scene, /*causticPass=*/true, nullptr);
+    auto data = gpu::BuildGpuScene(scene, /*causticPass=*/true, nullptr, /*causticCells=*/false);
     const auto code = m_impl->layoutCode(data.mdlMaterials, /*track=*/false, nullptr);
     if (!code->success) return;
     gpu::ApplyMdlShaderCode(data, *code);

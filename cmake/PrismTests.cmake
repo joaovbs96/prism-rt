@@ -85,6 +85,8 @@ if(PRISM_ENABLE_METAL AND PRISM_METAL_SPIRV_CROSS)
                   "spheres|assets/scenes/InOneWeekend.usda|spheres" "textures|tests/hydra/fixtures/texture_filtering.usda|"
                   "callables|tests/hydra/fixtures/texture_filtering.usda|callables"
                   "callables_layering|tests/hydra/fixtures/specular_layering_combined.usda|callables"
+                  "caustic_aim|tests/hydra/fixtures/caustic_slit.usda|aim"
+                  "caustic_aim_callables|tests/hydra/fixtures/caustic_mixed_glass.usda|aim_callables"
                   "hair|tests/hydra/fixtures/curves_hair.usda|hair" "hair_callables|tests/hydra/fixtures/curves_hair.usda|callables")
         string(REPLACE "|" ";" _fields "${_case}")
         list(GET _fields 0 _name)
@@ -789,6 +791,13 @@ endif()
 add_executable(prism_caustic_targets_test tests/unit/devices/caustic_targets_test.cpp)
 target_link_libraries(prism_caustic_targets_test PRIVATE PrismRT::core)
 add_test(NAME prism_caustic_targets_test COMMAND prism_caustic_targets_test)
+# The same list in the GPU devices' scene data, with its kernel feature (no device).
+add_executable(prism_caustic_aim_scene_test tests/unit/devices/caustic_aim_scene.cpp)
+target_link_libraries(prism_caustic_aim_scene_test PRIVATE PrismRT::core)
+add_test(NAME prism_caustic_aim_scene_test COMMAND prism_caustic_aim_scene_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_slit.usda"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_mirror.usda")
+set_tests_properties(prism_caustic_aim_scene_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 # The pixel filter: camera sample positions and the caustic pass's pixels (shaders/integrator/pixel_filter.h).
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/pixel_filter.cpp")
     add_executable(prism_pixel_filter_test tests/unit/integrator/pixel_filter.cpp)

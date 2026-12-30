@@ -60,6 +60,7 @@ enum KernelFeature : uint64_t {
     kFeatureNeutralBackdrop = 1ull << 29, // PRISM_FEATURE_NEUTRAL_BACKDROP: BackdropLightBounce::Neutral
     kFeatureShadowCatcher = 1ull << 30,   // PRISM_FEATURE_SHADOW_CATCHER: InstanceDesc::shadowCatcher
     kFeatureTransparentBackground = 1ull << 31, // PRISM_FEATURE_TRANSPARENT_BACKGROUND: SceneManager::transparentBackground
+    kFeatureCausticAim = 1ull << 32,      // PRISM_FEATURE_CAUSTIC_AIM: light paths aimed at smooth surfaces; not in kAllKernelFeatures
     // PRISM_FEATURE_TEXTURE_SPACES, a count rather than a switch: the texture
     // coordinate sets the material state fills, minus one, in these two bits
     // (all set: every set, as the full kernel fills them).

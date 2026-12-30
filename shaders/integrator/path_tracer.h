@@ -2051,7 +2051,8 @@ struct PathTracer {
 #endif
 #if PRISM_FEATURE_CAUSTIC_AIM
         const float3 normal = normalize(hit.surface.front_face ? hit.surface.n_g : -hit.surface.n_g);
-        const uint emits = backend.emitterTwoSided(hit) ? kCausticEmitsBoth : kCausticEmitsFront;
+        uint emits = kCausticEmitsFront;
+        if (backend.emitterTwoSided(hit)) emits = kCausticEmitsBoth;
         const float projected = causticAimDensity(backend, emits, kCausticAimNoLight, hit.surface.p, normal, w);
 #else
         float projected = 1.0f / kPi;

@@ -566,7 +566,7 @@ bool SameGeometry(GpuSceneData const& a, GpuSceneData const& b)
         same(a.tangents, b.tangents);
 }
 
-GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* previous)
+GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* previous, bool causticCells)
 {
     static std::atomic<uint64_t> builds{0};
     GpuSceneData data;
@@ -812,6 +812,14 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
                 data.lightAlias.push_back({box[0], box[1], box[2], 0.0f});
                 data.lightAlias.push_back({box[3], box[4], box[5], 0.0f});
             }
+        }
+    }
+    // Where the caustic pass's light paths are aimed at, at the end.
+    if (data.causticPass && CausticAimMode() != CausticAim::Off) {
+        const std::vector<float4> aim = CausticTargets(scene, lights, causticCells && CausticAimMode() == CausticAim::Cells);
+        if (!aim.empty()) {
+            data.causticAimOffset = uint32_t(data.lightAlias.size());
+            data.lightAlias.insert(data.lightAlias.end(), aim.begin(), aim.end());
         }
     }
     for (uint32_t i = 0; i < data.materials.size(); ++i)

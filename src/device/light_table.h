@@ -378,8 +378,8 @@ float LightSceneRadius(SceneManager const& scene);
 // `layer`: a blurring render's motion layer: its moving emitters and lights
 // stay in the table, placed at a ray's time (MovedLightRecord) and selected
 // by their power over the shutter (docs/motion_blur.md).
-LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles = kMaxEmitterTriangles,
-                           std::shared_ptr<const prism::motion::Layer> layer = nullptr);
+PRISM_INTERNAL_API LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles = kMaxEmitterTriangles,
+                                              std::shared_ptr<const prism::motion::Layer> layer = nullptr);
 
 // BuildLightTable with the default emitter budget (the CPU device's call).
 LightTable BuildCpuLightTable(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> layer = nullptr);

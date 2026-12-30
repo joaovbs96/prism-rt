@@ -820,6 +820,11 @@ struct GpuBackend {
     }
     uint causticLightCount() { return asuint(gpu_frame().motion.z); }
     float4 causticAlias(uint i) { return gpu_light_alias(asuint(gpu_frame().motion.y) + i); }
+#if PRISM_FEATURE_CAUSTIC_AIM
+    // Where its light paths are aimed at (GpuFrame::mnee.w).
+    float4 causticAimEntry(uint i) { return gpu_light_alias(gpu_frame().mnee.w + i); }
+    uint causticAimTargets() { return gpu_frame().mnee.w != 0u ? asuint(causticAimEntry(0u).x) : 0u; }
+#endif
     bool causticTraced(uint pixel) { return true; }
     void causticSplat(uint pixel, float3 value) { gpu_caustic_splat(asuint(gpu_frame().motion.w), pixel, value, rng.next()); }
 #if !PRISM_FEATURE_MNEE

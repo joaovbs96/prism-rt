@@ -373,7 +373,8 @@ struct GpuFrame {
                                  // per round (uint bits; 0: no pass)
     uint4 mnee;                  // the boxes around MNEE's glass (MneeGlassBoxes): x their offset in
                                  // kSlotLightAlias (a min and a max entry each), y their count, z 1 when
-                                 // they are known (0: every seed segment may meet glass)
+                                 // they are known (0: every seed segment may meet glass);
+                                 // w the caustic pass's targets in kSlotLightAlias (caustic.h; 0: none)
     uint4 dispatch;              // x: threads per row of a compute dispatch whose groups exceed the
                                  // device's group count in x (the kernel's thread is id.x + id.y * x;
                                  // one-row dispatches have id.y = 0); scenes with volumes: y, z the

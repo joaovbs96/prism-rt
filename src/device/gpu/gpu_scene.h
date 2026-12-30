@@ -167,6 +167,9 @@ struct GpuSceneData {
     uint32_t causticAliasOffset = 0;
     uint32_t causticAliasCount = 0;
     float causticMass = 0.0f;
+    // Where its light paths are aimed at (CausticTargets) at this entry of
+    // lightAlias (kFeatureCausticAim). 0: nowhere.
+    uint32_t causticAimOffset = 0;
     // The boxes around MNEE's glass (MneeGlassBoxes) at entry mneeBoxOffset
     // of lightAlias, a min and a max entry each (mneeBoxCount boxes); not
     // known (every seed segment may meet glass) without MNEE, with more
@@ -210,8 +213,10 @@ struct GpuSceneData {
 // (their keys, in order), their geometry arrays move from it instead of being
 // converted again, which leaves it without them. The result is the same
 // either way.
+// causticCells: also the cells of its aimed directions, filled with rays
+// through the scene; without them the data has the same kernel features.
 PRISM_INTERNAL_API GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass = false,
-                                              GpuSceneData* previous = nullptr);
+                                              GpuSceneData* previous = nullptr, bool causticCells = true);
 
 // Updates `data` to what BuildGpuScene would make after only `placements` moved
 // (SceneManager::moves). Returns nothing, with `data` unchanged, for emitters,

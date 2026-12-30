@@ -103,13 +103,15 @@ std::vector<std::pair<std::string, uint64_t>> FeatureSets(bool eachOff)
     return sets;
 }
 
-// The feature sets beyond the full kernel: cubic curves, and volumes (none in a
-// build without NanoVDB's headers).
+// The feature sets beyond the full kernel: cubic curves, aimed light paths, and
+// volumes (none in a build without NanoVDB's headers).
 std::vector<std::pair<std::string, uint64_t>> OptionalFeatureSets()
 {
     std::vector<std::pair<std::string, uint64_t>> sets = {
         {"cubic-curves", kAllKernelFeatures | kFeatureCubicCurves},
-        {"cubic-curves-only", kFeatureCurves | kFeatureCubicCurves}};
+        {"cubic-curves-only", kFeatureCurves | kFeatureCubicCurves},
+        {"caustic-aim", kAllKernelFeatures | kFeatureCausticAim},
+        {"caustic-aim-only", kFeatureCausticPass | kFeatureCausticAim}};
     if (!prism::volume::Supported()) return sets;
     constexpr uint64_t materials = kFeatureVolumes | kFeatureVolumeMaterials;
     sets.insert(sets.end(), {{"volumes", kAllKernelFeatures | kFeatureVolumes},

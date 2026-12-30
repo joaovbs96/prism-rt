@@ -107,6 +107,7 @@ GpuFrame GpuRenderDevice::BaseFrame(prism::CameraRayParameters const& camera, un
     const auto& luminance = data.luminanceWeights;
     frame.color = {luminance[0], luminance[1], luminance[2], data.metersPerUnit};
     if (data.mneeBoxes) frame.mnee = {data.mneeBoxOffset, data.mneeBoxCount, 1u, 0u};
+    frame.mnee.w = data.causticAimOffset;
     // Debug views of the primary hit (debugView in shaders/gpu/kernel.hlsl).
     if (const char* debug = std::getenv("PRISM_GPU_DEBUG")) frame.counts.y = uint32_t(std::atoi(debug));
     return frame;
