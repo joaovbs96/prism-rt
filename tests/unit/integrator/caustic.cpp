@@ -460,7 +460,7 @@ void AimedEdges()
     for (const float ratio : {1e-4f, 1e-3f, 1e-2f, 0.1f, 0.4f, 0.65f}) {
         for (const float reach : {1.0f, 100.0f}) {
             for (const bool cells : {false, true}) {
-                if (cells && ratio < 1e-2f) continue; // no table has them (BuildCausticTargets)
+                if (cells && ratio < 1e-2f) continue; // no table has them (CausticTargets)
                 int light = 0, dropped = 0;
                 constexpr int kSamples = 1000000;
                 for (int block = 0; block < 100; ++block) {

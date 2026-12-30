@@ -1,11 +1,13 @@
-// Where the caustic pass aims its light paths (BuildCausticTargets,
+// Where the caustic pass aims its light paths (CausticTargets,
 // src/device/caustic_scene.h): spheres that hold every vertex of the scene's
 // smooth surfaces and nothing for the others, for meshes with one material or
 // some smooth triangles, instances moved and scaled unevenly, single and
 // batched analytic spheres and curves; at most 32 of them, the same list
 // whatever the order of the placements; and nothing for surfaces too wide to
-// aim at, alone or beside one that is not.
+// aim at, alone or beside one that is not. The CPU device builds them once,
+// for frames that trace light paths.
 #include "device/caustic_scene.h"
+#include "device/cpu/cpu_device.h"
 #include "device/light_table.h"
 #include "integrator/caustic.h"
 #include "scene/batched_spheres.h"
@@ -16,16 +18,19 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <iostream>
 #include <memory>
 #include <random>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
 
-using prism::device::BuildCausticTargets;
+using prism::device::CausticTargets;
 using prism::device::LightTable;
 
 int failures = 0;
@@ -58,6 +63,7 @@ struct TestScene {
     std::vector<RTCScene> prototypes;
     std::vector<Float3> points;
     LightTable lights;
+    std::vector<float4> aim; // the last build's
 
     explicit TestScene(std::vector<LightRecord> lamps = {Lamp(Float3(0.0f, 10.0f, 0.0f), 0.1f)})
     {
@@ -125,13 +131,11 @@ struct TestScene {
     std::vector<float4> build()
     {
         scene.commitScene();
-        const bool any = BuildCausticTargets(scene, lights);
-        Check(any == !lights.causticAim.empty(), "the result and the list disagree");
-        if (!any) return {};
-        const uint targets = asuint(lights.causticAim[0].x);
-        return {lights.causticAim.begin() + 1, lights.causticAim.begin() + 1 + targets};
+        aim = CausticTargets(scene, lights);
+        if (aim.empty()) return {};
+        return {aim.begin() + 1, aim.begin() + 1 + asuint(aim[0].x)};
     }
-    bool leftOut() const { return !lights.causticAim.empty() && asuint(lights.causticAim[0].z) != 0u; }
+    bool leftOut() const { return !aim.empty() && asuint(aim[0].z) != 0u; }
 };
 
 bool Holds(float4 target, Float3 p)
@@ -325,9 +329,9 @@ void Wide()
 // The cells of the pairs of a light and a target: more directions where light
 // reaches smooth surfaces, none ruled out, the same at every build.
 struct Aimed {
-    LightTable const& lights;
-    uint causticAimTargets() const { return asuint(lights.causticAim[0].x); }
-    float4 causticAimEntry(uint i) const { return lights.causticAim[i]; }
+    std::vector<float4> aim;
+    uint causticAimTargets() const { return asuint(aim[0].x); }
+    float4 causticAimEntry(uint i) const { return aim[i]; }
 };
 
 void Cells()
@@ -348,7 +352,7 @@ void Cells()
         s.attach(s.box(Float3(-9.0f, 2.0f, -9.0f), Float3(-gap, 2.1f, 9.0f), material));
         s.attach(s.box(Float3(gap, 2.0f, -9.0f), Float3(9.0f, 2.1f, 9.0f), material));
         Check(s.build().size() == 1, name + ": targets");
-        const std::vector<float4> aim = s.lights.causticAim;
+        const std::vector<float4> aim = s.aim;
         const uint pairs = asuint(aim[0].y);
         if (screen == Screen::Closed) {
             Check(pairs == 0 && aim.size() == 2, name + ": cells for a target no light reaches");
@@ -362,15 +366,14 @@ void Cells()
         }
         Check(std::abs(sum - 1.0) < 1e-5 && least > 0.0999 / kCausticAimCells, name + ": the cells' probabilities");
         (void)s.build();
-        bool same = aim.size() == s.lights.causticAim.size();
+        bool same = aim.size() == s.aim.size();
         for (size_t i = 0; same && i < aim.size(); ++i)
-            same = asuint(aim[i].z) == asuint(s.lights.causticAim[i].z) && asuint(aim[i].x) == asuint(s.lights.causticAim[i].x);
+            same = asuint(aim[i].z) == asuint(s.aim[i].z) && asuint(aim[i].x) == asuint(s.aim[i].x);
         Check(same, name + ": another build gives other cells");
         // Of the light paths drawn towards the target, the share that meets the glass first.
         double met[2] = {0.0, 0.0};
         for (int cells = 0; cells < 2; ++cells) {
-            BuildCausticTargets(s.scene, s.lights, cells != 0);
-            const Aimed aimed{s.lights};
+            const Aimed aimed{CausticTargets(s.scene, s.lights, cells != 0)};
             std::mt19937 generator(9);
             std::uniform_real_distribution<float> uniform(0.0f, 0.99999f);
             for (int i = 0; i < 40000; ++i) {
@@ -402,7 +405,7 @@ void Cells()
     triangle.n = float4(0.0f, -1.0f, 0.0f, 5.0f);
     s.lights.records.push_back(triangle);
     Check(s.build().size() == 13, "many pairs: targets");
-    std::vector<float4> const& aim = s.lights.causticAim;
+    std::vector<float4> const& aim = s.aim;
     const uint pairs = asuint(aim[0].y);
     Check(pairs == 8, "many pairs: " + std::to_string(pairs));
     for (uint k = 0; k < pairs; ++k) {
@@ -410,6 +413,82 @@ void Cells()
         Check(asuint(pair.x) == 0u && asuint(pair.z) == 14u + pairs + k * kCausticAimCells && aim[1 + asuint(pair.y)].w > 0.1f,
               "many pairs: a pair's light, cells or target");
     }
+}
+
+// The CPU device builds the targets for frames that trace light paths alone,
+// and once per state of the scene.
+void Frames()
+{
+    using namespace prism::device;
+    TestScene s;
+    s.attach(s.box(Float3(-0.5f, 0.0f, -0.5f), Float3(0.5f, 1.0f, 0.5f), &s.glass));
+    s.attach(s.box(Float3(-9.0f, -0.1f, -9.0f), Float3(9.0f, 0.0f, 9.0f), &s.wood));
+    prism::SceneLight light;
+    light.position = Float3(0.0f, 5.0f, 0.0f);
+    light.radius = 0.1f;
+    light.area = 4.0f * 3.1415927f * 0.01f;
+    light.radiance = Color3(10.0f);
+    s.scene.lights.push_back(light);
+    ColorTexture colour(Color3(0.0f));
+    ConstantColorBackground black(&colour);
+    s.scene.environment = &black;
+    s.scene.causticPassMode = prism::CausticPassMode::On;
+    s.scene.bind(0, {&s.glass, {}});
+    s.scene.bind(1, {&s.wood, {}});
+    s.scene.commitScene();
+    const auto cpu = std::make_unique<CpuDevice>();
+    cpu->SceneChanged(s.scene);
+    uint64_t before = CausticTargetBuilds();
+    auto built = [&] { return CausticTargetBuilds() - std::exchange(before, CausticTargetBuilds()); };
+
+    cpu->Prepare(s.scene);
+    Check(built() == 0, "frames: preparing the scene builds targets");
+    PreviewRequest preview;
+    preview.width = preview.height = 16;
+    preview.previewWidth = preview.previewHeight = 8;
+    preview.writePixel = [](unsigned, unsigned, Color3 const&, float, RayHit const*) {};
+    Check(cpu->RenderPreview(s.scene, preview) && built() == 0, "frames: a preview builds targets");
+
+    ImageRequest image;
+    image.width = image.height = 8;
+    for (int blocked = 0; blocked < 4; ++blocked) {
+        ImageRequest request = image;
+        std::vector<LightAovPixel> aovs;
+        if (blocked == 0) request.pixelCenters = true;
+        if (blocked == 1) request.camera.orthographic = true;
+        if (blocked == 2) request.lightAovs = &aovs;
+        if (blocked == 3) s.scene.environmentSampling = false;
+        Check(!cpu->RenderImage(s.scene, request).empty() && built() == 0,
+              "frames: blocked frame " + std::to_string(blocked) + " builds targets");
+        s.scene.environmentSampling = true;
+    }
+
+    const std::atomic<bool> stopped{true};
+    ImageRequest cancelled = image;
+    cancelled.cancel = &stopped;
+    Check(cpu->RenderImage(s.scene, cancelled).empty(), "frames: a cancelled frame gives an image");
+    (void)built();
+    // Several at once, after the cancelled one: it has left nothing half done.
+    std::vector<std::thread> threads;
+    std::atomic<int> images{0};
+    for (int i = 0; i < 4; ++i)
+        threads.emplace_back([&] { images += !cpu->RenderImage(s.scene, image).empty(); });
+    for (std::thread& thread : threads) thread.join();
+    Check(images == 4 && built() == 1, "frames: four frames at once do not build the targets once");
+    Check(!cpu->RenderImage(s.scene, image).empty() && built() == 0, "frames: another frame builds them again");
+    cpu->SceneChanged(s.scene);
+    Check(built() == 0 && !cpu->RenderImage(s.scene, image).empty() && built() == 1, "frames: a changed scene keeps its targets");
+
+    // A stop amid the pilot rays.
+    int asked = 0;
+    LightTable const lights = [&] {
+        LightTable table;
+        table.records = {TestScene::Lamp(Float3(0.0f, 5.0f, 0.0f), 0.1f)};
+        return table;
+    }();
+    const std::vector<float4> whole = CausticTargets(s.scene, lights);
+    const std::vector<float4> part = CausticTargets(s.scene, lights, true, [&] { return ++asked > 8; });
+    Check(whole.size() > kCausticAimCells && part.size() < kCausticAimCells && asked < 32, "frames: a stop does not end the pilot rays");
 }
 
 } // namespace
@@ -422,6 +501,7 @@ int main()
     Many();
     Wide();
     Cells();
+    Frames();
     rtcReleaseDevice(device);
     if (failures) return 1;
     std::cout << "caustic targets ok\n";

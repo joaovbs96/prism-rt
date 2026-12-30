@@ -2,9 +2,12 @@
 
 #include "core/internal_export.h"
 #include "device/device.h"
+#include "integrator/cpp/hlsl_math.h"
 
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 namespace prism::motion { struct Layer; }
 
@@ -38,6 +41,9 @@ struct CpuSceneState {
     // The caustic pass runs (CausticPassSceneEnabled; `lights` holds its
     // alias table).
     bool caustic = false;
+    // Where its light paths are aimed at (CausticTargets). Null: not built,
+    // or nowhere; only frames that trace them build it (CpuDevice::AimedScene).
+    std::shared_ptr<const std::vector<float4>> causticAim;
     // A blurring render's motion layer (its light table leaves the moving
     // emitters out); null: the static scene.
     std::shared_ptr<const prism::motion::Layer> motion;
@@ -66,11 +72,21 @@ private:
     // shutter (the static one when nothing in the scene moves).
     std::shared_ptr<const CpuSceneState> PreparedScene(SceneManager& scene, prism::CameraMotion const* motion = nullptr);
 
+    // The state of a frame that renders with the caustic pass: with the
+    // targets of its light paths, built once per state by the first such
+    // frame. Null: `stop` was true first.
+    std::shared_ptr<const CpuSceneState> AimedScene(SceneManager& scene, std::shared_ptr<const CpuSceneState> const& state,
+                                                    std::function<bool()> const& stop);
+
     std::mutex m_stateMutex;
     SceneManager const* m_stateOf = nullptr;
     std::shared_ptr<const CpuSceneState> m_state;
     // The blurring state (m_stateOf's), and the layer it was built for.
     std::shared_ptr<const CpuSceneState> m_motionState;
+    // AimedScene's last result and the state it was built for. Its own mutex:
+    // frames without the pass do not wait while the targets are built.
+    std::timed_mutex m_aimMutex;
+    std::shared_ptr<const CpuSceneState> m_aimOf, m_aimed;
     // What RenderPass keeps from one pass to the next (cpu_device.cpp).
     struct PassCache;
     std::unique_ptr<PassCache> m_pass;

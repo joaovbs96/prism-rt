@@ -50,6 +50,7 @@ SampleResult TraceWith(SceneManager& scene, CpuSceneState const& state, CameraPa
     tracer.backend.mnee = state.mnee && !overrides.noMnee;
     tracer.backend.depthLimit = overrides.depthLimit;
     tracer.backend.mneeGlass = state.mneeGlass.get();
+    tracer.backend.causticAim = state.causticAim.get();
 #if PRISM_FEATURE_VOLUMES
     tracer.backend.volumes = state.volumes.get();
 #endif
@@ -93,6 +94,7 @@ inline void TraceCausticPath(SceneManager& scene, CpuSceneState const& state, Ca
     tracer.backend.culling = state.culling;
     tracer.backend.mnee = state.mnee;
     tracer.backend.mneeGlass = state.mneeGlass.get();
+    tracer.backend.causticAim = state.causticAim.get();
     tracer.backend.causticFilm = &film;
     tracer.backend.rng.state = causticPathRng(pathSeed, sample);
     tracer.path.sampler = {sample, pathSeed, 0u, kSobolGroups};

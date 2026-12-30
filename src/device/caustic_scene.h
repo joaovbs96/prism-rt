@@ -6,8 +6,12 @@
 // (gpu_scene.cpp), so every device decides alike.
 
 #include "core/internal_export.h"
+#include "integrator/cpp/hlsl_math.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <vector>
 
 class SceneManager;
 
@@ -50,7 +54,7 @@ PRISM_INTERNAL_API char const* CausticFrameBlocker(bool environmentSampling, boo
 PRISM_INTERNAL_API unsigned CausticDebugMode();
 
 // PRISM_CAUSTIC_AIM (diagnostics): `off` leaves light paths unaimed
-// (BuildCausticTargets not used), `cones` aims them without its cells; either
+// (CausticTargets not used), `cones` aims them without its cells; either
 // renders the same image with other noise.
 enum class CausticAim { Off, Cones, Cells };
 PRISM_INTERNAL_API CausticAim CausticAimMode();
@@ -64,15 +68,23 @@ PRISM_INTERNAL_API unsigned CausticPassSeed(unsigned seed, unsigned firstPixel);
 // (and both empty): there are none.
 PRISM_INTERNAL_API bool BuildCausticAlias(LightTable& lights);
 
-// Fills lights.causticAim, after BuildCausticAlias: the scene's smooth
-// surfaces as at most kCausticAimTargets spheres (the materials with
-// Material::smoothLobes, at the frame's pose). A surface too wide to aim at
-// from every light of the pass is left out and marked in the header. The
-// result depends on the spheres alone, not on the placements' ids or order,
-// so every front end gives the same list. False (and empty): nothing to aim at.
+// Where the pass's light paths are aimed at, the list of
+// shaders/integrator/caustic.h: the scene's smooth surfaces as at most
+// kCausticAimTargets spheres (the materials with Material::smoothLobes, at the
+// frame's pose). A surface too wide to aim at from every light of the pass is
+// left out and marked in the header. The result depends on the spheres alone,
+// not on the placements' ids or order, so every front end gives the same list.
+// Empty: nothing to aim at.
 // `cells`: the pairs of an analytic light and a target with the most light
 // also get cells, filled with rays through the scene, which must be committed.
+// `stop` (null: never) is asked now and then; once it is true the result is
+// incomplete, and the caller drops it.
 constexpr size_t kCausticAimTargets = 32;
-PRISM_INTERNAL_API bool BuildCausticTargets(SceneManager& scene, LightTable& lights, bool cells = true);
+using CausticStop = std::function<bool()>;
+PRISM_INTERNAL_API std::vector<float4> CausticTargets(SceneManager& scene, LightTable const& lights, bool cells = true,
+                                                      CausticStop const& stop = {});
+
+// Calls of CausticTargets in this process (tests).
+PRISM_INTERNAL_API uint64_t CausticTargetBuilds();
 
 } // namespace prism::device

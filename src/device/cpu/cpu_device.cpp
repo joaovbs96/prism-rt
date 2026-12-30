@@ -149,6 +149,11 @@ void CpuDevice::SceneChanged(SceneManager& scene)
     m_stateOf = nullptr;
     m_state.reset();
     m_motionState.reset();
+    {
+        std::lock_guard aim(m_aimMutex);
+        m_aimOf.reset();
+        m_aimed.reset();
+    }
     // An edited scene's layer may hold geometry the edit changed.
     scene.dropMotionLayer();
 }
@@ -173,8 +178,6 @@ std::shared_ptr<const CpuSceneState> CpuDevice::PreparedScene(SceneManager& scen
         beginPart("cpu.scene.lights");
         auto lights = std::make_shared<LightTable>(BuildCpuLightTable(scene));
         state->caustic = CausticPassSceneEnabled(scene, lights.get()) && BuildCausticAlias(*lights);
-        if (state->caustic && CausticAimMode() != CausticAim::Off)
-            BuildCausticTargets(scene, *lights, CausticAimMode() == CausticAim::Cells);
         state->lights = std::move(lights);
         WarnHairOnSurfaces(scene);
 #if PRISM_FEATURE_VOLUMES
@@ -204,6 +207,26 @@ std::shared_ptr<const CpuSceneState> CpuDevice::PreparedScene(SceneManager& scen
     return m_motionState;
 }
 
+std::shared_ptr<const CpuSceneState> CpuDevice::AimedScene(SceneManager& scene,
+                                                           std::shared_ptr<const CpuSceneState> const& state,
+                                                           std::function<bool()> const& stop)
+{
+    if (CausticAimMode() == CausticAim::Off) return state;
+    std::unique_lock lock(m_aimMutex, std::defer_lock);
+    while (!lock.try_lock_for(std::chrono::milliseconds(5)))
+        if (stop()) return nullptr;
+    if (m_aimOf != state) {
+        prism::load_profile::Scope part("cpu.scene.caustic");
+        auto targets = CausticTargets(scene, *state->lights, CausticAimMode() == CausticAim::Cells, stop);
+        if (stop()) return nullptr;
+        auto aimed = std::make_shared<CpuSceneState>(*state);
+        if (!targets.empty()) aimed->causticAim = std::make_shared<const std::vector<float4>>(std::move(targets));
+        m_aimed = std::move(aimed);
+        m_aimOf = state;
+    }
+    return m_aimed;
+}
+
 DeviceInfo CpuDevice::Info() const
 {
     DeviceInfo info;
@@ -230,7 +253,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
         progress->activeFraction.store(1.0, std::memory_order_relaxed);
     }
     const CameraParams camera = ToCameraParams(request.camera);
-    const auto state = PreparedScene(scene, &request.camera.motion);
+    auto state = PreparedScene(scene, &request.camera.motion);
     const SampleMotion motion = MotionOf(request.camera, *state, request.seed);
     profiling::Attach profile;
     SampleSettings settings = {request.sampleClamp, request.directClamp, request.indirectClamp, 1.0f,
@@ -239,8 +262,11 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
         request.nee.mediumGuiding, WorkingLuminance(scene), scene.metersPerUnit, request.pixelCenters,
         ShaderPixelFilter(request.pixelFilter), request.nee.separateDome,
         uint(request.nee.rouletteMode), uint(std::max(4, request.nee.sobolGroups)), request.nee.domeFolding};
+    auto cancelled = [&] { return request.cancel && request.cancel->load(std::memory_order_relaxed); };
     const bool caustic = CausticFrame(scene, *state, camera, motion, request.pixelCenters, request.lightAovs != nullptr);
     if (caustic) {
+        state = AimedScene(scene, state, cancelled);
+        if (!state) return {};
         settings.causticMass = state->lights->causticMass;
         settings.causticDebug = CausticDebugMode();
     }
@@ -269,7 +295,6 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     const auto start = std::chrono::steady_clock::now();
     if (request.timeLimitReached) *request.timeLimitReached = false;
     int done = 0;
-    auto cancelled = [&] { return request.cancel && request.cancel->load(std::memory_order_relaxed); };
     while (done < request.samples) {
         if (cancelled()) return {};
         if (timed && done > 0 &&
@@ -432,7 +457,7 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
     auto abandoned = [&] { return request.abandoned && request.abandoned(); };
     auto paused = [&] { return request.paused && request.paused(); };
     const CameraParams camera = ToCameraParams(request.camera);
-    const auto state = PreparedScene(scene, &request.camera.motion);
+    auto state = PreparedScene(scene, &request.camera.motion);
     const SampleMotion motion = MotionOf(request.camera, *state, request.seed);
     SampleSettings settings = {request.shading.sampleClamp,
         request.shading.directClamp, request.shading.indirectClamp,
@@ -451,6 +476,8 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
     std::vector<uint8_t> causticTraced;
     size_t causticPaths = 0;
     if (caustic) {
+        state = AimedScene(scene, state, abandoned);
+        if (!state) return;
         causticTraced.assign(size_t(width) * height, 0);
         for (PixelTile const& tile : request.tiles)
             for (unsigned y = tile.y; y < tile.y + tile.height; ++y)
