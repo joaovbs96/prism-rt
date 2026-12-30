@@ -130,6 +130,15 @@ unsigned CausticDebugMode()
     return mode;
 }
 
+bool CausticAimEnabled()
+{
+    static const bool enabled = [] {
+        const char* value = std::getenv("PRISM_CAUSTIC_AIM");
+        return !value || std::string_view(value) != "off";
+    }();
+    return enabled;
+}
+
 unsigned CausticPassSeed(unsigned seed, unsigned firstPixel) { return tea64(seed, firstPixel ^ 0x2545f491u); }
 
 bool BuildCausticAlias(LightTable& lights)

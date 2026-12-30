@@ -16,7 +16,9 @@
 // Aimed light paths: the directions drawn have the density causticAimDensity
 // states, for every kind of light, cones that overlap, are too wide or as
 // narrow as rounding allows, and with cells; no direction weighs more than its
-// own cone allows.
+// own cone allows; the two ends' weights of a path, each from its own
+// computation, add up to 1; and the strategies agree on the light with aimed
+// paths, also where the list of targets is incomplete.
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/path_tracer.h"
 #include "integrator/caustic.h"
@@ -743,10 +745,11 @@ void Dispersion()
 }
 
 // A scene for the whole integrator without a renderer: a diffuse floor
-// (y = 0), convex glass above it and one rect light above the glass.
+// (y = 0), convex glass above it and one light above the glass.
+constexpr int kFloor = -1, kLamp = -2;  // kLamp: a triangle lamp, which is geometry
 struct TestHit {
     SurfaceHit surface;
-    int object = -1;  // -1: the floor
+    int object = kFloor;
 };
 struct TestShading {
     TestHit hit;
@@ -769,7 +772,13 @@ struct TestBackend {
     float wavelength = 0.0f;
     std::vector<float> shaded;
     std::vector<double>* film = nullptr;
+    AimList const* aim = nullptr;
 
+    bool lampHit(TestHit const& hit) const { return hit.object == kLamp; }
+    bool lampShines(TestHit const& hit) const
+    {
+        return lampHit(hit) && (hit.surface.front_face || (lamp.info.y & kLightTwoSided) != 0u);
+    }
     bool isDispersive(TestHit const& hit) const { return hit.object >= 0 && (*glass)[hit.object].strength != 0.0f; }
 
     TestHit intersect(PathRay const& ray) const
@@ -810,6 +819,21 @@ struct TestBackend {
             primitive = uint(outside ? in : out);
             n = xyz(planes[primitive]);
         }
+        if (lamp.info.x == kLightTriangle) {
+            const float3 normal = normalize(xyz(lamp.n)), a = xyz(lamp.p0), b = xyz(lamp.u), c = xyz(lamp.v);
+            const float s = dot(a - o, normal) / dot(d, normal);
+            const float3 p = o + d * s;
+            auto side = [&](float3 from, float3 to) { return dot(cross(to - from, p - from), normal); };
+            const float ab = side(a, b), bc = side(b, c), ca = side(c, a);
+            if (s > ray.ray.tnear && s < t && ((ab >= 0.0f && bc >= 0.0f && ca >= 0.0f) || (ab <= 0.0f && bc <= 0.0f && ca <= 0.0f))) {
+                t = s;
+                found = true;
+                front = dot(d, normal) < 0.0f;
+                best.object = kLamp;
+                primitive = 0u;
+                n = normal;
+            }
+        }
         if (!found) return best;
         SurfaceHit& hit = best.surface;
         hit.valid = true;
@@ -819,7 +843,7 @@ struct TestBackend {
         hit.t = t;
         hit.front_face = front;
         hit.n = hit.n_g = front ? n : -n;
-        hit.instance = uint(best.object + 1);
+        hit.instance = uint(best.object + 2);
         hit.primitive = primitive;
         hit.offsetError = hitOffsetError(o, t, 0.0f);
         hit.ray_footprint = ray.footprint;
@@ -836,7 +860,7 @@ struct TestBackend {
     {
         BsdfEvaluation e = {float3(0.0f), 0.0f, true, float3(0.0f)};
         const float cosine = dot(hit.surface.n, normalize(wi));
-        if (hit.object >= 0 || !(cosine > 0.0f)) return e;
+        if (hit.object != kFloor || !(cosine > 0.0f)) return e;
         e.value = e.diffuse = float3(albedo * cosine / kPi);
         e.pdf = cosine / kPi;
         return e;
@@ -855,10 +879,14 @@ struct TestBackend {
         if (query.evaluateLight) r.light = evaluate(hit, query.lightWi);
         if (query.evaluateOnly) return r;
         BsdfSample& s = r.sample;
+        if (lampHit(hit)) {
+            if (lampShines(hit)) s.emission = xyz(lamp.radiance);
+            return r;
+        }
         s.scattered = true;
         const float3 n = hit.surface.n;
         const float3 a = -normalize(hit.surface.d);
-        if (hit.object < 0) {
+        if (hit.object == kFloor) {
             s.wi = causticCosineDirection(n, float2(query.xi.x, query.xi.y));
             s.pdf = dot(n, s.wi) / kPi;
             s.color = float3(albedo);
@@ -908,7 +936,7 @@ struct TestBackend {
     int maxDepth() const { return depth; }
     int rouletteDepth() const { return 64; }
     uint lightCount() const { return 1u; }
-    uint analyticLightCount() const { return 1u; }
+    uint analyticLightCount() const { return lamp.info.x == kLightTriangle ? 0u : 1u; }
     LightRecord light(uint) const { return lamp; }
     // The lamp, then the (black) dome, which is never chosen.
     float4 lightAlias(uint i) const { return i == 0u ? float4(1.0f, asfloat(0u), 1.0f, 0.0f) : float4(0.0f, asfloat(0u), 0.0f, 0.0f); }
@@ -918,7 +946,7 @@ struct TestBackend {
     bool neutralBackdrop(TestHit const&) const { return false; }
     bool shadowCatcher(TestHit const&) const { return false; }
     bool onCurve(TestHit const&) const { return false; }
-    float emitterPdfArea(TestHit const&) const { return 0.0f; }
+    float emitterPdfArea(TestHit const& hit) const { return lampShines(hit) ? lamp.n.w / lamp.v.w : 0.0f; }
     uint emitterSphere(TestHit const&) const { return kNoEmitterSphere; }
     bool varyingEmitters() const { return false; }
     float3 emitterRadiance(LightRecord const&, float2, PathRay const&, float) const { return float3(0.0f); }
@@ -927,7 +955,7 @@ struct TestBackend {
     bool mneeEnabled() const { return false; }
     bool mneeMayMeetGlass(PathRay const&) const { return false; }
     float smoothGlassIor(TestHit const&) const { return 0.0f; }
-    bool emitterTwoSided(TestHit const&) const { return false; }
+    bool emitterTwoSided(TestHit const&) const { return (lamp.info.y & kLightTwoSided) != 0u; }
     bool emitterMnee(TestHit const&) const { return false; }
     MneeFrame surfaceFrame(TestHit const&) const { return invalidMneeFrame(); }
 
@@ -940,7 +968,9 @@ struct TestBackend {
         return hit.object >= 0 ? dispersedIor((*glass)[hit.object].ior, (*glass)[hit.object].strength, l) : 0.0f;
     }
     bool causticNoCutout(TestHit const&) const { return true; }
-    bool emitterCaustic(TestHit const&) const { return false; }
+    bool emitterCaustic(TestHit const& hit) const { return lampHit(hit); }
+    uint causticAimTargets() const { return aim ? aim->causticAimTargets() : 0u; }
+    float4 causticAimEntry(uint i) const { return aim->causticAimEntry(i); }
     uint causticLightCount() const { return 1u; }
     float4 causticAlias(uint) const { return float4(1.0f, asfloat(0u), 1.0f, asfloat(0u)); }
     bool causticTraced(uint) const { return true; }
@@ -1003,7 +1033,7 @@ constexpr uint kSize = 8u;
 
 Light Render(std::vector<Glass> const& glass, LightRecord const& lamp, CameraParams const& camera, uint paths,
              uint debug, uint rounds, uint seed, int depth, uint contributions = kContributionAll, float albedo = 0.5f,
-             float clamp = 0.0f)
+             float clamp = 0.0f, AimList const* aim = nullptr)
 {
     SampleSettings settings = Settings(paths, debug, contributions);
     settings.indirectClamp = clamp;
@@ -1021,6 +1051,7 @@ Light Render(std::vector<Glass> const& glass, LightRecord const& lamp, CameraPar
         tracer.backend.depth = depth;
         tracer.backend.albedo = albedo;
         tracer.backend.film = &splats;
+        tracer.backend.aim = aim;
         for (uint sample = 0u; sample < rounds / kBatches; ++sample) {
             for (uint pixel = 0u; pixel < kSize * kSize; ++pixel) {
                 tracer.path.sampler = {sample, tea64(pixel, base), 0u, kSobolGroups};
@@ -1097,15 +1128,18 @@ CameraParams Below(float reach)
 
 // The path tracer without the pass, both strategies, and either alone
 // (causticDebug) agree per channel; the light paths have between a fifth and
-// four fifths of the weight.
-void Estimators(char const* name, std::vector<Glass> const& glass, int depth, uint rounds, LightRecord const& lamp)
+// four fifths of the weight. aim: where the light paths are aimed at.
+void Estimators(char const* name, std::vector<Glass> const& glass, int depth, uint rounds, LightRecord const& lamp,
+                AimList const* aim = nullptr, uint paths = 4u)
 {
     const CameraParams camera = Below(1.6f);
-    const uint paths = 4u;
     const Light off = Render(glass, lamp, camera, 0u, 0u, rounds, 1u, depth);
-    const Light both = Render(glass, lamp, camera, paths, 0u, rounds, 2u, depth);
-    const Light camera1 = Render(glass, lamp, camera, paths, kCausticDebugPathTracer, rounds, 3u, depth);
-    const Light light1 = Render(glass, lamp, camera, paths, kCausticDebugLightTracer, rounds, 4u, depth);
+    auto render = [&](uint debug, uint seed) {
+        return Render(glass, lamp, camera, paths, debug, rounds, seed, depth, kContributionAll, 0.5f, 0.0f, aim);
+    };
+    const Light both = render(0u, 2u);
+    const Light camera1 = render(kCausticDebugPathTracer, 3u);
+    const Light light1 = render(kCausticDebugLightTracer, 4u);
     const double share = both.splats[1] / light1.splats[1];
     std::printf("%s: light paths weigh %.2f\n", name, share);
     for (int c = 0; c < 3; ++c) {
@@ -1153,6 +1187,154 @@ void DispersiveScenes(uint rounds)
     lamp.v = float4(0.0f, 0.0f, 0.15f, 0.09f);
     lamp.n = float4(1.0f, 0.0f, 0.0f, 1.0f);
     Estimators("total reflection in a dispersive prism", {reflector}, 12, rounds, lamp);
+}
+
+// The same with light paths aimed at the glass, for every kind of light the
+// path tracer can reach. Point lights: the aimed light paths against unaimed.
+void AimedScenes(uint rounds)
+{
+    const Glass prism = Solid(float3(-0.4f, 0.6f, -0.4f), float3(0.4f, 1.1f, 0.4f), true, 1.5f, 0.0f);
+    const float4 around(0.0f, 0.8f, 0.0f, 0.65f);
+    const float3 centre(-0.3f, 2.6f, 0.0f);
+    AimList const one = Aim({around});
+    for (NamedLamp lamp : Lamps(centre, 0.45f)) {
+        lamp.light.radiance = float4(10.0f, 10.0f, 10.0f, 0.0f);
+        if (lamp.light.info.x == kLightPoint) {
+            Light light[2];
+            for (uint aimed = 0u; aimed < 2u; ++aimed)
+                light[aimed] = Render({prism}, lamp.light, Below(1.6f), 64u, 0u, rounds, 21u + aimed, 12,
+                                      kContributionAll, 0.5f, 0.0f, aimed ? &one : nullptr);
+            for (int c = 0; c < 3; ++c) {
+                std::printf("aimed, point light, channel %d: unaimed %.4f (%.4f; %.4f from light paths), aimed %.4f (%.4f; %.4f)\n",
+                            c, light[0].mean[c], light[0].error[c], light[0].splats[c], light[1].mean[c],
+                            light[1].error[c], light[1].splats[c]);
+                Check(light[0].splats[c] > 0.1 * light[0].mean[c], "point light: the caustic is too weak to tell");
+                Check(std::abs(light[0].mean[c] - light[1].mean[c]) <= 4.0 * std::hypot(light[0].error[c], light[1].error[c]),
+                      "point light: aimed light paths change the light");
+            }
+            Check(light[1].error[1] < 0.5 * light[0].error[1], "point light: aiming does not lower the noise");
+            continue;
+        }
+        // Light paths per round that leave both strategies weight.
+        const uint paths = lamp.light.info.x == kLightSphere ? 12u : lamp.light.info.x == kLightTriangle ? 1u : 4u;
+        Estimators(("aimed, " + lamp.name).c_str(), {prism}, 12, rounds, lamp.light, &one, paths);
+    }
+    LightRecord sphere = Lamp(kLightSphere, false, centre, 0.45f);
+    sphere.radiance = float4(10.0f, 10.0f, 10.0f, 0.0f);
+    LightRecord rect = Lamp(kLightRect, false, centre, 0.45f);
+    rect.radiance = float4(10.0f, 10.0f, 10.0f, 0.0f);
+    const AimList inside = Aim({float4(centre, 0.8f), around});
+    Estimators("aimed, light inside a target", {prism}, 12, rounds, sphere, &inside, 24u);
+    const AimList overlapping = Aim({around, float4(0.2f, 0.9f, 0.1f, 0.5f), float4(-0.3f, 0.7f, -0.2f, 0.45f)});
+    Estimators("aimed, overlapping targets", {prism}, 12, rounds, rect, &overlapping);
+    const Glass beside = Solid(float3(-1.0f, 1.3f, -0.4f), float3(-0.5f, 1.35f, 0.4f), false, 1.5f, 0.0f);
+    Estimators("aimed, a glass that is no target", {prism, beside}, 12, rounds, rect, &one);
+    const AimList cells = WithCells(one, centre);
+    Estimators("aimed, cells", {prism}, 12, rounds, rect, &cells);
+}
+
+// The weights of one path from its two ends, each from what that end knows:
+// the light path from the emission it drew, the path tracer from the point
+// where its ray crosses the light and the ray's direction, given any density
+// of the path tracer's. They add up to 1, except where the direction is on the
+// rim of a cone or a cell, up to rounding: those paths are left out. Near
+// grazing on a round light the rounding of a ray moves the normal where it
+// meets the light, and with it the cosine in the density, by a share that
+// grows with 1 / cosine^2; below a cosine of 0.02 (0.04 % of the light) that
+// is no small share any more.
+void AimedWeights()
+{
+    const float3 centre(0.3f, 2.0f, -0.2f);
+    const float3 far = centre + float3(-3.0f, 0.5f, 1.0f);
+    std::vector<std::pair<std::string, AimList>> lists;
+    lists.push_back({"overlapping", Aim({float4(0.2f, 0.0f, 0.0f, 0.5f), float4(0.5f, -0.5f, 0.1f, 0.7f), float4(0.3f, 4.0f, 0.0f, 0.4f)})});
+    lists.push_back({"wide", Aim({float4(0.4f, 0.0f, 0.0f, 1.25f), float4(0.3f, 0.8f, 0.4f, 0.8f), float4(far, 0.1f)}, true)});
+    lists.push_back({"cells", WithCells(Aim({float4(0.2f, 0.0f, 0.0f, 0.5f), float4(0.5f, -0.5f, 0.1f, 0.7f)}), centre)});
+    std::mt19937 generator(23);
+    std::uniform_real_distribution<float> uniform(0.0f, std::nextafter(1.0f, 0.0f));
+    auto next = [&] { return uniform(generator); };
+    const std::vector<Glass> none;
+    std::vector<double> film(3, 0.0);
+    for (NamedLamp const& lamp : Lamps(centre, 0.3f)) {
+        if (lamp.light.info.x == kLightPoint) continue;  // no ray finds it
+        for (auto const& [listName, aim] : lists) {
+            const std::string name = lamp.name + ", " + listName;
+            TestTracer tracer;
+            tracer.backend.glass = &none;
+            tracer.backend.lamp = lamp.light;
+            tracer.backend.film = &film;
+            tracer.backend.aim = &aim;
+            tracer.settings = Settings(4u, 0u, kContributionAll);
+            tracer.path.causticCandidate = true;
+            tracer.path.causticChain = 1;
+            tracer.path.causticInterior = 0;
+            const bool round = lamp.light.info.x == kLightSphere || lamp.light.info.x == kLightCylinder;
+            int paths = 0, rims = 0, missed = 0, off = 0, grazing = 0;
+            double worst = 0.0;
+            float peak = 0.0f, low = infinity();
+            for (int i = 0; i < 40000; ++i) {
+                const float2 up(next(), next()), ud(next(), next());
+                const CausticEmission e = sampleCausticAimed(tracer.backend, lamp.light, 0u, up, ud, next());
+                if (!e.valid) continue;
+                ++paths;
+                bool rim = false;
+                for (uint j = 0u; j < aim.causticAimTargets(); ++j) {
+                    const Cone cone(aim.causticAimEntry(1u + j), e.p);
+                    const double r = cone.place(e.w);
+                    rim = rim || std::abs(r - 1.0) < 1e-4;
+                    if (asuint(aim.entries[0].y) == 0u || r > 1.0) continue;
+                    // On a cell's edge: another cell a hair to some side.
+                    const CausticAimTerm t = causticAimTerm(aim.causticAimEntry(1u + j), e.p, e.n, causticEmits(lamp.light));
+                    const float3 axis = t.v / std::sqrt(t.d2);
+                    const Frame f = causticAimFrame(axis, causticAimPair(aim, 0u, j).w);
+                    const uint cell = causticAimCell(f, axis, t.h, e.w);
+                    for (float3 side : {f.t, f.b, -f.t, -f.b})
+                        rim = rim || causticAimCell(f, axis, t.h, normalize(e.w + side * 2e-6f)) != cell;
+                }
+                if (rim) {
+                    ++rims;
+                    continue;
+                }
+                const float lightSide = 4.0f * causticAimLightDensity(lamp.light, 1.0f, e.density);
+                const float cameraSide = lightSide * std::exp(4.0f * (next() - 0.5f));
+                peak = std::max(peak, lightSide);
+                low = std::min(low, lightSide);
+                tracer.path.causticDensity = cameraSide;
+                const float t = 0.5f + 3.0f * next();
+                PathRay ray;
+                ray.ray = makeRay(e.p + e.w * t, normalize(-e.w));
+                ray.footprint = emptyFootprint();
+                float weight = -1.0f;
+                if (lamp.light.info.x == kLightTriangle) {
+                    const TestHit hit = tracer.backend.intersect(ray);
+                    if (hit.object == kLamp) weight = tracer.causticEmitterWeight(hit, -normalize(hit.surface.d));
+                } else {
+                    const LightHitTextured hit = intersectLight(lamp.light, ray.ray, 100.0f, ray.ray.origin);
+                    if (hit.hit.hit)
+                        weight = tracer.causticLightWeight(0u, lamp.light, ray.ray.origin + ray.ray.direction * hit.hit.t,
+                                                           -normalize(ray.ray.direction));
+                }
+                if (weight < 0.0f) {
+                    ++missed;
+                    continue;
+                }
+                const double sum = double(weight) + powerHeuristic(lightSide, cameraSide);
+                const double cosine = dot(e.w, e.n);
+                if (round && cosine < 0.02) {
+                    ++grazing;
+                    continue;
+                }
+                const double share = std::abs(sum - 1.0) / (round && cosine < 0.1 ? 0.01 / (cosine * cosine) : 1.0);
+                worst = std::max(worst, share);
+                off += share > 1e-4;
+            }
+            std::printf("weights, %s: %d paths, %d on a rim, %d past the light, %d grazing, densities %.3g to %.3g, sum off 1 by %.1e\n",
+                        name.c_str(), paths, rims, missed, grazing, low, peak, worst);
+            Check(off == 0, name + ": the weights of " + std::to_string(off) + " paths do not add up to 1");
+            Check(paths > 15000 && rims < paths / 10 && missed < paths / 100 && grazing < paths / 50, name + ": too few paths to tell");
+            Check(peak > 4.0f * low, name + ": the density does not depend on the direction");
+        }
+    }
 }
 
 // The light a wedge of glass sends to the floor, all of it in the image: a
@@ -1277,6 +1459,8 @@ int main()
     CameraEnds();
     Dispersion();
     DispersiveScenes(4096u);
+    AimedWeights();
+    AimedScenes(4096u);
     WhiteLight();
     ClampedLight();
     if (failures) return 1;

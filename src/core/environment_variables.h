@@ -69,7 +69,7 @@ inline constexpr Variable kVariables[] = {
     {"PRISM_MOTION_TIME", C},
 
     // D: diagnostics, profiling, tuning and test hooks
-    {"PRISM_CACHE_VERBOSE", D}, {"PRISM_CAUSTIC_DEBUG", D}, {"PRISM_CLI_EARLY_DEVICE", D},
+    {"PRISM_CACHE_VERBOSE", D}, {"PRISM_CAUSTIC_AIM", D}, {"PRISM_CAUSTIC_DEBUG", D}, {"PRISM_CLI_EARLY_DEVICE", D},
     {"PRISM_DUMP_CAMERA_RAYS", D}, {"PRISM_DXC_JOBS", D}, {"PRISM_DXC_MEMORY_MIB", D},
     {"PRISM_DXC_SPIRV_OPT", D}, {"PRISM_FRAME_TIMELINE", D}, {"PRISM_GPU_AS_SCRATCH_MIB", D},
     {"PRISM_GPU_BACKGROUND_TEARDOWN", D}, {"PRISM_GPU_BATCH_TARGET_MS", D},

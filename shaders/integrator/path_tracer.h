@@ -81,6 +81,9 @@
 //                                                 smooth
 //   float    backend.causticIorAt(Hit, float)     the same at a wavelength (micrometres; 0: none),
 //                                                 with PRISM_FEATURE_DISPERSION
+//   uint     backend.causticAimTargets(), float4 backend.causticAimEntry(uint)
+//                                                 where light paths are aimed at (caustic.h,
+//                                                 with PRISM_FEATURE_CAUSTIC_AIM); 0 targets: nowhere
 //
 // The integrator's own dimensions (pixel, lens, BSDF, light and roulette
 // samples) come from the low-discrepancy `path.sampler`, set up per pixel and
@@ -2017,7 +2020,14 @@ struct PathTracer {
                 return -1.0f;
         }
 #endif
+#if PRISM_FEATURE_CAUSTIC_AIM
+        const float3 p = causticOnLight(light, y, w);
+        const float direction = causticAimDensity(backend, causticEmits(light), causticAimLight(light, index), p,
+                                                  causticEmitNormal(light, p), w);
+        return causticHitWeight(causticAimLightDensity(light, settings.causticMass, direction));
+#else
         return causticHitWeight(causticLightDensity(light, settings.causticMass));
+#endif
     }
 
     // An emitter the path hit: the hit's weight if it is an emissive
@@ -2039,8 +2049,14 @@ struct PathTracer {
                 return -1.0f;
         }
 #endif
+#if PRISM_FEATURE_CAUSTIC_AIM
+        const float3 normal = normalize(hit.surface.front_face ? hit.surface.n_g : -hit.surface.n_g);
+        const uint emits = backend.emitterTwoSided(hit) ? kCausticEmitsBoth : kCausticEmitsFront;
+        const float projected = causticAimDensity(backend, emits, kCausticAimNoLight, hit.surface.p, normal, w);
+#else
         float projected = 1.0f / kPi;
         if (backend.emitterTwoSided(hit)) projected = 0.5f / kPi;
+#endif
         return causticHitWeight(pdfArea / settings.causticMass * projected);
     }
 
@@ -4868,8 +4884,13 @@ struct PathTracer {
         causticEyePoint = float3(eye.x, eye.y, eye.z);
         // The emission.
         const float4 u1 = path.sampler.next4();
+#if PRISM_FEATURE_CAUSTIC_AIM
+        const CausticEmission emission =
+            sampleCausticAimed(backend, light, index, float2(u1.x, u1.y), float2(u1.z, u1.w), u0.y);
+#else
         const CausticEmission emission =
             sampleCausticEmission(light, float2(u1.x, u1.y), float2(u1.z, u1.w), u0.y);
+#endif
         if (!emission.valid || !(pmf > 0.0f)) return;
         float3 beta = emission.weight / pmf;
 #if PRISM_FEATURE_TEXTURED_LIGHTS
@@ -4884,7 +4905,12 @@ struct PathTracer {
 #endif
         // N_L P_L: the light paths' density of the path (point lights: the
         // path tracer cannot sample it).
+#if PRISM_FEATURE_CAUSTIC_AIM
+        const float lightDensity =
+            float(settings.causticPaths) * causticAimLightDensity(light, settings.causticMass, emission.density);
+#else
         const float lightDensity = float(settings.causticPaths) * causticLightDensity(light, settings.causticMass);
+#endif
         PathRay ray;
         ray.ray = makeRay(causticLightOrigin(emission), emission.w);
         ray.ray.tnear = 0.0f;

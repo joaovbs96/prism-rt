@@ -507,6 +507,9 @@ struct CpuBackend {
     // The lights the pass traces from (LightTable::causticAlias).
     uint causticLightCount() const { return lights ? uint(lights->causticAlias.size()) : 0u; }
     float4 causticAlias(uint i) const { return lights->causticAlias[i]; }
+    // Where its light paths are aimed at (LightTable::causticAim).
+    uint causticAimTargets() const { return lights && !lights->causticAim.empty() ? asuint(lights->causticAim[0].x) : 0u; }
+    float4 causticAimEntry(uint i) const { return lights->causticAim[i]; }
     // The pass's film: the pixels traced this round and the light paths' sums.
     CausticFilm* causticFilm = nullptr;
     bool causticTraced(uint pixel) const { return causticFilm && causticFilm->traced(pixel); }

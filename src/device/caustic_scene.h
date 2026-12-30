@@ -49,6 +49,10 @@ PRISM_INTERNAL_API char const* CausticFrameBlocker(bool environmentSampling, boo
 // same image as both. 0: both.
 PRISM_INTERNAL_API unsigned CausticDebugMode();
 
+// PRISM_CAUSTIC_AIM=off (diagnostics) leaves light paths unaimed
+// (BuildCausticTargets not used): the same image with other noise.
+PRISM_INTERNAL_API bool CausticAimEnabled();
+
 // The light paths' seed of a RenderPass call whose first tile starts at
 // pixel `firstPixel`: a sample index may be split between calls over
 // different tiles, which then trace different light paths.
