@@ -104,20 +104,25 @@ struct TestScene {
         return result;
     }
     void attach(Geometry* placed) { scene.place(int(placed->setupEmbree(*scene.device, scene.scene)), placed, false); }
-    // rows: 3 x 4, row-major.
-    int instance(Geometry* prototype, std::array<float, 12> const& rows)
+    RTCScene prototype(Geometry* geometry)
     {
         RTCScene of = rtcNewScene(device);
-        prototype->setupEmbree(device, of);
+        geometry->setupEmbree(device, of);
         rtcCommitScene(of);
         prototypes.push_back(of);
+        return of;
+    }
+    // rows: 3 x 4, row-major.
+    int instance(Geometry* geometry, std::array<float, 12> const& rows) { return instance(geometry, prototype(geometry), rows); }
+    int instance(Geometry* geometry, RTCScene of, std::array<float, 12> const& rows)
+    {
         RTCGeometry geom = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_INSTANCE);
         rtcSetGeometryInstancedScene(geom, of);
         rtcSetGeometryTransform(geom, 0, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, rows.data());
         rtcCommitGeometry(geom);
         const int id = int(rtcAttachGeometry(scene.scene, geom));
         rtcReleaseGeometry(geom);
-        scene.place(id, prototype, true);
+        scene.place(id, geometry, true);
         return id;
     }
     void expect(std::vector<Float3> const& vertices) { points.insert(points.end(), vertices.begin(), vertices.end()); }
@@ -293,6 +298,22 @@ void Many()
     s.geometry.push_back(std::move(batch));
     const std::vector<float4> targets = s.build();
     Check(targets.size() >= 12 && std::all_of(targets.begin(), targets.end(), [](float4 t) { return t.w < 0.7f; }), "heaps: a target spans two of them");
+    // Instances whose distances grow by a fixed factor: a split takes a few
+    // off a large rest each time, and must not look at the rest again.
+    double perInstance[2] = {0.0, 0.0};
+    for (int size = 0; size < 2; ++size) {
+        const int count = size ? 32000 : 4000;
+        TestScene many;
+        Mesh* glass = many.box(Float3(-0.01f), Float3(0.01f), &many.glass);
+        const RTCScene of = many.prototype(glass);
+        for (int i = 0; i < count; ++i)
+            many.instance(glass, of, {1, 0, 0, std::pow(1.05f, float(i % 400)) + 1e-3f * uniform(generator), 0, 1, 0, uniform(generator), 0, 0, 1, uniform(generator)});
+        const uint64_t before = prism::device::CausticGroupVisits();
+        Check(!many.build().empty(), "uneven instances: no target");
+        perInstance[size] = double(prism::device::CausticGroupVisits() - before) / count;
+    }
+    std::cout << "uneven instances: looked at " << perInstance[0] << " times each, and " << perInstance[1] << " times when there are eight times as many\n";
+    Check(perInstance[1] < 16.0 && perInstance[1] < 1.5 * perInstance[0], "uneven instances: grouping them takes more than linear time");
     // Glass within glass is one target.
     TestScene nested;
     nested.attach(nested.box(Float3(-0.5f, 0.0f, -0.5f), Float3(0.5f, 1.0f, 0.5f), &nested.glass));

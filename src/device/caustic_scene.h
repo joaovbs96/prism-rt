@@ -84,7 +84,9 @@ using CausticStop = std::function<bool()>;
 PRISM_INTERNAL_API std::vector<float4> CausticTargets(SceneManager& scene, LightTable const& lights, bool cells = true,
                                                       CausticStop const& stop = {});
 
-// Calls of CausticTargets in this process (tests).
+// In this process (tests): the calls of CausticTargets, and how often they
+// looked at a smooth surface while splitting them into groups.
 PRISM_INTERNAL_API uint64_t CausticTargetBuilds();
+PRISM_INTERNAL_API uint64_t CausticGroupVisits();
 
 } // namespace prism::device

@@ -415,39 +415,86 @@ bool DropWide(std::vector<Ball>& balls, std::vector<Ball> const& lamps)
     }) > 0;
 }
 
+std::atomic<uint64_t> gGroupVisits{0};
+
 // Splits the most spread group of spheres in the middle of its longest side
 // until there are `count`, and joins each group. In space and not by number,
-// so that heaps of small objects come apart.
-std::vector<Ball> Grouped(std::vector<Ball> balls, size_t count)
+// so that heaps of small objects come apart. A group is a list of its spheres
+// sorted along each axis: its sides are the lists' ends, and a split walks
+// from both ends of one list and moves the smaller half alone, so that a
+// sphere moves at most log2(n) times however unevenly the splits fall.
+std::vector<Ball> Grouped(std::vector<Ball> const& balls, size_t count)
 {
+    constexpr uint32_t kEnd = ~0u;
+    struct Link {
+        std::array<uint32_t, 3> before, after;
+    };
     struct Group {
-        size_t first, last;
+        std::array<uint32_t, 3> first, last;
         int axis = 0;
         double side = 0.0, middle = 0.0;
     };
-    auto group = [&](size_t first, size_t last) {
-        Group g{first, last};
+    std::vector<Link> links(balls.size());
+    uint64_t visits = 0;
+    auto measure = [&](Group& g) {
+        g.side = 0.0;
         for (int i = 0; i < 3; ++i) {
-            const auto [low, high] = std::minmax_element(balls.begin() + first, balls.begin() + last,
-                                                         [i](Ball const& a, Ball const& b) { return a.c[i] < b.c[i]; });
-            if (!(high->c[i] - low->c[i] > g.side)) continue;
+            const double low = balls[g.first[i]].c[i], high = balls[g.last[i]].c[i];
+            if (!(high - low > g.side)) continue;
             g.axis = i;
-            g.side = high->c[i] - low->c[i];
+            g.side = high - low;
             // Below the highest, so that neither half is empty.
-            g.middle = std::min(0.5 * (low->c[i] + high->c[i]), std::nextafter(high->c[i], -INFINITY));
+            g.middle = std::min(0.5 * (low + high), std::nextafter(high, -INFINITY));
         }
+    };
+    auto group = [&](std::vector<uint32_t>& members) {
+        Group g;
+        for (int i = 0; i < 3; ++i) {
+            std::sort(members.begin(), members.end(), [&](uint32_t a, uint32_t b) {
+                return std::tie(balls[a].c[i], a) < std::tie(balls[b].c[i], b);
+            });
+            g.first[i] = members.front();
+            g.last[i] = members.back();
+            for (size_t k = 0; k < members.size(); ++k) {
+                links[members[k]].before[i] = k > 0 ? members[k - 1] : kEnd;
+                links[members[k]].after[i] = k + 1 < members.size() ? members[k + 1] : kEnd;
+            }
+        }
+        visits += members.size();
+        measure(g);
         return g;
     };
+    std::vector<uint32_t> members(balls.size());
+    for (size_t k = 0; k < members.size(); ++k) members[k] = uint32_t(k);
+    std::vector<Group> groups{group(members)};
     auto less = [](Group const& a, Group const& b) { return a.side < b.side; };
-    std::vector<Group> groups{group(0, balls.size())};
+    std::vector<uint32_t> low, high;
     while (groups.size() < count && groups.front().side > 0.0) {
         std::pop_heap(groups.begin(), groups.end(), less);
-        const Group g = groups.back();
+        Group rest = groups.back();
         groups.pop_back();
-        const size_t middle = size_t(std::partition(balls.begin() + g.first, balls.begin() + g.last,
-                                                    [&](Ball const& ball) { return ball.c[g.axis] <= g.middle; }) -
-                                     balls.begin());
-        for (Group const& half : {group(g.first, middle), group(middle, g.last)}) {
+        const int axis = rest.axis;
+        low.clear();
+        high.clear();
+        uint32_t a = rest.first[axis], b = rest.last[axis];
+        const double middle = rest.middle;
+        while (balls[a].c[axis] <= middle && balls[b].c[axis] > middle) {
+            low.push_back(a);
+            high.push_back(b);
+            a = links[a].after[axis];
+            b = links[b].before[axis];
+        }
+        const bool lowMoves = balls[a].c[axis] > middle;
+        std::vector<uint32_t>& moved = lowMoves ? low : high;
+        for (uint32_t k : moved)
+            for (int i = 0; i < 3; ++i) {
+                const uint32_t before = links[k].before[i], after = links[k].after[i];
+                (before == kEnd ? rest.first[i] : links[before].after[i]) = after;
+                (after == kEnd ? rest.last[i] : links[after].before[i]) = before;
+            }
+        measure(rest);
+        const Group other = group(moved);
+        for (Group const& half : {lowMoves ? other : rest, lowMoves ? rest : other}) {
             groups.push_back(half);
             std::push_heap(groups.begin(), groups.end(), less);
         }
@@ -455,15 +502,17 @@ std::vector<Ball> Grouped(std::vector<Ball> balls, size_t count)
     std::vector<Ball> joined;
     for (Group const& g : groups) {
         PointBounds bounds;
-        for (size_t k = g.first; k < g.last; ++k)
+        for (uint32_t k = g.first[0]; k != kEnd; k = links[k].after[0], ++visits)
             for (const double sign : {-1.0, 1.0})
                 bounds.box({balls[k].c[0] + sign * balls[k].r, balls[k].c[1] + sign * balls[k].r,
                             balls[k].c[2] + sign * balls[k].r});
         bounds.centre();
         Ball ball = bounds.ball();
-        for (size_t k = g.first; k < g.last; ++k) ball.r = std::max(ball.r, Distance(ball.c, balls[k].c) + balls[k].r);
+        for (uint32_t k = g.first[0]; k != kEnd; k = links[k].after[0])
+            ball.r = std::max(ball.r, Distance(ball.c, balls[k].c) + balls[k].r);
         joined.push_back(ball);
     }
+    gGroupVisits.fetch_add(visits, std::memory_order_relaxed);
     return joined;
 }
 
@@ -633,6 +682,7 @@ std::atomic<uint64_t> gTargetBuilds{0};
 } // namespace
 
 uint64_t CausticTargetBuilds() { return gTargetBuilds.load(std::memory_order_relaxed); }
+uint64_t CausticGroupVisits() { return gGroupVisits.load(std::memory_order_relaxed); }
 
 std::vector<float4> CausticTargets(SceneManager& scene, LightTable const& lights, bool cells, CausticStop const& stop)
 {
@@ -643,7 +693,7 @@ std::vector<float4> CausticTargets(SceneManager& scene, LightTable const& lights
     std::sort(balls.begin(), balls.end(), Before);
     // Before joining: a mirror floor would take in what stands on it.
     bool leftOut = DropWide(balls, lamps);
-    if (balls.size() > 256) balls = Grouped(std::move(balls), 256);
+    if (balls.size() > 256) balls = Grouped(balls, 256);
     Join(balls, kCausticAimTargets);
     leftOut = DropWide(balls, lamps) || leftOut;
     if (balls.empty()) return {};
