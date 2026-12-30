@@ -3746,6 +3746,60 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             "${_prism_caustic_dir}/scaled_camera_on_1.exr" --floor "${_prism_caustic_dir}/scaled_camera_off_2.exr" 1.0
             --mean-tolerance 0.06 --crop 0 72 96 96)
     set_tests_properties(prism_caustic_scaled_camera PROPERTIES FIXTURES_REQUIRED prism_caustic_scaled_camera)
+    # Aimed light paths. Emissive triangles on mirrored instances: with the
+    # light paths alone and with the camera paths alone (PRISM_CAUSTIC_DEBUG)
+    # the light is the same. Glass that MNEE connects beside glass it does not:
+    # the same light with MNEE and without. A mirror behind the rim of a very
+    # narrow cone: the same light with aimed paths and without.
+    set(_prism_caustic_aim_args --spp 1024 ${_prism_fixed_sampling} --max-indirect-radiance 0 --default-dome false
+        --caustic-pass on --denoise none --no-progress --device cpu)
+    foreach(_render "mirrored_lt_1;caustic_mirrored_emitter;1;PRISM_CAUSTIC_DEBUG=lt;off"
+                    "mirrored_pt_1;caustic_mirrored_emitter;1;PRISM_CAUSTIC_DEBUG=pt;off"
+                    "mirrored_pt_2;caustic_mirrored_emitter;2;PRISM_CAUSTIC_DEBUG=pt;off"
+                    "share_mnee_1;caustic_mixed_glass;1;PRISM_CAUSTIC_AIM=cells;on"
+                    "share_mnee_2;caustic_mixed_glass;2;PRISM_CAUSTIC_AIM=cells;on"
+                    "share_light_1;caustic_mixed_glass;1;PRISM_CAUSTIC_AIM=cells;off"
+                    "rim_aimed_1;caustic_rim;1;PRISM_CAUSTIC_AIM=cells;off"
+                    "rim_unaimed_1;caustic_rim;1;PRISM_CAUSTIC_AIM=off;off"
+                    "rim_unaimed_2;caustic_rim;2;PRISM_CAUSTIC_AIM=off;off")
+        list(GET _render 0 _name)
+        list(GET _render 1 _scene)
+        list(GET _render 2 _seed)
+        list(GET _render 3 _variable)
+        list(GET _render 4 _mnee)
+        add_test(NAME prism_caustic_aim_render_${_name}
+            COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_scene}.usda"
+                --camera /World/Camera --width 64 --height 64 ${_prism_caustic_aim_args} --seed ${_seed} --mnee ${_mnee}
+                --output "${_prism_caustic_dir}/aim_${_name}.exr")
+        set_tests_properties(prism_caustic_aim_render_${_name} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_caustic_dir}/cache;${_variable}"
+            FIXTURES_SETUP prism_caustic_aim
+            FAIL_REGULAR_EXPRESSION "magenta error material|caustic pass is on but not used")
+    endforeach()
+    foreach(_case "mirrored_emitter;mirrored_pt_1;mirrored_lt_1;mirrored_pt_2"
+                  "mnee_share;share_mnee_1;share_light_1;share_mnee_2"
+                  "rim;rim_unaimed_1;rim_aimed_1;rim_unaimed_2")
+        list(GET _case 0 _name)
+        list(GET _case 1 _first)
+        list(GET _case 2 _second)
+        list(GET _case 3 _floor)
+        add_test(NAME prism_caustic_aim_${_name}
+            COMMAND prism_compare_images "${_prism_caustic_dir}/aim_${_first}.exr"
+                "${_prism_caustic_dir}/aim_${_second}.exr" --floor "${_prism_caustic_dir}/aim_${_floor}.exr" 1.0
+                --mean-tolerance 0.01)
+        set_tests_properties(prism_caustic_aim_${_name} PROPERTIES FIXTURES_REQUIRED prism_caustic_aim)
+    endforeach()
+    # Both front ends aim at the same spheres (PRISM_VERBOSE_LIGHTS prints
+    # them), whether they bake a mesh's transform or place an instance.
+    foreach(_scene caustic_bathroom caustic_mixed_glass caustic_mirrored_emitter)
+        add_test(NAME prism_caustic_aim_lists_${_scene}
+            COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:PrismRT>" "-DHYDRA=$<TARGET_FILE:prism_hydra_render>"
+                "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_scene}.usda"
+                "-DOUT=${_prism_caustic_dir}/lists_${_scene}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/caustic_target_lists.cmake")
+        set_tests_properties(prism_caustic_aim_lists_${_scene} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu;PRISM_VERBOSE_LIGHTS=1;PRISM_CACHE_DIR=${_prism_caustic_dir}/cache_${_scene}")
+    endforeach()
     # The sample clamp (--max-sample-radiance) limits the light paths' estimate
     # of a pixel per sample index as it limits the path tracer's sample, so no
     # pixel exceeds twice the clamp.

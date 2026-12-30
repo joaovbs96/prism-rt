@@ -1,0 +1,115 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+)
+
+# A glass bead a thousand times smaller than its distance from a lamp, in
+# front of a mirror floor that is too wide to aim light paths at. Half of the
+# light paths are aimed at the bead; those that pass its rim go on to the mirror
+# and the wall, whose light must not depend on the aiming.
+def Xform "World"
+{
+    def Mesh "Wall" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(1.5, 0, 2), (1.5, 3, 2), (1.5, 3, -2), (1.5, 0, -2)]
+        normal3f[] normals = [(-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Wall>
+    }
+
+    def Mesh "Mirror" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-4, 0, -4), (-4, 0, 4), (4, 0, 4), (4, 0, -4)]
+        normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Mirror>
+    }
+
+    def Sphere "Bead" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 0.0014
+        double3 xformOp:translate = (0, 0.02, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/Glass>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Wall"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Wall/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.5, 0.5, 0.5)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+
+        def Material "Mirror"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Mirror/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.9, 0.9, 0.9)
+                float inputs:base_metalness = 1
+                float inputs:specular_roughness = 0
+                token outputs:out
+            }
+        }
+
+        def Material "Glass"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Glass/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_weight = 0
+                float inputs:specular_ior = 1.5
+                float inputs:specular_roughness = 0
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+    }
+
+    def Camera "Camera"
+    {
+        float focalLength = 24
+        float horizontalAperture = 26.51
+        float verticalAperture = 26.51
+        float2 clippingRange = (0.01, 100)
+        double3 xformOp:translate = (-0.6, 1.1, 0)
+        float3 xformOp:rotateXYZ = (0, -90, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def SphereLight "Bulb"
+    {
+        float inputs:radius = 0.02
+        color3f inputs:color = (1, 1, 1)
+        float inputs:intensity = 2000
+        double3 xformOp:translate = (-1, 1, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

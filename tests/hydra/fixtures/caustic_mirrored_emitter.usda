@@ -1,0 +1,73 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    subLayers = [
+        @./caustic_prism.usda@
+    ]
+)
+
+# caustic_prism.usda with a larger emissive triangle, on instances that a
+# negative scale mirrors: its corners run the other way round, and it still
+# shines towards the prism. Large enough that camera paths find it as often as
+# light paths find the camera. The second instance is far from everything.
+over "World"
+{
+    over "Lamp" (
+        active = false
+    )
+    {
+    }
+
+    def Xform "Mirrored" (
+        instanceable = true
+        references = </LampPrototype>
+    )
+    {
+        double3 xformOp:translate = (0, -3.2, 0)
+        float3 xformOp:scale = (1, 5, -5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Xform "Away" (
+        instanceable = true
+        references = </LampPrototype>
+    )
+    {
+        double3 xformOp:translate = (-50, 30, 0)
+        float3 xformOp:scale = (-0.01, 0.01, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+}
+
+class Xform "LampPrototype"
+{
+    def Mesh "Lamp" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(-1, 0.75, 0.1), (-1, 0.75, -0.1), (-1, 0.95, 0)]
+        normal3f[] normals = [(1, 0, 0), (1, 0, 0), (1, 0, 0)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </LampPrototype/Glow>
+    }
+
+    def Material "Glow"
+    {
+        token outputs:mtlx:surface.connect = </LampPrototype/Glow/Surface.outputs:out>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+            color3f inputs:base_color = (0, 0, 0)
+            color3f inputs:emission_color = (1, 1, 1)
+            float inputs:emission_luminance = 200
+            float inputs:specular_weight = 0
+            token outputs:out
+        }
+    }
+}
