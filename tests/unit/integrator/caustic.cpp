@@ -10,7 +10,8 @@
 // images and pixels). Dispersive glass: the smooth-event test at one wavelength
 // is the same from both ends, up to near the critical angle, and in a small
 // scene of its own the path tracer alone, the light paths alone and both give
-// the same light in each channel.
+// the same light in each channel; dispersion moves the light and keeps its
+// amount.
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/path_tracer.h"
 #include "integrator/caustic.h"
@@ -452,6 +453,7 @@ struct TestBackend {
     std::vector<Glass> const* glass = nullptr;
     LightRecord lamp{};
     int depth = 12;
+    float albedo = 0.5f;  // the floor's
     Rng rng = {0u};
     uint blockers = 0u;
     // The wavelength as setDispersionWavelength left it, and the ones that
@@ -527,7 +529,7 @@ struct TestBackend {
         BsdfEvaluation e = {float3(0.0f), 0.0f, true, float3(0.0f)};
         const float cosine = dot(hit.surface.n, normalize(wi));
         if (hit.object >= 0 || !(cosine > 0.0f)) return e;
-        e.value = e.diffuse = float3(0.5f * cosine / kPi);
+        e.value = e.diffuse = float3(albedo * cosine / kPi);
         e.pdf = cosine / kPi;
         return e;
     }
@@ -551,7 +553,7 @@ struct TestBackend {
         if (hit.object < 0) {
             s.wi = causticCosineDirection(n, float2(query.xi.x, query.xi.y));
             s.pdf = dot(n, s.wi) / kPi;
-            s.color = float3(0.5f);
+            s.color = float3(albedo);
             s.scattered = s.pdf > 0.0f;
             r.sampleDiffuse = float3(1.0f);
             return r;
@@ -665,11 +667,11 @@ Glass Solid(float3 low, float3 high, bool apex, float ior, float strength)
     return g;
 }
 
-SampleSettings Settings(uint paths, uint debug)
+SampleSettings Settings(uint paths, uint debug, uint contributions)
 {
     SampleSettings s{};
     s.exposureScale = 1.0f;
-    s.contributions = kContributionAll;
+    s.contributions = contributions;
     s.luminance = float3(0.27f, 0.67f, 0.06f);
     s.metersPerUnit = 1.0f;
     s.pixelFilter = 0u;
@@ -692,14 +694,14 @@ struct Light {
 constexpr uint kSize = 8u;
 
 Light Render(std::vector<Glass> const& glass, LightRecord const& lamp, CameraParams const& camera, uint paths,
-             uint debug, uint rounds, uint seed, int depth)
+             uint debug, uint rounds, uint seed, int depth, uint contributions = kContributionAll, float albedo = 0.5f)
 {
-    const SampleSettings settings = Settings(paths, debug);
+    const SampleSettings settings = Settings(paths, debug, contributions);
     Light light;
     double squares[3] = {0.0, 0.0, 0.0};
     // Independent batches: the samples of one pixel are a low-discrepancy sequence.
     constexpr uint kBatches = 32u;
-    int bad = 0, coloured = 0;
+    int bad = 0, repeated = 0, drawn = 0, coloured = 0;
     for (uint batch = 0u; batch < kBatches; ++batch) {
         std::vector<double> sum(3, 0.0), splats(3, 0.0);
         const uint base = tea64(seed, batch);
@@ -707,6 +709,7 @@ Light Render(std::vector<Glass> const& glass, LightRecord const& lamp, CameraPar
         tracer.backend.glass = &glass;
         tracer.backend.lamp = lamp;
         tracer.backend.depth = depth;
+        tracer.backend.albedo = albedo;
         tracer.backend.film = &splats;
         for (uint sample = 0u; sample < rounds / kBatches; ++sample) {
             for (uint pixel = 0u; pixel < kSize * kSize; ++pixel) {
@@ -726,7 +729,8 @@ Light Render(std::vector<Glass> const& glass, LightRecord const& lamp, CameraPar
                 const std::vector<double> before = splats;
                 tracer.traceCausticPath(camera, kSize, kSize, settings);
                 // One wavelength per light path, drawn before the first
-                // dispersive glass is shaded and not the path's before; the
+                // dispersive glass is shaded and its own (two in a row are
+                // equal only by the numbers' rounding); the
                 // light it leaves has that wavelength's channel weights (the
                 // lamp and the floor are grey), or is grey without one.
                 std::vector<float> const& shaded = tracer.backend.shaded;
@@ -734,7 +738,9 @@ Light Render(std::vector<Glass> const& glass, LightRecord const& lamp, CameraPar
                 if (shaded.empty()) {
                     bad += tracer.backend.wavelength != 0.0f;
                 } else {
-                    bad += !(shaded[0] > 0.0f) || shaded[0] == former;
+                    bad += !(shaded[0] > 0.0f);
+                    repeated += shaded[0] == former;
+                    ++drawn;
                     for (float l : shaded) bad += l != shaded[0];
                     former = shaded[0];
                     w = dispersionWeights(0u, shaded[0]);
@@ -755,8 +761,28 @@ Light Render(std::vector<Glass> const& glass, LightRecord const& lamp, CameraPar
     for (int c = 0; c < 3; ++c)
         light.error[c] = std::sqrt(std::max(0.0, squares[c] - light.mean[c] * light.mean[c]) / (kBatches - 1u));
     Check(bad == 0, std::to_string(bad) + " light paths with another wavelength than their own");
+    Check(repeated <= 1 + drawn / 100000, std::to_string(repeated) + " light paths with the wavelength of the one before");
     Check(coloured == 0, std::to_string(coloured) + " channels of light paths without their wavelength's weight");
     return light;
+}
+
+// Below the glass, looking down at the floor, of which it sees `reach` half
+// units to each side. Every pixel covers the same area of the floor, so the
+// image's sum is the light on the part it sees.
+CameraParams Below(float reach)
+{
+    CameraParams camera{};
+    camera.inverseProjection[0] = float4(reach, 0.0f, 0.0f, 0.0f);
+    camera.inverseProjection[1] = float4(0.0f, reach, 0.0f, 0.0f);
+    camera.inverseProjection[2] = float4(0.0f, 0.0f, 1.0f, 0.0f);
+    camera.inverseProjection[3] = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    camera.cameraToWorld[0] = float4(1.0f, 0.0f, 0.0f, 0.0f);
+    camera.cameraToWorld[1] = float4(0.0f, 0.0f, -1.0f, 0.0f);
+    camera.cameraToWorld[2] = float4(0.0f, 1.0f, 0.0f, 0.0f);
+    camera.cameraToWorld[3] = float4(0.0f, 0.5f, 0.0f, 1.0f);
+    camera.nearClip = 0.001f;
+    camera.farClip = 100.0f;
+    return camera;
 }
 
 // The path tracer without the pass, both strategies, and either alone
@@ -771,18 +797,7 @@ void Estimators(char const* name, std::vector<Glass> const& glass, int depth, ui
     lamp.n = float4(0.0f, -1.0f, 0.0f, 1.0f);
     lamp.radiance = float4(10.0f, 10.0f, 10.0f, 0.0f);
     lamp.lobes = float4(1.0f, 1.0f, 1.0f, 1.0f);
-    // Below the glass, looking down at the floor.
-    CameraParams camera{};
-    camera.inverseProjection[0] = float4(1.6f, 0.0f, 0.0f, 0.0f);
-    camera.inverseProjection[1] = float4(0.0f, 1.6f, 0.0f, 0.0f);
-    camera.inverseProjection[2] = float4(0.0f, 0.0f, 1.0f, 0.0f);
-    camera.inverseProjection[3] = float4(0.0f, 0.0f, 0.0f, 1.0f);
-    camera.cameraToWorld[0] = float4(1.0f, 0.0f, 0.0f, 0.0f);
-    camera.cameraToWorld[1] = float4(0.0f, 0.0f, -1.0f, 0.0f);
-    camera.cameraToWorld[2] = float4(0.0f, 1.0f, 0.0f, 0.0f);
-    camera.cameraToWorld[3] = float4(0.0f, 0.5f, 0.0f, 1.0f);
-    camera.nearClip = 0.001f;
-    camera.farClip = 100.0f;
+    const CameraParams camera = Below(1.6f);
     const uint paths = 4u;
     const Light off = Render(glass, lamp, camera, 0u, 0u, rounds, 1u, depth);
     const Light both = Render(glass, lamp, camera, paths, 0u, rounds, 2u, depth);
@@ -816,6 +831,56 @@ void DispersiveScenes(uint rounds)
     Estimators("dispersive prism, few bounces", {prism}, 4, rounds);
 }
 
+// The light a wedge of glass sends to the floor, all of it in the image: a
+// dispersion spreads its colours and leaves each channel's amount as it was,
+// but for the few thousandths by which the surfaces' reflectance differs
+// between the mean IOR of a channel's band and that of the d line.
+void White(char const* name, LightRecord const& lamp, uint paths, uint rounds)
+{
+    // Its top faces up and to +x at 15 degrees; wide and thin, so that hardly
+    // any light meets its sides.
+    const float3 up(std::sin(kPi / 12.0f), std::cos(kPi / 12.0f), 0.0f);
+    Glass wedge;
+    wedge.ior = 1.5f;
+    wedge.planes = {float4(0.0f, -1.0f, 0.0f, -0.6f), float4(up, dot(up, float3(0.0f, 0.75f, 0.0f))),
+                    float4(-1.0f, 0.0f, 0.0f, 0.5f), float4(0.0f, 0.0f, 1.0f, 0.5f), float4(0.0f, 0.0f, -1.0f, 0.5f)};
+    Light light[2];
+    for (int dispersive = 0; dispersive < 2; ++dispersive) {
+        wedge.strength = dispersive ? Strength(1.5f, 60.0f) : 0.0f;
+        // Not the light that reaches the floor beside the glass; a dark
+        // floor, so that hardly any goes from it to the glass and back, which
+        // the camera paths alone find, with much noise.
+        light[dispersive] = Render({wedge}, lamp, Below(4.0f), paths, 0u, rounds, 5u + uint(dispersive), 12,
+                                   kContributionIndirect, 0.01f);
+    }
+    for (int c = 0; c < 3; ++c) {
+        const double mean = light[0].mean[c], ratio = light[1].mean[c] / mean;
+        const double error = std::hypot(light[0].error[c], light[1].error[c]) / mean;
+        std::printf("%s, channel %d: dispersion keeps %.4f (%.4f) of the light, %.2f of it from light paths\n", name, c,
+                    ratio, error, light[1].splats[c] / light[1].mean[c]);
+        Check(std::abs(ratio - 1.0) <= 0.01, std::string(name) + ": dispersion changes the amount of light");
+        Check(error <= 0.0025, std::string(name) + ": too noisy to tell");
+    }
+}
+
+void WhiteLight()
+{
+    LightRecord point = Record(kLightPoint, false);
+    point.p0 = float4(-0.1f, 1.1f, 0.0f, 0.0f);
+    point.n.w = 1.0f;
+    point.radiance = float4(1.0f, 1.0f, 1.0f, 0.0f);
+    point.lobes = float4(1.0f, 1.0f, 1.0f, 1.0f);
+    White("point light", point, 512u, 4096u);
+    LightRecord rect = Record(kLightRect, false);
+    rect.p0 = float4(-0.1f, 1.1f, 0.0f, 0.0f);
+    rect.u = float4(0.05f, 0.0f, 0.0f, 0.0f);
+    rect.v = float4(0.0f, 0.0f, 0.05f, 0.01f);
+    rect.n = float4(0.0f, -1.0f, 0.0f, 1.0f);
+    rect.radiance = float4(10.0f, 10.0f, 10.0f, 0.0f);
+    rect.lobes = float4(1.0f, 1.0f, 1.0f, 1.0f);
+    White("rect light", rect, 512u, 4096u);
+}
+
 } // namespace
 
 int main()
@@ -827,6 +892,7 @@ int main()
     CameraEnds();
     Dispersion();
     DispersiveScenes(4096u);
+    WhiteLight();
     if (failures) return 1;
     std::printf("caustic ok\n");
     return 0;
