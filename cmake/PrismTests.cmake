@@ -796,6 +796,7 @@ add_executable(prism_caustic_aim_scene_test tests/unit/devices/caustic_aim_scene
 target_link_libraries(prism_caustic_aim_scene_test PRIVATE PrismRT::core)
 add_test(NAME prism_caustic_aim_scene_test COMMAND prism_caustic_aim_scene_test
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_slit.usda"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_mirrored_emitter.usda"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_mirror.usda")
 set_tests_properties(prism_caustic_aim_scene_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 # The pixel filter: camera sample positions and the caustic pass's pixels (shaders/integrator/pixel_filter.h).

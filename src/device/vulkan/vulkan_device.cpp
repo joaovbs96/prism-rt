@@ -894,6 +894,30 @@ bool VulkanDevice::Impl::checkImageLimit(bool complete, std::string* error) cons
     return false;
 }
 
+bool VulkanDevice::Impl::setCausticAim(std::vector<float4> const& targets, std::string* error)
+{
+    gpu::SetCausticAim(*data, targets);
+    if (targets.empty()) return true;
+    std::vector<float4> const& alias = data->lightAlias;
+    const size_t bytes = alias.size() * sizeof(float4);
+    allocations.setFailed(0);
+    std::string reason = gpu::SceneBufferLimitError("light tables", bytes, deviceProperties.limits.maxStorageBufferRange);
+    if (reason.empty()) {
+        if (!upload(kSlotLightAlias, alias.data(), bytes)) reason = allocationFailure("cannot allocate the light tables");
+        else if (flushUploads(&reason)) {
+            bindSlot(kSlotLightAlias, buffers[kSlotLightAlias]);
+            auto const* first = reinterpret_cast<const uint8_t*>(alias.data());
+            uploadedBytes[kSlotLightAlias].assign(first, first + bytes);
+            return true;
+        }
+    }
+    // The slot may have lost its buffer.
+    buffersMirrored = false;
+    dirty = true;
+    if (error) *error = std::move(reason);
+    return false;
+}
+
 bool VulkanDevice::Impl::writeDescriptors(std::string* error)
 {
     if (descriptorSet) vkFreeDescriptorSets(device, descriptorPool, 1, &descriptorSet);
@@ -1980,6 +2004,10 @@ bool VulkanDevice::GuidesOnlyAovs() const
     return enabled;
 }
 GpuSceneData const& VulkanDevice::Data() const { return *m_impl->data; }
+bool VulkanDevice::SetCausticAim(std::vector<float4> const& targets, std::string* error)
+{
+    return m_impl->setCausticAim(targets, error);
+}
 uint32_t VulkanDevice::MdlTextureCount() const { return m_impl->mdlTextureCount; }
 void* VulkanDevice::RenderBuffer(int slot, size_t bytes) { return m_impl->renderBuffer(slot, bytes); }
 static std::vector<VkBufferCopy> CopyRegions(std::vector<gpu::ByteRange> const& ranges)

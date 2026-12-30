@@ -174,7 +174,7 @@ uint64_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
     absent(kFeatureReferenceTextures, data.referenceTextures);
     // The most texture coordinate sets a program reads: one for most scenes.
     features = WithKernelTextureSpaces(features, code.textureSpaces);
-    if (data.causticPass && data.causticAimOffset != 0u) features |= kFeatureCausticAim;
+    if (data.causticPass && data.causticAim) features |= kFeatureCausticAim;
     if (data.volumes) features |= kFeatureVolumes;
     if (cubics) features |= kFeatureCubicCurves;
     if (data.volumes && HasVolumeMaterials(*data.volumes)) features |= kFeatureVolumeMaterials;

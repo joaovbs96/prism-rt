@@ -453,10 +453,10 @@ Ball LampBall(LightRecord const& light)
 }
 
 // The spheres around the lights the pass traces from.
-std::vector<Ball> LampBalls(LightTable const& lights)
+std::vector<Ball> LampBalls(std::vector<LightRecord> const& lights)
 {
     std::vector<Ball> balls;
-    for (LightRecord const& light : lights.records)
+    for (LightRecord const& light : lights)
         if (causticLightEligible(light)) balls.push_back(LampBall(light));
     return balls;
 }
@@ -688,7 +688,7 @@ std::vector<double> CellProbabilities(SceneManager& scene, bool culling, LightRe
 
 // Appends the cells of the pairs of an analytic light and a target with the
 // most light (causticAimPair).
-void AddTables(SceneManager& scene, LightTable const& lights, std::vector<Ball> const& balls, std::vector<float4>& aim,
+void AddTables(SceneManager& scene, std::vector<LightRecord> const& lights, std::vector<Ball> const& balls, std::vector<float4>& aim,
                CausticStop const& stop)
 {
     struct Pair {
@@ -696,8 +696,8 @@ void AddTables(SceneManager& scene, LightTable const& lights, std::vector<Ball> 
         double power;
     };
     std::vector<Pair> pairs;
-    for (uint i = 0u; i < lights.records.size(); ++i) {
-        LightRecord const& light = lights.records[i];
+    for (uint i = 0u; i < lights.size(); ++i) {
+        LightRecord const& light = lights[i];
         if (!causticLightEligible(light) || light.info.x == kLightTriangle) continue;
         const uint emits = causticEmits(light);
         for (uint j = 0u; j < balls.size(); ++j) {
@@ -727,7 +727,7 @@ void AddTables(SceneManager& scene, LightTable const& lights, std::vector<Ball> 
     // other work of this thread's arena waits for.
     tbb::this_task_arena::isolate([&] {
         tbb::parallel_for(size_t(0), pairs.size(), [&](size_t k) {
-            LightRecord const& light = lights.records[pairs[k].light];
+            LightRecord const& light = lights[pairs[k].light];
             Ball const& ball = balls[pairs[k].target];
             // The coordinate axis farthest from the cone's.
             const std::array<double, 3> centre = LampBall(light).c;
@@ -765,7 +765,8 @@ std::atomic<uint64_t> gTargetBuilds{0};
 uint64_t CausticTargetBuilds() { return gTargetBuilds.load(std::memory_order_relaxed); }
 uint64_t CausticGroupVisits() { return gGroupVisits.load(std::memory_order_relaxed); }
 
-std::vector<float4> CausticTargets(SceneManager& scene, LightTable const& lights, bool cells, CausticStop const& stop)
+std::vector<float4> CausticTargets(SceneManager& scene, std::vector<LightRecord> const& lights, bool cells,
+                                   CausticStop const& stop)
 {
     gTargetBuilds.fetch_add(1, std::memory_order_relaxed);
     std::vector<Ball> balls = SmoothBalls(scene, stop);
@@ -793,6 +794,20 @@ std::vector<float4> CausticTargets(SceneManager& scene, LightTable const& lights
         std::cerr << text;
     }
     return aim;
+}
+
+std::optional<std::vector<float4>> FrameCausticTargets(SceneManager& scene, std::vector<LightRecord> const& lights,
+                                                       CausticStop const& stop)
+{
+    const CausticAim mode = CausticAimMode();
+    if (mode == CausticAim::Off) return std::vector<float4>();
+    std::atomic<bool> stopped{false};
+    std::vector<float4> targets = CausticTargets(scene, lights, mode == CausticAim::Cells, [&] {
+        if (!stopped.load(std::memory_order_relaxed) && stop && stop()) stopped.store(true, std::memory_order_relaxed);
+        return stopped.load(std::memory_order_relaxed);
+    });
+    if (stopped.load()) return std::nullopt;
+    return targets;
 }
 
 } // namespace prism::device

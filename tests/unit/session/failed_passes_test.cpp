@@ -78,6 +78,7 @@ protected:
         return false;
     }
     gpu::GpuSceneData const& Data() const override { return m_data; }
+    bool SetCausticAim(std::vector<float4> const&, std::string*) override { return true; }
     uint32_t MdlTextureCount() const override { return 0; }
     void* RenderBuffer(int slot, size_t bytes) override
     {

@@ -81,6 +81,10 @@ protected:
         return true;
     }
     virtual GpuSceneData const& Data() const = 0;
+    // Takes the caustic pass's targets into the scene data (gpu::SetCausticAim)
+    // and binds the longer kSlotLightAlias for the next dispatches. Called with
+    // no dispatch in flight. After a failure the scene is prepared again.
+    virtual bool SetCausticAim(std::vector<float4> const& targets, std::string* error) = 0;
     virtual uint32_t MdlTextureCount() const = 0;
     // The host's view of kSlotRng / Output / Accumulation / Pixels, with a
     // buffer of at least `bytes` bound for the next dispatch.
@@ -249,6 +253,12 @@ private:
     // the film of the other pixels must be cleared (ClearCausticFilm)
     // whenever the list changes. `sizes`: the parts of its light paths.
     bool CausticFrame(prism::CameraRayParameters const& camera, bool pixelCenters, bool lightAovs) const;
+    // Before such a frame's dispatches, with the scene at its static instant:
+    // the device knows where the light paths are aimed at (FrameCausticTargets,
+    // once per scene data), and `frame` names it. False when the running
+    // call's stop ended it (no error; the next frame starts again) or the
+    // device cannot take the list (with the reason).
+    bool AimLightPaths(SceneManager& scene, GpuFrame& frame, std::string* error);
     void CausticSettings(GpuFrame& frame, uint32_t paths) const;
     bool ClearCausticFilm(uint32_t pixels, std::string* error);
     bool TraceCausticRound(GpuFrame const& frame, uint32_t sample, uint32_t paths, uint32_t seed, uint32_t pixels,

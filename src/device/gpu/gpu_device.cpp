@@ -107,7 +107,6 @@ GpuFrame GpuRenderDevice::BaseFrame(prism::CameraRayParameters const& camera, un
     const auto& luminance = data.luminanceWeights;
     frame.color = {luminance[0], luminance[1], luminance[2], data.metersPerUnit};
     if (data.mneeBoxes) frame.mnee = {data.mneeBoxOffset, data.mneeBoxCount, 1u, 0u};
-    frame.mnee.w = data.causticAimOffset;
     // Debug views of the primary hit (debugView in shaders/gpu/kernel.hlsl).
     if (const char* debug = std::getenv("PRISM_GPU_DEBUG")) frame.counts.y = uint32_t(std::atoi(debug));
     return frame;
@@ -116,8 +115,23 @@ GpuFrame GpuRenderDevice::BaseFrame(prism::CameraRayParameters const& camera, un
 bool GpuRenderDevice::CausticFrame(prism::CameraRayParameters const& camera, bool pixelCenters, bool lightAovs) const
 {
     GpuSceneData const& data = Data();
-    return data.causticPass && data.causticAliasCount > 0 && data.environmentMis && !camera.orthographic &&
-           !camera.motion.active && !pixelCenters && !lightAovs;
+    return data.causticPass && data.causticAliasCount > 0 &&
+        !CausticFrameBlocker(data.environmentMis, camera.orthographic, camera.motion.active, pixelCenters, lightAovs);
+}
+
+bool GpuRenderDevice::AimLightPaths(SceneManager& scene, GpuFrame& frame, std::string* error)
+{
+    if (Data().causticAim && !Data().causticAimKnown) {
+        prism::load_profile::Scope part("gpu.scene.caustic");
+        const auto targets = FrameCausticTargets(scene, Data().lights, m_stopRequested);
+        if (!targets) {
+            m_dispatchStopped = true;
+            return false;
+        }
+        if (!SetCausticAim(*targets, error)) return false;
+    }
+    frame.mnee.w = Data().causticAimOffset;
+    return true;
 }
 
 void GpuRenderDevice::CausticSettings(GpuFrame& frame, uint32_t paths) const
@@ -353,6 +367,10 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     const bool blurs = request.camera.motion.active;
     if (!ApplyMotion(scene, request.camera, 0, request.seed, frame, &error))
         ThrowRenderFailure(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " + error, error);
+    if (caustic && !AimLightPaths(scene, frame, &error)) {
+        if (m_dispatchStopped) return {};
+        ThrowRenderFailure(std::string(LogPrefix()) + "cannot upload the caustic pass's targets: " + error, error);
+    }
     // Streamed textures settle first, so every sample sees the same levels.
     if (StreamsTextures()) {
         if (!SettleWithFrame(scene, frame, kModeImage, count, &error))
@@ -776,6 +794,11 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         if (traceColor) BeginWork(kModePass, request.sample);
         if (caustic) {
             if (passSize > 0) {
+                if (!AimLightPaths(scene, frame, &error)) {
+                    if (m_dispatchStopped) return;
+                    FailPass(request, std::string(LogPrefix()) + "cannot upload the caustic pass's targets: " + error);
+                    return;
+                }
                 // A sample index may be split between passes over different
                 // tiles: the first tile's position joins the seed.
                 PixelTile const& tile = request.tiles.front();

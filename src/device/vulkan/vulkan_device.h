@@ -71,6 +71,7 @@ protected:
     bool SetInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer, double time,
                     std::string* error) override;
     gpu::GpuSceneData const& Data() const override;
+    bool SetCausticAim(std::vector<float4> const& targets, std::string* error) override;
     uint32_t MdlTextureCount() const override;
     void* RenderBuffer(int slot, size_t bytes) override;
     bool DownloadRenderBuffer(int slot, std::vector<gpu::ByteRange> const& ranges, std::string* error) override;

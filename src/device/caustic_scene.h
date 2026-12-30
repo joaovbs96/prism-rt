@@ -7,10 +7,12 @@
 
 #include "core/internal_export.h"
 #include "integrator/cpp/hlsl_math.h"
+#include "integrator/lights.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 class SceneManager;
@@ -77,12 +79,22 @@ PRISM_INTERNAL_API bool BuildCausticAlias(LightTable& lights);
 // Empty: nothing to aim at.
 // `cells`: the pairs of an analytic light and a target with the most light
 // also get cells, filled with rays through the scene, which must be committed.
-// `stop` (null: never) is asked now and then, by several threads; once it is
-// true the result is incomplete, and the caller drops it.
+// lights: the records of the scene's light table.
+// `stop` (null: never) is asked now and then, by several threads. Once it is
+// true it must stay true: the result is then incomplete, and the caller, which
+// asks again afterwards, drops it.
 constexpr size_t kCausticAimTargets = 32;
 using CausticStop = std::function<bool()>;
-PRISM_INTERNAL_API std::vector<float4> CausticTargets(SceneManager& scene, LightTable const& lights, bool cells = true,
-                                                      CausticStop const& stop = {});
+PRISM_INTERNAL_API std::vector<float4> CausticTargets(SceneManager& scene, std::vector<LightRecord> const& lights,
+                                                      bool cells = true, CausticStop const& stop = {});
+// The same for a device, as PRISM_CAUSTIC_AIM says. Every device calls it for
+// the first frame of a scene's state that traces light paths, with that
+// frame's stop, and keeps the result for the state's later frames: other
+// frames (CausticFrameBlocker, previews) cost no targets. Nothing when `stop`
+// was true once.
+PRISM_INTERNAL_API std::optional<std::vector<float4>> FrameCausticTargets(SceneManager& scene,
+                                                                          std::vector<LightRecord> const& lights,
+                                                                          CausticStop const& stop);
 
 // In this process (tests): the calls of CausticTargets, and how often they
 // looked at a smooth surface while splitting them into groups.

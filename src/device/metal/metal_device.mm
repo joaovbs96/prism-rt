@@ -817,6 +817,7 @@ struct MetalDevice::Impl {
                     std::string* error);
     void releaseMotion();
     void writeHeap();
+    bool setCausticAim(std::vector<float4> const& targets, std::string* error); // MetalDevice::SetCausticAim
     id<MTLBuffer> buffer(const void* bytes, size_t size, const char* step = "cannot allocate the scene's buffers");
     void setBuffer(int slot, id<MTLBuffer> buffer);
     // Resizes a per-render buffer slot to at least `size` bytes.
@@ -3138,6 +3139,25 @@ bool MetalDevice::Impl::moveInstances(SceneManager& scene)
     return true;
 }
 
+bool MetalDevice::Impl::setCausticAim(std::vector<float4> const& targets, std::string* error)
+{
+    gpu::SetCausticAim(*data, targets);
+    if (targets.empty()) return true;
+    std::vector<float4> const& alias = data->lightAlias;
+    try {
+        setBuffer(kSlotLightAlias, buffer(alias.data(), Bytes(alias)));
+    } catch (std::exception const& failure) {
+        // The slot keeps the buffer without the list.
+        dirty = true;
+        if (error) *error = failure.what();
+        return false;
+    }
+    auto const* bytes = reinterpret_cast<const uint8_t*>(alias.data());
+    uploadedBytes[kSlotLightAlias].assign(bytes, bytes + Bytes(alias));
+    writeHeap();
+    return true;
+}
+
 void MetalDevice::Impl::releaseVolumes()
 {
     // The resource list also holds the buffer, and what the scene before used:
@@ -3563,7 +3583,7 @@ void MetalDevice::PrepareAhead(SceneManager& scene)
     // one rendering, under the render mutex. Nothing of the rendering state
     // is touched here but the pipelines by digest.
     if (m_onCpu.load()) return;
-    auto data = gpu::BuildGpuScene(scene, /*causticPass=*/true, nullptr, /*causticCells=*/false);
+    auto data = gpu::BuildGpuScene(scene, /*causticPass=*/true, nullptr);
     const auto code = m_impl->layoutCode(data.mdlMaterials, /*track=*/false, nullptr);
     if (!code->success) return;
     gpu::ApplyMdlShaderCode(data, *code);
@@ -3644,6 +3664,10 @@ bool MetalDevice::ExpectLightAovs()
 }
 
 GpuSceneData const& MetalDevice::Data() const { return *m_impl->data; }
+bool MetalDevice::SetCausticAim(std::vector<float4> const& targets, std::string* error)
+{
+    return m_impl->setCausticAim(targets, error);
+}
 uint32_t MetalDevice::MdlTextureCount() const { return m_impl->mdlTextureCount; }
 void* MetalDevice::RenderBuffer(int slot, size_t bytes) { return m_impl->renderBuffer(slot, bytes).contents; }
 

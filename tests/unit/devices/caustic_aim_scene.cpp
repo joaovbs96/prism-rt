@@ -1,10 +1,11 @@
 // Where the caustic pass's light paths are aimed at, in the scene data of the
-// GPU devices: the list of CausticTargets at GpuSceneData::causticAimOffset of
-// the light table, which GpuFrame::mnee.w names, and the kernel feature that
-// reads it (kFeatureCausticAim). A scene whose smooth surfaces are too wide to
-// aim at, and one without the pass, get neither, so its kernel keeps its text.
-// No GPU device is opened.
-//   prism_caustic_aim_scene_test <scene with targets> <scene without>
+// GPU devices: preparing the scene builds no targets, but gives scenes with the
+// pass the kernel feature that reads them (kFeatureCausticAim); the light
+// records of the data give the list the CPU device gets from its light table;
+// SetCausticAim puts it at GpuSceneData::causticAimOffset of the light table. A
+// scene whose smooth surfaces are too wide to aim at has an empty list, and one
+// without the pass keeps the text of its kernel. No GPU device is opened.
+//   prism_caustic_aim_scene_test <scene with targets>... <scene without>
 #include "device/caustic_scene.h"
 #include "device/gpu/gpu_scene.h"
 #include "device/gpu/kernel_features.h"
@@ -12,7 +13,6 @@
 #include "scene/scene_manager.h"
 #include "../scene_api_test_util.h"
 
-#include <bit>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -34,54 +34,48 @@ int main(int argc, char** argv)
 {
     using namespace prism::device::gpu;
     if (argc < 3) {
-        std::cerr << "usage: prism_caustic_aim_scene_test <scene with targets> <scene without>\n";
+        std::cerr << "usage: prism_caustic_aim_scene_test <scene with targets>... <scene without>\n";
         return 2;
     }
     check(KernelFeatureDefines(kAllKernelFeatures | kFeatureCausticAim) == kDefine, "the feature is one define");
     check((kAllKernelFeatures & kFeatureCausticAim) == 0u, "the full kernel aims no light paths");
     const prism::Renderer renderer(prism::test::TestRendererOptions());
     const MdlShaderCode code;
-    {
+    for (int argument = 1; argument < argc; ++argument) {
+        const bool targets = argument + 1 < argc;
+        const std::string what = std::string(argv[argument]) + ": ";
         prism::Scene api = renderer.createScene();
-        SceneManager& scene = prism::test::LoadUsd(api, argv[1]);
+        SceneManager& scene = prism::test::LoadUsd(api, argv[argument]);
         scene.causticPassMode = prism::CausticPassMode::On;
-        const GpuSceneData data = BuildGpuScene(scene, true);
-        check(data.causticPass, "the pass runs");
-        const std::vector<float4> list = CausticTargets(scene, prism::device::BuildLightTable(scene));
-        const size_t offset = data.causticAimOffset;
-        check(!list.empty() && offset != 0u && offset + list.size() == data.lightAlias.size(),
-              "the list ends the light table");
-        if (failures) return 1;
-        check(std::bit_cast<uint32_t>(list[0].x) > 0u && std::bit_cast<uint32_t>(list[0].y) > 0u,
-              "targets, and pairs with cells");
-        check(std::memcmp(list.data(), data.lightAlias.data() + offset, list.size() * sizeof(float4)) == 0,
-              "the list the CPU device reads");
+        const uint64_t before = prism::device::CausticTargetBuilds();
+        GpuSceneData data = BuildGpuScene(scene, true);
+        check(prism::device::CausticTargetBuilds() == before, what + "preparing the scene builds targets");
+        check(data.causticPass && data.causticAim && !data.causticAimKnown && data.causticAimOffset == 0u,
+              what + "the pass runs, with targets still to build");
         const uint64_t features = SceneKernelFeatures(data, code, false);
-        check((features & kFeatureCausticAim) != 0u, "the kernel aims");
+        check((features & kFeatureCausticAim) != 0u, what + "the kernel aims");
         const std::string with = KernelFeatureDefines(features), without = KernelFeatureDefines(features & ~kFeatureCausticAim);
         const size_t at = with.find(kDefine);
         check(at != std::string::npos && with.substr(0, at) + with.substr(at + kDefine.size()) == without,
-              "the feature adds its define alone");
-        const GpuSceneData spheres = BuildGpuScene(scene, true, nullptr, /*causticCells=*/false);
-        check(spheres.causticAimOffset == offset && spheres.lightAlias.size() < data.lightAlias.size() &&
-                  std::bit_cast<uint32_t>(spheres.lightAlias[offset].y) == 0u &&
-                  SceneKernelFeatures(spheres, code, false) == features,
-              "without cells: the same features");
+              what + "the feature adds its define alone");
+        // From the CPU device's light table, and as GpuRenderDevice asks.
+        const std::vector<float4> cpu = prism::device::CausticTargets(scene, prism::device::BuildLightTable(scene).records);
+        const auto gpu = prism::device::FrameCausticTargets(scene, data.lights, {});
+        check(gpu && gpu->size() == cpu.size() && cpu.empty() != targets &&
+                  (cpu.empty() || std::memcmp(cpu.data(), gpu->data(), cpu.size() * sizeof(float4)) == 0),
+              what + "the list the CPU device reads");
+        const std::vector<float4> tables = data.lightAlias;
+        SetCausticAim(data, cpu);
+        check(data.causticAimKnown && data.causticAimOffset == (targets ? tables.size() : 0u) &&
+                  data.lightAlias.size() == tables.size() + cpu.size() &&
+                  std::memcmp(data.lightAlias.data(), tables.data(), tables.size() * sizeof(float4)) == 0 &&
+                  (cpu.empty() || std::memcmp(data.lightAlias.data() + tables.size(), cpu.data(), cpu.size() * sizeof(float4)) == 0),
+              what + "the list ends the light table");
+        check(SceneKernelFeatures(data, code, false) == features, what + "the list changes no kernel");
         scene.causticPassMode = prism::CausticPassMode::Off;
         const GpuSceneData off = BuildGpuScene(scene, true);
-        check(off.causticAimOffset == 0u && (SceneKernelFeatures(off, code, false) & kFeatureCausticAim) == 0u,
-              "without the pass: nothing");
-    }
-    {
-        prism::Scene api = renderer.createScene();
-        SceneManager& scene = prism::test::LoadUsd(api, argv[2]);
-        scene.causticPassMode = prism::CausticPassMode::On;
-        const GpuSceneData data = BuildGpuScene(scene, true);
-        const uint64_t features = SceneKernelFeatures(data, code, false);
-        check(data.causticPass && data.causticAimOffset == 0u && (features & kFeatureCausticPass) != 0u &&
-                  (features & kFeatureCausticAim) == 0u &&
-                  KernelFeatureDefines(features).find("CAUSTIC_AIM") == std::string::npos,
-              "surfaces too wide to aim at: the pass with its kernel as before");
+        check(!off.causticAim && (SceneKernelFeatures(off, code, false) & kFeatureCausticAim) == 0u,
+              what + "without the pass: nothing");
     }
     if (failures) return 1;
     std::cout << "caustic aim scene data: all checks passed\n";

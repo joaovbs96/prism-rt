@@ -566,7 +566,7 @@ bool SameGeometry(GpuSceneData const& a, GpuSceneData const& b)
         same(a.tangents, b.tangents);
 }
 
-GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* previous, bool causticCells)
+GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* previous)
 {
     static std::atomic<uint64_t> builds{0};
     GpuSceneData data;
@@ -797,6 +797,7 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         data.causticAliasOffset = uint32_t(data.lightAlias.size());
         data.causticAliasCount = uint32_t(lights.causticAlias.size());
         data.causticMass = lights.causticMass;
+        data.causticAim = CausticAimMode() != CausticAim::Off;
         data.lightAlias.insert(data.lightAlias.end(), lights.causticAlias.begin(), lights.causticAlias.end());
     }
     // MNEE's glass boxes after that. The host places a blurring render's
@@ -814,18 +815,18 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
             }
         }
     }
-    // Where the caustic pass's light paths are aimed at, at the end.
-    if (data.causticPass && CausticAimMode() != CausticAim::Off) {
-        const std::vector<float4> aim = CausticTargets(scene, lights, causticCells && CausticAimMode() == CausticAim::Cells);
-        if (!aim.empty()) {
-            data.causticAimOffset = uint32_t(data.lightAlias.size());
-            data.lightAlias.insert(data.lightAlias.end(), aim.begin(), aim.end());
-        }
-    }
     for (uint32_t i = 0; i < data.materials.size(); ++i)
         if (auto const* material = builder.materialAt(i)) data.materialIndices.emplace(material, i);
     data.mdlTextures.resize(1);
     return data;
+}
+
+void SetCausticAim(GpuSceneData& data, std::vector<float4> const& targets)
+{
+    data.causticAimKnown = true;
+    if (targets.empty()) return;
+    data.causticAimOffset = uint32_t(data.lightAlias.size());
+    data.lightAlias.insert(data.lightAlias.end(), targets.begin(), targets.end());
 }
 
 std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data, std::vector<int> const& placements)

@@ -4,10 +4,11 @@
 // some smooth triangles, instances moved and scaled unevenly, single and
 // batched analytic spheres and curves; at most 32 of them, the same list
 // whatever the order of the placements; and nothing for surfaces too wide to
-// aim at, alone or beside one that is not. The CPU device builds them once,
-// for frames that trace light paths.
+// aim at, alone or beside one that is not. The CPU device and the GPU devices'
+// shared code build them once, for frames that trace light paths.
 #include "device/caustic_scene.h"
 #include "device/cpu/cpu_device.h"
+#include "device/gpu/gpu_device.h"
 #include "device/light_table.h"
 #include "integrator/caustic.h"
 #include "scene/batched_spheres.h"
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <random>
 #include <string>
@@ -33,6 +35,7 @@ namespace {
 
 using prism::device::CausticTargets;
 using prism::device::LightTable;
+namespace gpu = prism::device::gpu;
 
 int failures = 0;
 void Check(bool ok, std::string const& what)
@@ -137,7 +140,7 @@ struct TestScene {
     std::vector<float4> build()
     {
         scene.commitScene();
-        aim = CausticTargets(scene, lights);
+        aim = CausticTargets(scene, lights.records);
         if (aim.empty()) return {};
         return {aim.begin() + 1, aim.begin() + 1 + asuint(aim[0].x)};
     }
@@ -447,7 +450,7 @@ void Cells()
         // Of the light paths drawn towards the target, the share that meets the glass first.
         double met[2] = {0.0, 0.0};
         for (int cells = 0; cells < 2; ++cells) {
-            const Aimed aimed{CausticTargets(s.scene, s.lights, cells != 0)};
+            const Aimed aimed{CausticTargets(s.scene, s.lights.records, cells != 0)};
             std::mt19937 generator(9);
             std::uniform_real_distribution<float> uniform(0.0f, 0.99999f);
             for (int i = 0; i < 40000; ++i) {
@@ -494,6 +497,135 @@ void Cells()
                   "many pairs: a pair is not found, or one of another light is");
         }
     Check(found == pairs, "many pairs: the targets' ranges do not hold them all");
+}
+
+// The GPU devices' shared code (GpuRenderDevice) without a GPU: scene data
+// that traces the pass, and the light tables it binds.
+class FakeGpu : public gpu::GpuRenderDevice {
+public:
+    explicit FakeGpu(std::vector<LightRecord> lights) { prepare(std::move(lights)); }
+    void prepare(std::vector<LightRecord> lights)
+    {
+        data = {};
+        data.causticPass = data.causticAim = data.environmentMis = true;
+        data.lights = std::move(lights);
+        data.lightAlias.resize(3, float4(0.0f, 0.0f, 0.0f, 0.0f));
+        data.causticAliasCount = 1;
+    }
+    prism::device::DeviceInfo Info() const override { return {prism::device::DeviceKind::Vulkan, "fake"}; }
+
+    gpu::GpuSceneData data;
+    bool refuses = false;
+    // Of the light paths' dispatches: GpuFrame::mnee.w, 0 for the others.
+    std::vector<uint32_t> aimed;
+
+protected:
+    bool PrepareScene(SceneManager&, std::string*) override { return true; }
+    gpu::GpuSceneData const& Data() const override { return data; }
+    bool SetCausticAim(std::vector<float4> const& targets, std::string* error) override
+    {
+        if (refuses) {
+            *error = "fake refusal";
+            return false;
+        }
+        gpu::SetCausticAim(data, targets);
+        return true;
+    }
+    uint32_t MdlTextureCount() const override { return 0; }
+    void* RenderBuffer(int slot, size_t bytes) override
+    {
+        auto& view = m_views[slot];
+        if (view.size() < bytes) view.resize(bytes);
+        return view.data();
+    }
+    bool PrepareLightAovs(std::string*) override { return true; }
+    bool Dispatch(GpuFrame const& frame, uint32_t, double*, std::string*) override
+    {
+        if (frame.work.z == kModeCaustic) aimed.push_back(frame.mnee.w);
+        return true;
+    }
+    const char* LogPrefix() const override { return "fake: "; }
+
+private:
+    std::map<int, std::vector<uint8_t>> m_views;
+};
+
+void GpuFrames(SceneManager& scene, std::vector<LightRecord> const& lights)
+{
+    using namespace prism::device;
+    FakeGpu fake(lights);
+    uint64_t before = CausticTargetBuilds();
+    auto built = [&] { return CausticTargetBuilds() - std::exchange(before, CausticTargetBuilds()); };
+    PreviewRequest preview;
+    preview.width = preview.height = 16;
+    preview.previewWidth = preview.previewHeight = 8;
+    preview.writePixel = [](unsigned, unsigned, Color3 const&, float, RayHit const*) {};
+    fake.RenderPreview(scene, preview);
+    Check(built() == 0 && fake.aimed.empty(), "GPU frames: a preview builds targets");
+    ImageRequest image;
+    image.width = image.height = 8;
+    for (int blocked = 0; blocked < 4; ++blocked) {
+        ImageRequest request = image;
+        std::vector<LightAovPixel> aovs;
+        if (blocked == 0) request.pixelCenters = true;
+        if (blocked == 1) request.camera.orthographic = true;
+        if (blocked == 2) request.lightAovs = &aovs;
+        if (blocked == 3) fake.data.environmentMis = false;
+        Check(!fake.RenderImage(scene, request).empty() && built() == 0 && fake.aimed.empty(),
+              "GPU frames: blocked frame " + std::to_string(blocked) + " builds targets");
+        fake.data.environmentMis = true;
+    }
+    const std::atomic<bool> stopped{true};
+    ImageRequest cancelled = image;
+    cancelled.cancel = &stopped;
+    Check(fake.RenderImage(scene, cancelled).empty() && fake.aimed.empty() && !fake.data.causticAimKnown &&
+              fake.data.lightAlias.size() == 3,
+          "GPU frames: a cancelled frame leaves targets");
+    (void)built();
+    // The frames after it, in the same scene data: the pass's own list, once.
+    Check(!fake.RenderImage(scene, image).empty() && built() == 1, "GPU frames: a frame with light paths builds no targets");
+    const std::vector<float4> list = CausticTargets(scene, lights);
+    (void)built();
+    Check(!fake.aimed.empty() && fake.aimed.back() == 3u && fake.data.lightAlias.size() == 3 + list.size() &&
+              std::memcmp(fake.data.lightAlias.data() + 3, list.data(), list.size() * sizeof(float4)) == 0,
+          "GPU frames: the light paths get another list");
+    fake.aimed.clear();
+    Check(!fake.RenderImage(scene, image).empty() && built() == 0 && !fake.aimed.empty() && fake.aimed.back() == 3u,
+          "GPU frames: another frame builds them again");
+    // Progressive passes: the same rule and the same stop.
+    std::vector<Color3> colors(64, Color3(0.0f));
+    std::vector<float> coverage(64, 0.0f);
+    std::vector<unsigned> states(64, 0u);
+    const std::vector<PixelTile> tiles{{0, 0, 8, 8}};
+    PassRequest pass;
+    pass.width = pass.height = 8;
+    pass.tiles = tiles;
+    pass.traceColor = true;
+    pass.colors = colors.data();
+    pass.coverage = coverage.data();
+    pass.rngStates = states.data();
+    fake.prepare(lights);
+    fake.aimed.clear();
+    pass.abandoned = [] { return true; };
+    fake.RenderPass(scene, pass);
+    Check(!fake.data.causticAimKnown && fake.aimed.empty(), "GPU frames: an abandoned pass leaves targets");
+    pass.abandoned = {};
+    (void)built();
+    fake.RenderPass(scene, pass);
+    fake.RenderPass(scene, pass);
+    Check(built() == 1 && !fake.aimed.empty() && fake.aimed.back() == 3u, "GPU frames: two passes do not build the targets once");
+    // A device that cannot take the list fails the render; the next one tries again.
+    fake.prepare(lights);
+    fake.refuses = true;
+    std::string error;
+    try {
+        fake.RenderImage(scene, image);
+    } catch (std::exception const& failure) {
+        error = failure.what();
+    }
+    Check(error.find("fake refusal") != std::string::npos && !fake.data.causticAimKnown, "GPU frames: a refused list is no error");
+    fake.refuses = false;
+    Check(!fake.RenderImage(scene, image).empty() && fake.data.causticAimOffset == 3u, "GPU frames: no list after a refused one");
 }
 
 // The CPU device builds the targets for frames that trace light paths alone,
@@ -567,9 +699,14 @@ void Frames()
         table.records = {TestScene::Lamp(Float3(0.0f, 5.0f, 0.0f), 0.1f)};
         return table;
     }();
-    const std::vector<float4> whole = CausticTargets(s.scene, lights);
-    const std::vector<float4> part = CausticTargets(s.scene, lights, true, [&] { return ++asked > 8; });
+    const std::vector<float4> whole = CausticTargets(s.scene, lights.records);
+    const std::vector<float4> part = CausticTargets(s.scene, lights.records, true, [&] { return ++asked > 8; });
     Check(whole.size() > kCausticAimCells && part.size() < kCausticAimCells && asked < 32, "frames: a stop does not end the pilot rays");
+    // A stop that is true once: nothing, whatever it says later.
+    std::atomic<bool> first{true};
+    Check(!FrameCausticTargets(s.scene, lights.records, [&] { return first.exchange(false); }),
+          "frames: a stop that ends keeps an incomplete list");
+    GpuFrames(s.scene, lights.records);
 }
 
 } // namespace

@@ -217,10 +217,10 @@ std::shared_ptr<const CpuSceneState> CpuDevice::AimedScene(SceneManager& scene,
         if (stop()) return nullptr;
     if (m_aimOf != state) {
         prism::load_profile::Scope part("cpu.scene.caustic");
-        auto targets = CausticTargets(scene, *state->lights, CausticAimMode() == CausticAim::Cells, stop);
-        if (stop()) return nullptr;
+        auto targets = FrameCausticTargets(scene, state->lights->records, stop);
+        if (!targets) return nullptr;
         auto aimed = std::make_shared<CpuSceneState>(*state);
-        if (!targets.empty()) aimed->causticAim = std::make_shared<const std::vector<float4>>(std::move(targets));
+        if (!targets->empty()) aimed->causticAim = std::make_shared<const std::vector<float4>>(std::move(*targets));
         m_aimed = std::move(aimed);
         m_aimOf = state;
     }

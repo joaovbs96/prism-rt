@@ -164,7 +164,7 @@
 #endif
 // Aimed light paths of the caustic pass (caustic.h): directions towards the
 // scene's smooth surfaces. In the C++ backends, and in the GPU kernels of
-// scenes with such surfaces (kFeatureCausticAim), whose hosts define it.
+// scenes with the pass (kFeatureCausticAim), whose hosts define it.
 #ifndef PRISM_FEATURE_CAUSTIC_AIM
 #ifdef __HLSL_VERSION
 #define PRISM_FEATURE_CAUSTIC_AIM 0

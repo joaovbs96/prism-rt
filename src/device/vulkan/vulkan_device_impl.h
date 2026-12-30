@@ -788,6 +788,7 @@ struct VulkanDevice::Impl {
                       std::vector<std::pair<int, VkBufferCopy>>& copies, std::vector<uint8_t>& staged);
     void releaseMotion();
     bool writeDescriptors(std::string* error);
+    bool setCausticAim(std::vector<float4> const& targets, std::string* error); // VulkanDevice::SetCausticAim
     void* renderBuffer(int slot, size_t bytes);
     // Whether render buffers of `bytes` more fit in device-local memory: as
     // for the scene buffers (choosePlacement), the rest of the texture
