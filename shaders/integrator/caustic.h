@@ -183,6 +183,9 @@ inline CausticEmission sampleCausticEmission(LightRecord light, float2 up, float
     e.extent = 0.0f;
     e.delta = false;
     e.valid = false;
+#if PRISM_FEATURE_CAUSTIC_AIM
+    e.density = 0.0f;
+#endif
     const uint type = light.info.x;
     const float3 radiance = xyz(light.radiance);
     if (type == kLightPoint) {
