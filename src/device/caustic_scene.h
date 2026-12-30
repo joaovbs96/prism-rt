@@ -2,7 +2,8 @@
 
 // Whether a scene renders with the caustic pass (prism:paths:causticPass;
 // shaders/integrator/caustic.h), and the light table's alias table over the
-// lights it traces from. The CPU device's switch; GPU devices render as off.
+// lights it traces from. Shared by the CPU device and the GPU scene
+// (gpu_scene.cpp), so every device decides alike.
 
 #include "core/internal_export.h"
 
