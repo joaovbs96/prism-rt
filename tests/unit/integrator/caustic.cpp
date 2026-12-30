@@ -12,9 +12,15 @@
 // scene of its own the path tracer alone, the light paths alone and both give
 // the same light in each channel; dispersion moves the light and keeps its
 // amount, and a clamp of the contributions takes its share of it.
+//
+// Aimed light paths: the directions drawn have the density causticAimDensity
+// states, for every kind of light, cones that overlap, are too wide or as
+// narrow as rounding allows, and with cells; no direction weighs more than its
+// own cone allows.
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/path_tracer.h"
 #include "integrator/caustic.h"
+#include "device/light_table.h"
 
 #include <algorithm>
 #include <cmath>
@@ -202,6 +208,308 @@ void Emissions()
     LightRecord varying = Record(kLightTriangle, false);
     varying.info.y |= kLightVaryingEmission;
     Check(!causticLightEligible(varying), "varying-emission triangle");
+}
+
+// Targets as a backend gives them (caustic.h): spheres, and cells of light 0.
+struct AimList {
+    std::vector<float4> entries;
+
+    uint causticAimTargets() const { return entries.empty() ? 0u : asuint(entries[0].x); }
+    float4 causticAimEntry(uint i) const { return entries[i]; }
+};
+
+AimList Aim(std::vector<float4> const& spheres, bool leftOut = false)
+{
+    AimList aim;
+    aim.entries.push_back(float4(asfloat(uint(spheres.size())), asfloat(0u), asfloat(leftOut ? 1u : 0u), 0.0f));
+    aim.entries.insert(aim.entries.end(), spheres.begin(), spheres.end());
+    return aim;
+}
+
+// The same with cells for every target seen from light 0: random
+// probabilities, some cells a hundred times others.
+AimList WithCells(AimList aim, float3 from)
+{
+    std::mt19937 generator(11);
+    std::uniform_real_distribution<double> uniform(0.0, 1.0);
+    const uint targets = aim.causticAimTargets();
+    aim.entries[0].y = asfloat(targets);
+    std::vector<float4> cells;
+    for (uint j = 0u; j < targets; ++j) {
+        const float3 axis = xyz(aim.entries[1u + j]) - from;
+        const float3 size(std::abs(axis.x), std::abs(axis.y), std::abs(axis.z));
+        const uint fixed = size.x <= size.y && size.x <= size.z ? 0u : size.y <= size.z ? 1u : 2u;
+        aim.entries.push_back(float4(asfloat(0u), asfloat(j), asfloat(1u + 2u * targets + j * kCausticAimCells),
+                                     asfloat(fixed)));
+        std::vector<double> pmf(kCausticAimCells);
+        double sum = 0.0;
+        for (double& p : pmf) sum += p = std::pow(100.0, uniform(generator));
+        for (double& p : pmf) p /= sum;
+        const std::vector<float4> table = prism::device::BuildAliasTable(pmf);
+        cells.insert(cells.end(), table.begin(), table.end());
+    }
+    aim.entries.insert(aim.entries.end(), cells.begin(), cells.end());
+    return aim;
+}
+
+struct Double3 {
+    double x, y, z;
+};
+Double3 Wide(float3 v) { return {v.x, v.y, v.z}; }
+double Dot(Double3 a, Double3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+Double3 Cross(Double3 a, Double3 b)
+{
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+// A cone in double precision: its axis from y, its radius over the distance
+// (none: inside the sphere), and where a direction lies in it.
+struct Cone {
+    Double3 axis, t, b;
+    double sine, h;
+
+    Cone(float4 target, float3 y)
+    {
+        const Double3 v{double(target.x) - y.x, double(target.y) - y.y, double(target.z) - y.z};
+        const double d = std::sqrt(Dot(v, v));
+        axis = d > 0.0 ? Double3{v.x / d, v.y / d, v.z / d} : Double3{0.0, 0.0, 1.0};
+        sine = d > 0.0 ? std::min(1.0, std::max(1e-3, target.w / d)) : 1.0;
+        h = sine * sine / (1.0 + std::sqrt(1.0 - sine * sine));
+        const Double3 e = std::abs(axis.x) < 0.6 ? Double3{1.0, 0.0, 0.0} : Double3{0.0, 1.0, 0.0};
+        t = Cross(e, axis);
+        const double l = std::sqrt(Dot(t, t));
+        t = {t.x / l, t.y / l, t.z / l};
+        b = Cross(axis, t);
+    }
+    // The sine from the axis over the cone's (> 1: outside).
+    double place(float3 w) const
+    {
+        const Double3 u = Wide(w), across = Cross(u, axis);
+        return Dot(u, axis) > 0.0 ? std::sqrt(Dot(across, across) / Dot(u, u)) / sine : 2.0;
+    }
+    double turn(float3 w) const { return std::atan2(Dot(Wide(w), b), Dot(Wide(w), t)); }
+    float3 direction(double u, double v) const
+    {
+        const double down = u * h, s = std::sqrt(down * (2.0 - down)), phi = 2.0 * 3.14159265358979323846 * v;
+        const double x = s * std::cos(phi), y = s * std::sin(phi), z = 1.0 - down;
+        return normalize(float3(float(t.x * x + b.x * y + axis.x * z), float(t.y * x + b.y * y + axis.y * z),
+                                float(t.z * x + b.z * y + axis.z * z)));
+    }
+};
+
+// The directions of light paths from one point of `light` (at `up`) against
+// their density, estimated in the same bins with directions of this test's
+// own, drawn from the sphere and the cones in double precision: parts of every
+// cone and of the sphere outside them. The density and the paths that carry
+// nothing add up to 1.
+void AimedDirections(std::string const& name, LightRecord light, AimList const& aim, float2 up)
+{
+    constexpr int kSamples = 200000;
+    const uint emits = causticEmits(light), lamp = causticAimLight(light, 0u);
+    const float3 y = sampleCausticEmission(light, up, float2(0.5f, 0.5f), 0.0f).p;
+    const float3 n = causticEmitNormal(light, y);
+    std::vector<Cone> cones;
+    for (uint j = 0u; j < aim.causticAimTargets(); ++j) cones.push_back(Cone(aim.causticAimEntry(1u + j), y));
+    const size_t bins = cones.size() * 32u + 8u;
+    auto bin = [&](float3 w) {
+        for (size_t j = 0; j < cones.size(); ++j) {
+            const double r = cones[j].place(w);
+            if (r <= 1.0)
+                return j * 32u + size_t(std::min(3.0, r * r * 4.0)) * 8u +
+                    size_t(std::clamp((cones[j].turn(w) / kPi + 1.0) * 4.0, 0.0, 7.0));
+        }
+        return cones.size() * 32u + (w.x > 0.0f ? 4u : 0u) + (w.y > 0.0f ? 2u : 0u) + (w.z > 0.0f ? 1u : 0u);
+    };
+    std::mt19937 generator(5);
+    std::uniform_real_distribution<float> uniform(0.0f, std::nextafter(1.0f, 0.0f));
+    auto next = [&] { return uniform(generator); };
+    std::vector<double> drawn(bins, 0.0), expected(bins, 0.0), squares(bins, 0.0);
+    double nothing = 0.0, total = 0.0, totalSquares = 0.0;
+    int misweighted = 0;
+    const float area = emits == kCausticEmitsAround ? 1.0f : causticLightArea(light);
+    for (int i = 0; i < kSamples; ++i) {
+        const float2 u = emits == kCausticEmitsAround ? float2(next(), next()) : up;
+        const float2 ud(next(), next());
+        const CausticEmission e = sampleCausticAimed(aim, light, 0u, u, ud, next());
+        if (e.valid) {
+            drawn[bin(e.w)] += 1.0 / kSamples;
+            misweighted += !Near(e.weight.x * e.density, 2.0f * area, 1e-5f * 2.0f * area) ||
+                (emits != kCausticEmitsAround && !(dot(e.w, e.n) >= 0.0f));
+        } else {
+            nothing += 1.0 / kSamples;
+        }
+        // This test's direction: half from the sphere, half from a cone.
+        float3 w;
+        if (cones.empty() || next() < 0.5f) {
+            const float z = 1.0f - 2.0f * next(), phi = 2.0f * kPi * next(), r = std::sqrt(std::max(0.0f, 1.0f - z * z));
+            w = float3(r * std::cos(phi), r * std::sin(phi), z);
+        } else {
+            w = cones[std::min(cones.size() - 1, size_t(next() * float(cones.size())))].direction(next(), next());
+        }
+        double q = (cones.empty() ? 1.0 : 0.5) / (4.0 * kPi);
+        for (Cone const& cone : cones)
+            if (cone.place(w) <= 1.0) q += 0.5 / double(cones.size()) / (2.0 * kPi * cone.h);
+        const double cosine = emits == kCausticEmitsAround ? 1.0 : emits == kCausticEmitsBoth ? std::abs(dot(w, n)) : dot(w, n);
+        if (!(cosine > 0.0)) continue;
+        const double x = double(causticAimDensity(aim, emits, lamp, y, n, w)) * cosine / q;
+        expected[bin(w)] += x / kSamples;
+        squares[bin(w)] += x * x / kSamples;
+        total += x / kSamples;
+        totalSquares += x * x / kSamples;
+    }
+    Check(misweighted == 0, name + ": " + std::to_string(misweighted) + " emissions misweighted");
+    double worst = 0.0;
+    for (size_t b = 0; b < bins; ++b) {
+        const double variance = std::max(0.0, squares[b] - expected[b] * expected[b]) + expected[b] + 4.0 / kSamples;
+        worst = std::max(worst, std::abs(drawn[b] - expected[b]) / std::sqrt(variance / kSamples));
+    }
+    const double error = std::sqrt((std::max(0.0, totalSquares - total * total) + nothing) / kSamples);
+    std::printf("aimed, %s: worst bin %.1f errors, density %.4f (%.4f) and nothing %.4f\n", name.c_str(), worst, total,
+                error, nothing);
+    Check(worst < 5.0, name + ": directions do not have their density");
+    Check(std::abs(total + nothing - 1.0) <= 4.0 * error + 1e-4, name + ": the density does not add up to 1");
+}
+
+LightRecord Lamp(uint type, bool twoSided, float3 centre, float size)
+{
+    LightRecord light = Record(type, twoSided);
+    light.p0 = float4(centre, 0.0f);
+    light.n = float4(0.0f, -1.0f, 0.0f, 1.0f);
+    light.lobes = float4(1.0f, 1.0f, 1.0f, 1.0f);
+    if (type == kLightSphere) {
+        light.p0.w = size;
+    } else if (type == kLightRect) {
+        light.u = float4(size, 0.0f, 0.0f, 0.0f);
+        light.v = float4(0.0f, 0.0f, size, 4.0f * size * size);
+    } else if (type == kLightDisk) {
+        light.u = float4(size, 0.0f, 0.0f, 0.0f);
+        light.v = float4(0.0f, 0.0f, size, kPi * size * size);
+    } else if (type == kLightCylinder) {
+        light.u = float4(0.0f, 0.0f, size, 0.0f);
+        light.v = float4(0.5f * size, 0.0f, 0.0f, 4.0f * kPi * size * 0.5f * size);
+    } else if (type == kLightTriangle) {
+        light.p0 = float4(centre + float3(-size, 0.0f, -size), 0.0f);
+        light.u = float4(centre + float3(size, 0.0f, -size), 0.0f);
+        light.v = float4(centre + float3(0.0f, 0.0f, size), 2.0f * size * size);
+    }
+    return light;
+}
+
+struct NamedLamp {
+    std::string name;
+    LightRecord light;
+};
+
+std::vector<NamedLamp> Lamps(float3 centre, float size)
+{
+    std::vector<NamedLamp> lamps;
+    for (auto const& [type, name] : {std::pair{kLightSphere, "sphere"}, std::pair{kLightCylinder, "cylinder"},
+                                     std::pair{kLightRect, "rect"}, std::pair{kLightDisk, "disk"},
+                                     std::pair{kLightTriangle, "triangle"}, std::pair{kLightPoint, "point"}})
+        lamps.push_back({name, Lamp(type, false, centre, size)});
+    for (auto const& [type, name] : {std::pair{kLightRect, "two-sided rect"}, std::pair{kLightDisk, "two-sided disk"},
+                                     std::pair{kLightTriangle, "two-sided triangle"}})
+        lamps.push_back({name, Lamp(type, true, centre, size)});
+    return lamps;
+}
+
+void AimedEmission()
+{
+    const float3 centre(0.3f, 2.0f, -0.2f);
+    auto below = [&](float distance, float ratio, float aside = 0.0f) {
+        return float4(centre + normalize(float3(aside, -1.0f, 0.3f * aside)) * distance, ratio * distance);
+    };
+    struct Scene {
+        std::string name;
+        AimList aim;
+    };
+    const std::vector<Scene> scenes = {
+        {"one target", Aim({below(2.0f, 0.2f)})},
+        {"narrow", Aim({below(3.0f, 1e-2f, 0.2f)})},
+        {"narrower than rounding", Aim({below(3.0f, 1e-4f, 0.2f)})},
+        {"overlapping", Aim({below(2.0f, 0.2f), below(3.0f, 0.25f, 0.1f), below(1.5f, 0.1f, 0.15f), below(4.0f, 0.3f, -0.8f)})},
+        {"above and at the horizon", Aim({float4(centre + float3(0.2f, 3.0f, 0.0f), 0.5f), float4(centre + float3(2.0f, 0.1f, 0.0f), 0.6f), below(2.0f, 0.1f)})},
+        {"fading and too wide", Aim({below(2.0f, 0.6f), below(2.0f, 0.68f, 0.7f), below(2.0f, 0.8f, -1.0f), below(3.0f, 0.1f)})},
+        {"inside and touching", Aim({float4(centre, 1.0f), below(1.0f, 1.0f), below(2.0f, 0.15f, 0.4f)})},
+        {"one left out", Aim({below(2.0f, 0.2f)}, true)},
+        {"cells", WithCells(Aim({below(2.0f, 0.3f), below(3.0f, 0.25f, 0.2f), below(2.0f, 0.62f, -0.8f)}), centre)},
+    };
+    for (NamedLamp const& lamp : Lamps(centre, 0.2f))
+        for (Scene const& scene : scenes)
+            AimedDirections(lamp.name + ", " + scene.name, lamp.light, scene.aim, float2(0.7f, 0.35f));
+    const LightRecord rect = Lamp(kLightRect, false, centre, 0.2f);
+    const AimList none;
+    const CausticEmission aimed = sampleCausticAimed(none, rect, 0u, float2(0.3f, 0.6f), float2(0.1f, 0.2f), 0.7f);
+    const CausticEmission plain = sampleCausticEmission(rect, float2(0.3f, 0.6f), float2(0.1f, 0.2f), 0.7f);
+    Check(aimed.w.x == plain.w.x && aimed.w.y == plain.w.y && aimed.w.z == plain.w.z && aimed.weight.x == plain.weight.x &&
+              causticAimLightDensity(rect, 0.5f, aimed.density) == causticLightDensity(rect, 0.5f),
+          "without targets the emission is not today's");
+}
+
+// Rounding at the rims of cones and cells, at scenes near the origin and far
+// from it: an aimed direction carries at least the density of its own cone and
+// cell, so nothing weighs thousands of times too much, and hardly any is
+// dropped.
+void AimedEdges()
+{
+    std::mt19937 generator(17);
+    std::uniform_real_distribution<float> uniform(0.0f, std::nextafter(1.0f, 0.0f));
+    auto next = [&] { return uniform(generator); };
+    for (const float ratio : {1e-4f, 1e-3f, 1e-2f, 0.1f, 0.4f, 0.65f}) {
+        for (const float reach : {1.0f, 100.0f}) {
+            for (const bool cells : {false, true}) {
+                if (cells && ratio < 1e-2f) continue; // no table has them (BuildCausticTargets)
+                int light = 0, dropped = 0;
+                constexpr int kSamples = 1000000;
+                for (int block = 0; block < 100; ++block) {
+                    const float3 at = (float3(next(), next(), next()) - 0.5f) * (2.0f * reach);
+                    const LightRecord lamp = Lamp(kLightPoint, false, at, 0.0f);
+                    const float distance = 0.5f + 4.0f * next();
+                    const float z = 1.0f - 2.0f * next(), phi = 2.0f * kPi * next(), r = std::sqrt(1.0f - z * z);
+                    AimList aim = Aim({float4(at + float3(r * std::cos(phi), r * std::sin(phi), z) * distance, ratio * distance)});
+                    if (cells) aim = WithCells(aim, at);
+                    const CausticAimTerm t = causticAimTerm(aim.entries[1], xyz(lamp.p0), float3(0.0f), kCausticEmitsAround);
+                    const float alpha = causticAimAlpha(causticAimAdd(causticAimStart(0u), t), kCausticEmitsAround);
+                    const double floor = 0.999 * (1.0 - alpha) / (2.0 * kPi * t.h);
+                    for (int i = 0; i < kSamples / 100; ++i) {
+                        // Half of them on the rim, where the disk's edge is.
+                        const float2 ud = i & 1 ? float2(next(), next())
+                                                : float2(std::nextafter(1.0f, 0.0f), next());
+                        const CausticEmission e = sampleCausticAimed(aim, lamp, 0u, float2(0.5f, 0.5f), ud,
+                                                                     alpha + (1.0f - alpha) * next() * 0.9999f);
+                        if (!e.valid) {
+                            ++dropped;
+                            continue;
+                        }
+                        // The cell the alias table gives for ud.
+                        double share = 1.0;
+                        if (cells) {
+                            const uint column = uint(ud.x * float(kCausticAimCells));
+                            const float4 entry = aim.entries[3u + column];
+                            const bool kept = ud.x * float(kCausticAimCells) - float(column) < entry.x;
+                            share = double(aim.entries[3u + (kept ? column : asuint(entry.y))].z) * kCausticAimCells;
+                        }
+                        light += e.density < floor * share;
+                    }
+                }
+                std::printf("edges, radius over distance %g, reach %g%s: %d dropped, %d misweighted\n", ratio, reach,
+                            cells ? ", cells" : "", dropped, light);
+                Check(light == 0, "an aimed direction without its own cone's density");
+            }
+        }
+    }
+    // Directions from the whole cone: the paths lost are too few to see.
+    const LightRecord lamp = Lamp(kLightPoint, false, float3(3.0f, -2.0f, 1.0f), 0.0f);
+    for (const float ratio : {1e-4f, 1e-3f, 1e-2f, 0.1f}) {
+        const AimList aim = Aim({float4(3.5f, 1.0f, 2.0f, ratio * std::sqrt(10.25f))});
+        int dropped = 0;
+        for (int i = 0; i < 1000000; ++i) {
+            const float2 up(next(), next()), ud(next(), next());
+            dropped += !sampleCausticAimed(aim, lamp, 0u, up, ud, next()).valid;
+        }
+        std::printf("edges, radius over distance %g: %d of 1000000 light paths dropped\n", ratio, dropped);
+        Check(dropped < 300, "too many aimed light paths dropped at the rim of their cone");
+    }
 }
 
 // Random smooth chains walked from both ends: a vertex's smooth test with
@@ -963,6 +1271,8 @@ int main()
     SmoothEvents();
     Interiors();
     Emissions();
+    AimedEmission();
+    AimedEdges();
     Classification();
     CameraEnds();
     Dispersion();

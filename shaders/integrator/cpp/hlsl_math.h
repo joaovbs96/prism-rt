@@ -85,6 +85,7 @@ inline bool isfinite(float v) { return (std::bit_cast<uint32_t>(v) & 0x7f800000u
 using std::isfinite;
 #endif
 using std::acos;
+using std::atan;
 using std::atan2;
 using std::cos;
 using std::exp;

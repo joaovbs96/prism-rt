@@ -162,6 +162,20 @@
 #ifndef PRISM_FEATURE_CAUSTIC_PASS
 #define PRISM_FEATURE_CAUSTIC_PASS 1
 #endif
+// Aimed light paths of the caustic pass (caustic.h): directions towards the
+// scene's smooth surfaces. In the C++ backends; off in the GPU kernels unless
+// the host defines it: the code needs the backend's list of targets.
+#ifndef PRISM_FEATURE_CAUSTIC_AIM
+#ifdef __HLSL_VERSION
+#define PRISM_FEATURE_CAUSTIC_AIM 0
+#else
+#define PRISM_FEATURE_CAUSTIC_AIM 1
+#endif
+#endif
+#if !PRISM_FEATURE_CAUSTIC_PASS
+#undef PRISM_FEATURE_CAUSTIC_AIM
+#define PRISM_FEATURE_CAUSTIC_AIM 0
+#endif
 // A backdrop that keeps light bounced to it neutral
 // (PathTracer::neutralBounce).
 #ifndef PRISM_FEATURE_NEUTRAL_BACKDROP

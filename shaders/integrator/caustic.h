@@ -157,6 +157,9 @@ struct CausticEmission {
     float extent;      // spheres: the radius (the point's rounding)
     bool delta;        // point lights: a delta position
     bool valid;
+#if PRISM_FEATURE_CAUSTIC_AIM
+    float density;     // the direction's, per projected solid angle (sampleCausticAimed)
+#endif
 };
 
 // A cosine-distributed direction about n.
@@ -255,6 +258,356 @@ inline float causticLightDensity(LightRecord light, float eligibleMass)
     if (light.info.x == kLightPoint) return infinity();
     return light.n.w / eligibleMass / causticLightArea(light) * causticProjectedDensity(light);
 }
+
+#if PRISM_FEATURE_CAUSTIC_AIM
+// ---------------------------------------------------------------------------
+// Aimed light paths. The scene's smooth surfaces are covered by a short list
+// of spheres, the targets. A light path picks its light and the point y on it
+// as above; its direction comes from today's emission with probability alpha,
+// else uniformly from the cone around one target, picked by the light it
+// receives. The density of a direction w at y sums every way to draw it, so it
+// depends on y, w and the list alone: the path tracer's end computes the same
+// number (causticAimDensity) for a hit on the light without knowing which
+// surfaces the path met. alpha never falls to 0 where the light shines, so
+// what the list leaves out costs noise and no light.
+//
+// The backend gives the list: causticAimTargets(), their number (0: every
+// direction is today's emission), and causticAimEntry(i), one buffer:
+//   0                     uint bits: x the targets N, y the pairs P,
+//                         z 1 if a target too wide for every light was left out
+//   1 .. N                centre, radius
+//   N + 1 .. N + P        uint bits: x light record, y target, z first cell,
+//                         w coordinate axis that fixes the cells' frame
+//   z .. z + 1023         that pair's cells, an alias table: x the probability
+//                         of keeping the column, y its alias (uint bits), z
+//                         the cell's probability
+// A pair's cells divide the cone into parts of equal solid angle, with more
+// probability where light reaches smooth surfaces.
+// ---------------------------------------------------------------------------
+
+// The least share of today's emission: where every target is aimed at, and
+// where one is too wide to be.
+static const float kCausticAimBase = 0.125f;
+static const float kCausticAimWideBase = 0.5f;
+// The squared sine of a cone's half angle from which its target counts less,
+// and from which it is not aimed at (45 degrees; and from inside).
+static const float kCausticAimNarrow = 0.25f;
+static const float kCausticAimWide = 0.5f;
+// Narrower cones are widened to this squared sine: rounded directions still
+// tell inside from outside.
+static const float kCausticAimLeast = 1e-6f;
+static const uint kCausticAimSide = 32u;      // cells per side of a pair's square
+static const uint kCausticAimCells = 1024u;
+static const uint kCausticAimNoLight = 0xffffffffu;
+
+// How a light emits (its directions about the emitting normal).
+static const uint kCausticEmitsAround = 0u;   // point lights
+static const uint kCausticEmitsFront = 1u;
+static const uint kCausticEmitsBoth = 2u;
+
+inline uint causticEmits(LightRecord light)
+{
+    if (light.info.x == kLightPoint) return kCausticEmitsAround;
+    return causticProjectedDensity(light) < 1.0f / kPi ? kCausticEmitsBoth : kCausticEmitsFront;
+}
+
+// Today's emission: the density per projected solid angle (point lights: per
+// solid angle).
+inline float causticEmitDensity(uint emits)
+{
+    if (emits == kCausticEmitsAround) return 0.25f / kPi;
+    return emits == kCausticEmitsBoth ? 0.5f / kPi : 1.0f / kPi;
+}
+
+// The light a pair's cells are looked up with. A camera path that hits an
+// emissive triangle does not know its record, so triangles have none.
+inline uint causticAimLight(LightRecord light, uint index)
+{
+    return light.info.x == kLightTriangle ? kCausticAimNoLight : index;
+}
+
+// The unit normal of a light's emitting surface at its point y (two-sided
+// lights: either one; point lights: 0).
+inline float3 causticEmitNormal(LightRecord light, float3 y)
+{
+    if (light.info.x == kLightPoint) return (float3)0.0f;
+    const float3 offset = y - xyz(light.p0);
+    if (light.info.x == kLightSphere) return normalize(offset);
+    if (light.info.x == kLightCylinder) {
+        const float3 axis = normalize(xyz(light.u));
+        return normalize(offset - axis * dot(offset, axis));
+    }
+    return normalize(xyz(light.n));
+}
+
+// The point where a ray met a round light, moved along the ray (w: against its
+// direction) onto the surface: the rounding of the ray's distance would turn
+// the normal there, and with it the cosine that divides the cones' density.
+inline float3 causticOnLight(LightRecord light, float3 y, float3 w)
+{
+    float radius = light.p0.w;
+    float3 offset = y - xyz(light.p0);
+    if (light.info.x == kLightCylinder) {
+        const float3 axis = normalize(xyz(light.u));
+        offset -= axis * dot(offset, axis);
+        radius = length(xyz(light.v));
+    } else if (light.info.x != kLightSphere) {
+        return y;
+    }
+    const float distance = length(offset);
+    const float cosine = dot(offset, w) / distance;
+    return cosine > 1e-3f ? y + w * ((radius - distance) / cosine) : y;
+}
+
+// One target seen from y (normal n).
+struct CausticAimTerm {
+    float3 v;     // to its centre
+    float d2;     // |v|^2
+    float r2;     // its squared radius (at least kCausticAimLeast d2)
+    float h;      // 1 - cos of the cone's half angle
+    float lit;    // how much the light shines there; 0 where the cone is too wide
+    float wide;   // the part of that the width takes away
+};
+
+inline CausticAimTerm causticAimTerm(float4 target, float3 y, float3 n, uint emits)
+{
+    CausticAimTerm t;
+    t.v = xyz(target) - y;
+    t.d2 = dot(t.v, t.v);
+    t.r2 = max(target.w * target.w, kCausticAimLeast * t.d2);
+    const float s2 = t.d2 > t.r2 ? t.r2 / t.d2 : 1.0f;
+    t.h = s2 / (1.0f + sqrt(max(0.0f, 1.0f - s2)));
+    float shine = 1.0f;
+    if (emits != kCausticEmitsAround && t.d2 > t.r2) {
+        const float cosine = dot(t.v, n) / sqrt(t.d2);
+        shine = clamp((emits == kCausticEmitsBoth ? abs(cosine) : cosine) + sqrt(s2), 0.0f, 1.0f);
+    }
+    // Smooth in y: where a cone gets too wide, the two ends' points, equal but
+    // for their rounding, still give the same density.
+    const float x = clamp((kCausticAimWide - s2) / (kCausticAimWide - kCausticAimNarrow), 0.0f, 1.0f);
+    const float fade = x * x * (3.0f - 2.0f * x);
+    t.lit = shine * fade;
+    t.wide = shine * (1.0f - fade);
+    return t;
+}
+
+// The sums over the targets seen from one point.
+struct CausticAimSums {
+    float cones;  // of lit h
+    float lit;    // the largest
+    float wide;   // the largest
+};
+
+inline CausticAimSums causticAimStart(uint leftOut)
+{
+    const CausticAimSums s = {0.0f, 0.0f, leftOut != 0u ? 1.0f : 0.0f};
+    return s;
+}
+
+inline CausticAimSums causticAimAdd(CausticAimSums s, CausticAimTerm t)
+{
+    CausticAimSums r;
+    r.cones = s.cones + t.lit * t.h;
+    r.lit = max(s.lit, t.lit);
+    r.wide = max(s.wide, t.wide);
+    return r;
+}
+
+// alpha: the cones' solid angle over that of today's emission, at least the
+// base share, and up to 1 as the last target fades out.
+inline float causticAimAlpha(CausticAimSums s, uint emits)
+{
+    if (!(s.cones > 0.0f)) return 1.0f;
+    const float share = 2.0f * kPi * s.cones * causticEmitDensity(emits);
+    const float base = kCausticAimBase + (kCausticAimWideBase - kCausticAimBase) * s.wide;
+    const float alpha = clamp(share, base, 1.0f);
+    return 1.0f - (1.0f - alpha) * min(1.0f, 16.0f * s.lit);
+}
+
+inline bool causticAimInside(CausticAimTerm t, float3 w)
+{
+    const float3 across = cross(w, t.v);
+    return dot(w, t.v) > 0.0f && dot(across, across) <= t.r2;
+}
+
+// The frame of a pair's cells about the cone's axis: fixed by a coordinate
+// axis far from it, so that it turns smoothly with the point on the light.
+inline Frame causticAimFrame(float3 axis, uint fixedAxis)
+{
+    const float3 e = float3(fixedAxis == 0u ? 1.0f : 0.0f, fixedAxis == 1u ? 1.0f : 0.0f, fixedAxis == 2u ? 1.0f : 0.0f);
+    const float3 t = cross(e, axis);
+    const float l = length(t);
+    if (!(l > 1e-6f)) return frameAround(axis);
+    Frame f;
+    f.t = t / l;
+    f.b = cross(axis, f.t);
+    return f;
+}
+
+// The cell of a direction in the cone of 1 - cos `h` about the axis: the
+// cone on the unit disk, areas in proportion, and the disk on the square
+// (the inverse of concentricDisk).
+inline uint causticAimCell(Frame f, float3 axis, float h, float3 w)
+{
+    const float x = dot(w, f.t);
+    const float y = dot(w, f.b);
+    const float3 off = w - axis;
+    const float radius = sqrt(min(1.0f, 0.5f * dot(off, off) / h));
+    float a = 0.0f;
+    float b = 0.0f;
+    if (abs(x) > abs(y)) {
+        a = x > 0.0f ? radius : -radius;
+        b = a * atan(y / x) * (4.0f / kPi);
+    } else if (y != 0.0f) {
+        b = y > 0.0f ? radius : -radius;
+        a = b * atan(x / y) * (4.0f / kPi);
+    }
+    const float side = float(kCausticAimSide);
+    const uint column = min(uint(max(0.0f, (a + 1.0f) * 0.5f * side)), kCausticAimSide - 1u);
+    const uint row = min(uint(max(0.0f, (b + 1.0f) * 0.5f * side)), kCausticAimSide - 1u);
+    return row * kCausticAimSide + column;
+}
+
+// The direction of a point (disk coordinates) of the cone of 1 - cos `h`.
+inline float3 causticAimDirection(Frame f, float3 axis, float h, float2 disk)
+{
+    const float r2 = min(1.0f, disk.x * disk.x + disk.y * disk.y);
+    const float down = r2 * h;                              // 1 - cos
+    // The sine over the disk's radius.
+    const float scale = sqrt(h * max(0.0f, 2.0f - down));
+    return normalize(f.t * (disk.x * scale) + f.b * (disk.y * scale) + axis * (1.0f - down));
+}
+
+// The pair of a light and a target: z its first cell (0: it has none), w its
+// fixed axis.
+template <typename Backend>
+inline uint4 causticAimPair(PRISM_IN(Backend) backend, uint light, uint target)
+{
+    const uint4 none = {0u, 0u, 0u, 0u};
+    if (light == kCausticAimNoLight) return none;
+    const float4 header = backend.causticAimEntry(0u);
+    const uint first = asuint(header.x) + 1u;
+    const uint pairs = asuint(header.y);
+    for (uint i = 0u; i < pairs; ++i) {
+        const float4 entry = backend.causticAimEntry(first + i);
+        if (asuint(entry.x) != light || asuint(entry.y) != target) continue;
+        const uint4 pair = {light, target, asuint(entry.z), asuint(entry.w)};
+        return pair;
+    }
+    return none;
+}
+
+// The density of the light paths' directions w (unit, away from the light)
+// at the point y with the emitting normal n: per projected solid angle (point
+// lights: per solid angle). Both ends of a path call it.
+template <typename Backend>
+inline float causticAimDensity(PRISM_IN(Backend) backend, uint emits, uint light, float3 y, float3 n, float3 w)
+{
+    const float emitted = causticEmitDensity(emits);
+    const uint targets = backend.causticAimTargets();
+    if (targets == 0u) return emitted;
+    CausticAimSums sums = causticAimStart(asuint(backend.causticAimEntry(0u).z));
+    float within = 0.0f;
+    for (uint i = 0u; i < targets; ++i) {
+        const CausticAimTerm t = causticAimTerm(backend.causticAimEntry(1u + i), y, n, emits);
+        sums = causticAimAdd(sums, t);
+        if (!(t.lit > 0.0f) || !causticAimInside(t, w)) continue;
+        float share = t.lit;
+        const uint4 pair = causticAimPair(backend, light, i);
+        if (pair.z != 0u) {
+            const float3 axis = t.v / sqrt(t.d2);
+            const uint cell = causticAimCell(causticAimFrame(axis, pair.w), axis, t.h, w);
+            share *= float(kCausticAimCells) * backend.causticAimEntry(pair.z + cell).z;
+        }
+        within += share;
+    }
+    const float alpha = causticAimAlpha(sums, emits);
+    const float cosine = emits == kCausticEmitsAround ? 1.0f : abs(dot(w, n));
+    if (!(alpha < 1.0f) || !(cosine > 0.0f)) return emitted;
+    return alpha * emitted + (1.0f - alpha) * within / (2.0f * kPi * sums.cones * cosine);
+}
+
+// causticLightDensity of a light path whose direction has the density
+// `direction` (causticAimDensity).
+inline float causticAimLightDensity(LightRecord light, float eligibleMass, float direction)
+{
+    if (light.info.x == kLightPoint) return infinity();
+    return light.n.w / eligibleMass / causticLightArea(light) * direction;
+}
+
+// sampleCausticEmission with an aimed direction. `choice` picks between
+// today's emission and the targets, and the side of the former.
+template <typename Backend>
+inline CausticEmission sampleCausticAimed(PRISM_IN(Backend) backend, LightRecord light, uint index, float2 up,
+                                          float2 ud, float choice)
+{
+    const uint emits = causticEmits(light);
+    CausticEmission e = sampleCausticEmission(light, up, ud, choice);
+    e.density = causticEmitDensity(emits);
+    const uint targets = backend.causticAimTargets();
+    if (!e.valid || targets == 0u) return e;
+    CausticAimSums sums = causticAimStart(asuint(backend.causticAimEntry(0u).z));
+    for (uint i = 0u; i < targets; ++i)
+        sums = causticAimAdd(sums, causticAimTerm(backend.causticAimEntry(1u + i), e.p, e.n, emits));
+    const float alpha = causticAimAlpha(sums, emits);
+    if (!(alpha < 1.0f)) return e;
+    const uint lamp = causticAimLight(light, index);
+    if (choice < alpha) {
+        e = sampleCausticEmission(light, up, ud, choice / alpha);
+    } else {
+        // The target, by the light it receives.
+        const float place = (choice - alpha) / (1.0f - alpha) * sums.cones;
+        float before = 0.0f;
+        uint target = 0u;
+        for (uint j = 0u; j < targets; ++j) {
+            const CausticAimTerm t = causticAimTerm(backend.causticAimEntry(1u + j), e.p, e.n, emits);
+            if (!(t.lit > 0.0f)) continue;
+            target = j;
+            before += t.lit * t.h;
+            if (place < before) break;
+        }
+        const CausticAimTerm t = causticAimTerm(backend.causticAimEntry(1u + target), e.p, e.n, emits);
+        const float3 axis = t.v / sqrt(t.d2);
+        const uint4 pair = causticAimPair(backend, lamp, target);
+        bool drawn = true;
+        if (pair.z != 0u) {
+            const Frame f = causticAimFrame(axis, pair.w);
+            const float scaled = ud.x * float(kCausticAimCells);
+            const uint column = min(uint(scaled), kCausticAimCells - 1u);
+            const float rest = scaled - float(column);
+            const float4 entry = backend.causticAimEntry(pair.z + column);
+            const bool kept = rest < entry.x;
+            const uint cell = kept ? column : asuint(entry.y);
+            const float inside = kept ? rest / entry.x : (rest - entry.x) / (1.0f - entry.x);
+            const float side = float(kCausticAimSide);
+            const float2 square = float2((float(cell % kCausticAimSide) + inside) / side,
+                                         (float(cell / kCausticAimSide) + ud.y) / side);
+            e.w = causticAimDirection(f, axis, t.h, concentricDisk(square));
+            drawn = causticAimCell(f, axis, t.h, e.w) == cell;
+        } else {
+            e.w = causticAimDirection(frameAround(axis), axis, t.h, concentricDisk(ud));
+        }
+        // A direction that rounding put outside its own cone or cell has the
+        // density of the rest alone, and would weigh up to millions of times
+        // too much: such a path carries nothing.
+        if (!drawn || !causticAimInside(t, e.w)) {
+            e.valid = false;
+            return e;
+        }
+        const float cosine = dot(e.w, e.n);
+        if (emits == kCausticEmitsBoth && cosine < 0.0f) e.n = -e.n;
+        if (emits == kCausticEmitsFront && !(cosine > 0.0f)) {
+            e.valid = false; // behind the light
+            return e;
+        }
+    }
+    e.density = causticAimDensity(backend, emits, lamp, e.p, e.n, e.w);
+    const float area = emits == kCausticEmitsAround ? 1.0f : causticLightArea(light);
+    e.weight = xyz(light.radiance) * (area / e.density);
+    e.valid = isfinite(maxComponent(e.weight));
+    return e;
+}
+#endif
 
 // The camera as the pass projects onto it (camera.h): the camera-to-world
 // map and its inverse (any linear map: cameras under scaled or sheared
