@@ -181,7 +181,7 @@ void help() {
         "  --caustic-pass auto|on|off (default off: light paths from small lights through smooth\n"
         "                 mirrors and glass are connected to the camera and weighed against the path\n"
         "                 tracer; auto and on: used when the scene has such a light and a smooth material\n"
-        "                 (dispersive glass does not count); on warns when a render does not use it;\n"
+        "                 (dispersive glass too); on warns when a render does not use it;\n"
         "                 CPU, Vulkan and Metal devices; default $PRISM_CAUSTIC_PASS)\n"
         "  --debug-contributions all|visible|direct|indirect (noise analysis: keep only light seen\n"
         "                 directly, reaching the first hit, or bounced more often; comma-separated)\n"

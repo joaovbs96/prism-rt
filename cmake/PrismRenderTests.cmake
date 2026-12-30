@@ -3755,7 +3755,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # with the pass off.
     set(_prism_caustic_dispersive "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_dispersive.usda")
     set(_prism_caustic_dispersive_warning
-        "caustic pass is on but not used: no material is a smooth mirror or smooth glass; dispersive glass")
+        "caustic pass is on but not used: no material is a smooth mirror or smooth glass; dispersive glass counts only")
     foreach(_mode on off)
         add_test(NAME prism_caustic_dispersive_render_${_mode}
             COMMAND PrismRT --scene "${_prism_caustic_dispersive}" --camera /World/Camera --width 48 --height 48

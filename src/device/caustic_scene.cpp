@@ -72,8 +72,8 @@ char const* CausticPassSceneBlocker(SceneManager const& scene, LightTable const*
     case MaterialsVerdict::Eligible: return nullptr;
     case MaterialsVerdict::NoSmooth: return "no material is a smooth mirror or smooth glass";
     case MaterialsVerdict::NoSmoothButDispersive:
-        return "no material is a smooth mirror or smooth glass; dispersive glass does not count, as light paths "
-               "do not follow dispersion (a dispersion of 0 lets the pass trace it)";
+        return "no material is a smooth mirror or smooth glass; dispersive glass counts only when it is smooth and "
+               "its index of refraction stays on one side of 1 from 400 to 700 nm";
     case MaterialsVerdict::DispersiveCrossed: return "a dispersive material is thin-walled or has a cutout";
     }
     return nullptr;

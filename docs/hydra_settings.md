@@ -326,7 +326,9 @@ The pass is not used with:
 
 It does not trace dome and distant lights, lights inside closed glass, or surfaces seen through a medium.
 
-The pass needs at least one smooth mirror or smooth glass material. Dispersive glass does not count: light paths do not follow dispersion, so a scene whose only glass is dispersive (OpenPBR `transmission_dispersion_scale` above 0, standard_surface `transmission_dispersion` above 0) renders as with the pass off. Set the dispersion to 0 to use the pass.
+The pass needs at least one smooth mirror or smooth glass material. Smooth dispersive glass counts too: each light path takes one wavelength at the first dispersive surface it meets, as camera paths do, so a prism spreads the light into a spectrum. Such caustics need more samples than those of glass without dispersion. A dispersion so strong that the index of refraction comes close to 1 or falls below it between 400 and 700 nm keeps the glass out of the pass.
+
+The clamps limit the brightest channel of a contribution, and a path of one wavelength is brighter in some channels than in others. With a clamp set, the colours behind dispersive glass and in its caustics are therefore darkened earlier than white light.
 
 With `on`, a scene that does not use the pass prints a warning with the reason. On the CPU, so does a frame that skips the pass for one of the reasons above; Vulkan and Metal skip it in those cases without the warning. `auto` decides alike, without the warning.
 

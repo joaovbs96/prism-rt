@@ -69,7 +69,7 @@ Isolated bright pixels come from rare paths that carry much light. Try these in 
   <figcaption markdown="span">A sphere light of 5 mm radius above a solid glass ball (a mesh, smooth, IOR 1.5). 256 samples per pixel on Vulkan, not denoised. Without MNEE, the path tracer almost never reaches the light through the glass, and the caustic is a few speckles.</figcaption>
 </figure>
 
-The caustic pass and MNEE work on clear or tinted glass without dispersion.
+MNEE works on clear or tinted glass without dispersion; the caustic pass also on dispersive glass.
 
 [Render settings](hydra_settings.md#paths-prismpaths) lists the ranges of these options, the cases where they do not apply, and the light selection modes.
 
