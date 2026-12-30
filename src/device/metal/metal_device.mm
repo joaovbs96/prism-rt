@@ -622,13 +622,13 @@ struct MetalDevice::Impl {
     // The generated MDL code `pipeline` was built from, and the kernel features
     // it compiles in (kernel_features.h; the scene's, as on Vulkan).
     std::shared_ptr<const gpu::MdlShaderCode> pipelineCode;
-    uint32_t pipelineFeatures = gpu::kAllKernelFeatures;
+    uint64_t pipelineFeatures = gpu::kAllKernelFeatures;
     // The light AOV variant of `pipeline` (PRISM_LIGHT_AOVS), built for
     // `aovBase` (the pipelineCode it varies); frames with kFrameLightAovs run it.
     id<MTLComputePipelineState> aovPipeline = nil;
     std::atomic<bool> usesAovs{false}; // frames asked for the variant
     std::shared_ptr<const gpu::MdlShaderCode> aovBase;
-    uint32_t aovFeatures = 0;
+    uint64_t aovFeatures = 0;
     // Frames will ask for the light AOVs (ExpectLightAovs, or a frame did):
     // buildPipeline then compiles the variant on a thread of its own while it
     // compiles the kernel (DXC and the shader converter use one core per
@@ -637,7 +637,7 @@ struct MetalDevice::Impl {
     // the rest when the device goes.
     struct AovCompile {
         std::shared_ptr<const gpu::MdlShaderCode> base;
-        uint32_t features = 0;
+        uint64_t features = 0;
         std::shared_ptr<std::atomic<bool>> done;
         std::thread worker;
     };
@@ -647,8 +647,8 @@ struct MetalDevice::Impl {
     // The kernel buildPipeline is compiling (aovCompileMutex): a hint that
     // comes during its compile starts the variant at once.
     std::shared_ptr<const gpu::MdlShaderCode> kernelCompiling;
-    uint32_t kernelCompilingFeatures = 0;
-    void startAovCompile(std::shared_ptr<const gpu::MdlShaderCode> const& base, uint32_t features);
+    uint64_t kernelCompilingFeatures = 0;
+    void startAovCompile(std::shared_ptr<const gpu::MdlShaderCode> const& base, uint64_t features);
     void joinAovCompiles(std::shared_ptr<const gpu::MdlShaderCode> const* base);
 
     // The callable layout (header comment): the raygen kernel's pipeline with
@@ -683,16 +683,16 @@ struct MetalDevice::Impl {
                                                          std::string* reason);
     // The pipeline of `code`'s layout (per-program code: callables), with the
     // light AOVs its PRISM_LIGHT_AOVS variant; `calls` null for the compute kernel.
-    bool compileLayout(gpu::MdlShaderCode const& code, uint32_t features, bool lightAovs,
+    bool compileLayout(gpu::MdlShaderCode const& code, uint64_t features, bool lightAovs,
                        id<MTLComputePipelineState>* state, std::shared_ptr<const CallablePipeline>* calls,
                        std::string* error);
 #if PRISM_HAS_METAL_IRCONVERTER
-    bool compileCallables(gpu::MdlShaderCode const& code, uint32_t features, bool lightAovs,
+    bool compileCallables(gpu::MdlShaderCode const& code, uint64_t features, bool lightAovs,
                           std::shared_ptr<const CallablePipeline>* result, std::string* error);
 #endif
     // The callable layout on the SPIRV-Cross path: the compute kernel calling
     // the programs as visible functions (metal_spirv/material_function.hlsl).
-    bool compileSpirvCrossCallables(gpu::MdlShaderCode const& code, uint32_t features, bool lightAovs,
+    bool compileSpirvCrossCallables(gpu::MdlShaderCode const& code, uint64_t features, bool lightAovs,
                                     std::shared_ptr<const CallablePipeline>* result, std::string* error);
     id<MTLBuffer> buffers[kSlotCount] = {};
     std::vector<id<MTLTexture>> images;
@@ -769,7 +769,7 @@ struct MetalDevice::Impl {
     // compileKernel's SPIRV-Cross path: `source` is the assembled kernel, `key` its cache key.
     bool compileSpirvCrossKernel(std::string const& source, std::string const& key, uint32_t programCount,
                                  bool lightAovs, id<MTLLibrary>* library, bool* fromCache, std::string* error);
-    bool compileKernel(gpu::MdlShaderCode const& code, uint32_t features, bool lightAovs,
+    bool compileKernel(gpu::MdlShaderCode const& code, uint64_t features, bool lightAovs,
                        id<MTLComputePipelineState>* result, std::string* error);
     // The library of the SPIRV-Cross path's `msl`. `exact`: in the safe math
     // mode whatever the setting, with the precise functions (a correctly
@@ -1994,7 +1994,7 @@ bool MetalDevice::Impl::buildPipeline(std::string* error, bool keep)
     // The kernel features the scene may use (kernel_features.h): the others are
     // compiled out, so a kernel carries no code of features it cannot reach. An
     // edit that turns one on (a light added, a cutout material) builds it again.
-    const uint32_t features = gpu::SceneKernelFeatures(*data, code, /*textureFeedback=*/false) |
+    const uint64_t features = gpu::SceneKernelFeatures(*data, code, /*textureFeedback=*/false) |
         gpu::ForcedKernelFeatures();
     // The same generated code and features keep their pipelines (the light AOV
     // variant's too). An edit of material arguments makes new code with the
@@ -2059,7 +2059,7 @@ bool MetalDevice::Impl::prepareLightAovs(std::string* error)
     return true;
 }
 
-void MetalDevice::Impl::startAovCompile(std::shared_ptr<const gpu::MdlShaderCode> const& base, uint32_t features)
+void MetalDevice::Impl::startAovCompile(std::shared_ptr<const gpu::MdlShaderCode> const& base, uint64_t features)
 {
     std::vector<std::thread> finished;
     {
@@ -2109,7 +2109,7 @@ void MetalDevice::Impl::joinAovCompiles(std::shared_ptr<const gpu::MdlShaderCode
     for (auto& worker : workers) worker.join();
 }
 
-bool MetalDevice::Impl::compileKernel(gpu::MdlShaderCode const& code, uint32_t features, bool lightAovs,
+bool MetalDevice::Impl::compileKernel(gpu::MdlShaderCode const& code, uint64_t features, bool lightAovs,
                                       id<MTLComputePipelineState>* result, std::string* error)
 {
     std::string source;
@@ -2472,7 +2472,7 @@ std::shared_ptr<const gpu::MdlShaderCode> MetalDevice::Impl::layoutCode(std::vec
     return KernelShaderCode(materials);
 }
 
-bool MetalDevice::Impl::compileLayout(gpu::MdlShaderCode const& code, uint32_t features, bool lightAovs,
+bool MetalDevice::Impl::compileLayout(gpu::MdlShaderCode const& code, uint64_t features, bool lightAovs,
                                       id<MTLComputePipelineState>* state,
                                       std::shared_ptr<const CallablePipeline>* calls, std::string* error)
 {
@@ -2498,7 +2498,7 @@ bool MetalDevice::Impl::compileLayout(gpu::MdlShaderCode const& code, uint32_t f
 }
 
 #if PRISM_HAS_METAL_IRCONVERTER
-bool MetalDevice::Impl::compileCallables(gpu::MdlShaderCode const& code, uint32_t features, bool lightAovs,
+bool MetalDevice::Impl::compileCallables(gpu::MdlShaderCode const& code, uint64_t features, bool lightAovs,
                                          std::shared_ptr<const CallablePipeline>* result, std::string* error)
 {
     auto const start = Clock::now();
@@ -2704,7 +2704,7 @@ bool MetalDevice::Impl::compileCallables(gpu::MdlShaderCode const& code, uint32_
 }
 #endif // PRISM_HAS_METAL_IRCONVERTER
 
-bool MetalDevice::Impl::compileSpirvCrossCallables(gpu::MdlShaderCode const& code, uint32_t features,
+bool MetalDevice::Impl::compileSpirvCrossCallables(gpu::MdlShaderCode const& code, uint64_t features,
                                                    bool lightAovs, std::shared_ptr<const CallablePipeline>* result,
                                                    std::string* error)
 {
@@ -3567,7 +3567,7 @@ void MetalDevice::PrepareAhead(SceneManager& scene)
     const auto code = m_impl->layoutCode(data.mdlMaterials, /*track=*/false, nullptr);
     if (!code->success) return;
     gpu::ApplyMdlShaderCode(data, *code);
-    const uint32_t features = gpu::SceneKernelFeatures(data, *code, /*textureFeedback=*/false) |
+    const uint64_t features = gpu::SceneKernelFeatures(data, *code, /*textureFeedback=*/false) |
         gpu::ForcedKernelFeatures();
     std::string error;
     id<MTLComputePipelineState> state = nil;
@@ -3633,7 +3633,7 @@ bool MetalDevice::ExpectLightAovs()
 {
     if (m_impl->expectAovs.exchange(true)) return true;
     std::shared_ptr<const gpu::MdlShaderCode> compiling;
-    uint32_t features = 0;
+    uint64_t features = 0;
     {
         std::lock_guard lock(m_impl->aovCompileMutex);
         compiling = m_impl->kernelCompiling;

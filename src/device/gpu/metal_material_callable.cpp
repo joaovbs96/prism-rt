@@ -11,7 +11,7 @@
 
 namespace prism::device::gpu {
 
-bool MetalMaterialCallableSource(prism::material::MdlProgramCode const& program, uint32_t features,
+bool MetalMaterialCallableSource(prism::material::MdlProgramCode const& program, uint64_t features,
                                  std::string* source, std::string* error)
 {
     std::string fp32;
@@ -32,7 +32,7 @@ bool MetalMaterialCallableSource(prism::material::MdlProgramCode const& program,
     return true;
 }
 
-bool MetalKernelSource(std::string const& mdlCode, prism::material::ProgramForm form, uint32_t features,
+bool MetalKernelSource(std::string const& mdlCode, prism::material::ProgramForm form, uint64_t features,
                        bool lightAovs, bool spirvCross, std::string const& salt, std::string* source,
                        std::string* error)
 {
@@ -51,7 +51,7 @@ bool MetalKernelSource(std::string const& mdlCode, prism::material::ProgramForm 
 }
 
 bool MetalCallingKernelSource(bool functions, bool nestedDielectrics, bool varyingEmitters, bool lightAovs,
-                              uint32_t features, std::string const& salt, std::string* source, std::string* error)
+                              uint64_t features, std::string const& salt, std::string* source, std::string* error)
 {
     std::string body;
     if (!AssembleShader("gpu/kernel.hlsl", {functions ? "gpu/metal_spirv" : "gpu/metal"}, std::string(), &body,
@@ -66,7 +66,7 @@ bool MetalCallingKernelSource(bool functions, bool nestedDielectrics, bool varyi
     return true;
 }
 
-bool MetalMaterialFunctionSource(prism::material::MdlProgramCode const& program, uint32_t features,
+bool MetalMaterialFunctionSource(prism::material::MdlProgramCode const& program, uint64_t features,
                                  std::string const& salt, std::string* source, std::string* error)
 {
     std::string fp32;

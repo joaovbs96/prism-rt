@@ -54,7 +54,7 @@ namespace prism::device {
 // costProfile: the cost profile variant (vulkan_cost_profile.h); the size
 // decisions use the kernel without it. form: MdlShaderCode::form of mdlCode.
 bool AssembleVulkanKernel(std::string const& mdlCode, std::string* source, std::string* error, bool lightAovs,
-                          uint32_t kernelFeatures, bool costProfile, prism::material::ProgramForm form)
+                          uint64_t kernelFeatures, bool costProfile, prism::material::ProgramForm form)
 {
     if (!gpu::AssembleShader("gpu/kernel.hlsl", {"gpu/vulkan"}, mdlCode, source, error, costProfile,
                              (kernelFeatures & gpu::kFeatureVolumes) != 0u))
@@ -94,7 +94,7 @@ static bool BackgroundKernelSetting()
 
 bool CompileVulkanKernel(std::string const& mdlCode, std::vector<uint32_t>* spirv, std::string* error,
                          uint32_t programCount, bool lightAovs, std::atomic<bool> const* cancel,
-                         uint32_t kernelFeatures, prism::material::ProgramForm form)
+                         uint64_t kernelFeatures, prism::material::ProgramForm form)
 {
     std::string source;
     if (!AssembleVulkanKernel(mdlCode, &source, error, lightAovs, kernelFeatures, vulkan::CostProfileActive(), form))
@@ -319,7 +319,7 @@ bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCo
     // are compiled out of the kernel or raygen shader. An edit that turns
     // one on (an analytic light added, a material given a cutout) builds
     // the pipeline again.
-    const uint32_t features = gpu::SceneKernelFeatures(*data, code, streamScene && !data->images.empty()) |
+    const uint64_t features = gpu::SceneKernelFeatures(*data, code, streamScene && !data->images.empty()) |
         gpu::ForcedKernelFeatures();
     if (keyedCode != shared) {
         keyedCode = shared;
@@ -831,7 +831,7 @@ bool VulkanDevice::Impl::buildCallablePipeline(std::shared_ptr<const gpu::MdlSha
         (reorder != vulkan::ReorderMode::Off ? std::string("|reorder-") + vulkan::ReorderModeName(reorder) : "") +
         (code.varyingEmitters ? "|emitters" : "") + (code.lightAovs ? "|aovs" : "") +
         (code.nestedDielectrics ? "|nested" : "") +
-        (code.kernelFeatures != gpu::kAllKernelFeatures ? std::format("|features{:x}", code.kernelFeatures) : "");
+        (code.kernelFeatures != gpu::kAllKernelFeatures ? "|features" + gpu::KernelFeatureText(code.kernelFeatures) : "");
     std::cerr << std::format("PrismRT Vulkan: {} MDL programs as callable shaders ({}){}{}{}\n", code.programCount,
                              reason,
                              reorder == vulkan::ReorderMode::Off       ? ""

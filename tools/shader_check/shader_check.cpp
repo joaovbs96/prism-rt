@@ -84,15 +84,15 @@ const char* TargetName(HlslTarget target)
 // but one (each texture coordinate set count too). Features that only remove
 // code compile out under `#if`; these sets reach every such block once with
 // and once without its feature.
-std::vector<std::pair<std::string, uint32_t>> FeatureSets(bool eachOff)
+std::vector<std::pair<std::string, uint64_t>> FeatureSets(bool eachOff)
 {
-    std::vector<std::pair<std::string, uint32_t>> sets = {{"all", kAllKernelFeatures}, {"none", 0u}};
+    std::vector<std::pair<std::string, uint64_t>> sets = {{"all", kAllKernelFeatures}, {"none", 0u}};
     if (!eachOff) return sets;
     std::set<std::string> seen;
-    for (uint32_t bit = 0; bit < 32; ++bit) {
-        const uint32_t mask = 1u << bit;
+    for (uint32_t bit = 0; bit < 64; ++bit) {
+        const uint64_t mask = 1ull << bit;
         if ((kFeatureTextureSpaces & mask) != 0u) continue;
-        const uint32_t features = kAllKernelFeatures & ~mask;
+        const uint64_t features = kAllKernelFeatures & ~mask;
         const std::string defines = KernelFeatureDefines(features);
         // Bits that are no feature add no define.
         if (defines.empty() || !seen.insert(defines).second) continue;
@@ -105,13 +105,13 @@ std::vector<std::pair<std::string, uint32_t>> FeatureSets(bool eachOff)
 
 // The feature sets beyond the full kernel: cubic curves, and volumes (none in a
 // build without NanoVDB's headers).
-std::vector<std::pair<std::string, uint32_t>> OptionalFeatureSets()
+std::vector<std::pair<std::string, uint64_t>> OptionalFeatureSets()
 {
-    std::vector<std::pair<std::string, uint32_t>> sets = {
+    std::vector<std::pair<std::string, uint64_t>> sets = {
         {"cubic-curves", kAllKernelFeatures | kFeatureCubicCurves},
         {"cubic-curves-only", kFeatureCurves | kFeatureCubicCurves}};
     if (!prism::volume::Supported()) return sets;
-    constexpr uint32_t materials = kFeatureVolumes | kFeatureVolumeMaterials;
+    constexpr uint64_t materials = kFeatureVolumes | kFeatureVolumeMaterials;
     sets.insert(sets.end(), {{"volumes", kAllKernelFeatures | kFeatureVolumes},
                              {"volumes-only", kFeatureVolumes},
                              {"volume-materials", kAllKernelFeatures | materials},

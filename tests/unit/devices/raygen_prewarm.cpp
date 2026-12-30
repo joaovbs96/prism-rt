@@ -43,14 +43,14 @@ void check(bool condition, std::string const& message)
 // The kernel features a front end's outlook decides (the others come from
 // the materials: cutouts, media, texture feedback).
 using namespace prism::device::gpu;
-constexpr uint32_t kSceneFeatures = kFeatureSpheres | kFeatureCulling | kFeatureLightLinking | kFeatureLightLobes |
+constexpr uint64_t kSceneFeatures = kFeatureSpheres | kFeatureCulling | kFeatureLightLinking | kFeatureLightLobes |
     kFeatureAnalyticLights | kFeatureShapedLights | kFeatureTexturedLights | kFeatureMultipleDomes | kFeatureMotion;
 
 // Loads `path`; returns the varying-emission notes it raised, the materials
 // of varying emission it holds, and the scene-level kernel features of its
 // GPU scene and of the outlook its loader noted.
-void Load(const char* path, uint64_t* notes, size_t* varying, size_t* materials, uint32_t* features = nullptr,
-          uint32_t* predicted = nullptr)
+void Load(const char* path, uint64_t* notes, size_t* varying, size_t* materials, uint64_t* features = nullptr,
+          uint64_t* predicted = nullptr)
 {
     using namespace prism;
     using namespace prism::device;
@@ -89,10 +89,10 @@ void CheckGltf(const char* path, bool honorDoubleSided)
     SceneManager& scene = detail::SceneAccess::committed(api);
     scene.honorDoubleSided = honorDoubleSided; // as a session with that setting
     const gpu::GpuSceneData data = gpu::BuildGpuScene(scene);
-    const uint32_t features = gpu::SceneKernelFeatures(data, gpu::MdlShaderCode{}, false) & kSceneFeatures;
+    const uint64_t features = gpu::SceneKernelFeatures(data, gpu::MdlShaderCode{}, false) & kSceneFeatures;
     const auto notes = signal->Current();
     check(notes.scene.has_value(), std::string(path) + ": the commit noted the scene's outlook");
-    const uint32_t predicted = gpu::PredictedKernelFeatures(notes, false, false, false, false) & kSceneFeatures;
+    const uint64_t predicted = gpu::PredictedKernelFeatures(notes, false, false, false, false) & kSceneFeatures;
     std::cout << std::format("{} (honorDoubleSided {}): scene-level features absent {}, predicted absent {}\n", path,
                              honorDoubleSided, AbsentKernelFeatures(features | ~kSceneFeatures),
                              AbsentKernelFeatures(predicted | ~kSceneFeatures));
@@ -117,7 +117,7 @@ void CheckEmittersBesideDome(const char* path)
 {
     using namespace prism;
     using namespace prism::device;
-    constexpr uint32_t kDomeTable = kFeatureSamplingOptions | kFeatureFusedLights;
+    constexpr uint64_t kDomeTable = kFeatureSamplingOptions | kFeatureFusedLights;
     SceneOutlook dome;
     dome.domes = 1;
     check((gpu::PredictedKernelFeatures(dome, false, false, false, false) & kDomeTable) == 0u,
@@ -131,8 +131,8 @@ void CheckEmittersBesideDome(const char* path)
     prism::Scene api = renderer.createScene();
     SceneManager& scene = prism::test::LoadUsd(api, path);
     const gpu::GpuSceneData data = gpu::BuildGpuScene(scene);
-    const uint32_t features = gpu::SceneKernelFeatures(data, gpu::MdlShaderCode{}, false) & kDomeTable;
-    const uint32_t predicted = gpu::PredictedKernelFeatures(signal->Current(), false, false, false, false) & kDomeTable;
+    const uint64_t features = gpu::SceneKernelFeatures(data, gpu::MdlShaderCode{}, false) & kDomeTable;
+    const uint64_t predicted = gpu::PredictedKernelFeatures(signal->Current(), false, false, false, false) & kDomeTable;
     std::cout << std::format("{}: dome table features absent {}, predicted absent {}\n", path,
                              AbsentKernelFeatures(features | ~kDomeTable),
                              AbsentKernelFeatures(predicted | ~kDomeTable));
@@ -143,21 +143,21 @@ void CheckEmittersBesideDome(const char* path)
 
 // Dispersion, manifold next-event estimation and fused light samples: the
 // notes predict what the committed scene gets. Returns those it gets.
-uint32_t CheckSampling(const char* path)
+uint64_t CheckSampling(const char* path)
 {
     using namespace prism;
     using namespace prism::device;
-    constexpr uint32_t kSampling = kFeatureDispersion | kFeatureMnee | kFeatureFusedLights;
+    constexpr uint64_t kSampling = kFeatureDispersion | kFeatureMnee | kFeatureFusedLights;
     // A renderer of its own: the notes outlive scenes.
     Renderer renderer(prism::test::TestRendererOptions());
     auto const& signal = renderer.context()->varyingEmitters();
     prism::Scene api = renderer.createScene();
     SceneManager& scene = prism::test::LoadUsd(api, path);
     const gpu::GpuSceneData data = gpu::BuildGpuScene(scene);
-    uint32_t features = gpu::SceneKernelFeatures(data, gpu::MdlShaderCode{}, false) & kSampling;
+    uint64_t features = gpu::SceneKernelFeatures(data, gpu::MdlShaderCode{}, false) & kSampling;
     for (auto const* material : data.mdlMaterials)
         if (material->dispersive()) features |= kFeatureDispersion;
-    const uint32_t predicted = gpu::PredictedKernelFeatures(signal->Current(), false, false, false, false) & kSampling;
+    const uint64_t predicted = gpu::PredictedKernelFeatures(signal->Current(), false, false, false, false) & kSampling;
     std::cout << std::format("{}: sampling features absent {}, predicted absent {}\n", path,
                              AbsentKernelFeatures(features | ~kSampling), AbsentKernelFeatures(predicted | ~kSampling));
     check(predicted == features, std::string(path) + ": the notes predict its sampling features");
@@ -226,7 +226,7 @@ int main(int argc, char** argv)
             CheckGltf(argv[i], true);
             continue;
         }
-        uint32_t features = 0, predicted = 0;
+        uint64_t features = 0, predicted = 0;
         Load(argv[i], &notes, &varying, &materials, &features, &predicted);
         std::cout << std::format("{}: scene-level features absent {}, predicted absent {}\n", argv[i],
                                  AbsentKernelFeatures(features | ~kSceneFeatures),
@@ -241,7 +241,7 @@ int main(int argc, char** argv)
     gSignal->Unsubscribe(token);
     gRenderer.reset();
     if (domeEmitters) CheckEmittersBesideDome(domeEmitters);
-    uint32_t seen = 0;
+    uint64_t seen = 0;
     for (const char* path : sampling) seen |= CheckSampling(path);
     if (!sampling.empty())
         check(seen == (kFeatureDispersion | kFeatureMnee | kFeatureFusedLights), "the scenes have every sampling feature");

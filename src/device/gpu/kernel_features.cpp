@@ -5,7 +5,9 @@
 #include "integrator/sample_types.h"
 #include "scene/volume_grid.h"
 
+#include <algorithm>
 #include <cstdlib>
+#include <format>
 #include <iostream>
 #include <iterator>
 #include <string_view>
@@ -15,7 +17,7 @@ namespace prism::device::gpu {
 namespace {
 
 struct FeatureName {
-    uint32_t bit;
+    uint64_t bit;
     const char* name;   // PRISM_GPU_KERNEL_FEATURES, logs
     const char* define; // shaders/integrator/features.h
 };
@@ -56,22 +58,26 @@ constexpr FeatureName kKernelFeatures[] = {
 // The HLSL side takes its PRISM_FEATURE_* values from the table above
 // (KernelFeatureDefines), so these checks cover it.
 namespace feature_bits {
-constexpr uint32_t kBits[] = {
+constexpr uint64_t kBits[] = {
     kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves, kFeatureVolumes, kFeatureVolumeMaterials, kFeatureCubicCurves, kFeatureNeutralBackdrop, kFeatureShadowCatcher, kFeatureTransparentBackground,
 };
-constexpr bool Disjoint(uint32_t const* bits, size_t count, uint32_t mask)
+template<class Bits> constexpr bool Disjoint(Bits const* bits, size_t count, Bits mask)
 {
-    uint32_t seen = mask;
+    Bits seen = mask;
     for (size_t i = 0; i < count; ++i) {
         if (bits[i] == 0u || (bits[i] & (bits[i] - 1u)) != 0u || (seen & bits[i]) != 0u) return false;
         seen |= bits[i];
     }
     return true;
 }
-static_assert(Disjoint(kBits, std::size(kBits), kFeatureTextureSpaces),
+static_assert(Disjoint(kBits, std::size(kBits), uint64_t(kFeatureTextureSpaces)),
               "kernel feature bits must be single bits, pairwise distinct, and outside kFeatureTextureSpaces");
-static_assert(kFeatureTextureSpaces == (3u << kFeatureTextureSpacesShift), "texture spaces occupy two bits");
+static_assert(kFeatureTextureSpaces == (3ull << kFeatureTextureSpacesShift), "texture spaces occupy two bits");
 static_assert(MdlShaderCode::kAllFeatures == kAllKernelFeatures, "material code starts with the full kernel's features");
+// Only a feature the full kernel has can be absent: SceneKernelFeatures starts from kAllKernelFeatures.
+static_assert(std::all_of(std::begin(kKernelFeatures), std::end(kKernelFeatures),
+                          [](FeatureName const& feature) { return (kAllKernelFeatures & feature.bit) != 0u; }),
+              "every feature of the table is in kAllKernelFeatures");
 
 // The flag bits of GpuMaterial::info.w (shaders/shared/prism_gpu_types.h,
 // shared with the shaders).
@@ -93,11 +99,11 @@ static_assert(Disjoint(kFrameBits, std::size(kFrameBits), 0u),
 
 } // namespace
 
-uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code, bool textureFeedback)
+uint64_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code, bool textureFeedback)
 {
     // Unknown bits stay set: only the features tested here can be absent.
-    uint32_t features = kAllKernelFeatures;
-    auto absent = [&](uint32_t bit, bool used) {
+    uint64_t features = kAllKernelFeatures;
+    auto absent = [&](uint64_t bit, bool used) {
         if (!used) features &= ~bit;
     };
     // Curve prototypes keep their records in the spheres' array too.
@@ -174,13 +180,13 @@ uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
     return features;
 }
 
-uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene, bool media, bool materialCutouts,
+uint64_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene, bool media, bool materialCutouts,
                                  bool images, bool streaming, bool scattering, bool thinWalls, bool emitters,
                                  bool dispersive, bool mnee)
 {
     const prism::SceneOutlook outlook = scene.value_or(prism::SceneOutlook{});
-    uint32_t features = kAllKernelFeatures;
-    auto absent = [&](uint32_t bit, bool used) {
+    uint64_t features = kAllKernelFeatures;
+    auto absent = [&](uint64_t bit, bool used) {
         if (!used) features &= ~bit;
     };
     absent(kFeatureSpheres, outlook.spheres);
@@ -229,7 +235,7 @@ uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene
     return features;
 }
 
-uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& notes, bool media, bool images,
+uint64_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& notes, bool media, bool images,
                                  bool streaming, bool scattering)
 {
     std::optional<prism::SceneOutlook> scene = notes.scene;
@@ -248,12 +254,12 @@ uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& not
     const bool transparent = notes.settings && notes.settings->hiddenDome && (notes.interiors || notes.thinWalls);
     return PredictedKernelFeatures(scene, media, notes.cutouts, images, streaming, scattering, notes.thinWalls,
                                    notes.emitters || notes.varyingEmitters > 0, notes.dispersive, mnee) |
-        (transparent ? uint32_t(kFeatureTransparentBackground) : 0u);
+        (transparent ? uint64_t(kFeatureTransparentBackground) : 0u);
 }
 
-uint32_t MediaKernelFeatures(bool media, bool scattering, bool guiding)
+uint64_t MediaKernelFeatures(bool media, bool scattering, bool guiding)
 {
-    uint32_t features = kAllKernelFeatures;
+    uint64_t features = kAllKernelFeatures;
     if (!media) features &= ~kFeatureMedia;
     if (!(media && scattering)) features &= ~kFeatureMediumScattering;
     if (!(media && scattering && guiding)) features &= ~kFeatureMediumGuiding;
@@ -283,7 +289,7 @@ bool KeepMediumGuiding()
     return GpuMediumGuidingEnabled() || !omit;
 }
 
-std::string KernelFeatureDefines(uint32_t features)
+std::string KernelFeatureDefines(uint64_t features)
 {
     std::string defines;
     for (auto const& feature : kKernelFeatures)
@@ -296,7 +302,7 @@ std::string KernelFeatureDefines(uint32_t features)
     return defines;
 }
 
-std::string AbsentKernelFeatures(uint32_t features)
+std::string AbsentKernelFeatures(uint64_t features)
 {
     std::string names;
     for (auto const& feature : kKernelFeatures)
@@ -307,13 +313,15 @@ std::string AbsentKernelFeatures(uint32_t features)
     return names.empty() ? "none" : names;
 }
 
-uint32_t ForcedKernelFeatures()
+std::string KernelFeatureText(uint64_t features) { return std::format("{:x}", features); }
+
+uint64_t ForcedKernelFeatures()
 {
-    static const uint32_t forced = [] {
+    static const uint64_t forced = []() -> uint64_t {
         const char* value = std::getenv("PRISM_GPU_KERNEL_FEATURES");
         if (!value || !*value) return 0u;
         const std::string_view text(value);
-        uint32_t bits = 0;
+        uint64_t bits = 0;
         size_t start = 0;
         while (start <= text.size()) {
             const size_t end = std::min(text.find(',', start), text.size());

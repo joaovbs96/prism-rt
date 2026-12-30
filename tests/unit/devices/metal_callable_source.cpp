@@ -43,7 +43,7 @@ int main(int argc, char** argv)
     const std::regex precise(R"(\bprecise\s+)");
     // The DXIL of a program's callable with the kernel's `features`, and of
     // the same source with every `precise` removed.
-    auto compile = [&](size_t p, uint32_t features, std::vector<char>* dxil, std::vector<char>* imprecise) {
+    auto compile = [&](size_t p, uint64_t features, std::vector<char>* dxil, std::vector<char>* imprecise) {
         std::string source, error;
         const bool ok = MetalMaterialCallableSource(*code.programs[p], features, &source, &error) &&
                         CompileHlsl(source, HlslTarget::Dxil, ShaderCacheDirectory("test"), dxil, &error,

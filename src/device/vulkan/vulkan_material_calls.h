@@ -197,7 +197,7 @@ PRISM_INTERNAL_API std::string PersistentThreadsDefine();
 // one trace launch takes several consecutive samples of each pixel, as the compute kernel does.
 bool CallableSampleBatchesSetting();
 // The kernel define of hardware culling for a kernel with `kernelFeatures` (empty when off).
-std::string HardwareCullingDefine(uint32_t kernelFeatures);
+std::string HardwareCullingDefine(uint64_t kernelFeatures);
 // Whether to print the driver's per-shader statistics (PRISM_VULKAN_PIPELINE_STATS=1).
 bool PipelineStatisticsSetting();
 // How long one wait for a GPU submission may take before the device counts
@@ -231,7 +231,7 @@ bool PipelineCacheDataMatches(std::vector<char> const& data, VkPhysicalDevicePro
 // kernel features compiled in (MdlShaderCode::kernelFeatures).
 PRISM_INTERNAL_API bool RaygenSource(ReorderMode reorder, uint32_t programs, bool varyingEmitters,
                                      std::string* source, std::string* error, bool lightAovs = false,
-                                     bool nestedDielectrics = false, uint32_t kernelFeatures = gpu::kAllKernelFeatures);
+                                     bool nestedDielectrics = false, uint64_t kernelFeatures = gpu::kAllKernelFeatures);
 // A program is one callable (Whole: the BSDF sample, evaluations and medium,
 // the cutout and emission queries) or, when its code is large, two: Sample
 // (the BSDF sample and medium, the cutout and emission queries) and Evaluate

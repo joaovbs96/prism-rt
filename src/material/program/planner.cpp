@@ -46,7 +46,7 @@ const char* LayoutName(Layout layout)
     return "kernel";
 }
 
-SetKey SetKeyOf(Layout layout, std::span<ProgramKey const> programs, uint32_t kernelFeatures)
+SetKey SetKeyOf(Layout layout, std::span<ProgramKey const> programs, uint64_t kernelFeatures)
 {
     // The program keys and the other fields as one text: ProgramKeyOf's two lanes.
     std::string text;
@@ -62,7 +62,7 @@ SetKey SetKeyOf(Layout layout, std::span<ProgramKey const> programs, uint32_t ke
     return SetKey{ProgramKeyOf(text).digest};
 }
 
-void SealProgramSet(ProgramSetPlan& plan, std::vector<ProgramKey> programs, uint32_t kernelFeatures)
+void SealProgramSet(ProgramSetPlan& plan, std::vector<ProgramKey> programs, uint64_t kernelFeatures)
 {
     plan.programs = std::move(programs);
     plan.kernelFeatures = kernelFeatures;

@@ -124,7 +124,7 @@ private:
 // build's shader check): with lightAovs the light AOV variant, the kernel
 // features compiled in, the cost profile variant, and the code's form.
 PRISM_INTERNAL_API bool AssembleVulkanKernel(std::string const& mdlCode, std::string* source, std::string* error,
-                                             bool lightAovs = false, uint32_t kernelFeatures = gpu::kAllKernelFeatures,
+                                             bool lightAovs = false, uint64_t kernelFeatures = gpu::kAllKernelFeatures,
                                              bool costProfile = false,
                                              prism::material::ProgramForm form =
                                                  prism::material::ProgramForm::HlslSource);
@@ -134,7 +134,7 @@ PRISM_INTERNAL_API bool AssembleVulkanKernel(std::string const& mdlCode, std::st
 // kernelFeatures: the kernel features compiled in (gpu/kernel_features.h).
 PRISM_INTERNAL_API bool CompileVulkanKernel(std::string const& mdlCode, std::vector<uint32_t>* spirv, std::string* error,
                          uint32_t programCount = 0, bool lightAovs = false,
-                         std::atomic<bool> const* cancel = nullptr, uint32_t kernelFeatures = gpu::kAllKernelFeatures,
+                         std::atomic<bool> const* cancel = nullptr, uint64_t kernelFeatures = gpu::kAllKernelFeatures,
                          prism::material::ProgramForm form = prism::material::ProgramForm::HlslSource);
 
 // Diagnostics without a Vulkan device: the GPU programs of the scene's materials and their SPIR-V sizes.

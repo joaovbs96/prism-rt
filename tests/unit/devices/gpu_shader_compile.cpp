@@ -235,12 +235,12 @@ int main(int argc, char** argv)
         }
         {
             check(KernelFeatureDefines(kAllKernelFeatures).empty(), "every feature adds no define");
-            std::vector<uint32_t> variants = {0u};
-            for (uint32_t bit = 1u; bit <= kFeatureMediumGuiding; bit <<= 1u)
+            std::vector<uint64_t> variants = {0u};
+            for (uint64_t bit = 1u; bit <= kFeatureMediumGuiding; bit <<= 1u)
                 variants.push_back(kAllKernelFeatures & ~bit);
             for (uint32_t index = 0; index < variants.size(); ++index) {
                 if (!wantFeatures(index)) continue;
-                const uint32_t features = variants[index];
+                const uint64_t features = variants[index];
                 MdlShaderCode variant = code;
                 variant.kernelFeatures = features;
                 std::vector<std::string> sources;

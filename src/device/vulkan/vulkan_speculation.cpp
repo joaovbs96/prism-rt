@@ -82,7 +82,7 @@ void ReportVulkanPrograms(SceneManager& scene, std::ostream& out,
     // prepareMaterials decides them).
     GpuSceneData applied = data;
     gpu::ApplyMdlShaderCode(applied, code);
-    const uint32_t features = gpu::SceneKernelFeatures(
+    const uint64_t features = gpu::SceneKernelFeatures(
         applied, code, StreamingEnabled() && scene.textureStreaming && !applied.images.empty()) |
         gpu::ForcedKernelFeatures();
     // The reorder mode of a device with VK_NV_ray_tracing_invocation_reorder.

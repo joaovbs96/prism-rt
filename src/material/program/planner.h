@@ -36,7 +36,7 @@ struct SetKey {
     std::array<uint64_t, 2> digest{};
     auto operator<=>(SetKey const&) const = default;
 };
-PRISM_INTERNAL_API SetKey SetKeyOf(Layout layout, std::span<ProgramKey const> programs, uint32_t kernelFeatures);
+PRISM_INTERNAL_API SetKey SetKeyOf(Layout layout, std::span<ProgramKey const> programs, uint64_t kernelFeatures);
 
 // Set-level facts the device measures before planning.
 struct ProgramSetFacts {
@@ -58,7 +58,7 @@ struct ProgramSetPlan {
     uint32_t materials = 0;          // materials of the set
     // Once the set's code exists (SealProgramSet); the layout changes below keep key current.
     std::vector<ProgramKey> programs;    // dispatch order
-    uint32_t kernelFeatures = 0;
+    uint64_t kernelFeatures = 0;
     SetKey key;
 };
 
@@ -79,7 +79,7 @@ PRISM_INTERNAL_API ProgramSetPlan PlanProgramSet(size_t materials, DeviceMateria
 // The link unit's kernel took callables (KernelTakesCallables or a failed compile).
 PRISM_INTERNAL_API void MoveToCallables(ProgramSetPlan& plan, std::string reason);
 // The programs of the set's code and the kernel features it compiles with.
-PRISM_INTERNAL_API void SealProgramSet(ProgramSetPlan& plan, std::vector<ProgramKey> programs, uint32_t kernelFeatures);
+PRISM_INTERNAL_API void SealProgramSet(ProgramSetPlan& plan, std::vector<ProgramKey> programs, uint64_t kernelFeatures);
 
 // Early, while the materials load: whether speculative callables start.
 struct EarlySet {
@@ -101,7 +101,7 @@ PRISM_INTERNAL_API EarlyPlan PlanEarly(EarlySet const& set, DeviceMaterialCaps c
 struct SpeculatedSet {
     Layout layout = Layout::Kernel;
     std::vector<ProgramKey> programs;
-    std::optional<uint32_t> kernelFeatures;
+    std::optional<uint64_t> kernelFeatures;
 };
 // Empty when the sealed plan is what was speculated, else the first part that
 // differs: "layout", "programs" (a callable not started early) or "kernel_features".

@@ -5,6 +5,8 @@
 // callables, set keys and speculation misses.
 //   prism_material_planner_test
 #include "material/program/planner.h"
+#include <array>
+#include <cstdint>
 
 #include <iostream>
 #include <string>
@@ -329,6 +331,17 @@ void SetKeys()
     check(key != SetKeyOf(Layout::Callables, ba, 0x3u), "set key: dispatch order");
     check(key != SetKeyOf(Layout::Callables, std::vector<ProgramKey>{a}, 0x3u), "set key: programs");
     check(key != SetKeyOf(Layout::Callables, ab, 0x1u), "set key: kernel features");
+    // Features above bit 31 count, and the keys of sets without one keep their value.
+    const uint64_t above = 1ull << 40;
+    check(key != SetKeyOf(Layout::Callables, ab, above | 0x3u), "set key: a kernel feature above bit 31");
+    check(SetKeyOf(Layout::Callables, ab, above) != SetKeyOf(Layout::Callables, ab, above << 1),
+          "set key: two kernel features above bit 31");
+    check(key.digest == std::array<uint64_t, 2>{0x6ff44fdda5ffd2cfull, 0xdf9e0ea85cc5fceeull}, "set key: its value");
+    ProgramSetPlan wide;
+    wide.layout = Layout::Callables;
+    SealProgramSet(wide, ab, above | 0x3u);
+    check(wide.kernelFeatures == (above | 0x3u) && wide.key == SetKeyOf(Layout::Callables, ab, above | 0x3u),
+          "sealed key with a kernel feature above bit 31");
     check(std::string(LayoutName(Layout::Kernel)) == "kernel" && std::string(LayoutName(Layout::Callables)) == "callables",
           "layout names");
 
@@ -343,7 +356,7 @@ void SetKeys()
 void SpeculationMisses()
 {
     const ProgramKey a = ProgramKeyOf("a"), b = ProgramKeyOf("b");
-    auto sealed = [&](Layout layout, std::vector<ProgramKey> programs, uint32_t features) {
+    auto sealed = [&](Layout layout, std::vector<ProgramKey> programs, uint64_t features) {
         ProgramSetPlan plan;
         plan.layout = layout;
         SealProgramSet(plan, std::move(programs), features);
@@ -362,6 +375,8 @@ void SpeculationMisses()
     bet.kernelFeatures = 1u;
     check(SpeculationMiss(bet, sealed(Layout::Callables, {a}, 1u)).empty(), "predicted features");
     check(SpeculationMiss(bet, sealed(Layout::Callables, {a}, 3u)) == "kernel_features", "mispredicted features");
+    check(SpeculationMiss(bet, sealed(Layout::Callables, {a}, (1ull << 32) | 1u)) == "kernel_features",
+          "a mispredicted feature above bit 31");
 }
 
 } // namespace

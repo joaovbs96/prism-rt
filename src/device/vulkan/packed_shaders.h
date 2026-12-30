@@ -18,10 +18,12 @@ namespace prism::device::vulkan {
 struct RaygenVariant {
     ReorderMode reorder = ReorderMode::Off;
     bool varyingEmitters = false, nestedDielectrics = false, lightAovs = false;
-    uint32_t kernelFeatures = 0;
+    uint64_t kernelFeatures = 0;
 };
 // The raygen shaders of the pack (kSceneSets in packed_shaders.cpp).
 PRISM_INTERNAL_API std::vector<RaygenVariant> PackedRaygens();
+// PackedSource::name of one of them.
+PRISM_INTERNAL_API std::string PackedRaygenName(RaygenVariant const& variant);
 
 struct PackedSource {
     std::string name, source;

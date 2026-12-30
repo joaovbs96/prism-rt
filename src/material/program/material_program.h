@@ -46,7 +46,7 @@ struct ProgramTraits {
     bool varyingEmission = false, backfaceEmission = false, cutout = false;
     bool mayEnterInterior = false, reflectionOnly = false;
     uint32_t textureSpaces = 1;           // texture coordinate sets read (1 .. kMaxTextureSpaces)
-    uint32_t kernelFeatures = 0;          // kernel_features.h bits the program needs
+    uint64_t kernelFeatures = 0;          // kernel_features.h bits the program needs
     size_t kernelBytesEstimate = 0;       // its contribution to a compute kernel
 };
 

@@ -27,51 +27,53 @@ namespace prism::device::gpu {
 struct GpuSceneData;
 using prism::material::MdlShaderCode;
 
-enum KernelFeature : uint32_t {
-    kFeatureSpheres = 1u << 0,          // PRISM_FEATURE_SPHERES: analytic spheres
-    kFeatureCulling = 1u << 1,          // PRISM_FEATURE_CULLING: prism:geometry:honorDoubleSided
-    kFeatureCutouts = 1u << 2,          // PRISM_FEATURE_CUTOUTS: shadow rays through non-opaque geometry
-    kFeatureLightLinking = 1u << 3,     // PRISM_FEATURE_LIGHT_LINKING
-    kFeatureLightLobes = 1u << 4,       // PRISM_FEATURE_LIGHT_LOBES: UsdLux diffuse/specular multipliers
-    kFeatureAnalyticLights = 1u << 5,   // PRISM_FEATURE_ANALYTIC_LIGHTS
-    kFeatureShapedLights = 1u << 6,     // PRISM_FEATURE_SHAPED_LIGHTS: UsdLuxShapingAPI, IES
-    kFeatureTexturedLights = 1u << 7,   // PRISM_FEATURE_TEXTURED_LIGHTS
-    kFeatureMultipleDomes = 1u << 8,    // PRISM_FEATURE_MULTIPLE_DOMES
-    kFeatureMedia = 1u << 9,            // PRISM_FEATURE_MEDIA: random walks in media
-    kFeatureTextureFeedback = 1u << 10, // PRISM_FEATURE_TEXTURE_FEEDBACK: texture streaming feedback
-    kFeatureMotion = 1u << 11,          // PRISM_FEATURE_MOTION: motion blur's per-pass animation_time
-    kFeatureMediumScattering = 1u << 12, // PRISM_FEATURE_MEDIUM_SCATTERING: media that scatter
-    kFeatureMediumGuiding = 1u << 13,   // PRISM_FEATURE_MEDIUM_GUIDING: boundary probes, exit lights
-    kFeatureSamplingOptions = 1u << 14, // PRISM_FEATURE_SAMPLING_OPTIONS: an opt-in sampling setting is on
-    kFeatureDispersion = 1u << 15,      // PRISM_FEATURE_DISPERSION: some material's IOR disperses
-    kFeatureMatchedBoundary = 1u << 20, // PRISM_FEATURE_MATCHED_BOUNDARY: scattering media with delta lights, or with medium guiding behind a boundary that may be index-matched
-    kFeaturePhaseLobes = 1u << 19,      // PRISM_FEATURE_PHASE_LOBES: some medium's phase function has two lobes
-    kFeatureFusedLights = 1u << 18,     // PRISM_FEATURE_FUSED_LIGHTS: some vertex may sample several lights
-    kFeatureThinWalls = 1u << 21,       // PRISM_FEATURE_THIN_WALLS: shadow rays through smooth thin walls
-    kFeatureMnee = 1u << 22,            // PRISM_FEATURE_MNEE: manifold next-event estimation through smooth glass
-    kFeatureCausticPass = 1u << 23,     // PRISM_FEATURE_CAUSTIC_PASS: light paths of the caustic pass (kModeCaustic)
-    kFeatureReferenceTextures = 1u << 24, // PRISM_FEATURE_REFERENCE_TEXTURES: the reference texture filter (gpuTextureFilter)
-    kFeatureCurves = 1u << 25,          // PRISM_FEATURE_CURVES: round linear curves
-    kFeatureVolumes = 1u << 26,         // PRISM_FEATURE_VOLUMES: density grids; not in kAllKernelFeatures
-    kFeatureVolumeMaterials = 1u << 27, // PRISM_FEATURE_VOLUME_MATERIALS: coefficient tables, emission; as volumes
-    kFeatureCubicCurves = 1u << 28,     // PRISM_FEATURE_CUBIC_CURVES: curves traced as cubics; not in kAllKernelFeatures
-    kFeatureNeutralBackdrop = 1u << 29, // PRISM_FEATURE_NEUTRAL_BACKDROP: BackdropLightBounce::Neutral
-    kFeatureShadowCatcher = 1u << 30,   // PRISM_FEATURE_SHADOW_CATCHER: InstanceDesc::shadowCatcher
-    kFeatureTransparentBackground = 1u << 31, // PRISM_FEATURE_TRANSPARENT_BACKGROUND: SceneManager::transparentBackground
+// 64 bits, on the host only: shaders see the defines (KernelFeatureDefines),
+// never these bits. Sets of features are uint64_t everywhere.
+enum KernelFeature : uint64_t {
+    kFeatureSpheres = 1ull << 0,          // PRISM_FEATURE_SPHERES: analytic spheres
+    kFeatureCulling = 1ull << 1,          // PRISM_FEATURE_CULLING: prism:geometry:honorDoubleSided
+    kFeatureCutouts = 1ull << 2,          // PRISM_FEATURE_CUTOUTS: shadow rays through non-opaque geometry
+    kFeatureLightLinking = 1ull << 3,     // PRISM_FEATURE_LIGHT_LINKING
+    kFeatureLightLobes = 1ull << 4,       // PRISM_FEATURE_LIGHT_LOBES: UsdLux diffuse/specular multipliers
+    kFeatureAnalyticLights = 1ull << 5,   // PRISM_FEATURE_ANALYTIC_LIGHTS
+    kFeatureShapedLights = 1ull << 6,     // PRISM_FEATURE_SHAPED_LIGHTS: UsdLuxShapingAPI, IES
+    kFeatureTexturedLights = 1ull << 7,   // PRISM_FEATURE_TEXTURED_LIGHTS
+    kFeatureMultipleDomes = 1ull << 8,    // PRISM_FEATURE_MULTIPLE_DOMES
+    kFeatureMedia = 1ull << 9,            // PRISM_FEATURE_MEDIA: random walks in media
+    kFeatureTextureFeedback = 1ull << 10, // PRISM_FEATURE_TEXTURE_FEEDBACK: texture streaming feedback
+    kFeatureMotion = 1ull << 11,          // PRISM_FEATURE_MOTION: motion blur's per-pass animation_time
+    kFeatureMediumScattering = 1ull << 12, // PRISM_FEATURE_MEDIUM_SCATTERING: media that scatter
+    kFeatureMediumGuiding = 1ull << 13,   // PRISM_FEATURE_MEDIUM_GUIDING: boundary probes, exit lights
+    kFeatureSamplingOptions = 1ull << 14, // PRISM_FEATURE_SAMPLING_OPTIONS: an opt-in sampling setting is on
+    kFeatureDispersion = 1ull << 15,      // PRISM_FEATURE_DISPERSION: some material's IOR disperses
+    kFeatureMatchedBoundary = 1ull << 20, // PRISM_FEATURE_MATCHED_BOUNDARY: scattering media with delta lights, or with medium guiding behind a boundary that may be index-matched
+    kFeaturePhaseLobes = 1ull << 19,      // PRISM_FEATURE_PHASE_LOBES: some medium's phase function has two lobes
+    kFeatureFusedLights = 1ull << 18,     // PRISM_FEATURE_FUSED_LIGHTS: some vertex may sample several lights
+    kFeatureThinWalls = 1ull << 21,       // PRISM_FEATURE_THIN_WALLS: shadow rays through smooth thin walls
+    kFeatureMnee = 1ull << 22,            // PRISM_FEATURE_MNEE: manifold next-event estimation through smooth glass
+    kFeatureCausticPass = 1ull << 23,     // PRISM_FEATURE_CAUSTIC_PASS: light paths of the caustic pass (kModeCaustic)
+    kFeatureReferenceTextures = 1ull << 24, // PRISM_FEATURE_REFERENCE_TEXTURES: the reference texture filter (gpuTextureFilter)
+    kFeatureCurves = 1ull << 25,          // PRISM_FEATURE_CURVES: round linear curves
+    kFeatureVolumes = 1ull << 26,         // PRISM_FEATURE_VOLUMES: density grids; not in kAllKernelFeatures
+    kFeatureVolumeMaterials = 1ull << 27, // PRISM_FEATURE_VOLUME_MATERIALS: coefficient tables, emission; as volumes
+    kFeatureCubicCurves = 1ull << 28,     // PRISM_FEATURE_CUBIC_CURVES: curves traced as cubics; not in kAllKernelFeatures
+    kFeatureNeutralBackdrop = 1ull << 29, // PRISM_FEATURE_NEUTRAL_BACKDROP: BackdropLightBounce::Neutral
+    kFeatureShadowCatcher = 1ull << 30,   // PRISM_FEATURE_SHADOW_CATCHER: InstanceDesc::shadowCatcher
+    kFeatureTransparentBackground = 1ull << 31, // PRISM_FEATURE_TRANSPARENT_BACKGROUND: SceneManager::transparentBackground
     // PRISM_FEATURE_TEXTURE_SPACES, a count rather than a switch: the texture
     // coordinate sets the material state fills, minus one, in these two bits
     // (all set: every set, as the full kernel fills them).
-    kFeatureTextureSpaces = 3u << 16,
+    kFeatureTextureSpaces = 3ull << 16,
 };
 constexpr uint32_t kFeatureTextureSpacesShift = 16u;
 
 // The texture coordinate sets `features` fills (1 .. 4).
-constexpr uint32_t KernelTextureSpaces(uint32_t features)
+constexpr uint32_t KernelTextureSpaces(uint64_t features)
 {
     return ((features & kFeatureTextureSpaces) >> kFeatureTextureSpacesShift) + 1u;
 }
 // `features` filling `spaces` sets (clamped to 1 .. 4).
-constexpr uint32_t WithKernelTextureSpaces(uint32_t features, uint32_t spaces)
+constexpr uint64_t WithKernelTextureSpaces(uint64_t features, uint32_t spaces)
 {
     const uint32_t count = spaces < 1u ? 1u : spaces > 4u ? 4u : spaces;
     return (features & ~kFeatureTextureSpaces) | ((count - 1u) << kFeatureTextureSpacesShift);
@@ -79,12 +81,17 @@ constexpr uint32_t WithKernelTextureSpaces(uint32_t features, uint32_t spaces)
 // Every feature but volumes and cubic curves: the full kernel. The volume code is only in the
 // kernels of scenes with volumes: it needs the device's volume buffer and
 // NanoVDB's headers (PRISM_ENABLE_OPENVDB).
-constexpr uint32_t kAllKernelFeatures = ~uint32_t(kFeatureVolumes | kFeatureVolumeMaterials | kFeatureCubicCurves);
+// The bits of no feature stay clear: a feature set that needs none above bit 31
+// has the same text in keys and names as when there were 32 bits. A feature
+// above bit 31 that the full kernel has joins this mask (and
+// MdlShaderCode::kAllFeatures).
+constexpr uint64_t kAllKernelFeatures =
+    0xffffffffull & ~(kFeatureVolumes | kFeatureVolumeMaterials | kFeatureCubicCurves);
 
 // The features a scene may use, from its GPU data after ApplyMdlShaderCode
 // and its material code; textureFeedback: its textures may stream (the
 // kernel then records texture feedback).
-PRISM_INTERNAL_API uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code,
+PRISM_INTERNAL_API uint64_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code,
                                                 bool textureFeedback);
 
 // The features SceneKernelFeatures will likely give a scene, predicted while
@@ -97,7 +104,7 @@ PRISM_INTERNAL_API uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlSha
 // `emitters` some material may emit (its triangles join the light table),
 // `dispersive` some material refracts with dispersion and `mnee` manifold
 // next-event estimation will run.
-PRISM_INTERNAL_API uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene, bool media,
+PRISM_INTERNAL_API uint64_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene, bool media,
                                                     bool materialCutouts, bool images, bool streaming,
                                                     bool scattering = true, bool thinWalls = false,
                                                     bool emitters = false, bool dispersive = false,
@@ -108,7 +115,7 @@ PRISM_INTERNAL_API uint32_t PredictedKernelFeatures(std::optional<prism::SceneOu
 // device's own switch, also needs; manifold estimation; the transparent
 // background) and the material notes
 // (cutouts, thin walls, emitters, dispersion, smooth glass).
-PRISM_INTERNAL_API uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& notes, bool media,
+PRISM_INTERNAL_API uint64_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& notes, bool media,
                                                     bool images, bool streaming, bool scattering);
 
 // The media features: `media` some material has a volume coefficient,
@@ -116,7 +123,7 @@ PRISM_INTERNAL_API uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal:
 // zero, `guiding` the medium guiding code stays compiled in
 // (KeepMediumGuiding). Each feature needs the one before it; the bits of
 // the other features are set.
-PRISM_INTERNAL_API uint32_t MediaKernelFeatures(bool media, bool scattering, bool guiding);
+PRISM_INTERNAL_API uint64_t MediaKernelFeatures(bool media, bool scattering, bool guiding);
 
 // Medium guiding (NeeSettings::mediumGuiding) runs on the GPU devices as on
 // the CPU; PRISM_GPU_MEDIUM_GUIDING=0 turns it off on them whatever the
@@ -138,14 +145,18 @@ PRISM_INTERNAL_API bool KeepMediumGuiding();
 // The defines that compile the features absent from `features` out (and
 // volumes in), for the head of a kernel or raygen source; empty for
 // kAllKernelFeatures.
-PRISM_INTERNAL_API std::string KernelFeatureDefines(uint32_t features);
+PRISM_INTERNAL_API std::string KernelFeatureDefines(uint64_t features);
 
 // The absent features' names ("spheres,cutouts"), or "none".
-PRISM_INTERNAL_API std::string AbsentKernelFeatures(uint32_t features);
+PRISM_INTERNAL_API std::string AbsentKernelFeatures(uint64_t features);
+
+// `features` in keys and names of shader variants: hexadecimal, every bit,
+// without leading zeros.
+PRISM_INTERNAL_API std::string KernelFeatureText(uint64_t features);
 
 // PRISM_GPU_KERNEL_FEATURES: features compiled in whatever the scene ("all",
 // "none" (the default), or names as in AbsentKernelFeatures, comma
 // separated; "all,-name" leaves one out). For measurements and as a fallback.
-PRISM_INTERNAL_API uint32_t ForcedKernelFeatures();
+PRISM_INTERNAL_API uint64_t ForcedKernelFeatures();
 
 } // namespace prism::device::gpu

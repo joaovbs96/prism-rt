@@ -75,8 +75,8 @@ int Callables(std::vector<Material const*> const& materials, GpuSceneData const&
     auto set = CachedProgramShaderCode(materials);
     check(set && set->success && set->perProgram && !set->programs.empty(), "the scene has per-program code");
     if (!set || !set->success || set->programs.empty()) return 1;
-    const uint32_t features = SceneKernelFeatures(data, *set, /*textureFeedback=*/false) |
-        (volumes ? uint32_t(kFeatureVolumes | kFeatureVolumeMaterials) : 0u);
+    const uint64_t features = SceneKernelFeatures(data, *set, /*textureFeedback=*/false) |
+        (volumes ? uint64_t(kFeatureVolumes | kFeatureVolumeMaterials) : 0u);
     std::string error, kernel, kernelMsl;
     check(AssembleShader("gpu/kernel.hlsl", {"gpu/metal_spirv"}, std::string(), &kernel, &error, /*costProfile=*/false,
                          volumes),
@@ -180,8 +180,8 @@ int main(int argc, char** argv)
     std::shared_ptr<const MdlShaderCode> code = CachedProgramKernelCode(materials, &why);
     check(code && code->success, "kernel code: " + why);
     if (!code || !code->success) return 1;
-    const uint32_t features = SceneKernelFeatures(data, *code, /*textureFeedback=*/false) |
-        (volumes ? uint32_t(kFeatureVolumes | kFeatureVolumeMaterials) : 0u);
+    const uint64_t features = SceneKernelFeatures(data, *code, /*textureFeedback=*/false) |
+        (volumes ? uint64_t(kFeatureVolumes | kFeatureVolumeMaterials) : 0u);
     std::string mdlCode, source;
     check(RewriteHlslToFp32(code->code, &mdlCode, &error) &&
               AssembleShader("gpu/kernel.hlsl", {"gpu/metal_spirv"}, mdlCode, &source, &error, /*costProfile=*/false,

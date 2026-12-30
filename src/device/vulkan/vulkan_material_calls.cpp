@@ -177,7 +177,7 @@ const char* PartName(MaterialCallPart part)
 } // namespace
 
 bool RaygenSource(ReorderMode reorder, uint32_t programs, bool varyingEmitters, std::string* source,
-                  std::string* error, bool lightAovs, bool nestedDielectrics, uint32_t kernelFeatures)
+                  std::string* error, bool lightAovs, bool nestedDielectrics, uint64_t kernelFeatures)
 {
     // Measurement: PRISM_VULKAN_SALT_RAYGEN=0 keeps the salt to the callables
     // (a cached raygen shader, the material shaders compiled cold).
@@ -434,7 +434,7 @@ std::string PersistentThreadsDefine()
     return PersistentThreadsSetting() == Persistent::Always ? "#define PRISM_PERSISTENT_THREADS 1\n" : std::string();
 }
 
-std::string HardwareCullingDefine(uint32_t kernelFeatures)
+std::string HardwareCullingDefine(uint64_t kernelFeatures)
 {
     return HardwareCullingSetting() && (kernelFeatures & gpu::kFeatureCulling) != 0u
         ? "#define PRISM_HARDWARE_CULLING 1\n" : std::string();

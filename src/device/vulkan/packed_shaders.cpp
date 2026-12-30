@@ -76,11 +76,11 @@ constexpr SceneSet kSceneSets[] = {
     {kEveryMode, kOpaque, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured | kCurves | kLightAovs},
 };
 
-uint32_t Features(uint32_t surface, uint32_t cutouts, uint32_t lights, uint32_t extras)
+uint64_t Features(uint32_t surface, uint32_t cutouts, uint32_t lights, uint32_t extras)
 {
     // No feature, then what the set has.
     const bool media = surface == kSubsurface;
-    uint32_t features = PredictedKernelFeatures(std::optional<prism::SceneOutlook>{}, media, cutouts == kCutouts,
+    uint64_t features = PredictedKernelFeatures(std::optional<prism::SceneOutlook>{}, media, cutouts == kCutouts,
                                                 (extras & kTextured) != 0u, true, media);
     if (lights >= kOneLight) features |= kFeatureAnalyticLights;
     if (lights == kEmitters || lights == kLightsAndDome || lights == kSpotsAndDome)
@@ -128,6 +128,13 @@ std::vector<RaygenVariant> PackedRaygens()
     return variants;
 }
 
+std::string PackedRaygenName(RaygenVariant const& variant)
+{
+    return std::format("raygen {}{}{}{} {}", ReorderModeName(variant.reorder),
+                       variant.nestedDielectrics ? " nested" : "", variant.varyingEmitters ? " emitters" : "",
+                       variant.lightAovs ? " light AOVs" : "", KernelFeatureText(variant.kernelFeatures));
+}
+
 bool PackedSources(std::vector<PackedSource>* sources, std::string* error)
 {
     std::set<std::string> seen;
@@ -136,16 +143,14 @@ bool PackedSources(std::vector<PackedSource>* sources, std::string* error)
             sources->push_back({std::move(name), std::move(source), std::move(stage), group});
     };
     // A variant without its reorder mode.
-    std::map<std::tuple<bool, bool, bool, uint32_t>, size_t> groups;
+    std::map<std::tuple<bool, bool, bool, uint64_t>, size_t> groups;
     size_t others = 0;
     std::string source;
     for (RaygenVariant const& v : PackedRaygens()) {
         if (!RaygenSource(v.reorder, kReorderByProgramMinPrograms, v.varyingEmitters, &source, error, v.lightAovs,
                           v.nestedDielectrics, v.kernelFeatures))
             return false;
-        add(std::format("raygen {}{}{}{} {:x}", ReorderModeName(v.reorder), v.nestedDielectrics ? " nested" : "",
-                        v.varyingEmitters ? " emitters" : "", v.lightAovs ? " light AOVs" : "", v.kernelFeatures),
-            source, gpu::HlslStage{kMaterialCallProfile, ""},
+        add(PackedRaygenName(v), source, gpu::HlslStage{kMaterialCallProfile, ""},
             groups.try_emplace({v.nestedDielectrics, v.varyingEmitters, v.lightAovs, v.kernelFeatures}, groups.size())
                 .first->second);
     }

@@ -55,7 +55,7 @@ int main(int argc, char** argv)
         check(kernel->programSet->kernelFeatures == kAllKernelFeatures,
               path + ": the shared program set carries every feature");
         ApplyMdlShaderCode(data, *kernel);
-        const uint32_t features = SceneKernelFeatures(data, *kernel, false);
+        const uint64_t features = SceneKernelFeatures(data, *kernel, false);
         check(((features & kFeatureMnee) != 0u) == glass, path + ": the scene's MNEE kernel feature");
         for (const bool aovs : {false, true}) {
             const std::string what = path + (aovs ? " (light AOVs)" : "");

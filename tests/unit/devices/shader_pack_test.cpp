@@ -7,6 +7,7 @@
 #include "core/utf8_path.h"
 #include "device/gpu/kernel_features.h"
 #include "device/gpu/shader_pack.h"
+#include "material/program/gpu_program_code.h"
 #ifdef PRISM_HAS_VULKAN
 #include "device/vulkan/packed_shaders.h"
 #include "device/vulkan/vulkan_speculation.h"
@@ -349,11 +350,39 @@ void CheckPackagedDxc(fs::path const& scratch)
     SetVariable("PRISM_DXC_DEFAULT", "");
 }
 
+// Shader variants that differ only in a kernel feature above bit 31 have their own names, keys and pack entries.
+void CheckWideFeatures(fs::path const& scratch)
+{
+    check(KernelFeatureText(kAllKernelFeatures) == "e3ffffff" && KernelFeatureText(0u) == "0",
+          "the text of features up to bit 31");
+    const HlslStage stage{"lib_6_6", ""};
+    std::vector<ShaderPackEntry> entries;
+    std::set<std::string> keys;
+    for (uint64_t above : {uint64_t(0), uint64_t(1) << 32, uint64_t(1) << 40, uint64_t(1) << 63}) {
+        const uint64_t features = kAllKernelFeatures | above;
+        MdlShaderCode code;
+        code.kernelFeatures = features;
+        const std::string text = KernelFeatureText(code.kernelFeatures);
+        check(std::stoull(text, nullptr, 16) == features, text + " names every kernel feature");
+        const std::string key = HlslPackKey("// kernel features " + text + "\n", HlslTarget::Spirv, stage);
+        check(keys.insert(key).second, text + " has its own key");
+        entries.push_back({key, Bytes(text), entries.size() / 2});
+    }
+    std::string error;
+    const fs::path file = scratch / "wide_features.pack";
+    check(WriteShaderPack(file, "a compiler", entries, &error), "the pack of wide features is written: " + error);
+    const ShaderPack pack(file);
+    std::vector<char> bytes;
+    for (auto const& entry : entries)
+        check(pack.find(entry.key, &bytes) && bytes == entry.bytes,
+              std::string(entry.bytes.begin(), entry.bytes.end()) + " comes back from the pack");
+}
+
 #ifdef PRISM_HAS_VULKAN
 // The raygen source a device predicts for a scene (PredictRaygen), or its light AOV variant; `more`: kernel
 // features known only once the materials have compiled; `images`: some material samples an image.
 std::string PredictedSource(prism::SceneOutlook const& scene, prism::MaterialTraits const& material, uint32_t programs,
-                            bool reorders, bool lightAovs, uint32_t more = 0u, bool images = true)
+                            bool reorders, bool lightAovs, uint64_t more = 0u, bool images = true)
 {
     prism::VaryingEmitterSignal notes;
     notes.NoteScene(scene);
@@ -391,6 +420,24 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
         check(groups.try_emplace(shader.group, kind).first->second == kind, shader.name + " is in a group of its kind");
     }
     check(groups.size() == kinds.size() && groups.size() < sources.size(), "a kind has one group");
+
+    // A variant with a kernel feature above bit 31 has a name of its own; a bit of no feature leaves the source alone.
+    vk::RaygenVariant wide = vk::PackedRaygens().front();
+    const std::string narrowName = vk::PackedRaygenName(wide);
+    auto assembled = [&error](vk::RaygenVariant const& v) {
+        std::string source;
+        check(vk::RaygenSource(v.reorder, 2, v.varyingEmitters, &source, &error, v.lightAovs, v.nestedDielectrics,
+                               v.kernelFeatures),
+              "a raygen shader is assembled: " + error);
+        return source;
+    };
+    const std::string narrowSource = assembled(wide);
+    check(narrowName == sources.front().name, "the name of the first raygen shader");
+    wide.kernelFeatures |= 1ull << 40;
+    check(vk::PackedRaygenName(wide) != narrowName &&
+              vk::PackedRaygenName(wide).ends_with(" " + KernelFeatureText(wide.kernelFeatures)),
+          "the name has the kernel feature above bit 31");
+    check(assembled(wide) == narrowSource, "a bit of no kernel feature changes no source");
 
     // Common scenes' predictions are in the list.
     const HlslStage library{vk::kMaterialCallProfile, ""};
@@ -431,8 +478,8 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
             smoke.volumes = smoke.textures = true;
             for (uint32_t programs : {2u, 20u})
                 for (auto const* material : {&opaque, &glass})
-                    for (auto const& [lightAovs, more] : {std::pair(false, 0u), std::pair(true, 0u),
-                                                          std::pair(false, uint32_t(kFeatureVolumeMaterials))})
+                    for (auto const& [lightAovs, more] : {std::pair(false, uint64_t(0)), std::pair(true, uint64_t(0)),
+                                                          std::pair(false, uint64_t(kFeatureVolumeMaterials))})
                         check(keys.contains(HlslPackKey(PredictedSource(smoke, *material, programs, true, lightAovs, more),
                                                         HlslTarget::Spirv, library)),
                               std::format("the list has the shader of a scene with volumes of {} programs, {} domes, "
@@ -509,6 +556,7 @@ int main(int argc, char** argv)
     CheckStatus(scratch);
     CheckKept(scratch);
     CheckKey();
+    CheckWideFeatures(scratch);
     CheckChoice(NonAsciiFolder(scratch));
     CheckPackagedDxc(scratch);
 #ifdef PRISM_HAS_VULKAN

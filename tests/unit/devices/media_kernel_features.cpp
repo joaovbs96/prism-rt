@@ -39,7 +39,7 @@ void check(bool condition, std::string const& message)
 int main(int argc, char** argv)
 {
     using namespace prism::device::gpu;
-    constexpr uint32_t kMediaBits = kFeatureMedia | kFeatureMediumScattering | kFeatureMediumGuiding;
+    constexpr uint64_t kMediaBits = kFeatureMedia | kFeatureMediumScattering | kFeatureMediumGuiding;
 
     // Each feature needs the one before it; the other bits stay set.
     check(MediaKernelFeatures(false, false, false) == (kAllKernelFeatures & ~kMediaBits), "no media");
@@ -118,7 +118,7 @@ int main(int argc, char** argv)
             check(code->success, what + ": " + code->error);
             check(code->media == c.media, what + ": media");
             check(code->mediumScattering == c.scattering, what + ": scattering");
-            const uint32_t features = SceneKernelFeatures(data, *code, false);
+            const uint64_t features = SceneKernelFeatures(data, *code, false);
             check(((features & kFeatureMedia) != 0u) == c.media, what + ": media feature");
             check(((features & kFeatureMediumScattering) != 0u) == c.scattering, what + ": scattering feature");
             check(((features & kFeatureMediumGuiding) != 0u) == (c.scattering && guiding),

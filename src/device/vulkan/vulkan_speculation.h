@@ -33,7 +33,7 @@ struct RaygenPrediction {
     vulkan::ReorderMode reorder = vulkan::ReorderMode::Off;
     uint32_t programs = 0;
     bool varyingEmitters = false, nestedDielectrics = false;
-    uint32_t kernelFeatures = gpu::kAllKernelFeatures;
+    uint64_t kernelFeatures = gpu::kAllKernelFeatures;
     bool operator==(RaygenPrediction const&) const = default;
 };
 
