@@ -7,6 +7,8 @@
 #include "material/mdl/material_compiler_internal.h"
 #include "core/numeric_locale.h"
 #include "motion/motion_layer.h"
+#include "integrator/cpp/hlsl_math.h"
+#include "integrator/dispersion.h"
 
 #include <cstdio>
 
@@ -749,10 +751,33 @@ void MDLMaterial::evaluateSmoothGlass() {
     if (transmits && worst <= kSmoothGlassSharp) m_smoothGlassIor = ior;
 }
 
+namespace {
+
+// Sets the wavelength this thread's materials refract with, and restores the
+// former one on every way out: a probe that left its own behind would have the
+// thread's next evaluations refract with it.
+class DispersionWavelengthScope {
+public:
+    explicit DispersionWavelengthScope(float micrometres)
+        : m_former(mdl::NativeTextureRuntime::Thread().dispersionWavelength)
+    {
+        prism::SetDispersionWavelength(micrometres);
+    }
+    ~DispersionWavelengthScope() { prism::SetDispersionWavelength(m_former); }
+    DispersionWavelengthScope(DispersionWavelengthScope const&) = delete;
+    DispersionWavelengthScope& operator=(DispersionWavelengthScope const&) = delete;
+
+private:
+    float m_former;
+};
+
+} // namespace
+
 void MDLMaterial::evaluateSmoothLobes() {
     m_smoothLobes = false;
     m_smoothRefractionIor = 0.0f;
-    if (!m_valid || !m_target.program || m_hasMedium || !m_uniformThinWalled || dispersive()) return;
+    m_dispersiveLobes = {};
+    if (!m_valid || !m_target.program || m_hasMedium || !m_uniformThinWalled) return;
     if (!noCutout()) return;
     auto probeHit = [](float u, bool front, float cosine) {
         RTCRayHit miss{};
@@ -767,59 +792,108 @@ void MDLMaterial::evaluateSmoothLobes() {
         hit.o = hit.p - hit.d;
         return hit;
     };
-    // The interior's IOR, the same at both points (closed materials only).
-    float ior = 0.0f;
-    if (mayEnterInterior()) {
+    // The interior's IOR at the thread's wavelength, the same at both points
+    // (closed materials only); -1: none a refraction can be tested with.
+    auto interior = [&]() {
+        float ior = 0.0f;
         for (const float u : {0.5f, 0.173f}) {
             PreparedShadingContext context;
             const std::optional<float> value = interiorIor(probeHit(u, true, 1.0f), context);
             if (!value || !(*value > 0.0f) || !isFinite(*value) ||
-                (ior != 0.0f && std::abs(*value - ior) > 1e-5f * ior)) {
-                ior = -1.0f;
-                break;
-            }
+                (ior != 0.0f && std::abs(*value - ior) > 1e-5f * ior))
+                return -1.0f;
             ior = *value;
         }
-        if (ior > 0.0f && !(std::abs(ior - 1.0f) > kSmoothGlassMinIorContrast)) ior = -1.0f;
-    }
-    bool smooth = false;
-    bool refracts = false;
-    float widest = 0.0f;
-    for (const float u : {0.5f, 0.173f}) {
-        for (const bool front : {true, false}) {
-            const float eta = ior > 0.0f ? (front ? 1.0f / ior : ior) : 1.0f;
-            for (const float cosine : {1.0f, 0.8f, 0.5f}) {
-                const RayHit hit = probeHit(u, front, cosine);
-                const Float3 n(0.0f, 0.0f, 1.0f);
-                const Float3 mirror = hit.d + n * (2.0f * cosine);
-                const float sin2t = eta * eta * (1.0f - cosine * cosine);
-                const Float3 snell = ior > 0.0f && sin2t < 1.0f
-                                         ? hit.d * eta + n * (eta * cosine - std::sqrt(1.0f - sin2t))
-                                         : Float3(0.0f);
-                for (int i = 0; i < 16; ++i) {
-                    const float xi[4] = {(float(i % 4) + 0.5f) / 4.0f, (float(i / 4) + 0.5f) / 4.0f,
-                                         (float(i) + 0.5f) / 16.0f, (float(15 - i) + 0.5f) / 16.0f};
-                    unsigned seed = 1u + unsigned(i);
-                    const BRDFSample s = sampleWithState(hit, seed, nullptr, xi);
-                    if (!s.scattered || s.null_event) continue;
-                    const float length = s.wi.length();
-                    if (!(length > 0.0f)) continue;
-                    const Float3 expected = s.transmitted ? snell : mirror;
-                    if (expected.length() == 0.0f) continue;
-                    const float deviation = 1.0f - dot(s.wi, expected) / (length * expected.length());
-                    if (!(deviation <= kSmoothGlassSharp)) continue;
-                    smooth = true;
-                    refracts = refracts || s.transmitted;
-                    widest = std::max(widest, deviation);
+        return std::abs(ior - 1.0f) > kSmoothGlassMinIorContrast ? ior : -1.0f;
+    };
+    // The smooth events among the samples at the thread's wavelength, whose
+    // interior IOR is `ior` (none: not positive).
+    struct Events {
+        bool smooth = false;
+        bool refracts = false;
+        float widest = 0.0f;
+    };
+    auto sampleEvents = [&](float ior) {
+        Events events;
+        for (const float u : {0.5f, 0.173f}) {
+            for (const bool front : {true, false}) {
+                const float eta = ior > 0.0f ? (front ? 1.0f / ior : ior) : 1.0f;
+                for (const float cosine : {1.0f, 0.8f, 0.5f}) {
+                    const RayHit hit = probeHit(u, front, cosine);
+                    const Float3 n(0.0f, 0.0f, 1.0f);
+                    const Float3 mirror = hit.d + n * (2.0f * cosine);
+                    const float sin2t = eta * eta * (1.0f - cosine * cosine);
+                    const Float3 snell = ior > 0.0f && sin2t < 1.0f
+                                             ? hit.d * eta + n * (eta * cosine - std::sqrt(1.0f - sin2t))
+                                             : Float3(0.0f);
+                    for (int i = 0; i < 16; ++i) {
+                        const float xi[4] = {(float(i % 4) + 0.5f) / 4.0f, (float(i / 4) + 0.5f) / 4.0f,
+                                             (float(i) + 0.5f) / 16.0f, (float(15 - i) + 0.5f) / 16.0f};
+                        unsigned seed = 1u + unsigned(i);
+                        const BRDFSample s = sampleWithState(hit, seed, nullptr, xi);
+                        if (!s.scattered || s.null_event) continue;
+                        const float length = s.wi.length();
+                        if (!(length > 0.0f)) continue;
+                        const Float3 expected = s.transmitted ? snell : mirror;
+                        if (expected.length() == 0.0f) continue;
+                        const float deviation = 1.0f - dot(s.wi, expected) / (length * expected.length());
+                        if (!(deviation <= kSmoothGlassSharp)) continue;
+                        events.smooth = true;
+                        events.refracts = events.refracts || s.transmitted;
+                        events.widest = std::max(events.widest, deviation);
+                    }
                 }
             }
         }
+        return events;
+    };
+    Events events;
+    float ior = 0.0f, strength = 0.0f;
+    if (dispersive()) {
+        // The IOR must follow the "dispersion" repair's n(l) from one end of
+        // the paths' wavelengths (400 to 700 nm) to the other, on one side of
+        // 1: a strong dispersion can carry it to 1 or below, where the
+        // material's evaluation stops at 1. n is monotonic in l, so the ends
+        // decide.
+        if (!mayEnterInterior()) return;
+        constexpr float kLambdaF = 0.4861f, kLambdaC = 0.6563f;
+        auto interiorAt = [&](float l) {
+            const DispersionWavelengthScope scope(l);
+            return interior();
+        };
+        ior = interiorAt(0.0f);
+        const float iorF = interiorAt(kLambdaF), iorC = interiorAt(kLambdaC);
+        if (!(ior > 0.0f) || !(iorF > 0.0f) || !(iorC > 0.0f)) return;
+        strength = (iorF - iorC) / (1.0f / (kLambdaF * kLambdaF) - 1.0f / (kLambdaC * kLambdaC));
+        for (const float l : {0.4f, 0.7f}) {
+            const float value = interiorAt(l);
+            if (!(value > 0.0f) || (value > 1.0f) != (ior > 1.0f) ||
+                !(std::abs(dispersedIor(ior, strength, l) - value) <= 1e-5f * value))
+                return;
+        }
+        // Smooth, and smoothly refracting, only if it is at each wavelength.
+        events.smooth = events.refracts = true;
+        for (const float l : {0.4f, 0.5876f, 0.7f}) {
+            const DispersionWavelengthScope scope(l);
+            const Events at = sampleEvents(dispersedIor(ior, strength, l));
+            events.smooth = events.smooth && at.smooth;
+            events.refracts = events.refracts && at.refracts;
+            events.widest = std::max(events.widest, at.widest);
+        }
+    } else {
+        if (mayEnterInterior()) ior = interior();
+        events = sampleEvents(ior);
     }
-    if (const char* debug = std::getenv("PRISM_CAUSTIC_DEBUG"); debug && *debug != '\0' && smooth)
+    if (const char* debug = std::getenv("PRISM_CAUSTIC_DEBUG"); debug && *debug != '\0' && events.smooth)
         std::fprintf(stderr, "[caustic] smooth lobes: refraction ior %g, widest smooth event 1 - cos %g\n",
-                     refracts ? ior : 0.0f, widest);
-    m_smoothLobes = smooth;
-    if (refracts) m_smoothRefractionIor = ior;
+                     events.refracts ? ior : 0.0f, events.widest);
+    if (dispersive()) {
+        m_dispersiveLobes.smooth = events.smooth;
+        if (events.refracts) m_dispersiveLobes = {true, ior, strength};
+        return;
+    }
+    m_smoothLobes = events.smooth;
+    if (events.refracts) m_smoothRefractionIor = ior;
 }
 
 void MDLMaterial::evaluateDiffuseEmission() {

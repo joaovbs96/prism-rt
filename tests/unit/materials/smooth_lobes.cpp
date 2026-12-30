@@ -4,12 +4,17 @@
 // glass refracts smoothly, with its IOR. Rough metal, the default OpenPBR
 // surface, glass with a medium and dispersive glass have none. Samples of the
 // smooth glass weigh at most 1 at the largest random number too (bsdfPoint).
+// Dispersive glass (OpenPBR and glTF) is probed apart (dispersiveLobes): the
+// IOR from its two numbers (dispersedIor) is the generated code's at every
+// wavelength of the paths' range, and the probe leaves the thread's wavelength
+// as it was.
 #include "material/mdl/context.h"
 #include "material/mdl/mdl_material.h"
 #include "renderer/renderer_options.h"
 
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/types.h"
+#include "integrator/dispersion.h"
 
 #include <algorithm>
 #include <cmath>
@@ -35,11 +40,11 @@ prism::MaterialSettings Settings()
     return settings;
 }
 
-std::string Document(std::string const& inputs)
+std::string Document(std::string const& inputs, std::string const& shader = "open_pbr_surface")
 {
     return "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n"
-           "  <open_pbr_surface name=\"Surface\" type=\"surfaceshader\">\n" + inputs +
-           "  </open_pbr_surface>\n"
+           "  <" + shader + " name=\"Surface\" type=\"surfaceshader\">\n" + inputs +
+           "  </" + shader + ">\n"
            "  <surfacematerial name=\"PrismMaterial\" type=\"material\">\n"
            "    <input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"Surface\" />\n"
            "  </surfacematerial>\n</materialx>\n";
@@ -83,6 +88,26 @@ float LargestWeight(MDLMaterial& material, float degrees)
         if (s.scattered) largest = std::max({largest, s.color.x(), s.color.y(), s.color.z()});
     }
     return largest;
+}
+
+// The interior IOR of the material's code at the wavelength l (0: none).
+float InteriorIor(MDLMaterial const& material, float l)
+{
+    RTCRayHit raw{};
+    raw.hit.geomID = RTC_INVALID_GEOMETRY_ID;
+    RayHit hit(raw);
+    hit.n = hit.n_g = Float3(0.0f, 0.0f, 1.0f);
+    hit.tangent = Float3(1.0f, 0.0f, 0.0f);
+    hit.u = hit.v = 0.3f;
+    hit.front_face = true;
+    hit.d = Float3(0.0f, 0.0f, -1.0f);
+    hit.o = hit.p - hit.d;
+    Material::PreparedShadingContext context;
+    prism::SetDispersionWavelength(l);
+    const std::optional<float> ior = material.interiorIor(hit, context);
+    prism::SetDispersionWavelength(0.0f);
+    require(ior.has_value(), "no interior IOR");
+    return *ior;
 }
 } // namespace
 
@@ -135,6 +160,64 @@ int main()
                             std::string(test.name) + ": a sample weighs " + std::to_string(weight));
                 }
             }
+        }
+        struct DispersiveCase {
+            const char* name;
+            const char* shader;
+            std::string inputs;
+            bool smooth;
+            double ior;
+            double abbe;
+        };
+        const std::string gltf = Input("metallic", "float", "0") + Input("transmission", "float", "1") +
+                                 Input("thickness", "float", "1");
+        const std::string dispersion = Input("transmission_dispersion_scale", "float", "1");
+        auto abbe = [&](const char* value) {
+            return dispersion + Input("transmission_dispersion_abbe_number", "float", value);
+        };
+        const DispersiveCase dispersive[] = {
+            {"openpbr", "open_pbr_surface", glass + Input("specular_ior", "float", "1.5") + abbe("30"), true, 1.5, 30.0},
+            {"openpbr_strong", "open_pbr_surface", glass + Input("specular_ior", "float", "1.9") + abbe("5"), true, 1.9,
+             5.0},
+            {"gltf", "gltf_pbr", gltf + Input("roughness", "float", "0") + Input("ior", "float", "1.5") +
+                                     Input("dispersion", "float", "1"), true, 1.5, 20.0},
+            {"rough", "open_pbr_surface", Input("transmission_weight", "float", "1") +
+                                              Input("specular_roughness", "float", "0.4") + abbe("30"), false, 0.0, 0.0},
+            // So strong that the IOR falls below 1 before 700 nm.
+            {"crosses_one", "open_pbr_surface", glass + Input("specular_ior", "float", "1.5") + abbe("0.3"), false, 0.0,
+             0.0},
+        };
+        for (auto const& test : dispersive) {
+            const std::string name = std::string("dispersive ") + test.name;
+            const auto path = dir / (std::string("dispersive_") + test.name + ".mtlx");
+            { std::ofstream out(path); out << Document(test.inputs, test.shader); }
+            // A wavelength the probe must not see, nor change.
+            prism::SetDispersionWavelength(0.45f);
+            MDLMaterial material(path.string(), context, libraries, mdlPath, Settings());
+            const float after = mdl::NativeTextureRuntime::Thread().dispersionWavelength;
+            prism::SetDispersionWavelength(0.0f);
+            require(material.is_valid(), "compile failed: " + name);
+            require(material.dispersive(), name + ": not dispersive");
+            require(after == 0.45f, name + ": the probe changed the thread's wavelength");
+            require(material.smoothGlassIor() == 0.0f, name + ": manifold next-event estimation takes it");
+            MDLMaterial::DispersiveLobes const& lobes = material.dispersiveLobes();
+            std::cout << name << ": smooth lobes " << lobes.smooth << ", refraction ior " << lobes.ior << ", strength "
+                      << lobes.strength << "\n";
+            require(lobes.smooth == test.smooth, name + ": wrong smooth lobes");
+            if (!test.smooth) continue;
+            const double strength = (test.ior - 1.0) / test.abbe / (1.0 / (0.4861 * 0.4861) - 1.0 / (0.6563 * 0.6563));
+            require(std::abs(lobes.ior - test.ior) <= 1e-5 * test.ior, name + ": wrong IOR");
+            require(std::abs(lobes.strength - strength) <= 1e-4 * strength, name + ": wrong strength");
+            require(dispersedIor(lobes.ior, lobes.strength, 0.0f) == InteriorIor(material, 0.0f),
+                    name + ": wrong IOR without a wavelength");
+            double worst = 0.0;
+            for (int nm = 400; nm <= 700; ++nm) {
+                const float l = float(nm) / 1000.0f;
+                const double expected = InteriorIor(material, l);
+                worst = std::max(worst, std::abs(dispersedIor(lobes.ior, lobes.strength, l) - expected) / expected);
+            }
+            std::cout << name << ": largest relative IOR error " << worst << "\n";
+            require(worst <= 1e-5, name + ": the IOR differs from the material's code");
         }
         std::filesystem::remove_all(dir);
     } catch (std::exception const& e) {

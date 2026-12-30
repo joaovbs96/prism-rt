@@ -247,6 +247,16 @@ public:
     float smoothGlassIor() const override { return m_smoothGlassIor; }
     bool smoothLobes() const override { return m_smoothLobes; }
     float smoothRefractionIor() const override { return m_smoothRefractionIor; }
+    // A dispersive material's smooth events (evaluateSmoothLobes), which
+    // smoothLobes leaves out: whether it has some at every wavelength, and the
+    // interior IOR its smooth transmissions refract with (0: none are
+    // smooth) as shaders/integrator/dispersion.h's dispersedIor takes it.
+    struct DispersiveLobes {
+        bool smooth = false;
+        float ior = 0.0f;
+        float strength = 0.0f;
+    };
+    DispersiveLobes const& dispersiveLobes() const { return m_dispersiveLobes; }
     bool noCutout() const override {
         const auto constant = constant_cutout();
         return constant && *constant >= 1.0f;
@@ -468,7 +478,9 @@ private:
     // Material::smoothLobes and smoothRefractionIor (after evaluateSmoothGlass):
     // the same probe hits and sample points; a reflection within
     // kSmoothGlassSharp of the mirror direction, or a transmission within it of
-    // Snell's direction for one interior IOR, makes the material smooth.
+    // Snell's direction for one interior IOR, makes the material smooth. A
+    // dispersive material is probed at both ends and the middle of the paths'
+    // wavelengths, with the interior IOR of each.
     void evaluateSmoothLobes();
 
     // Material::diffuseEmission (after evaluateUniformEmission): at five
@@ -499,6 +511,7 @@ private:
     float m_smoothGlassIor = 0.0f;
     bool m_smoothLobes = false;
     float m_smoothRefractionIor = 0.0f;
+    DispersiveLobes m_dispersiveLobes;
     bool m_diffuseEmission = false;
     bool m_hasMedium = false;
     bool m_positionDependentMedium = false;

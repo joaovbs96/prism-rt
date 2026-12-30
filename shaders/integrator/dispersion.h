@@ -109,3 +109,14 @@ inline float3 dispersionWeights(uint channel, float l)
     // Unreachable for l from dispersionWavelength (its band holds it).
     return float3(channel == 0u ? 3.0f : 0.0f, channel == 1u ? 3.0f : 0.0f, channel == 2u ? 3.0f : 0.0f);
 }
+
+// The IOR at the wavelength l (micrometres) of a material whose IOR is `ior`
+// at 587.6 nm and grows with 1 / l^2 by `strength` (square micrometres;
+// (ior - 1) / (V (1 / l_F^2 - 1 / l_C^2)) for the Abbe number V): the
+// "dispersion" repair's n(l). l <= 0: no wavelength, `ior`, as the material's
+// lookup answers.
+inline float dispersedIor(float ior, float strength, float l)
+{
+    if (!(l > 0.0f)) return ior;
+    return ior + strength * (1.0f / (l * l) - 1.0f / (0.5876f * 0.5876f));
+}
