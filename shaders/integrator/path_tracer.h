@@ -4299,14 +4299,21 @@ struct PathTracer {
     {
         if (!backend.dispersive(hit)) return;
         if (!(path.dispersionWavelength > 0.0f)) {
-            const float4 u = path.sampler.pointAt(0u, kDispersionSalt);
-            const uint channel = dispersionChannel(u.x);
-            path.dispersionWavelength = dispersionWavelength(channel, u.y);
-            const float3 w = dispersionWeights(channel, path.dispersionWavelength);
+            const float3 w = drawDispersion();
             path.weight *= w;
             path.throughput *= w;
         }
         backend.setDispersionWavelength(path.dispersionWavelength);
+    }
+
+    // Draws the path's wavelength (path.dispersionWavelength) and returns the
+    // channel weights the path carries from there on.
+    float3 drawDispersion()
+    {
+        const float4 u = path.sampler.pointAt(0u, kDispersionSalt);
+        const uint channel = dispersionChannel(u.x);
+        path.dispersionWavelength = dispersionWavelength(channel, u.y);
+        return dispersionWeights(channel, path.dispersionWavelength);
     }
 #endif
 
