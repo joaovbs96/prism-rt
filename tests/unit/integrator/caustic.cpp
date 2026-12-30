@@ -11,7 +11,7 @@
 // is the same from both ends, up to near the critical angle, and in a small
 // scene of its own the path tracer alone, the light paths alone and both give
 // the same light in each channel; dispersion moves the light and keeps its
-// amount.
+// amount, and a clamp of the contributions takes its share of it.
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/path_tracer.h"
 #include "integrator/caustic.h"
@@ -694,9 +694,11 @@ struct Light {
 constexpr uint kSize = 8u;
 
 Light Render(std::vector<Glass> const& glass, LightRecord const& lamp, CameraParams const& camera, uint paths,
-             uint debug, uint rounds, uint seed, int depth, uint contributions = kContributionAll, float albedo = 0.5f)
+             uint debug, uint rounds, uint seed, int depth, uint contributions = kContributionAll, float albedo = 0.5f,
+             float clamp = 0.0f)
 {
-    const SampleSettings settings = Settings(paths, debug, contributions);
+    SampleSettings settings = Settings(paths, debug, contributions);
+    settings.indirectClamp = clamp;
     Light light;
     double squares[3] = {0.0, 0.0, 0.0};
     // Independent batches: the samples of one pixel are a low-discrepancy sequence.
@@ -788,15 +790,8 @@ CameraParams Below(float reach)
 // The path tracer without the pass, both strategies, and either alone
 // (causticDebug) agree per channel; the light paths have between a fifth and
 // four fifths of the weight.
-void Estimators(char const* name, std::vector<Glass> const& glass, int depth, uint rounds)
+void Estimators(char const* name, std::vector<Glass> const& glass, int depth, uint rounds, LightRecord const& lamp)
 {
-    LightRecord lamp = Record(kLightRect, false);
-    lamp.p0 = float4(-0.3f, 1.6f, 0.0f, 0.0f);
-    lamp.u = float4(0.23f, 0.0f, 0.0f, 0.0f);
-    lamp.v = float4(0.0f, 0.0f, 0.23f, 0.2116f);
-    lamp.n = float4(0.0f, -1.0f, 0.0f, 1.0f);
-    lamp.radiance = float4(10.0f, 10.0f, 10.0f, 0.0f);
-    lamp.lobes = float4(1.0f, 1.0f, 1.0f, 1.0f);
     const CameraParams camera = Below(1.6f);
     const uint paths = 4u;
     const Light off = Render(glass, lamp, camera, 0u, 0u, rounds, 1u, depth);
@@ -820,22 +815,43 @@ void Estimators(char const* name, std::vector<Glass> const& glass, int depth, ui
 
 void DispersiveScenes(uint rounds)
 {
+    LightRecord lamp = Record(kLightRect, false);
+    lamp.p0 = float4(-0.3f, 1.6f, 0.0f, 0.0f);
+    lamp.u = float4(0.23f, 0.0f, 0.0f, 0.0f);
+    lamp.v = float4(0.0f, 0.0f, 0.23f, 0.2116f);
+    lamp.n = float4(0.0f, -1.0f, 0.0f, 1.0f);
+    lamp.radiance = float4(10.0f, 10.0f, 10.0f, 0.0f);
+    lamp.lobes = float4(1.0f, 1.0f, 1.0f, 1.0f);
     const float strength = Strength(1.5f, 10.0f);
     const Glass prism = Solid(float3(-0.4f, 0.6f, -0.4f), float3(0.4f, 1.1f, 0.4f), true, 1.5f, strength);
     const Glass plain = Solid(float3(-0.7f, 1.25f, -0.4f), float3(0.1f, 1.35f, 0.4f), false, 1.6f, 0.0f);
     const Glass slab = Solid(float3(-0.7f, 1.25f, -0.4f), float3(0.1f, 1.35f, 0.4f), false, 1.4f, Strength(1.4f, 15.0f));
-    Estimators("ordinary prism", {Solid(float3(-0.4f, 0.6f, -0.4f), float3(0.4f, 1.1f, 0.4f), true, 1.5f, 0.0f)}, 12, rounds);
-    Estimators("dispersive prism", {prism}, 12, rounds);
-    Estimators("ordinary slab over a dispersive prism", {plain, prism}, 12, rounds);
-    Estimators("two dispersive solids", {slab, prism}, 12, rounds);
-    Estimators("dispersive prism, few bounces", {prism}, 4, rounds);
+    Estimators("ordinary prism", {Solid(float3(-0.4f, 0.6f, -0.4f), float3(0.4f, 1.1f, 0.4f), true, 1.5f, 0.0f)}, 12, rounds, lamp);
+    Estimators("dispersive prism", {prism}, 12, rounds, lamp);
+    Estimators("ordinary slab over a dispersive prism", {plain, prism}, 12, rounds, lamp);
+    Estimators("two dispersive solids", {slab, prism}, 12, rounds, lamp);
+    Estimators("dispersive prism, few bounces", {prism}, 4, rounds, lamp);
+    // A lamp beside a prism whose sloping side reflects its light totally, down
+    // through the bottom.
+    Glass reflector;
+    reflector.ior = 1.5f;
+    reflector.strength = strength;
+    const float3 slope(0.5f, std::sqrt(0.75f), 0.0f);
+    reflector.planes = {float4(0.0f, -1.0f, 0.0f, -0.6f), float4(-1.0f, 0.0f, 0.0f, 0.4f),
+                        float4(slope, dot(slope, float3(-0.4f, 1.1f, 0.0f))), float4(0.0f, 0.0f, 1.0f, 0.4f),
+                        float4(0.0f, 0.0f, -1.0f, 0.4f)};
+    lamp.p0 = float4(-1.0f, 0.85f, 0.0f, 0.0f);
+    lamp.u = float4(0.0f, 0.15f, 0.0f, 0.0f);
+    lamp.v = float4(0.0f, 0.0f, 0.15f, 0.09f);
+    lamp.n = float4(1.0f, 0.0f, 0.0f, 1.0f);
+    Estimators("total reflection in a dispersive prism", {reflector}, 12, rounds, lamp);
 }
 
 // The light a wedge of glass sends to the floor, all of it in the image: a
 // dispersion spreads its colours and leaves each channel's amount as it was,
 // but for the few thousandths by which the surfaces' reflectance differs
 // between the mean IOR of a channel's band and that of the d line.
-void White(char const* name, LightRecord const& lamp, uint paths, uint rounds)
+Glass Wedge(float strength)
 {
     // Its top faces up and to +x at 15 degrees; wide and thin, so that hardly
     // any light meets its sides.
@@ -844,9 +860,15 @@ void White(char const* name, LightRecord const& lamp, uint paths, uint rounds)
     wedge.ior = 1.5f;
     wedge.planes = {float4(0.0f, -1.0f, 0.0f, -0.6f), float4(up, dot(up, float3(0.0f, 0.75f, 0.0f))),
                     float4(-1.0f, 0.0f, 0.0f, 0.5f), float4(0.0f, 0.0f, 1.0f, 0.5f), float4(0.0f, 0.0f, -1.0f, 0.5f)};
+    wedge.strength = strength;
+    return wedge;
+}
+
+void White(char const* name, LightRecord const& lamp, uint paths, uint rounds)
+{
     Light light[2];
     for (int dispersive = 0; dispersive < 2; ++dispersive) {
-        wedge.strength = dispersive ? Strength(1.5f, 60.0f) : 0.0f;
+        const Glass wedge = Wedge(dispersive ? Strength(1.5f, 60.0f) : 0.0f);
         // Not the light that reaches the floor beside the glass; a dark
         // floor, so that hardly any goes from it to the glass and back, which
         // the camera paths alone find, with much noise.
@@ -863,6 +885,19 @@ void White(char const* name, LightRecord const& lamp, uint paths, uint rounds)
     }
 }
 
+// A rect light above the wedge, `half` to each side.
+LightRecord Panel(float half)
+{
+    LightRecord rect = Record(kLightRect, false);
+    rect.p0 = float4(-0.1f, 1.1f, 0.0f, 0.0f);
+    rect.u = float4(half, 0.0f, 0.0f, 0.0f);
+    rect.v = float4(0.0f, 0.0f, half, 4.0f * half * half);
+    rect.n = float4(0.0f, -1.0f, 0.0f, 1.0f);
+    rect.radiance = float4(10.0f, 10.0f, 10.0f, 0.0f);
+    rect.lobes = float4(1.0f, 1.0f, 1.0f, 1.0f);
+    return rect;
+}
+
 void WhiteLight()
 {
     LightRecord point = Record(kLightPoint, false);
@@ -871,14 +906,54 @@ void WhiteLight()
     point.radiance = float4(1.0f, 1.0f, 1.0f, 0.0f);
     point.lobes = float4(1.0f, 1.0f, 1.0f, 1.0f);
     White("point light", point, 512u, 4096u);
-    LightRecord rect = Record(kLightRect, false);
-    rect.p0 = float4(-0.1f, 1.1f, 0.0f, 0.0f);
-    rect.u = float4(0.05f, 0.0f, 0.0f, 0.0f);
-    rect.v = float4(0.0f, 0.0f, 0.05f, 0.01f);
-    rect.n = float4(0.0f, -1.0f, 0.0f, 1.0f);
-    rect.radiance = float4(10.0f, 10.0f, 10.0f, 0.0f);
-    rect.lobes = float4(1.0f, 1.0f, 1.0f, 1.0f);
-    White("rect light", rect, 512u, 4096u);
+    White("rect light", Panel(0.05f), 512u, 4096u);
+}
+
+// A clamp of the indirect light (indirectClamp) keeps a contribution's hue, and
+// a path through dispersive glass contributes in its wavelength's channels, the
+// brightest up to three times ordinary glass's. So where every contribution is
+// clamped, as the path tracer's of a small lamp are, dispersive glass keeps the
+// share E[w_k / max w] of what ordinary glass keeps in channel k: less than
+// half, and least in blue. The light paths bring the same light in many small
+// contributions below the limit: with the pass both images stay as they are.
+void ClampedLight()
+{
+    const float limit = 0.01f;
+    const float strength = Strength(1.5f, 60.0f);
+    double kept[3] = {0.0, 0.0, 0.0};
+    constexpr uint kSteps = 30000u;
+    for (uint channel = 0u; channel < 3u; ++channel) {
+        for (uint i = 0u; i < kSteps; ++i) {
+            const float3 w = dispersionWeights(channel, dispersionWavelength(channel, (float(i) + 0.5f) / float(kSteps)));
+            const double peak = 3.0 * kSteps * maxComponent(w);
+            kept[0] += w.x / peak;
+            kept[1] += w.y / peak;
+            kept[2] += w.z / peak;
+        }
+    }
+    const auto image = [&](float glass, float half, uint paths, uint rounds, float clamp) {
+        return Render({Wedge(glass)}, Panel(half), Below(4.0f), paths, 0u, rounds, 7u, 12, kContributionIndirect, 0.01f,
+                      clamp);
+    };
+    const Light plain = image(0.0f, 0.15f, 0u, 65536u, limit), dispersive = image(strength, 0.15f, 0u, 65536u, limit);
+    for (int c = 0; c < 3; ++c) {
+        const double ratio = dispersive.mean[c] / plain.mean[c];
+        const double error = std::hypot(dispersive.error[c], ratio * plain.error[c]) / plain.mean[c];
+        std::printf("clamped, channel %d: dispersive glass keeps %.4f (%.4f) of ordinary glass's light, expected %.4f\n", c,
+                    ratio, error, kept[c]);
+        Check(std::abs(ratio - kept[c]) <= 4.0 * error, "a clamp takes another share of the dispersed light");
+        Check(error <= 0.01, "the clamped light is too noisy to tell");
+    }
+    for (const float glass : {0.0f, strength}) {
+        // One seed: the same paths, clamped or not.
+        const Light open = image(glass, 0.05f, 64u, 4096u, 0.0f), clamped = image(glass, 0.05f, 64u, 4096u, limit);
+        for (int c = 0; c < 3; ++c) {
+            const double ratio = clamped.mean[c] / open.mean[c];
+            std::printf("clamped, %s glass, channel %d: the pass keeps %.4f of the light\n",
+                        glass != 0.0f ? "dispersive" : "ordinary", c, ratio);
+            Check(std::abs(ratio - 1.0) <= 0.01, "a clamp takes light from the light paths");
+        }
+    }
 }
 
 } // namespace
@@ -893,6 +968,7 @@ int main()
     Dispersion();
     DispersiveScenes(4096u);
     WhiteLight();
+    ClampedLight();
     if (failures) return 1;
     std::printf("caustic ok\n");
     return 0;
