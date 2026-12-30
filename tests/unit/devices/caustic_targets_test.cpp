@@ -348,6 +348,37 @@ void Wide()
     }
 }
 
+// A flat shelf as an instance of a cube with uneven scales has the sphere of
+// the shelf as a mesh of its own: one front end places it so, the other bakes
+// the transform. With very many instances the spheres are looser, and still
+// hold them.
+void Uneven()
+{
+    TestScene placed, baked;
+    placed.instance(placed.box(Float3(-0.5f), Float3(0.5f), &placed.glass), {0.8f, 0, 0, -0.6f, 0, 0.03f, 0, 0.9f, 0, 0, 0.3f, -1.3f});
+    baked.attach(baked.box(Float3(-1.0f, 0.885f, -1.45f), Float3(-0.2f, 0.915f, -1.15f), &baked.glass));
+    const std::vector<float4> a = placed.build(), b = baked.build();
+    Check(a.size() == 1 && b.size() == 1 && std::abs(a[0].w - b[0].w) < 1e-5f && std::abs(a[0].x - b[0].x) < 1e-5f &&
+              std::abs(a[0].y - b[0].y) < 1e-5f && std::abs(a[0].z - b[0].z) < 1e-5f,
+          "a cube placed as a shelf and the shelf have different targets");
+
+    std::mt19937 generator(7);
+    std::uniform_real_distribution<float> uniform(0.0f, 1.0f);
+    TestScene many;
+    Mesh* cube = many.box(Float3(-0.5f), Float3(0.5f), &many.glass);
+    const RTCScene of = many.prototype(cube);
+    for (int i = 0; i < 120000; ++i) {
+        const float angle = 6.0f * uniform(generator), c = std::cos(angle), s = std::sin(angle);
+        const float x = 0.1f * uniform(generator), y = 0.01f, z = 0.05f * uniform(generator);
+        const std::array<float, 12> rows{c * x, -s * y, 0, 8.0f * uniform(generator) - 4.0f, s * x, c * y, 0, uniform(generator), 0, 0, z, 8.0f * uniform(generator) - 4.0f};
+        many.instance(cube, of, rows);
+        for (Float3 const& p : cube->vertices)
+            many.points.push_back(Float3(rows[0] * p.x() + rows[1] * p.y() + rows[2] * p.z() + rows[3], rows[4] * p.x() + rows[5] * p.y() + rows[6] * p.z() + rows[7],
+                                         rows[8] * p.x() + rows[9] * p.y() + rows[10] * p.z() + rows[11]));
+    }
+    Covered("very many uneven instances", many, prism::device::kCausticAimTargets, 16);
+}
+
 // Placements whose transforms are not numbers: the others keep their targets.
 void NotFinite()
 {
@@ -543,6 +574,7 @@ int main()
     Kinds();
     Many();
     Wide();
+    Uneven();
     NotFinite();
     Cells();
     Frames();

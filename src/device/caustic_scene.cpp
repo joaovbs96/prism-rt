@@ -17,6 +17,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <format>
+#include <iostream>
 #include <limits>
 #include <map>
 #include <random>
@@ -212,6 +214,10 @@ public:
     }
     void reach(std::array<double, 3> const& p) { m_ball.r = std::max(m_ball.r, Distance(m_ball.c, p)); }
     bool empty() const { return !(m_low[0] <= m_high[0]); }
+    std::array<double, 3> corner(int k) const
+    {
+        return {k & 1 ? m_high[0] : m_low[0], k & 2 ? m_high[1] : m_low[1], k & 4 ? m_high[2] : m_low[2]};
+    }
     Ball const& ball() const { return m_ball; }
 
 private:
@@ -245,20 +251,32 @@ double LargestScale(std::array<float, 12> const& m)
     return std::sqrt(q + 2.0 * p * std::cos(std::acos(std::clamp(half, -1.0, 1.0)) / 3.0));
 }
 
-Ball Moved(Ball const& ball, std::array<float, 12> const& m, double scale)
+std::array<double, 3> Moved(std::array<double, 3> const& p, std::array<float, 12> const& m)
 {
-    Ball moved;
+    std::array<double, 3> moved;
     for (int i = 0; i < 3; ++i)
-        moved.c[i] = double(m[4 * i]) * ball.c[0] + double(m[4 * i + 1]) * ball.c[1] +
-                     double(m[4 * i + 2]) * ball.c[2] + double(m[4 * i + 3]);
-    moved.r = ball.r * scale;
+        moved[i] = double(m[4 * i]) * p[0] + double(m[4 * i + 1]) * p[1] + double(m[4 * i + 2]) * p[2] + double(m[4 * i + 3]);
     return moved;
 }
 
-// The sphere around the triangles of a mesh, in the space of its vertex
-// buffer; `smooth` null: all of them, else those it takes. False: none.
+Ball Moved(Ball const& ball, std::array<float, 12> const& m, double scale) { return {Moved(ball.c, m), ball.r * scale}; }
+
+// The sphere around a moved box.
+Ball MovedBox(PointBounds const& box, std::array<float, 12> const& m)
+{
+    PointBounds bounds;
+    for (int k = 0; k < 8; ++k) bounds.box(Moved(box.corner(k), m));
+    bounds.centre();
+    for (int k = 0; k < 8; ++k) bounds.reach(Moved(box.corner(k), m));
+    return bounds.ball();
+}
+
+// The sphere around the triangles of a mesh, as its vertex buffer has them or
+// moved by `transform`; `smooth` null: all of them, else those it takes.
+// Empty: none. Adds the corners it holds to *corners.
 template <class Smooth>
-bool MeshBall(Mesh const& mesh, Smooth const* smooth, Ball* ball)
+PointBounds MeshBounds(Mesh const& mesh, Smooth const* smooth, std::array<float, 12> const* transform = nullptr,
+                       size_t* corners = nullptr)
 {
     float const* vertices = mesh.geom ? static_cast<float const*>(
         rtcGetGeometryBufferData(mesh.geom, RTC_BUFFER_TYPE_VERTEX, 0)) : nullptr;
@@ -267,19 +285,27 @@ bool MeshBall(Mesh const& mesh, Smooth const* smooth, Ball* ball)
             if (smooth && !(*smooth)(unsigned(t))) continue;
             for (size_t k = 0; k < 3; ++k) {
                 const size_t v = mesh.indices[3 * t + k];
-                if (vertices) visit({vertices[3 * v], vertices[3 * v + 1], vertices[3 * v + 2]});
-                else visit({mesh.vertices[v].x(), mesh.vertices[v].y(), mesh.vertices[v].z()});
+                std::array<double, 3> p;
+                if (vertices) p = {vertices[3 * v], vertices[3 * v + 1], vertices[3 * v + 2]};
+                else p = {mesh.vertices[v].x(), mesh.vertices[v].y(), mesh.vertices[v].z()};
+                visit(transform ? Moved(p, *transform) : p);
             }
         }
     };
     PointBounds bounds;
-    each([&](std::array<double, 3> const& p) { bounds.box(p); });
-    if (bounds.empty()) return false;
+    size_t count = 0;
+    each([&](std::array<double, 3> const& p) { bounds.box(p), ++count; });
+    if (corners) *corners += count;
+    if (bounds.empty()) return bounds;
     bounds.centre();
     each([&](std::array<double, 3> const& p) { bounds.reach(p); });
-    *ball = bounds.ball();
-    return true;
+    return bounds;
 }
+
+// The corners of instances whose spheres are found from the moved vertices,
+// in all. Such a sphere is as tight as that of the same mesh with its
+// transform baked in, whatever the front end did.
+constexpr size_t kExactCorners = 4000000;
 
 // The spheres around the scene's smooth surfaces, one per mesh or curves
 // placement and one per analytic sphere, in no particular order.
@@ -294,30 +320,43 @@ std::vector<Ball> SmoothBalls(SceneManager& scene, CausticStop const& stop)
         if (added) entry->second = material->smoothLobes();
         return entry->second;
     };
-    // The sphere of a mesh with the materials of a binding, in the mesh's own
-    // space: once for all its instances. A negative radius: nothing smooth.
-    std::map<std::tuple<Geometry const*, void const*, Material const*>, Ball> prototypes;
-    auto prototype = [&](int id, Mesh* mesh, bool instanced) -> Ball const& {
+    // A mesh with the materials of a binding, in its own space: once for all
+    // its instances. Empty bounds: nothing smooth.
+    struct Prototype {
+        PointBounds bounds;
+        size_t corners = 0;
+        bool all = true;
+    };
+    std::map<std::tuple<Geometry const*, void const*, Material const*>, Prototype> prototypes;
+    auto prototype = [&](int id, Mesh* mesh, bool instanced) -> Prototype const& {
         auto const* binding = scene.binding(id);
         auto [entry, added] = prototypes.try_emplace(
             {mesh, binding ? binding->triangles.storage() : nullptr, binding ? binding->fallback : nullptr});
-        Ball& ball = entry->second;
-        if (!added) return ball;
-        ball.r = -1.0;
-        bool some = false, all = true;
+        Prototype& of = entry->second;
+        if (!added) return of;
+        bool some = false;
         auto note = [&](Material const* material) {
             if (smooth(material)) some = true;
-            else all = false;
+            else of.all = false;
         };
         if (binding) binding->triangles.forEach(note);
         if (binding && binding->fallback) note(binding->fallback);
         else if (mesh->material_override) note(mesh->material_override);
         else for (auto const& [index, material] : mesh->materials) note(material);
-        if (!some) return ball;
+        if (!some) return of;
         auto triangle = [&](unsigned t) { return smooth(PrimitiveMaterial(scene, id, mesh, t, instanced)); };
-        MeshBall(*mesh, all ? nullptr : &triangle, &ball);
-        return ball;
+        of.bounds = MeshBounds(*mesh, of.all ? nullptr : &triangle, nullptr, &of.corners);
+        return of;
     };
+    struct Instance {
+        int id;
+        Mesh* mesh;
+        Prototype const* prototype;
+        std::array<float, 12> transform;
+        double scale;
+    };
+    std::vector<Instance> instances;
+    size_t corners = 0;
     auto add = [&](Ball ball) {
         double reach = 0.0;
         for (double c : ball.c) {
@@ -344,8 +383,14 @@ std::vector<Ball> SmoothBalls(SceneManager& scene, CausticStop const& stop)
                 scale = LargestScale(transform);
             }
         if (auto* mesh = dynamic_cast<Mesh*>(geometry)) {
-            Ball const& ball = prototype(id, mesh, instanced);
-            if (ball.r >= 0.0) add(Moved(ball, transform, scale));
+            Prototype const& of = prototype(id, mesh, instanced);
+            if (of.bounds.empty()) continue;
+            if (!instanced) {
+                add(of.bounds.ball());
+                continue;
+            }
+            instances.push_back({id, mesh, &of, transform, scale});
+            corners += of.corners;
         } else if (scene.curves(id)) {
             bool some = smooth(PrimitiveMaterial(scene, id, geometry, 0u, instanced));
             ForEachPlacementMaterial(scene, id, geometry, [&](Material const* material) {
@@ -356,9 +401,7 @@ std::vector<Ball> SmoothBalls(SceneManager& scene, CausticStop const& stop)
             PointBounds bounds;
             for (Float3 const& p : {low, high}) bounds.box({p.x(), p.y(), p.z()});
             if (bounds.empty()) continue;
-            bounds.centre();
-            bounds.reach({low.x(), low.y(), low.z()});
-            add(Moved(bounds.ball(), transform, scale));
+            add(MovedBox(bounds, transform));
         } else {
             auto const* batch = dynamic_cast<BatchedSpheres const*>(geometry);
             const size_t count = batch ? batch->entries.size() : 1;
@@ -373,6 +416,18 @@ std::vector<Ball> SmoothBalls(SceneManager& scene, CausticStop const& stop)
                 add(Moved(ball, transform, scale));
             }
         }
+    }
+    for (Instance const& at : instances) {
+        if (stop && stop()) return {};
+        if (corners <= kExactCorners) {
+            auto triangle = [&](unsigned t) { return smooth(PrimitiveMaterial(scene, at.id, at.mesh, t, true)); };
+            add(MeshBounds(*at.mesh, at.prototype->all ? nullptr : &triangle, &at.transform).ball());
+            continue;
+        }
+        // Too many: the smaller of the moved box's sphere and the moved sphere.
+        const Ball ball = Moved(at.prototype->bounds.ball(), at.transform, at.scale);
+        const Ball box = MovedBox(at.prototype->bounds, at.transform);
+        add(box.r < ball.r ? box : ball);
     }
     return balls;
 }
@@ -713,6 +768,14 @@ std::vector<float4> CausticTargets(SceneManager& scene, LightTable const& lights
     for (Ball const& ball : balls)
         aim.push_back(float4(float(ball.c[0]), float(ball.c[1]), float(ball.c[2]), float(ball.r * (1.0 + 1e-6))));
     if (cells) AddTables(scene, lights, balls, aim, stop);
+    if (prism::logging::Debug("lights")) {
+        std::string text = std::format("PrismRT lights: light paths aimed at {} targets{}, {} tables\n", balls.size(),
+                                       leftOut ? " (some left out)" : "", asuint(aim[0].y));
+        for (size_t j = 0; j < balls.size(); ++j)
+            text += std::format("PrismRT lights: target {}: centre {:.5g} {:.5g} {:.5g}, radius {:.5g}\n", j, balls[j].c[0],
+                                balls[j].c[1], balls[j].c[2], balls[j].r);
+        std::cerr << text;
+    }
     return aim;
 }
 
