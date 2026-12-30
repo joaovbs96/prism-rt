@@ -432,11 +432,11 @@ void Cells()
             Check(pairs == 0 && aim.size() == 2, name + ": cells for a target no light reaches");
             continue;
         }
-        Check(pairs == 1 && aim.size() == 3 + kCausticAimCells && asuint(aim[2].z) == 3u, name + ": the layout");
+        Check(pairs == 1 && aim.size() == 4 + kCausticAimCells && asuint(aim[2].x) == 3u && asuint(aim[2].y) == 1u && asuint(aim[3].z) == 4u, name + ": the layout");
         double sum = 0.0, least = 1.0;
         for (uint c = 0; c < kCausticAimCells; ++c) {
-            sum += aim[3 + c].z;
-            least = std::min(least, double(aim[3 + c].z));
+            sum += aim[4 + c].z;
+            least = std::min(least, double(aim[4 + c].z));
         }
         Check(std::abs(sum - 1.0) < 1e-5 && least > 0.0999 / kCausticAimCells, name + ": the cells' probabilities");
         (void)s.build();
@@ -482,11 +482,18 @@ void Cells()
     std::vector<float4> const& aim = s.aim;
     const uint pairs = asuint(aim[0].y);
     Check(pairs == 8, "many pairs: " + std::to_string(pairs));
-    for (uint k = 0; k < pairs; ++k) {
-        const float4 pair = aim[14 + k];
-        Check(asuint(pair.x) == 0u && asuint(pair.z) == 14u + pairs + k * kCausticAimCells && aim[1 + asuint(pair.y)].w > 0.1f,
-              "many pairs: a pair's light, cells or target");
-    }
+    uint found = 0;
+    for (uint target = 0; target < 13; ++target)
+        for (uint k = 0; k < asuint(aim[14 + target].y); ++k, ++found) {
+            const uint at = asuint(aim[14 + target].x) + k;
+            const float4 pair = aim[at];
+            Check(at == 27u + found && asuint(pair.x) == 0u && asuint(pair.y) == target &&
+                      asuint(pair.z) == 27u + pairs + found * kCausticAimCells && aim[1 + target].w > 0.1f,
+                  "many pairs: a pair's light, cells or target");
+            Check(causticAimPair(Aimed{aim}, 0u, target).z == asuint(pair.z) && causticAimPair(Aimed{aim}, 1u, target).z == 0u,
+                  "many pairs: a pair is not found, or one of another light is");
+        }
+    Check(found == pairs, "many pairs: the targets' ranges do not hold them all");
 }
 
 // The CPU device builds the targets for frames that trace light paths alone,

@@ -276,7 +276,9 @@ inline float causticLightDensity(LightRecord light, float eligibleMass)
 //   0                     uint bits: x the targets N, y the pairs P,
 //                         z 1 if a target too wide for every light was left out
 //   1 .. N                centre, radius
-//   N + 1 .. N + P        uint bits: x light record, y target, z first cell,
+//   N + 1 .. 2N           if P > 0, uint bits: each target's pairs, x the first's
+//                         entry, y their number
+//   2N + 1 .. 2N + P      uint bits: x light record, y target, z first cell,
 //                         w coordinate axis that fixes the cells' frame
 //   z .. z + 1023         that pair's cells, an alias table: x the probability
 //                         of keeping the column, y its alias (uint bits), z
@@ -486,11 +488,13 @@ inline uint4 causticAimPair(PRISM_IN(Backend) backend, uint light, uint target)
     const uint4 none = {0u, 0u, 0u, 0u};
     if (light == kCausticAimNoLight) return none;
     const float4 header = backend.causticAimEntry(0u);
-    const uint first = asuint(header.x) + 1u;
-    const uint pairs = asuint(header.y);
+    if (asuint(header.y) == 0u) return none;
+    const float4 range = backend.causticAimEntry(1u + asuint(header.x) + target);
+    const uint first = asuint(range.x);
+    const uint pairs = asuint(range.y);
     for (uint i = 0u; i < pairs; ++i) {
         const float4 entry = backend.causticAimEntry(first + i);
-        if (asuint(entry.x) != light || asuint(entry.y) != target) continue;
+        if (asuint(entry.x) != light) continue;
         const uint4 pair = {light, target, asuint(entry.z), asuint(entry.w)};
         return pair;
     }

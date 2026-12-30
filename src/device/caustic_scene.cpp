@@ -728,16 +728,23 @@ void AddTables(SceneManager& scene, LightTable const& lights, std::vector<Ball> 
         });
     });
     if (stop && stop()) return;
-    std::vector<float4> entries, cells;
-    for (size_t k = 0; k < pairs.size(); ++k) {
-        if (pmfs[k].empty()) continue;
-        const std::vector<float4> table = BuildAliasTable(pmfs[k]);
-        entries.push_back(float4(asfloat(pairs[k].light), asfloat(pairs[k].target), asfloat(uint(cells.size())), asfloat(fixedAxes[k])));
-        cells.insert(cells.end(), table.begin(), table.end());
+    // By target, in the order of their power.
+    std::vector<float4> ranges, entries, cells;
+    for (uint target = 0u; target < balls.size(); ++target) {
+        const uint before = uint(entries.size());
+        for (size_t k = 0; k < pairs.size(); ++k) {
+            if (pairs[k].target != target || pmfs[k].empty()) continue;
+            const std::vector<float4> table = BuildAliasTable(pmfs[k]);
+            entries.push_back(float4(asfloat(pairs[k].light), asfloat(target), asfloat(uint(cells.size())), asfloat(fixedAxes[k])));
+            cells.insert(cells.end(), table.begin(), table.end());
+        }
+        ranges.push_back(float4(asfloat(uint(aim.size() + balls.size()) + before), asfloat(uint(entries.size()) - before), 0.0f, 0.0f));
     }
-    const uint first = uint(aim.size() + entries.size());
+    if (entries.empty()) return;
+    const uint first = uint(aim.size() + ranges.size() + entries.size());
     for (float4& entry : entries) entry.z = asfloat(asuint(entry.z) + first);
     aim[0].y = asfloat(uint(entries.size()));
+    aim.insert(aim.end(), ranges.begin(), ranges.end());
     aim.insert(aim.end(), entries.begin(), entries.end());
     aim.insert(aim.end(), cells.begin(), cells.end());
 }

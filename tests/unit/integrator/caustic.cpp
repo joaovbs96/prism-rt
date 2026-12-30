@@ -237,11 +237,13 @@ AimList WithCells(AimList aim, float3 from)
     const uint targets = aim.causticAimTargets();
     aim.entries[0].y = asfloat(targets);
     std::vector<float4> cells;
+    for (uint j = 0u; j < targets; ++j)
+        aim.entries.push_back(float4(asfloat(1u + 2u * targets + j), asfloat(1u), 0.0f, 0.0f));
     for (uint j = 0u; j < targets; ++j) {
         const float3 axis = xyz(aim.entries[1u + j]) - from;
         const float3 size(std::abs(axis.x), std::abs(axis.y), std::abs(axis.z));
         const uint fixed = size.x <= size.y && size.x <= size.z ? 0u : size.y <= size.z ? 1u : 2u;
-        aim.entries.push_back(float4(asfloat(0u), asfloat(j), asfloat(1u + 2u * targets + j * kCausticAimCells),
+        aim.entries.push_back(float4(asfloat(0u), asfloat(j), asfloat(1u + 3u * targets + j * kCausticAimCells),
                                      asfloat(fixed)));
         std::vector<double> pmf(kCausticAimCells);
         double sum = 0.0;
@@ -487,9 +489,9 @@ void AimedEdges()
                         double share = 1.0;
                         if (cells) {
                             const uint column = uint(ud.x * float(kCausticAimCells));
-                            const float4 entry = aim.entries[3u + column];
+                            const float4 entry = aim.entries[4u + column];
                             const bool kept = ud.x * float(kCausticAimCells) - float(column) < entry.x;
-                            share = double(aim.entries[3u + (kept ? column : asuint(entry.y))].z) * kCausticAimCells;
+                            share = double(aim.entries[4u + (kept ? column : asuint(entry.y))].z) * kCausticAimCells;
                         }
                         light += e.density < floor * share;
                     }
