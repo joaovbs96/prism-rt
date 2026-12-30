@@ -118,6 +118,17 @@ hide:
   </figcaption>
 </figure>
 
+<figure markdown="span">
+  ![A valley between two walls of cloud in the evening sun](../images/gallery/cloud.jpg){ loading=lazy }
+  <figcaption markdown="span">**Clouds in the evening sun**
+    <span data-k="Device">CPU, 128 samples per pixel, denoised</span>
+    <span data-k="Author">PrismRT; created with AI assistance and reviewed and edited by the author</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), copyright 2026 João Vítor Silva</span>
+    <span data-k="Source">[`Cloud`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/Cloud/README.md) in the samples repository</span>
+    <span data-k="About">[OpenVDB volumes](../volumes.md) with a MaterialX volume material and up to 256 volume bounces, lit by a low sun and an evening sky. The [sample scenes page](samples.md#cloud) has more views</span>
+  </figcaption>
+</figure>
+
 <figure class="pr-compare" markdown="span">
   ![A ball of striped yarn around a hole, filling the picture](../images/gallery/yarn_spiral.jpg){ loading=lazy data-label="Wide" }
   ![A close view of the hole, with single fibres](../images/gallery/yarn_spiral_closeup.jpg){ loading=lazy data-label="Close-up" }
