@@ -1,0 +1,143 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+)
+
+# The caustic pass through a closed mesh prism of strongly dispersive glass,
+# lit by an emissive triangle: the light enters the upright side, is reflected
+# totally by the sloping one and leaves through the bottom, spread into its
+# colours, to the diffuse floor. The shelf keeps the lamp's own light off that
+# part of the floor.
+def Xform "World"
+{
+    def Mesh "Floor" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-3, 0, -3), (-3, 0, 3), (3, 0, 3), (3, 0, -3)]
+        normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Floor>
+    }
+
+    def Mesh "Shelf" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.3, 0.59, -1.5), (-1.3, 0.59, 1.5), (-0.4, 0.59, 1.5), (-0.4, 0.59, -1.5)]
+        normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Shelf>
+    }
+
+    # The sloping side is 30 degrees from the horizontal.
+    def Mesh "Prism" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3, 3, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 5, 4, 0, 3, 4, 1, 1, 4, 5, 2, 2, 5, 3, 0]
+        point3f[] points = [(-0.4, 0.6, 0.4), (0.4660254, 0.6, 0.4), (-0.4, 1.1, 0.4), (-0.4, 0.6, -0.4), (0.4660254, 0.6, -0.4), (-0.4, 1.1, -0.4)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, -1), (0, -1, 0), (0.5, 0.8660254, 0), (-1, 0, 0)] (
+            interpolation = "uniform"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Glass>
+    }
+
+    # Faces the prism's upright side.
+    def Mesh "Lamp" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(-1, 0.75, 0.1), (-1, 0.75, -0.1), (-1, 0.95, 0)]
+        normal3f[] normals = [(1, 0, 0), (1, 0, 0), (1, 0, 0)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Lamp>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Floor"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Floor/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.5, 0.5, 0.5)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+
+        def Material "Shelf"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Shelf/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.02, 0.02, 0.02)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+
+        def Material "Glass"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Glass/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_weight = 0
+                float inputs:specular_ior = 1.5
+                float inputs:specular_roughness = 0
+                float inputs:transmission_dispersion_abbe_number = 5
+                float inputs:transmission_dispersion_scale = 1
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Lamp"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Lamp/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0, 0, 0)
+                color3f inputs:emission_color = (1, 1, 1)
+                float inputs:emission_luminance = 200
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+    }
+
+    def Camera "Camera"
+    {
+        float focalLength = 24
+        float horizontalAperture = 26.51
+        float verticalAperture = 26.51
+        float2 clippingRange = (0.01, 100)
+        double3 xformOp:translate = (0.8, 1.9, 2.4)
+        float3 xformOp:rotateXYZ = (-38, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}

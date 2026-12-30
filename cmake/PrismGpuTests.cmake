@@ -701,8 +701,10 @@ endif()
 
 # The caustic pass on the GPU devices (--caustic-pass on): the light paths of
 # each fixture (an area light over a mirror, a glass tumbler, a point light
-# over a mirror, a sphere light in a glass globe whose paths MNEE owns, and
-# the tumbler of dispersive glass, whose light paths draw a wavelength;
+# over a mirror, a sphere light in a glass globe whose paths MNEE owns,
+# the tumbler of dispersive glass, whose light paths draw a wavelength,
+# dispersive glass beside glass whose paths MNEE owns, and a prism that
+# reflects an emissive triangle's light totally;
 # the mirror with the default pixel filter too) against the CPU's at the noise
 # floor (the devices share the seeds of the light paths, so they agree far
 # below it), through the CLI's rounds per
@@ -733,7 +735,9 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images)
         foreach(_case "mirror;caustic_mirror;" "tumbler;caustic_tumbler;" "point;caustic_point;"
                       "filtered;caustic_mirror;--pixel-filter;blackmanHarris"
                       "mnee;mnee_caustic;--mnee;on;--default-dome;false"
-                      "dispersive;caustic_dispersive_tumbler;")
+                      "dispersive;caustic_dispersive_tumbler;"
+                      "mixed;caustic_mixed_glass;--mnee;on;--default-dome;false"
+                      "prism;caustic_prism;--default-dome;false")
             list(GET _case 0 _name)
             list(GET _case 1 _scene)
             list(SUBLIST _case 2 -1 _extra)

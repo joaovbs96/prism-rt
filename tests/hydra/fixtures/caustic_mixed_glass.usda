@@ -1,0 +1,45 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    subLayers = [
+        @./mnee_caustic.usda@
+    ]
+)
+
+# mnee_caustic.usda with a ball of strongly dispersive glass beside the ball of
+# ordinary glass, between it and the light: manifold next-event estimation
+# connects the paths through the ordinary glass alone, the light paths bring
+# those through the dispersive glass, also the ones through both.
+over "World"
+{
+    def Sphere "Dispersive" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 0.2
+        double3 xformOp:translate = (0.25, 1.5, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/DispersiveGlass>
+    }
+
+    over "Looks"
+    {
+        def Material "DispersiveGlass"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/DispersiveGlass/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_weight = 0
+                float inputs:specular_ior = 1.5
+                float inputs:specular_roughness = 0
+                float inputs:transmission_dispersion_abbe_number = 20
+                float inputs:transmission_dispersion_scale = 1
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+    }
+}

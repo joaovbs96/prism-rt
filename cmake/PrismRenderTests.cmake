@@ -3673,6 +3673,14 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME caustic_dispersive SCENE tests/hydra/fixtures/caustic_dispersive_tumbler.usda
         WIDTH 64 HEIGHT 64 SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.02 ARGS --caustic-pass on
         CLI_ARGS --max-indirect-radiance 0 HYDRA_ARGS --indirect-clamp 0)
+    # Dispersive glass and glass whose paths MNEE connects; a mesh prism that
+    # reflects an emissive triangle's light totally.
+    prism_add_parity_fixture(NAME caustic_mixed_glass SCENE tests/hydra/fixtures/caustic_mixed_glass.usda
+        WIDTH 64 HEIGHT 48 SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.02 ARGS --caustic-pass on --mnee on
+        CLI_ARGS --max-indirect-radiance 0 HYDRA_ARGS --indirect-clamp 0)
+    prism_add_parity_fixture(NAME caustic_prism SCENE tests/hydra/fixtures/caustic_prism.usda NO_DOME
+        WIDTH 64 HEIGHT 64 SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.02 ARGS --caustic-pass on
+        CLI_ARGS --max-indirect-radiance 0 HYDRA_ARGS --indirect-clamp 0)
     prism_add_parity_fixture(NAME caustic_mirror_settings SCENE tests/hydra/fixtures/caustic_mirror_settings.usda
         WIDTH 64 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 ARGS --render-settings /Render/Settings
         CLI_ARGS --max-indirect-radiance 0 HYDRA_ARGS --indirect-clamp 0)
