@@ -1102,7 +1102,12 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_PASS
                 // A path the caustic pass weighs (causticLightWeight).
                 if (causticRound) {
+#if PRISM_FEATURE_CAUSTIC_AIM
+                    const float caustic = causticLightWeight(i, light, ray.ray.origin + ray.ray.direction * crossing.t,
+                                                             -normalize(ray.ray.direction));
+#else
                     const float caustic = causticLightWeight(i, light, ray.ray.origin + ray.ray.direction * crossing.t);
+#endif
                     if (caustic >= 0.0f) {
                         sum += crossing.radiance * caustic;
                         continue;
@@ -1995,8 +2000,14 @@ struct PathTracer {
     }
 
     // An analytic light the path's segment crossed at y: the hit's weight if
-    // the caustic pass weighs the path; -1 otherwise.
+    // the caustic pass weighs the path; -1 otherwise. w: the direction in
+    // which a light path leaves y along the segment (crossings without a
+    // vertex keep it).
+#if PRISM_FEATURE_CAUSTIC_AIM
+    float causticLightWeight(uint index, LightRecord light, float3 y, float3 w)
+#else
     float causticLightWeight(uint index, LightRecord light, float3 y)
+#endif
     {
         if (!causticReaches() || !causticLightEligible(light)) return -1.0f;
 #if PRISM_FEATURE_MNEE
@@ -2011,8 +2022,12 @@ struct PathTracer {
 
     // An emitter the path hit: the hit's weight if it is an emissive
     // triangle of constant emission and the caustic pass weighs the path;
-    // -1 otherwise.
+    // -1 otherwise. w: as causticLightWeight's.
+#if PRISM_FEATURE_CAUSTIC_AIM
+    float causticEmitterWeight(PRISM_IN(Hit) hit, float3 w)
+#else
     float causticEmitterWeight(PRISM_IN(Hit) hit)
+#endif
     {
         if (!causticReaches()) return -1.0f;
         const float pdfArea = backend.emitterPdfArea(hit);
@@ -3807,7 +3822,11 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_PASS
         // An emitter the caustic pass traces from (causticEmitterWeight).
         if (causticRound && !bs.null_event && !isZero(bs.emission)) {
+#if PRISM_FEATURE_CAUSTIC_AIM
+            const float caustic = causticEmitterWeight(hit, -normalize(hit.surface.d));
+#else
             const float caustic = causticEmitterWeight(hit);
+#endif
             if (caustic >= 0.0f) emissionWeight = caustic;
         }
 #endif
