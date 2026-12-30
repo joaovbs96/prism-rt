@@ -1,0 +1,72 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    subLayers = [
+        @./caustic_tumbler.usda@
+    ]
+)
+
+# caustic_tumbler.usda under a wide rect light and a wide emissive mesh, seen
+# from close to the floor under the glass ball: a pixel there covers little of
+# the floor, and camera paths often reach a wide light through the ball. Camera
+# paths and aimed light paths then share the caustic, so a wrong weight of
+# either changes the picture's mean. A screen close above one half of the ball
+# makes the cells of the aimed directions uneven from every point of the light.
+over "World"
+{
+    over "Camera"
+    {
+        float focalLength = 30
+        double3 xformOp:translate = (-0.5, 0.14, 0.5)
+        float3 xformOp:rotateXYZ = (-15, 0, 0)
+    }
+
+    over "Panel"
+    {
+        float inputs:width = 1.6
+        float inputs:height = 3.2
+        float inputs:intensity = 4
+        double3 xformOp:translate = (-1.4, 2, 0)
+    }
+
+    def Mesh "Emitter" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.5, 2, -1.6), (1.1, 2, -1.6), (1.1, 2, 1.6), (-0.5, 2, 1.6)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Emitter>
+    }
+
+    def Mesh "Screen" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.4, 1.05, -0.8), (-1.4, 1.05, 0.8), (-0.55, 1.05, 0.8), (-0.55, 1.05, -0.8)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Floor>
+    }
+
+    over "Looks"
+    {
+        def Material "Emitter"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Emitter/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_weight = 0
+                float inputs:specular_weight = 0
+                color3f inputs:emission_color = (1, 0.9, 0.7)
+                float inputs:emission_luminance = 4
+                token outputs:out
+            }
+        }
+    }
+}

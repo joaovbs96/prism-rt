@@ -820,6 +820,8 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images)
             COMMAND prism_compare_images "${_prism_cpm}/consistency_off.exr" "${_prism_cpm}/consistency_on.exr"
                 --tolerance 0.5 --mean-tolerance 0.01)
         set_tests_properties(${_prefix} PROPERTIES FIXTURES_REQUIRED ${_prefix})
+        # Aimed light paths and camera paths that share a caustic (PrismRenderTests.cmake).
+        prism_add_caustic_aim_consistency(prism_caustic_aim_consistency_${_variant} ${_gpu} "${_prism_cpm}" "${_env}")
     endforeach()
 endif()
 

@@ -3789,6 +3789,43 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 --mean-tolerance 0.01)
         set_tests_properties(prism_caustic_aim_${_name} PROPERTIES FIXTURES_REQUIRED prism_caustic_aim)
     endforeach()
+    # A caustic that camera paths and aimed light paths share
+    # (caustic_panel.usda), with both, without aiming and with either alone:
+    # the same light. The camera paths alone and the light paths alone show the
+    # light paths' side, their directions and weights. Only both together use
+    # the density of an aimed direction at a camera path's hit on the light: a
+    # wrong one, or one without its cells, moves the mean by some 2%. The
+    # limits are above the noise between seeds. PrismGpuTests.cmake adds the
+    # same for the GPU devices.
+    function(prism_add_caustic_aim_consistency PREFIX DEVICE DIRECTORY ENVIRONMENT)
+        file(MAKE_DIRECTORY "${DIRECTORY}")
+        foreach(_render "both;PRISM_CAUSTIC_AIM=cells" "unaimed;PRISM_CAUSTIC_AIM=off" "pt;PRISM_CAUSTIC_DEBUG=pt"
+                        "lt;PRISM_CAUSTIC_DEBUG=lt")
+            list(GET _render 0 _name)
+            list(GET _render 1 _variable)
+            add_test(NAME ${PREFIX}_render_${_name}
+                COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_panel.usda"
+                    --camera /World/Camera --width 64 --height 64 --spp 1024 --seed 1 ${_prism_fixed_sampling}
+                    --max-indirect-radiance 0 --default-dome false --caustic-pass on --mnee off --denoise none
+                    --no-progress --device ${DEVICE} --output "${DIRECTORY}/panel_${_name}.exr")
+            set_tests_properties(${PREFIX}_render_${_name} PROPERTIES
+                ENVIRONMENT "${ENVIRONMENT};PRISM_DEVICE=${DEVICE};${_variable}"
+                FIXTURES_SETUP ${PREFIX}
+                FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU;caustic pass is on but not used")
+        endforeach()
+        foreach(_case "unaimed;both;0.025;3e-3" "pt;both;0.025;3e-3" "lt;pt;0.15;1e-2")
+            list(GET _case 0 _name)
+            list(GET _case 1 _other)
+            list(GET _case 2 _tolerance)
+            list(GET _case 3 _mean)
+            add_test(NAME ${PREFIX}_${_name}
+                COMMAND prism_compare_images "${DIRECTORY}/panel_${_other}.exr" "${DIRECTORY}/panel_${_name}.exr"
+                    --tolerance ${_tolerance} --mean-tolerance ${_mean})
+            set_tests_properties(${PREFIX}_${_name} PROPERTIES FIXTURES_REQUIRED ${PREFIX})
+        endforeach()
+    endfunction()
+    prism_add_caustic_aim_consistency(prism_caustic_aim_consistency cpu "${_prism_caustic_dir}"
+        "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_caustic_dir}/cache")
     # Both front ends aim at the same spheres (PRISM_VERBOSE_LIGHTS prints
     # them), whether they bake a mesh's transform or place an instance.
     foreach(_scene caustic_bathroom caustic_mixed_glass caustic_mirrored_emitter caustic_slit)

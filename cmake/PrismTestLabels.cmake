@@ -30,6 +30,7 @@ set(_prism_gpu_test_patterns
     "^prism_specular_layering_[a-z_]+_(vulkan|metal)(_render_(cpu_[12]|vulkan|metal))?$"
     "^prism_aniso_parity_[a-z_]+_(vulkan|metal)(_render_(cpu_[12]|vulkan|metal))?$"
     "^prism_caustic_(parity_[a-z]+|parity_hydra|consistency)_(metal|vulkan)(_callables)?(_render_(cpu(_[12])?|metal|vulkan|on|off))?$"
+    "^prism_caustic_aim_consistency_(metal|vulkan)(_callables)?_(render_(both|unaimed|pt|lt)|unaimed|pt|lt)$"
     "^prism_link_unit_reuse_(vulkan|metal)_(clear|cold|warm|match)$"
     "^prism_dispersion_layouts_vulkan_[a-z_]+$"
     "^prism_dispersion_layouts_metal_[a-z_]+$"
