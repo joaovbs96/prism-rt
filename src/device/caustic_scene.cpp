@@ -9,6 +9,9 @@
 #include "scene/scene_manager.h"
 #include "scene/volume_grid.h"
 
+#include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -653,21 +656,28 @@ void AddTables(SceneManager& scene, LightTable const& lights, std::vector<Ball> 
     std::stable_sort(pairs.begin(), pairs.end(), [](Pair const& a, Pair const& b) { return a.power > b.power; });
     if (pairs.size() > kTables) pairs.resize(kTables);
     const bool culling = scene.cullsBackFaces();
+    std::vector<uint> fixedAxes(pairs.size(), 0u);
+    std::vector<std::vector<double>> pmfs(pairs.size());
+    // Each table is one thread's work with its own numbers, so the result
+    // does not depend on the threads. Isolated: a caller may hold a lock that
+    // other work of this thread's arena waits for.
+    tbb::this_task_arena::isolate([&] {
+        tbb::parallel_for(size_t(0), pairs.size(), [&](size_t k) {
+            LightRecord const& light = lights.records[pairs[k].light];
+            Ball const& ball = balls[pairs[k].target];
+            // The coordinate axis farthest from the cone's.
+            const std::array<double, 3> centre = LampBall(light).c;
+            for (uint a = 1u; a < 3u; ++a)
+                if (std::abs(ball.c[a] - centre[a]) < std::abs(ball.c[fixedAxes[k]] - centre[fixedAxes[k]])) fixedAxes[k] = a;
+            pmfs[k] = CellProbabilities(scene, culling, light, aim[1u + pairs[k].target], fixedAxes[k], stop);
+        });
+    });
+    if (stop && stop()) return;
     std::vector<float4> entries, cells;
-    for (Pair const& pair : pairs) {
-        LightRecord const& light = lights.records[pair.light];
-        const float4 target = aim[1u + pair.target];
-        // The coordinate axis farthest from the cone's.
-        const std::array<double, 3> centre = LampBall(light).c;
-        uint fixedAxis = 0u;
-        for (uint a = 1u; a < 3u; ++a)
-            if (std::abs(balls[pair.target].c[a] - centre[a]) <
-                std::abs(balls[pair.target].c[fixedAxis] - centre[fixedAxis])) fixedAxis = a;
-        const std::vector<double> pmf = CellProbabilities(scene, culling, light, target, fixedAxis, stop);
-        if (stop && stop()) return;
-        if (pmf.empty()) continue;
-        const std::vector<float4> table = BuildAliasTable(pmf);
-        entries.push_back(float4(asfloat(pair.light), asfloat(pair.target), asfloat(uint(cells.size())), asfloat(fixedAxis)));
+    for (size_t k = 0; k < pairs.size(); ++k) {
+        if (pmfs[k].empty()) continue;
+        const std::vector<float4> table = BuildAliasTable(pmfs[k]);
+        entries.push_back(float4(asfloat(pairs[k].light), asfloat(pairs[k].target), asfloat(uint(cells.size())), asfloat(fixedAxes[k])));
         cells.insert(cells.end(), table.begin(), table.end());
     }
     const uint first = uint(aim.size() + entries.size());

@@ -523,7 +523,7 @@ void Frames()
     Check(built() == 0 && !cpu->RenderImage(s.scene, image).empty() && built() == 1, "frames: a changed scene keeps its targets");
 
     // A stop amid the pilot rays.
-    int asked = 0;
+    std::atomic<int> asked{0};
     LightTable const lights = [&] {
         LightTable table;
         table.records = {TestScene::Lamp(Float3(0.0f, 5.0f, 0.0f), 0.1f)};

@@ -77,8 +77,8 @@ PRISM_INTERNAL_API bool BuildCausticAlias(LightTable& lights);
 // Empty: nothing to aim at.
 // `cells`: the pairs of an analytic light and a target with the most light
 // also get cells, filled with rays through the scene, which must be committed.
-// `stop` (null: never) is asked now and then; once it is true the result is
-// incomplete, and the caller drops it.
+// `stop` (null: never) is asked now and then, by several threads; once it is
+// true the result is incomplete, and the caller drops it.
 constexpr size_t kCausticAimTargets = 32;
 using CausticStop = std::function<bool()>;
 PRISM_INTERNAL_API std::vector<float4> CausticTargets(SceneManager& scene, LightTable const& lights, bool cells = true,
