@@ -173,7 +173,8 @@ std::shared_ptr<const CpuSceneState> CpuDevice::PreparedScene(SceneManager& scen
         beginPart("cpu.scene.lights");
         auto lights = std::make_shared<LightTable>(BuildCpuLightTable(scene));
         state->caustic = CausticPassSceneEnabled(scene, lights.get()) && BuildCausticAlias(*lights);
-        if (state->caustic && CausticAimEnabled()) BuildCausticTargets(scene, *lights);
+        if (state->caustic && CausticAimMode() != CausticAim::Off)
+            BuildCausticTargets(scene, *lights, CausticAimMode() == CausticAim::Cells);
         state->lights = std::move(lights);
         WarnHairOnSurfaces(scene);
 #if PRISM_FEATURE_VOLUMES

@@ -49,9 +49,11 @@ PRISM_INTERNAL_API char const* CausticFrameBlocker(bool environmentSampling, boo
 // same image as both. 0: both.
 PRISM_INTERNAL_API unsigned CausticDebugMode();
 
-// PRISM_CAUSTIC_AIM=off (diagnostics) leaves light paths unaimed
-// (BuildCausticTargets not used): the same image with other noise.
-PRISM_INTERNAL_API bool CausticAimEnabled();
+// PRISM_CAUSTIC_AIM (diagnostics): `off` leaves light paths unaimed
+// (BuildCausticTargets not used), `cones` aims them without its cells; either
+// renders the same image with other noise.
+enum class CausticAim { Off, Cones, Cells };
+PRISM_INTERNAL_API CausticAim CausticAimMode();
 
 // The light paths' seed of a RenderPass call whose first tile starts at
 // pixel `firstPixel`: a sample index may be split between calls over
@@ -68,7 +70,9 @@ PRISM_INTERNAL_API bool BuildCausticAlias(LightTable& lights);
 // from every light of the pass is left out and marked in the header. The
 // result depends on the spheres alone, not on the placements' ids or order,
 // so every front end gives the same list. False (and empty): nothing to aim at.
+// `cells`: the pairs of an analytic light and a target with the most light
+// also get cells, filled with rays through the scene, which must be committed.
 constexpr size_t kCausticAimTargets = 32;
-PRISM_INTERNAL_API bool BuildCausticTargets(SceneManager& scene, LightTable& lights);
+PRISM_INTERNAL_API bool BuildCausticTargets(SceneManager& scene, LightTable& lights, bool cells = true);
 
 } // namespace prism::device

@@ -13,7 +13,9 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <map>
+#include <random>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -130,13 +132,14 @@ unsigned CausticDebugMode()
     return mode;
 }
 
-bool CausticAimEnabled()
+CausticAim CausticAimMode()
 {
-    static const bool enabled = [] {
+    static const CausticAim mode = [] {
         const char* value = std::getenv("PRISM_CAUSTIC_AIM");
-        return !value || std::string_view(value) != "off";
+        const std::string_view text(value ? value : "");
+        return text == "off" ? CausticAim::Off : text == "cones" ? CausticAim::Cones : CausticAim::Cells;
     }();
-    return enabled;
+    return mode;
 }
 
 unsigned CausticPassSeed(unsigned seed, unsigned firstPixel) { return tea64(seed, firstPixel ^ 0x2545f491u); }
@@ -489,7 +492,136 @@ void Join(std::vector<Ball>& balls, size_t count)
 
 } // namespace
 
-bool BuildCausticTargets(SceneManager& scene, LightTable& lights)
+namespace {
+
+constexpr size_t kTables = 8;       // pairs of a light and a target with cells
+constexpr int kPilotRays = 65536;   // per pair
+// Narrower cones have cells that rounding alone would leave too often.
+constexpr double kTableSine = 1e-2;
+
+// Numbers in [0, 1) of a fixed sequence, the same on every platform.
+struct Uniform {
+    std::mt19937 generator{0x9e3779b9u};
+    float operator()() { return float(generator() >> 8) * 0x1p-24f; }
+};
+
+// Whether the first surface on the ray leads a light path on: a smooth one,
+// or one that light may cross without a vertex.
+bool ReachesSmooth(SceneManager& scene, bool culling, float3 origin, float3 direction)
+{
+    RTCRay ray{};
+    ray.org_x = origin.x, ray.org_y = origin.y, ray.org_z = origin.z;
+    ray.dir_x = direction.x, ray.dir_y = direction.y, ray.dir_z = direction.z;
+    ray.tnear = 0.0f;
+    ray.tfar = std::numeric_limits<float>::infinity();
+    ray.mask = unsigned(-1);
+    const RayHit hit = scene.castRayCulled(ray, culling);
+    if (hit.geomid == int(RTC_INVALID_GEOMETRY_ID)) return false;
+    Material const* material = scene.getMaterial(hit);
+    return material && (material->smoothLobes() || !material->noCutout() || material->thinTransmissive());
+}
+
+// The probabilities of a pair's cells: a tenth evenly, the rest by the light
+// that reaches smooth surfaces first, from pilot rays off the whole light.
+// Empty: none does.
+std::vector<double> CellProbabilities(SceneManager& scene, bool culling, LightRecord const& light, float4 target,
+                                      uint fixedAxis)
+{
+    const uint emits = causticEmits(light);
+    std::vector<double> counts(kCausticAimCells, 0.0);
+    Uniform next;
+    // Points of the light that face away from the target cost no ray.
+    for (int ray = 0, tries = 0; ray < kPilotRays && tries < 8 * kPilotRays; ++tries) {
+        const float2 up(next(), next()), square(next(), next());
+        const CausticEmission e = sampleCausticEmission(light, up, float2(0.5f, 0.5f), next());
+        const CausticAimTerm t = causticAimTerm(target, e.p, e.n, emits);
+        if (!e.valid || !(t.lit > 0.0f)) continue;
+        ++ray;
+        const float3 axis = xyz(target) - e.p;
+        const float3 unit = axis / length(axis);
+        const Frame frame = causticAimFrame(unit, fixedAxis);
+        const float3 w = causticAimDirection(frame, unit, t.h, concentricDisk(square));
+        const float cosine = dot(w, e.n);
+        if (emits == kCausticEmitsFront && !(cosine > 0.0f)) continue;
+        if (!ReachesSmooth(scene, culling, e.p, w)) continue;
+        counts[causticAimCell(frame, unit, t.h, w)] += emits == kCausticEmitsAround ? 1.0 : std::abs(cosine);
+    }
+    // Over the neighbours: a cell the pilot rays missed beside one they hit is
+    // likely to carry light too.
+    const int side = int(kCausticAimSide);
+    std::vector<double> pmf(kCausticAimCells, 0.0);
+    double total = 0.0;
+    for (int row = 0; row < side; ++row)
+        for (int column = 0; column < side; ++column) {
+            double sum = 0.0;
+            int cells = 0;
+            for (int r = std::max(0, row - 1); r <= std::min(side - 1, row + 1); ++r)
+                for (int c = std::max(0, column - 1); c <= std::min(side - 1, column + 1); ++c, ++cells)
+                    sum += counts[size_t(r * side + c)];
+            total += pmf[size_t(row * side + column)] = sum / cells;
+        }
+    if (!(total > 0.0)) return {};
+    for (double& p : pmf) p = 0.1 / kCausticAimCells + 0.9 * p / total;
+    return pmf;
+}
+
+// Appends the cells of the pairs of an analytic light and a target with the
+// most light (causticAimPair).
+void AddTables(SceneManager& scene, LightTable& lights, std::vector<Ball> const& balls)
+{
+    struct Pair {
+        uint light, target;
+        double power;
+    };
+    std::vector<Pair> pairs;
+    for (uint i = 0u; i < lights.records.size(); ++i) {
+        LightRecord const& light = lights.records[i];
+        if (!causticLightEligible(light) || light.info.x == kLightTriangle) continue;
+        const uint emits = causticEmits(light);
+        for (uint j = 0u; j < balls.size(); ++j) {
+            // From the farthest point of the light.
+            const Ball lamp = LampBall(light);
+            if (balls[j].r < kTableSine * (Distance(balls[j].c, lamp.c) + lamp.r)) continue;
+            Uniform next;
+            double power = 0.0;
+            for (int k = 0; k < 16; ++k) {
+                const float2 up(next(), next());
+                const CausticEmission e = sampleCausticEmission(light, up, float2(0.5f, 0.5f), 0.0f);
+                const CausticAimTerm t = causticAimTerm(lights.causticAim[1u + j], e.p, e.n, emits);
+                power += double(light.n.w) * t.lit * t.h * causticEmitDensity(emits);
+            }
+            if (power > 0.0) pairs.push_back({i, j, power});
+        }
+    }
+    std::stable_sort(pairs.begin(), pairs.end(), [](Pair const& a, Pair const& b) { return a.power > b.power; });
+    if (pairs.size() > kTables) pairs.resize(kTables);
+    const bool culling = scene.cullsBackFaces();
+    std::vector<float4> entries, cells;
+    for (Pair const& pair : pairs) {
+        LightRecord const& light = lights.records[pair.light];
+        const float4 target = lights.causticAim[1u + pair.target];
+        // The coordinate axis farthest from the cone's.
+        const std::array<double, 3> centre = LampBall(light).c;
+        uint fixedAxis = 0u;
+        for (uint a = 1u; a < 3u; ++a)
+            if (std::abs(balls[pair.target].c[a] - centre[a]) <
+                std::abs(balls[pair.target].c[fixedAxis] - centre[fixedAxis])) fixedAxis = a;
+        const std::vector<double> pmf = CellProbabilities(scene, culling, light, target, fixedAxis);
+        if (pmf.empty()) continue;
+        const std::vector<float4> table = BuildAliasTable(pmf);
+        entries.push_back(float4(asfloat(pair.light), asfloat(pair.target), asfloat(uint(cells.size())), asfloat(fixedAxis)));
+        cells.insert(cells.end(), table.begin(), table.end());
+    }
+    const uint first = uint(lights.causticAim.size() + entries.size());
+    for (float4& entry : entries) entry.z = asfloat(asuint(entry.z) + first);
+    lights.causticAim[0].y = asfloat(uint(entries.size()));
+    lights.causticAim.insert(lights.causticAim.end(), entries.begin(), entries.end());
+    lights.causticAim.insert(lights.causticAim.end(), cells.begin(), cells.end());
+}
+
+} // namespace
+
+bool BuildCausticTargets(SceneManager& scene, LightTable& lights, bool cells)
 {
     lights.causticAim.clear();
     std::vector<Ball> balls = SmoothBalls(scene);
@@ -506,6 +638,7 @@ bool BuildCausticTargets(SceneManager& scene, LightTable& lights)
     for (Ball const& ball : balls)
         lights.causticAim.push_back(float4(float(ball.c[0]), float(ball.c[1]), float(ball.c[2]),
                                            float(ball.r * (1.0 + 1e-6))));
+    if (cells) AddTables(scene, lights, balls);
     return true;
 }
 

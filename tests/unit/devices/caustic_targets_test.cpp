@@ -322,6 +322,96 @@ void Wide()
     }
 }
 
+// The cells of the pairs of a light and a target: more directions where light
+// reaches smooth surfaces, none ruled out, the same at every build.
+struct Aimed {
+    LightTable const& lights;
+    uint causticAimTargets() const { return asuint(lights.causticAim[0].x); }
+    float4 causticAimEntry(uint i) const { return lights.causticAim[i]; }
+};
+
+void Cells()
+{
+    // A lamp, glass behind a screen with a slit (or closed, or a cutout).
+    enum class Screen { Slit, Closed, Cutout };
+    class Grid : public Smooth {
+    public:
+        Grid() : Smooth(false) {}
+        bool noCutout() const override { return false; }
+    } cutout;
+    for (const Screen screen : {Screen::Slit, Screen::Closed, Screen::Cutout}) {
+        const std::string name = screen == Screen::Slit ? "slit" : screen == Screen::Closed ? "closed screen" : "cutout screen";
+        TestScene s({TestScene::Lamp(Float3(0.0f, 10.0f, 0.0f), 0.05f)});
+        s.attach(s.box(Float3(-1.0f, 0.0f, -1.0f), Float3(1.0f, 1.0f, 1.0f), &s.glass));
+        Material* material = screen == Screen::Cutout ? static_cast<Material*>(&cutout) : &s.wood;
+        const float gap = screen == Screen::Slit ? 0.05f : 0.0f;
+        s.attach(s.box(Float3(-9.0f, 2.0f, -9.0f), Float3(-gap, 2.1f, 9.0f), material));
+        s.attach(s.box(Float3(gap, 2.0f, -9.0f), Float3(9.0f, 2.1f, 9.0f), material));
+        Check(s.build().size() == 1, name + ": targets");
+        const std::vector<float4> aim = s.lights.causticAim;
+        const uint pairs = asuint(aim[0].y);
+        if (screen == Screen::Closed) {
+            Check(pairs == 0 && aim.size() == 2, name + ": cells for a target no light reaches");
+            continue;
+        }
+        Check(pairs == 1 && aim.size() == 3 + kCausticAimCells && asuint(aim[2].z) == 3u, name + ": the layout");
+        double sum = 0.0, least = 1.0;
+        for (uint c = 0; c < kCausticAimCells; ++c) {
+            sum += aim[3 + c].z;
+            least = std::min(least, double(aim[3 + c].z));
+        }
+        Check(std::abs(sum - 1.0) < 1e-5 && least > 0.0999 / kCausticAimCells, name + ": the cells' probabilities");
+        (void)s.build();
+        bool same = aim.size() == s.lights.causticAim.size();
+        for (size_t i = 0; same && i < aim.size(); ++i)
+            same = asuint(aim[i].z) == asuint(s.lights.causticAim[i].z) && asuint(aim[i].x) == asuint(s.lights.causticAim[i].x);
+        Check(same, name + ": another build gives other cells");
+        // Of the light paths drawn towards the target, the share that meets the glass first.
+        double met[2] = {0.0, 0.0};
+        for (int cells = 0; cells < 2; ++cells) {
+            BuildCausticTargets(s.scene, s.lights, cells != 0);
+            const Aimed aimed{s.lights};
+            std::mt19937 generator(9);
+            std::uniform_real_distribution<float> uniform(0.0f, 0.99999f);
+            for (int i = 0; i < 40000; ++i) {
+                const float2 up(uniform(generator), uniform(generator)), ud(uniform(generator), uniform(generator));
+                const CausticEmission e = sampleCausticAimed(aimed, s.lights.records[0], 0u, up, ud, uniform(generator));
+                if (!e.valid) continue;
+                RTCRay ray{};
+                ray.org_x = e.p.x, ray.org_y = e.p.y, ray.org_z = e.p.z;
+                ray.dir_x = e.w.x, ray.dir_y = e.w.y, ray.dir_z = e.w.z;
+                ray.tfar = 100.0f;
+                ray.mask = unsigned(-1);
+                const RayHit hit = s.scene.cast_ray(ray);
+                met[cells] += hit.geomid != int(RTC_INVALID_GEOMETRY_ID) && s.scene.getMaterial(hit) == &s.glass;
+            }
+        }
+        std::cout << name << ": " << met[0] / 40000 << " of the light paths meet the glass with cones, " << met[1] / 40000 << " with cells\n";
+        if (screen == Screen::Slit) Check(met[1] > 4.0 * met[0] && met[0] > 0.0, name + ": the cells do not find the slit");
+    }
+    // The pairs with the most light, at most 8; not triangles and not targets
+    // as small as rounding.
+    TestScene s;
+    for (int i = 0; i < 12; ++i) s.attach(s.box(Float3(2.0f * float(i) - 12.0f, 0.0f, 0.0f), Float3(2.0f * float(i) - 11.5f, 0.5f, 0.5f), &s.glass));
+    s.attach(s.box(Float3(0.0f, 0.0f, 6.0f), Float3(0.02f, 0.02f, 6.02f), &s.glass));
+    LightRecord triangle{};
+    triangle.info = uint4(kLightTriangle, 0u, kLightTextureNone, 0u);
+    triangle.p0 = float4(0.0f, 9.0f, 0.0f, 0.0f);
+    triangle.u = float4(1.0f, 9.0f, 0.0f, 0.0f);
+    triangle.v = float4(0.0f, 9.0f, 1.0f, 0.5f);
+    triangle.n = float4(0.0f, -1.0f, 0.0f, 5.0f);
+    s.lights.records.push_back(triangle);
+    Check(s.build().size() == 13, "many pairs: targets");
+    std::vector<float4> const& aim = s.lights.causticAim;
+    const uint pairs = asuint(aim[0].y);
+    Check(pairs == 8, "many pairs: " + std::to_string(pairs));
+    for (uint k = 0; k < pairs; ++k) {
+        const float4 pair = aim[14 + k];
+        Check(asuint(pair.x) == 0u && asuint(pair.z) == 14u + pairs + k * kCausticAimCells && aim[1 + asuint(pair.y)].w > 0.1f,
+              "many pairs: a pair's light, cells or target");
+    }
+}
+
 } // namespace
 
 int main()
@@ -331,6 +421,7 @@ int main()
     Kinds();
     Many();
     Wide();
+    Cells();
     rtcReleaseDevice(device);
     if (failures) return 1;
     std::cout << "caustic targets ok\n";

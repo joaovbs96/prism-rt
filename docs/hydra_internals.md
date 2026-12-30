@@ -375,7 +375,7 @@ PrismRT's usdview plugin (`prismUsdview`, in `tools/usdview_plugins/`) builds it
 | `PRISM_PROFILE_BUFFERS=1` | Measures the time spent writing buffers |
 | `PRISM_MDL_VERBOSE=1` | Prints the MDL compiler's messages |
 | `PRISM_VERBOSE_LIGHTS=1` | Prints the light table |
-| `PRISM_CAUSTIC_AIM=off` | Light paths of the caustic pass leave the lights as their light does, not aimed at smooth surfaces; the same image with other noise |
+| `PRISM_CAUSTIC_AIM=off` or `cones` | Light paths of the caustic pass leave the lights as their light does, not aimed at smooth surfaces, or are aimed without regard to what stands before them; the same image with other noise |
 | `PRISM_CAUSTIC_DEBUG=pt` or `lt` | Renders caustics with only camera paths or only light paths |
 | `PRISM_MATERIAL_THREADS` | Material compile threads; default half the hardware threads, at most 8 |
 | `PRISM_MATERIAL_CONVERSION=hdmtlx` or `check` | Converts material networks with USD's hdMtlx, or with both converters to compare them |
