@@ -81,6 +81,9 @@ struct LightTable {
     // lights. Empty when the pass is not used.
     std::vector<float4> causticAlias;
     float causticMass = 0.0f;
+    // The surfaces its light paths are aimed at, in the layout of
+    // shaders/integrator/caustic.h (BuildCausticTargets). Empty: none.
+    std::vector<float4> causticAim;
 
     // Motion blur (docs/motion_blur.md): the table of a
     // blurring render keeps moving emitters and lights that move, placed at

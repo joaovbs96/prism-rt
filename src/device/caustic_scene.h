@@ -7,6 +7,8 @@
 
 #include "core/internal_export.h"
 
+#include <cstddef>
+
 class SceneManager;
 
 namespace prism::device {
@@ -55,5 +57,14 @@ PRISM_INTERNAL_API unsigned CausticPassSeed(unsigned seed, unsigned firstPixel);
 // Fills lights.causticAlias and causticMass from the eligible records; false
 // (and both empty): there are none.
 PRISM_INTERNAL_API bool BuildCausticAlias(LightTable& lights);
+
+// Fills lights.causticAim, after BuildCausticAlias: the scene's smooth
+// surfaces as at most kCausticAimTargets spheres (the materials with
+// Material::smoothLobes, at the frame's pose). A surface too wide to aim at
+// from every light of the pass is left out and marked in the header. The
+// result depends on the spheres alone, not on the placements' ids or order,
+// so every front end gives the same list. False (and empty): nothing to aim at.
+constexpr size_t kCausticAimTargets = 32;
+PRISM_INTERNAL_API bool BuildCausticTargets(SceneManager& scene, LightTable& lights);
 
 } // namespace prism::device

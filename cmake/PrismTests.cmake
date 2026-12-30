@@ -785,6 +785,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/caustic.cpp")
     target_link_libraries(prism_caustic_test PRIVATE PrismRT::core)
     add_test(NAME prism_caustic_test COMMAND prism_caustic_test)
 endif()
+# The spheres its light paths are aimed at (src/device/caustic_scene.h).
+add_executable(prism_caustic_targets_test tests/unit/devices/caustic_targets_test.cpp)
+target_link_libraries(prism_caustic_targets_test PRIVATE PrismRT::core)
+add_test(NAME prism_caustic_targets_test COMMAND prism_caustic_targets_test)
 # The pixel filter: camera sample positions and the caustic pass's pixels (shaders/integrator/pixel_filter.h).
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/pixel_filter.cpp")
     add_executable(prism_pixel_filter_test tests/unit/integrator/pixel_filter.cpp)
