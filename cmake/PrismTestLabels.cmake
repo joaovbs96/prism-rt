@@ -69,7 +69,7 @@ set(_prism_gpu_test_patterns
     "^prism_nested_(glass_in_water|liquid_overlap|air_gap)_(vulkan|metal)_(kernel|callables)_(render|analytic)$"
     "^prism_mis_density_.*_(vulkan|metal)_(render|match)$"
     "^prism_hydra_material_edit(_callables)?_(vulkan|metal)$"
-    "^prism_hydra_(gpu_edit_equivalence|curves_edit)_(vulkan|metal)$"
+    "^prism_hydra_(gpu_edit_equivalence|curves_edit|dispersion_edit)_(vulkan|metal)$"
     "^prism_hydra_instanced_light_edits_(vulkan|metal)$"
     "^prism_hydra_instanced_edit_fuzz_(vulkan|metal)$"
     "^prism_hydra_determinism_(vulkan|metal)_clear_[ab]$"

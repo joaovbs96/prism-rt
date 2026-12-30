@@ -575,6 +575,34 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/curves_edit_test.cpp")
         endif()
     endforeach()
 endif()
+# Edits of dispersive glass with the caustic pass: its light paths follow the
+# Abbe number, the dispersion and the IOR.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/dispersion_edit_test.cpp")
+    add_executable(prism_hydra_dispersion_edit tests/hydra/dispersion_edit_test.cpp)
+    target_include_directories(prism_hydra_dispersion_edit PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_dispersion_edit PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    if(PRISM_ENABLE_METAL)
+        target_link_libraries(prism_hydra_dispersion_edit PRIVATE PrismRT::core)
+        target_compile_definitions(prism_hydra_dispersion_edit PRIVATE PRISM_TEST_METAL=1)
+    endif()
+    set_target_properties(prism_hydra_dispersion_edit PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_prism.usda")
+    add_test(NAME prism_hydra_dispersion_edit_cpu COMMAND prism_hydra_dispersion_edit cpu "${_scene}")
+    set_tests_properties(prism_hydra_dispersion_edit_cpu PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/dispersion_edit/cache_cpu"
+        TIMEOUT 900)
+    foreach(_device vulkan metal)
+        string(TOUPPER "${_device}" _upper)
+        if(PRISM_ENABLE_${_upper})
+            add_test(NAME prism_hydra_dispersion_edit_${_device}
+                COMMAND prism_hydra_dispersion_edit ${_device} "${_scene}")
+            set_tests_properties(prism_hydra_dispersion_edit_${_device} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/dispersion_edit/cache_${_device}"
+                TIMEOUT 900)
+        endif()
+    endforeach()
+endif()
 # Edits of instancers whose prototypes hold lights (moves, invisibleIds, added
 # instances, nested and native instances): the lights follow, and each update's
 # image equals a new delegate's of the same stage, bit for bit, on each device.
