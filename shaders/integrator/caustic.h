@@ -263,7 +263,7 @@ inline float causticLightDensity(LightRecord light, float eligibleMass)
 // ---------------------------------------------------------------------------
 // Aimed light paths. The scene's smooth surfaces are covered by a short list
 // of spheres, the targets. A light path picks its light and the point y on it
-// as above; its direction comes from today's emission with probability alpha,
+// as above; its direction is unaimed with probability alpha,
 // else uniformly from the cone around one target, picked by the light it
 // receives. The density of a direction w at y sums every way to draw it, so it
 // depends on y, w and the list alone: the path tracer's end computes the same
@@ -272,7 +272,7 @@ inline float causticLightDensity(LightRecord light, float eligibleMass)
 // what the list leaves out costs noise and no light.
 //
 // The backend gives the list: causticAimTargets(), their number (0: every
-// direction is today's emission), and causticAimEntry(i), one buffer:
+// direction is unaimed emission), and causticAimEntry(i), one buffer:
 //   0                     uint bits: x the targets N, y the pairs P,
 //                         z 1 if a target too wide for every light was left out
 //   1 .. N                centre, radius
@@ -285,7 +285,7 @@ inline float causticLightDensity(LightRecord light, float eligibleMass)
 // probability where light reaches smooth surfaces.
 // ---------------------------------------------------------------------------
 
-// The least share of today's emission: where every target is aimed at, and
+// The least share of unaimed emission: where every target is aimed at, and
 // where one is too wide to be.
 static const float kCausticAimBase = 0.125f;
 static const float kCausticAimWideBase = 0.5f;
@@ -413,7 +413,7 @@ inline CausticAimSums causticAimAdd(CausticAimSums s, CausticAimTerm t)
     return r;
 }
 
-// alpha: the cones' solid angle over that of today's emission, at least the
+// alpha: the cones' solid angle over that of unaimed emission, at least the
 // base share, and up to 1 as the last target fades out.
 inline float causticAimAlpha(CausticAimSums s, uint emits)
 {
@@ -536,7 +536,7 @@ inline float causticAimLightDensity(LightRecord light, float eligibleMass, float
 }
 
 // sampleCausticEmission with an aimed direction. `choice` picks between
-// today's emission and the targets, and the side of the former.
+// unaimed emission and the targets, and the side of the former.
 template <typename Backend>
 inline CausticEmission sampleCausticAimed(PRISM_IN(Backend) backend, LightRecord light, uint index, float2 up,
                                           float2 ud, float choice)

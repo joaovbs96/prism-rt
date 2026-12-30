@@ -445,7 +445,7 @@ void AimedEmission()
     const CausticEmission plain = sampleCausticEmission(rect, float2(0.3f, 0.6f), float2(0.1f, 0.2f), 0.7f);
     Check(aimed.w.x == plain.w.x && aimed.w.y == plain.w.y && aimed.w.z == plain.w.z && aimed.weight.x == plain.weight.x &&
               causticAimLightDensity(rect, 0.5f, aimed.density) == causticLightDensity(rect, 0.5f),
-          "without targets the emission is not today's");
+          "without targets the emission is not the unaimed one");
 }
 
 // Rounding at the rims of cones and cells, at scenes near the origin and far
