@@ -123,6 +123,9 @@ NO_DRIVER = "GDI Generic"
 NO_CARD = "Apple Software Renderer"  # a virtual Mac: OpenUSD's own renderer draws nothing there, PrismRT on the CPU does
 BLACK = "the picture is black"
 NO_OPENGL = re.compile(r"cannot draw its window|\bOpenGL: no |needs an OpenGL \S+ driver")
+HOST_OVER = re.compile(r"not restarting the producer: (.*)")  # the viewer's host ended for good: no picture follows
+RUN_OVER = re.compile(r"\[shot\].* FAILED|\[step\] failed")  # how the viewer ends its steps then
+CLOSE_AFTER = 10  # seconds in which the viewer can end by itself then
 
 # ---- Pictures ----
 
@@ -459,7 +462,7 @@ def clean_environment(out: Path, extra: dict) -> dict:
     return {**env, **extra}
 
 
-def run(command: list[str], env: dict, folder: Path, limit: float, meanwhile=lambda: None) -> tuple[int, str]:
+def run(command: list[str], env: dict, folder: Path, limit: float, meanwhile=lambda pid: None) -> tuple[int, str]:
     """Runs a launcher until it and all programs that it started have ended; they share its output."""
     if WINDOWS:  # quotes around every part: cmd reads an & outside of them as the end of the command
         quoted = " ".join(f'"{part}"' for part in command)
@@ -478,10 +481,26 @@ def run(command: list[str], env: dict, folder: Path, limit: float, meanwhile=lam
         reader.start()
         while reader.is_alive() and time.monotonic() < end:
             reader.join(0.2)
-            meanwhile()
+            meanwhile(process.pid)
         if reader.is_alive():
             raise StillRunning(f"did not end within {limit:.0f} s and is left running (started as process {process.pid})")
     return process.wait(), b"".join(pieces).decode("utf-8", "replace")
+
+
+def close_window(pid: int, folder: Path) -> None:
+    """Asks the windows of a launcher's programs to close, as their close button does. Without /F, taskkill ends nothing by
+    force. Other systems have no such tool: a program there ends by itself or is left running."""
+    if WINDOWS:
+        tool = Path(os.environ["SystemRoot"], "System32", "taskkill.exe")
+        with (folder / "close.txt").open("ab") as said, contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run([str(tool), "/PID", str(pid), "/T"], stdin=subprocess.DEVNULL, stdout=said, stderr=said, timeout=30,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def host_over(folder: Path) -> str:
+    """Why the viewer's host ended for good, from the viewer's logs; empty while it has not."""
+    logs = (path.read_text(encoding="utf-8", errors="replace") for path in sorted(folder.glob("*.log")))
+    return next((found[1].strip() for found in map(HOST_OVER.search, logs) if found), "")
 
 
 class Check:
@@ -577,7 +596,7 @@ class Check:
                    "no_driver": only_own_opengl()}
         env = {**env, "PRISM_DEVICE": device, "PICTURE_CHECK_REQUEST": json.dumps(request), "PICTURE_CHECK_PACKAGE": str(self.package),
                "PICTURE_CHECK_SCRIPT": str(Path(__file__).resolve())}
-        code, output = run([str(copy)], env, folder, self.limit, lambda: take_desktop(folder, desktop, env))
+        code, output = run([str(copy)], env, folder, self.limit, lambda pid: take_desktop(folder, desktop, env))
         inside = json.loads((folder / "facts.json").read_text(encoding="utf-8")) if (folder / "facts.json").is_file() else {}
         shown = "renderer" in inside
 
@@ -637,14 +656,30 @@ class Check:
                    "--shot-at", "converged",
                    *(["--device", "cpu"] if device == "cpu" else [])]
         env = {**env, "PRISM_DEVICE": device}
-        code, output = run(command, env, folder, self.limit, lambda: take_desktop(folder, desktop, env))
+        close_at = None
+
+        def meanwhile(pid: int) -> None:
+            """A viewer whose host ended for good can wait for its picture with an open window: it is closed."""
+            nonlocal close_at
+            take_desktop(folder, desktop, env)
+            if close_at is None and host_over(folder):
+                close_at = time.monotonic() + CLOSE_AFTER
+            if close_at is not None and time.monotonic() >= close_at:
+                close_window(pid, folder)
+                close_at = time.monotonic() + CLOSE_AFTER
+
+        code, output = run(command, env, folder, self.limit, meanwhile)
         # Windows gives a program without a console no place for its messages: they are in its logs.
         logs = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in sorted(folder.glob("*.log")))
         lines = f"{output}\n{logs}".splitlines()
         said = [line.strip() for line in lines if NO_OPENGL.search(line)]
-        if self.no_driver and said and not any(BAD_LINES.search(line) for line in lines if not NO_OPENGL.search(line)):
+        over = host_over(folder)
+        expected = [NO_OPENGL, *([RUN_OVER] if NO_OPENGL.search(over) else [])]
+        if self.no_driver and said and not any(BAD_LINES.search(line) for line in lines if not any(e.search(line) for e in expected)):
             raise NotRun(f"{self.no_driver}; the viewer says: {said[0]}")
         wrong, facts = self.outcome(folder, code, f"{output}\n{logs}", "shot.png")
+        if over:
+            wrong.insert(0, f"the viewer's host ended for good: {over}")
         facts["device"] = (re.findall(r"^\S+ device: (.*)$", logs, re.MULTILINE) or [""])[-1]
         return wrong + device_problems(facts["device"], device), facts
 
