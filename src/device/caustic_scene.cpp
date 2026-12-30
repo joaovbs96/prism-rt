@@ -317,12 +317,17 @@ std::vector<Ball> SmoothBalls(SceneManager& scene, CausticStop const& stop)
     };
     auto add = [&](Ball ball) {
         double reach = 0.0;
-        for (double c : ball.c) reach = std::max(reach, std::abs(c) + ball.r);
+        for (double c : ball.c) {
+            // Such a placement cannot be hit, and one NaN would spoil every
+            // comparison between the spheres.
+            if (!std::isfinite(float(c))) return;
+            reach = std::max(reach, std::abs(c) + ball.r);
+        }
         // Hits lie on their surfaces up to rounding; the margin also keeps
         // glass out of the thin edge of a cone where a direction that the two
         // ends round differently may be inside for one and outside for the other.
         ball.r += 1e-3 * ball.r + 1e-4 * reach;
-        if (std::isfinite(ball.r) && ball.r > 0.0) balls.push_back(ball);
+        if (std::isfinite(float(ball.r)) && ball.r > 0.0) balls.push_back(ball);
     };
     for (auto const& [id, geometry] : scene.placements()) {
         if (!geometry || scene.disabled_placements.contains(id)) continue;

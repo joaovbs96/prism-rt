@@ -272,7 +272,7 @@ inline float causticLightDensity(LightRecord light, float eligibleMass)
 // what the list leaves out costs noise and no light.
 //
 // The backend gives the list: causticAimTargets(), their number (0: every
-// direction is unaimed emission), and causticAimEntry(i), one buffer:
+// direction is unaimed), and causticAimEntry(i), one buffer:
 //   0                     uint bits: x the targets N, y the pairs P,
 //                         z 1 if a target too wide for every light was left out
 //   1 .. N                centre, radius
@@ -311,7 +311,7 @@ inline uint causticEmits(LightRecord light)
     return causticProjectedDensity(light) < 1.0f / kPi ? kCausticEmitsBoth : kCausticEmitsFront;
 }
 
-// Today's emission: the density per projected solid angle (point lights: per
+// Unaimed emission: the density per projected solid angle (point lights: per
 // solid angle).
 inline float causticEmitDensity(uint emits)
 {

@@ -21,6 +21,7 @@
 #include <atomic>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <random>
 #include <string>
@@ -326,6 +327,27 @@ void Wide()
     }
 }
 
+// Placements whose transforms are not numbers: the others keep their targets.
+void NotFinite()
+{
+    std::vector<float4> plain;
+    for (const float bad : {0.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        TestScene s;
+        Mesh* glass = s.box(Float3(-0.5f, 0.0f, -0.5f), Float3(0.5f, 1.0f, 0.5f), &s.glass);
+        if (bad != 0.0f) {
+            s.instance(glass, {1, 0, 0, bad, 0, 1, 0, 0, 0, 0, 1, 0});
+            s.instance(glass, {bad, 0, 0, -3, 0, 1, 0, 0, 0, 0, 1, 0});
+        }
+        for (float x : {-2.0f, 0.0f, 2.0f}) s.instance(glass, {1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0});
+        const std::vector<float4> targets = s.build();
+        if (bad == 0.0f) plain = targets;
+        bool same = plain.size() == 3 && targets.size() == plain.size();
+        for (size_t i = 0; same && i < plain.size(); ++i)
+            same = targets[i].x == plain[i].x && targets[i].y == plain[i].y && targets[i].z == plain[i].z && targets[i].w == plain[i].w;
+        Check(same, "a transform of " + std::to_string(bad) + " changes the targets of the others");
+    }
+}
+
 // The cells of the pairs of a light and a target: more directions where light
 // reaches smooth surfaces, none ruled out, the same at every build.
 struct Aimed {
@@ -500,6 +522,7 @@ int main()
     Kinds();
     Many();
     Wide();
+    NotFinite();
     Cells();
     Frames();
     rtcReleaseDevice(device);
