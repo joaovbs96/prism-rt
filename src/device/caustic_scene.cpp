@@ -646,8 +646,15 @@ std::vector<double> CellProbabilities(SceneManager& scene, bool culling, LightRe
     Uniform next;
     // Points of the light that face away from the target cost no ray.
     for (int ray = 0, tries = 0; ray < kPilotRays && tries < 8 * kPilotRays; ++tries) {
-        const float2 up(next(), next()), square(next(), next());
-        const CausticEmission e = sampleCausticEmission(light, up, float2(0.5f, 0.5f), next());
+        // One number per statement: compilers order the arguments of a call
+        // differently.
+        const float u0 = next();
+        const float u1 = next();
+        const float s0 = next();
+        const float s1 = next();
+        const float side = next();
+        const float2 up(u0, u1), square(s0, s1);
+        const CausticEmission e = sampleCausticEmission(light, up, float2(0.5f, 0.5f), side);
         const CausticAimTerm t = causticAimTerm(target, e.p, e.n, emits);
         if (!e.valid || !(t.lit > 0.0f)) continue;
         if ((++ray & 1023) == 0 && stop && stop()) return {};
@@ -700,7 +707,9 @@ void AddTables(SceneManager& scene, LightTable const& lights, std::vector<Ball> 
             Uniform next;
             double power = 0.0;
             for (int k = 0; k < 16; ++k) {
-                const float2 up(next(), next());
+                const float u0 = next();
+                const float u1 = next();
+                const float2 up(u0, u1);
                 const CausticEmission e = sampleCausticEmission(light, up, float2(0.5f, 0.5f), 0.0f);
                 const CausticAimTerm t = causticAimTerm(aim[1u + j], e.p, e.n, emits);
                 power += double(light.n.w) * t.lit * t.h * causticEmitDensity(emits);
