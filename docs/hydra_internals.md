@@ -380,6 +380,8 @@ PrismRT's usdview plugin (`prismUsdview`, in `tools/usdview_plugins/`) builds it
 | `PRISM_MATERIAL_THREADS` | Material compile threads; default half the hardware threads, at most 8 |
 | `PRISM_MATERIAL_CONVERSION=hdmtlx` or `check` | Converts material networks with USD's hdMtlx, or with both converters to compare them |
 
+Aimed light paths and camera paths each compute the weight of a path that both can find. For a small lamp far from the origin, single precision rounds the two ends differently: with a lamp of radius 0.01 at 1000 units the two weights add up to 1 within 0.5 % in the mean. Keep such scenes near the origin.
+
 `tools/bench/benchmark_loading.py` measures loading in `testusdview`.
 
 ### The frame timeline

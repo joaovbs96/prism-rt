@@ -1189,6 +1189,65 @@ void DispersiveScenes(uint rounds)
     Estimators("total reflection in a dispersive prism", {reflector}, 12, rounds, lamp);
 }
 
+// Far from the origin the positions are rounded to a visible part of a small
+// lamp or a narrow cone, so the two ends of a path find different normals of
+// a round lamp near grazing, and different sides of a rim. The weights' sum
+// is then off 1 for single paths; its mean over the light paths is bounded.
+void AimedFar()
+{
+    std::mt19937 generator(29);
+    std::uniform_real_distribution<float> uniform(0.0f, std::nextafter(1.0f, 0.0f));
+    auto next = [&] { return uniform(generator); };
+    const std::vector<Glass> none;
+    std::vector<double> film(3, 0.0);
+    struct Case {
+        uint type;
+        float size, sine, away;
+        double limit;
+    };
+    for (Case const& c : {Case{kLightSphere, 0.01f, 0.15f, 100.0f, 5e-3}, Case{kLightSphere, 0.01f, 0.15f, 1000.0f, 5e-3},
+                          Case{kLightRect, 0.2f, 1e-3f, 100.0f, 1e-3}, Case{kLightRect, 0.2f, 1e-3f, 1000.0f, 1e-3}}) {
+        const float3 centre = float3(c.away, c.away, c.away) + float3(0.3f, 2.0f, -0.2f);
+        const LightRecord lamp = Lamp(c.type, false, centre, c.size);
+        const AimList aim = Aim({float4(centre + normalize(float3(0.2f, -1.0f, 0.06f)) * 2.0f, 2.0f * c.sine)});
+        TestTracer tracer;
+        tracer.backend.glass = &none;
+        tracer.backend.lamp = lamp;
+        tracer.backend.film = &film;
+        tracer.backend.aim = &aim;
+        tracer.settings = Settings(4u, 0u, kContributionAll);
+        tracer.path.causticCandidate = true;
+        tracer.path.causticChain = 1;
+        tracer.path.causticInterior = 0;
+        double sum = 0.0;
+        int paths = 0, off = 0;
+        for (int i = 0; i < 500000; ++i) {
+            const float2 up(next(), next()), ud(next(), next());
+            const CausticEmission e = sampleCausticAimed(tracer.backend, lamp, 0u, up, ud, next());
+            if (!e.valid) continue;
+            const float lightSide = 4.0f * causticAimLightDensity(lamp, 1.0f, e.density);
+            const float cameraSide = lightSide * std::exp(4.0f * (next() - 0.5f));
+            tracer.path.causticDensity = cameraSide;
+            const float t = 0.5f + 3.0f * next();
+            PathRay ray;
+            ray.ray = makeRay(e.p + e.w * t, normalize(-e.w));
+            ray.footprint = emptyFootprint();
+            const LightHitTextured hit = intersectLight(lamp, ray.ray, 100.0f, ray.ray.origin);
+            if (!hit.hit.hit) continue;
+            const float weight = tracer.causticLightWeight(0u, lamp, ray.ray.origin + ray.ray.direction * hit.hit.t,
+                                                           -normalize(ray.ray.direction));
+            const double share = double(weight) + powerHeuristic(lightSide, cameraSide) - 1.0;
+            sum += share;
+            off += std::abs(share) > 1e-3;
+            ++paths;
+        }
+        std::printf("weights, %s %g from the origin: %.2f %% of the paths off 1 by over 1e-3, mean %+.1e\n",
+                    c.type == kLightRect ? "rect" : "sphere", double(c.away), 100.0 * off / paths, sum / paths);
+        Check(paths > 400000, "far lamps: too few paths to tell");
+        Check(std::abs(sum / paths) < c.limit, "far lamps: the weights' sum is off 1 in the mean");
+    }
+}
+
 // The same with light paths aimed at the glass, for every kind of light the
 // path tracer can reach. Point lights: the aimed light paths against unaimed.
 void AimedScenes(uint rounds)
@@ -1460,6 +1519,7 @@ int main()
     Dispersion();
     DispersiveScenes(4096u);
     AimedWeights();
+    AimedFar();
     AimedScenes(4096u);
     WhiteLight();
     ClampedLight();
