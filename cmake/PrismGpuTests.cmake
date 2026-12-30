@@ -705,16 +705,19 @@ endif()
 # the tumbler of dispersive glass, whose light paths draw a wavelength,
 # dispersive glass beside glass whose paths MNEE owns, and a prism that
 # reflects an emissive triangle's light totally;
+# light paths aimed through a slit, from mirrored emissive triangles, at a
+# bead in front of a mirror and at many placed surfaces;
 # the mirror with the default pixel filter too) against the CPU's at the noise
 # floor (the devices share the seeds of the light paths, so they agree far
 # below it), through the CLI's rounds per
 # sample and through Hydra's pass. And on the GPU alone, the pass's image
 # against the path tracer's at many samples: the same mean (consistency).
-# Vulkan runs both layouts: the compute kernel and the raygen shader with
-# material callables (vulkan_callables).
+# Both devices run both layouts: the kernel with the material code, and the
+# kernel or raygen shader with material callables (metal_callables,
+# vulkan_callables).
 set(_prism_caustic_gpu_variants "")
 if(PRISM_ENABLE_METAL)
-    list(APPEND _prism_caustic_gpu_variants metal)
+    list(APPEND _prism_caustic_gpu_variants metal metal_callables)
 endif()
 if(PRISM_ENABLE_VULKAN)
     list(APPEND _prism_caustic_gpu_variants vulkan vulkan_callables)
@@ -728,6 +731,11 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images)
         elseif(_variant STREQUAL "vulkan_callables")
             set(_gpu vulkan)
             set(_gpu_env "PRISM_VULKAN_CALLABLES=1")
+        elseif(_variant STREQUAL "metal")
+            set(_gpu_env "PRISM_METAL_CALLABLES=0")
+        elseif(_variant STREQUAL "metal_callables")
+            set(_gpu metal)
+            set(_gpu_env "PRISM_METAL_CALLABLES=1")
         endif()
         set(_prism_cpm "${CMAKE_BINARY_DIR}/caustic_parity_${_variant}")
         file(MAKE_DIRECTORY "${_prism_cpm}")
@@ -737,7 +745,11 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images)
                       "mnee;mnee_caustic;--mnee;on;--default-dome;false"
                       "dispersive;caustic_dispersive_tumbler;"
                       "mixed;caustic_mixed_glass;--mnee;on;--default-dome;false"
-                      "prism;caustic_prism;--default-dome;false")
+                      "prism;caustic_prism;--default-dome;false"
+                      "slit;caustic_slit;--default-dome;false"
+                      "mirrored;caustic_mirrored_emitter;--default-dome;false"
+                      "rim;caustic_rim;--default-dome;false"
+                      "bathroom;caustic_bathroom;--default-dome;false")
             list(GET _case 0 _name)
             list(GET _case 1 _scene)
             list(SUBLIST _case 2 -1 _extra)

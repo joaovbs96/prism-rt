@@ -3791,7 +3791,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     endforeach()
     # Both front ends aim at the same spheres (PRISM_VERBOSE_LIGHTS prints
     # them), whether they bake a mesh's transform or place an instance.
-    foreach(_scene caustic_bathroom caustic_mixed_glass caustic_mirrored_emitter)
+    foreach(_scene caustic_bathroom caustic_mixed_glass caustic_mirrored_emitter caustic_slit)
         add_test(NAME prism_caustic_aim_lists_${_scene}
             COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:PrismRT>" "-DHYDRA=$<TARGET_FILE:prism_hydra_render>"
                 "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_scene}.usda"
