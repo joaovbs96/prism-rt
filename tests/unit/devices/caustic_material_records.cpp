@@ -90,7 +90,10 @@ int main(int argc, char** argv)
                 const bool smooth = (record.info.w & kMaterialSmoothLobes) != 0u;
                 check(smooth == (pass && material.smoothLobes()), name + ": smooth lobes");
                 if (!smooth) {
-                    check(record.textures2.y == 0u && record.textures2.z == 0u, name + ": an IOR without smooth lobes");
+                    // The shaders read them only with the flag: as the scene left them.
+                    check(record.textures2.y == data.materials[i].textures2.y &&
+                              record.textures2.z == data.materials[i].textures2.z,
+                          name + ": an IOR without smooth lobes");
                     ++others;
                     continue;
                 }
