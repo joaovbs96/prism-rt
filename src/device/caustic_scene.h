@@ -15,7 +15,9 @@ struct LightTable;
 
 // Some enabled placement's material has smooth lobes (Material::smoothLobes)
 // and none is dispersive and crossed without a vertex (thin-walled
-// transmission or a cutout): light paths do not follow dispersion.
+// transmission or a cutout): a camera path that crosses one before its first
+// vertex already has a wavelength there and leaves the pass, which the light
+// path connected through it cannot know.
 PRISM_INTERNAL_API bool CausticSceneMaterialsEligible(SceneManager const& scene);
 
 // Why the scene's state keeps the caustic pass out, whatever its setting

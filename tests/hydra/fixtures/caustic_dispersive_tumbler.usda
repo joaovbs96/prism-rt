@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    subLayers = [
+        @./caustic_tumbler.usda@
+    ]
+)
+
+# caustic_tumbler.usda with strongly dispersive glass: each light path through
+# the ball refracts with one wavelength, and the floor's caustic has coloured
+# edges.
+over "World"
+{
+    over "Looks"
+    {
+        over "Glass"
+        {
+            over "Surface"
+            {
+                float inputs:transmission_dispersion_abbe_number = 20
+                float inputs:transmission_dispersion_scale = 1
+            }
+        }
+    }
+}

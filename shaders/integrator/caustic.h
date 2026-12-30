@@ -5,8 +5,9 @@
 // included by path_tracer.h with PRISM_FEATURE_CAUSTIC_PASS.
 //
 // The pass owns the paths L S+ z E (C2): from a light through one or more
-// smooth events (mirror reflections, refractions of one interior IOR) to a
-// rough reflection z that the camera sees. Two strategies sample them: the
+// smooth events (mirror reflections, refractions of one interior IOR, that of
+// the path's wavelength in a dispersive material) to a rough reflection z
+// that the camera sees. Two strategies sample them: the
 // path tracer's BSDF sample that reaches the light (its density P_E, from
 // the camera's pixel density at z and z's BSDF density) and a light path
 // connected to the camera at z (P_L, from the light's emission density).
@@ -19,6 +20,14 @@
 // smooth vertex gets no weight on these paths. Paths that manifold
 // next-event estimation owns (PathTracer::mneeOwnsChain) stay with it and
 // the path tracer, everything else with the path tracer alone.
+//
+// Through a dispersive material both strategies draw one wavelength per path
+// from the same density, whatever the path's shape, and carry its channel
+// weights (dispersion.h) from the path's first dispersive vertex on. That
+// density is a common factor too, and neither P_E nor P_L depends on the
+// wavelength, so the weights are those of one IOR. A path has a dispersive
+// vertex from one end exactly if it has one from the other, so both ends
+// carry the channel weights on the same paths; z is never dispersive.
 //
 // Both ends classify a path with the functions below, called with the same
 // arguments: a, the direction towards the camera's side of a vertex, and b,

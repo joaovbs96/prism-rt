@@ -101,6 +101,8 @@ inline void TraceCausticPath(SceneManager& scene, CpuSceneState const& state, Ca
 #endif
     profiling::Scope timer(profiling::Sample);
     tracer.traceCausticPath(camera, width, height, settings);
+    // The thread's next work may be no path at all (PathTracer::trace).
+    tracer.backend.setDispersionWavelength(0.0f);
 }
 
 // TraceWith<CpuMovingLightsPathTracer> (cpu_moving_lights.cpp).

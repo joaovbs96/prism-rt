@@ -89,6 +89,23 @@ def test_consistent_with_path_tracing(renderer, scenes, name):
     assert_consistent(reference, test, name)
 
 
+def channel_stats(images):
+    """The mean of each quadrant and channel over the images, and its standard error."""
+    values = np.array([i.reshape(2, i.shape[0] // 2, 2, i.shape[1] // 2, 3).mean(axis=(1, 3)) for i in images])
+    return values.mean(0), values.std(0, ddof=1) / np.sqrt(len(values))
+
+
+def test_consistent_with_dispersion(renderer, scenes):
+    # Light paths through dispersive glass carry one wavelength each, as the
+    # path tracer's do: the same light in every channel.
+    scene = scenes("caustic_dispersive_tumbler")
+    mr, sr = channel_stats([render(renderer, scene, caustic="off", samples=1024, seed=s) for s in range(1, 17)])
+    mt, st = channel_stats([render(renderer, scene, caustic="on", samples=128, seed=s) for s in range(1, 17)])
+    bound = 4.0 * np.sqrt(sr ** 2 + st ** 2) + 0.002 * np.abs(mr)
+    assert np.all(np.abs(mt - mr) <= bound), (mr, mt, bound)
+    assert not np.array_equal(render(renderer, scene, caustic="on"), render(renderer, scene, caustic="off"))
+
+
 @pytest.mark.parametrize("mnee", ["off", "on"])
 def test_consistent_with_mnee(renderer, scenes, mnee):
     # Paths through the glass ball that MNEE connects stay with it.

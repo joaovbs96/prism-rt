@@ -75,6 +75,12 @@
 //                                                 with PRISM_FEATURE_DISPERSION)
 //   void     backend.setDispersionWavelength(float) the wavelength (micrometres) the next
 //                                                 materials shaded refract with; 0: none
+//   float    backend.causticIor(Hit)              the IOR smooth transmissions of the hit's material
+//                                                 refract with (Material::smoothRefractionIor;
+//                                                 with PRISM_FEATURE_CAUSTIC_PASS); 0: none are
+//                                                 smooth
+//   float    backend.causticIorAt(Hit, float)     the same at a wavelength (micrometres; 0: none),
+//                                                 with PRISM_FEATURE_DISPERSION
 //
 // The integrator's own dimensions (pixel, lens, BSDF, light and roulette
 // samples) come from the low-discrepancy `path.sampler`, set up per pixel and
@@ -1907,11 +1913,18 @@ struct PathTracer {
     }
 
     // A smooth event at the hit (causticSmooth): a towards the camera's side,
-    // b towards the light's.
+    // b towards the light's. Dispersive materials refract with the IOR of the
+    // path's wavelength, which a path from either end has drawn when it shades
+    // them.
     bool causticVertexSmooth(PRISM_IN(Hit) hit, float3 a, float3 b)
     {
+#if PRISM_FEATURE_DISPERSION
+        return causticSmooth(backend.causticSmoothLobes(hit), backend.causticIorAt(hit, path.dispersionWavelength),
+                             hit.surface.n, a, b, causticFront(hit, a));
+#else
         return causticSmooth(backend.causticSmoothLobes(hit), backend.causticIor(hit), hit.surface.n, a, b,
                              causticFront(hit, a));
+#endif
     }
 
     // The interiors after an event at the hit (a, b as causticVertexSmooth),
@@ -4794,6 +4807,11 @@ struct PathTracer {
         start.ray = makeRay((float3)0.0f, float3(0.0f, 0.0f, 1.0f));
         start.footprint = emptyFootprint();
         beginPath(start, sampleSettings);
+#if PRISM_FEATURE_DISPERSION
+        // No wavelength yet: the one before may have left its own on the
+        // backend at any of the returns below.
+        backend.setDispersionWavelength(0.0f);
+#endif
         const uint lights = backend.causticLightCount();
         if (!causticRound || lights == 0u || !(settings.causticMass > 0.0f)) return;
         causticView = causticViewOf(camera, width, height);
@@ -4894,6 +4912,16 @@ struct PathTracer {
             // (HLSL has no conditional of structures.)
             Hit target = hit;
             if (evaluate) target = causticSeen;
+#if PRISM_FEATURE_DISPERSION
+            // As the path tracer (beginDispersion): one wavelength per light
+            // path, drawn at its first dispersive hit whatever the event is, so
+            // both ends weigh the same paths. The surface connected to the
+            // camera is never dispersive.
+            if (backend.dispersive(hit)) {
+                if (!(path.dispersionWavelength > 0.0f)) beta *= drawDispersion();
+                backend.setDispersionWavelength(path.dispersionWavelength);
+            }
+#endif
             const Shading shading = backend.prepare(target);
             MaterialQuery query;
             query.xi = (float4)0.0f;

@@ -4,9 +4,9 @@
     upAxis = "Y"
 )
 
-# The caustic pass and dispersion: the only glass, a smooth ball, is
-# dispersive, and light paths do not follow dispersion, so with
-# --caustic-pass on the render does not use the pass and warns why.
+# The caustic pass and dispersion: the only glass, a dispersive ball, is
+# rough, so with --caustic-pass on the render does not use the pass and warns
+# why.
 def Xform "World"
 {
     def Mesh "Floor" (
@@ -55,7 +55,7 @@ def Xform "World"
             def Shader "Surface"
             {
                 uniform token info:id = "ND_open_pbr_surface_surfaceshader"
-                float inputs:specular_roughness = 0
+                float inputs:specular_roughness = 0.3
                 float inputs:specular_ior = 1.52
                 float inputs:transmission_weight = 1
                 float inputs:transmission_dispersion_abbe_number = 64

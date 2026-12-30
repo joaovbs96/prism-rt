@@ -270,7 +270,7 @@ if(PRISM_BUILD_HYDRA)
             "PRISM_TEST_TBB_VERSION=${TBB_VERSION}")
     endif()
     # Many CPU samples: room for a machine that runs other work.
-    set_tests_properties(prism_python_caustic_settings PROPERTIES TIMEOUT 1200)
+    set_tests_properties(prism_python_caustic prism_python_caustic_settings PROPERTIES TIMEOUT 1200)
     # A scene that does not fit in the GPU's memory (test hooks). The CPU
     # fallback is part of it, so strict mode is off.
     foreach(_prism_memory_device IN ITEMS vulkan metal)

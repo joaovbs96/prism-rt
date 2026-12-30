@@ -127,14 +127,16 @@ class Material {
         // shaders/integrator/caustic.h): a reflection along the mirror
         // direction or, with smoothRefractionIor, a transmission along
         // Snell's, within the caustic pass's tolerance. Only for materials
-        // without a medium, not dispersive, with an opaque cutout and one
-        // thin-walled flag everywhere. Whether one event is smooth is decided
-        // per event from its directions; false keeps the material's paths
-        // with the path tracer.
+        // without a medium, with an opaque cutout and one thin-walled flag
+        // everywhere; a dispersive one must have such events, and an IOR on
+        // one side of 1, at every wavelength of the paths' range. Whether one
+        // event is smooth is decided per event from its directions; false
+        // keeps the material's paths with the path tracer.
         virtual bool smoothLobes() const { return false; }
         // With smoothLobes: the IOR of the interior (not thin-walled, one IOR
-        // everywhere) whose smooth transmissions follow Snell's law; 0: no
-        // transmission counts as smooth.
+        // everywhere) whose smooth transmissions follow Snell's law, of a
+        // dispersive material the one at 587.6 nm; 0: no transmission counts
+        // as smooth.
         virtual float smoothRefractionIor() const { return 0.0f; }
         // How far that IOR disperses: the strength
         // shaders/integrator/dispersion.h's dispersedIor takes with it (square

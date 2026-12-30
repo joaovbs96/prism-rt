@@ -776,7 +776,7 @@ private:
 void MDLMaterial::evaluateSmoothLobes() {
     m_smoothLobes = false;
     m_smoothRefractionIor = 0.0f;
-    m_dispersiveLobes = {};
+    m_smoothRefractionDispersion = 0.0f;
     if (!m_valid || !m_target.program || m_hasMedium || !m_uniformThinWalled) return;
     if (!noCutout()) return;
     auto probeHit = [](float u, bool front, float cosine) {
@@ -887,13 +887,11 @@ void MDLMaterial::evaluateSmoothLobes() {
     if (const char* debug = std::getenv("PRISM_CAUSTIC_DEBUG"); debug && *debug != '\0' && events.smooth)
         std::fprintf(stderr, "[caustic] smooth lobes: refraction ior %g, widest smooth event 1 - cos %g\n",
                      events.refracts ? ior : 0.0f, events.widest);
-    if (dispersive()) {
-        m_dispersiveLobes.smooth = events.smooth;
-        if (events.refracts) m_dispersiveLobes = {true, ior, strength};
-        return;
-    }
     m_smoothLobes = events.smooth;
-    if (events.refracts) m_smoothRefractionIor = ior;
+    if (events.refracts) {
+        m_smoothRefractionIor = ior;
+        m_smoothRefractionDispersion = strength;
+    }
 }
 
 void MDLMaterial::evaluateDiffuseEmission() {

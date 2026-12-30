@@ -2,12 +2,11 @@
 // through the full MaterialX -> MDL -> native pipeline: smooth glass, smooth
 // metal, a smooth coat and smooth thin glass have smooth lobes; only closed
 // glass refracts smoothly, with its IOR. Rough metal, the default OpenPBR
-// surface, glass with a medium and dispersive glass have none. Samples of the
-// smooth glass weigh at most 1 at the largest random number too (bsdfPoint).
-// Dispersive glass (OpenPBR and glTF) is probed apart (dispersiveLobes): the
-// IOR from its two numbers (dispersedIor) is the generated code's at every
-// wavelength of the paths' range, and the probe leaves the thread's wavelength
-// as it was.
+// surface and glass with a medium have none. Samples of the smooth glass weigh
+// at most 1 at the largest random number too (bsdfPoint). Smooth dispersive
+// glass (OpenPBR and glTF) has smooth lobes: the IOR from its two numbers
+// (dispersedIor) is the generated code's at every wavelength of the paths'
+// range, and the probe leaves the thread's wavelength as it was.
 #include "material/mdl/context.h"
 #include "material/mdl/mdl_material.h"
 #include "renderer/renderer_options.h"
@@ -140,7 +139,7 @@ int main()
             {"default", "", false, 0.0},
             {"tinted_glass", glass + Input("transmission_color", "color3", "0.5, 1, 0.5") +
                                  Input("transmission_depth", "float", "1"), false, 0.0},
-            {"dispersive_glass", glass + Input("transmission_dispersion_scale", "float", "1"), false, 0.0},
+            {"dispersive_glass", glass + Input("transmission_dispersion_scale", "float", "1"), true, 1.5},
         };
         for (auto const& test : cases) {
             const auto path = dir / (std::string(test.name) + ".mtlx");
@@ -152,6 +151,8 @@ int main()
             require(material.smoothLobes() == test.smooth, std::string(test.name) + ": wrong smoothLobes");
             require(std::abs(material.smoothRefractionIor() - test.ior) <= 1e-4 * std::max(1.0, test.ior),
                     std::string(test.name) + ": wrong smoothRefractionIor");
+            require((material.smoothRefractionDispersion() != 0.0f) == material.dispersive(),
+                    std::string(test.name) + ": wrong smoothRefractionDispersion");
             require(material.noCutout(), std::string(test.name) + ": has a cutout");
             if (test.ior > 0.0) {
                 for (float degrees : {20.0f, 36.0f, 60.0f}) {
@@ -200,21 +201,24 @@ int main()
             require(material.dispersive(), name + ": not dispersive");
             require(after == 0.45f, name + ": the probe changed the thread's wavelength");
             require(material.smoothGlassIor() == 0.0f, name + ": manifold next-event estimation takes it");
-            MDLMaterial::DispersiveLobes const& lobes = material.dispersiveLobes();
-            std::cout << name << ": smooth lobes " << lobes.smooth << ", refraction ior " << lobes.ior << ", strength "
-                      << lobes.strength << "\n";
-            require(lobes.smooth == test.smooth, name + ": wrong smooth lobes");
-            if (!test.smooth) continue;
+            const float ior = material.smoothRefractionIor(), measured = material.smoothRefractionDispersion();
+            std::cout << name << ": smooth lobes " << material.smoothLobes() << ", refraction ior " << ior
+                      << ", strength " << measured << "\n";
+            require(material.smoothLobes() == test.smooth, name + ": wrong smoothLobes");
+            if (!test.smooth) {
+                require(ior == 0.0f && measured == 0.0f, name + ": refracts smoothly");
+                continue;
+            }
             const double strength = (test.ior - 1.0) / test.abbe / (1.0 / (0.4861 * 0.4861) - 1.0 / (0.6563 * 0.6563));
-            require(std::abs(lobes.ior - test.ior) <= 1e-5 * test.ior, name + ": wrong IOR");
-            require(std::abs(lobes.strength - strength) <= 1e-4 * strength, name + ": wrong strength");
-            require(dispersedIor(lobes.ior, lobes.strength, 0.0f) == InteriorIor(material, 0.0f),
+            require(std::abs(ior - test.ior) <= 1e-5 * test.ior, name + ": wrong IOR");
+            require(std::abs(measured - strength) <= 1e-4 * strength, name + ": wrong strength");
+            require(dispersedIor(ior, measured, 0.0f) == InteriorIor(material, 0.0f),
                     name + ": wrong IOR without a wavelength");
             double worst = 0.0;
             for (int nm = 400; nm <= 700; ++nm) {
                 const float l = float(nm) / 1000.0f;
                 const double expected = InteriorIor(material, l);
-                worst = std::max(worst, std::abs(dispersedIor(lobes.ior, lobes.strength, l) - expected) / expected);
+                worst = std::max(worst, std::abs(dispersedIor(ior, measured, l) - expected) / expected);
             }
             std::cout << name << ": largest relative IOR error " << worst << "\n";
             require(worst <= 1e-5, name + ": the IOR differs from the material's code");

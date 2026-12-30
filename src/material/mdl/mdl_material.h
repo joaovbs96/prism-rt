@@ -247,17 +247,7 @@ public:
     float smoothGlassIor() const override { return m_smoothGlassIor; }
     bool smoothLobes() const override { return m_smoothLobes; }
     float smoothRefractionIor() const override { return m_smoothRefractionIor; }
-    // A dispersive material's smooth events (evaluateSmoothLobes), which
-    // smoothLobes leaves out: whether it has some at every wavelength, and the
-    // interior IOR its smooth transmissions refract with (0: none are
-    // smooth) as shaders/integrator/dispersion.h's dispersedIor takes it.
-    struct DispersiveLobes {
-        bool smooth = false;
-        float ior = 0.0f;
-        float strength = 0.0f;
-    };
-    DispersiveLobes const& dispersiveLobes() const { return m_dispersiveLobes; }
-    float smoothRefractionDispersion() const override { return m_dispersiveLobes.strength; }
+    float smoothRefractionDispersion() const override { return m_smoothRefractionDispersion; }
     bool noCutout() const override {
         const auto constant = constant_cutout();
         return constant && *constant >= 1.0f;
@@ -512,7 +502,7 @@ private:
     float m_smoothGlassIor = 0.0f;
     bool m_smoothLobes = false;
     float m_smoothRefractionIor = 0.0f;
-    DispersiveLobes m_dispersiveLobes;
+    float m_smoothRefractionDispersion = 0.0f;
     bool m_diffuseEmission = false;
     bool m_hasMedium = false;
     bool m_positionDependentMedium = false;
