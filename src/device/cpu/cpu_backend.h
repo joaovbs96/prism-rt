@@ -493,6 +493,14 @@ struct CpuBackend {
     // smooth lobes (Material::smoothLobes, smoothRefractionIor, noCutout).
     bool causticSmoothLobes(CpuHit const& hit) const { return hit.material && hit.material->smoothLobes(); }
     float causticIor(CpuHit const& hit) const { return hit.material ? hit.material->smoothRefractionIor() : 0.0f; }
+    // The same at a path's wavelength (micrometres; 0: none), for dispersive
+    // materials (smoothRefractionDispersion).
+    float causticIorAt(CpuHit const& hit, float wavelength) const
+    {
+        return hit.material ? dispersedIor(hit.material->smoothRefractionIor(),
+                                           hit.material->smoothRefractionDispersion(), wavelength)
+                            : 0.0f;
+    }
     bool causticNoCutout(CpuHit const& hit) const { return !hit.material || hit.material->noCutout(); }
     // An emissive triangle the pass traces light paths from (constant emission).
     bool emitterCaustic(CpuHit const& hit) const { return hit.material && !hit.material->variesEmission(); }

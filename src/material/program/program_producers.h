@@ -59,6 +59,7 @@ struct ProgramSetMaterial {
     bool diffuseEmission = false; // Material::diffuseEmission
     bool smoothLobes = false;     // Material::smoothLobes
     float smoothRefractionIor = 0.0f; // Material::smoothRefractionIor
+    float smoothRefractionDispersion = 0.0f; // Material::smoothRefractionDispersion
     bool variesEmission = false;
     bool mayEnterInterior = false;
 };

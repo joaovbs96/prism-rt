@@ -137,6 +137,7 @@ MdlShaderCode LinkUnitCode(std::vector<MDLMaterial const*> const& materials)
         record.diffuseEmission = material->diffuseEmission();
         record.smoothLobes = material->smoothLobes();
         record.smoothRefractionIor = material->smoothRefractionIor();
+        record.smoothRefractionDispersion = material->smoothRefractionDispersion();
     }
     result.programCount = uint32_t(programs.size());
     if (programs.empty()) {

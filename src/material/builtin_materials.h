@@ -136,6 +136,10 @@ class Material {
         // everywhere) whose smooth transmissions follow Snell's law; 0: no
         // transmission counts as smooth.
         virtual float smoothRefractionIor() const { return 0.0f; }
+        // How far that IOR disperses: the strength
+        // shaders/integrator/dispersion.h's dispersedIor takes with it (square
+        // micrometres); 0: not dispersive.
+        virtual float smoothRefractionDispersion() const { return 0.0f; }
         // The cutout opacity is 1 everywhere: no path crosses the surface as a
         // cutout (cutoutOpacity's default).
         virtual bool noCutout() const { return true; }

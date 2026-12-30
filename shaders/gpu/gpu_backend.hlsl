@@ -774,7 +774,7 @@ struct GpuBackend {
 
 #if PRISM_FEATURE_CAUSTIC_PASS
     // The caustic pass (shaders/integrator/caustic.h): the material's smooth
-    // lobes (kMaterialSmoothLobes, GpuMaterial::textures2.y), its cutout
+    // lobes (kMaterialSmoothLobes, GpuMaterial::textures2.y, z), its cutout
     // (Material::noCutout), the light table's caustic alias table
     // (GpuFrame::motion.y, z) and the film (motion.w). Light paths splat
     // into any pixel: the host resolves only the pixels of the round.
@@ -790,6 +790,17 @@ struct GpuBackend {
                    ? asfloat(material.textures2.y)
                    : 0.0f;
     }
+#if PRISM_FEATURE_DISPERSION
+    // The same at the path's wavelength (micrometres; 0: none), for
+    // dispersive materials (GpuMaterial::textures2.z).
+    float causticIorAt(GpuHit hit, float wavelength)
+    {
+        const GpuMaterial material = gpu_material(hit.material);
+        return material.info.x == kMaterialMdl && (material.info.w & kMaterialSmoothLobes) != 0u
+                   ? dispersedIor(asfloat(material.textures2.y), asfloat(material.textures2.z), wavelength)
+                   : 0.0f;
+    }
+#endif
     bool causticNoCutout(GpuHit hit)
     {
         const GpuMaterial material = gpu_material(hit.material);

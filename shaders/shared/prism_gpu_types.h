@@ -104,8 +104,9 @@ static const uint kMaterialDiffuseEmission = 1024u;
 // The caustic pass (shaders/integrator/caustic.h; kernels without
 // PRISM_FEATURE_CAUSTIC_PASS leave these constants out): MDL materials with
 // smooth lobes (Material::smoothLobes), their smooth refraction IOR in
-// GpuMaterial::textures2.y (float bits; 0: none). Set only in scenes that
-// run the pass.
+// GpuMaterial::textures2.y (float bits; 0: none) and its dispersion
+// (Material::smoothRefractionDispersion) in textures2.z. Set only in scenes
+// that run the pass.
 #if !defined(__HLSL_VERSION) || !defined(PRISM_FEATURE_CAUSTIC_PASS) || PRISM_FEATURE_CAUSTIC_PASS
 static const uint kMaterialSmoothLobes = 2048u;
 #endif
@@ -303,7 +304,8 @@ struct GpuMaterial {
     uint4 textures;  // legacy texture records (kind dependent); MDL programs translated alone
                      // (callables): x read-only data offset (bytes), y texture table, z string
                      // table (32-bit word indices into the read-only data)
-    uint4 textures2; // x: smooth-glass IOR (kMaterialSmoothGlass), y: smooth-lobe refraction IOR (float bits)
+    uint4 textures2; // x: smooth-glass IOR (kMaterialSmoothGlass), y: smooth-lobe refraction IOR, z: how
+                     // far it disperses (kMaterialSmoothLobes; float bits)
     float4 params;   // kind dependent scalars; params.w: constant cutout opacity
     float4 emitter;  // x: selection density per unit area of its emissive triangles (0: none),
                      // y: 1 if both faces emit

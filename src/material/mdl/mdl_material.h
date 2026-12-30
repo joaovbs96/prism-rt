@@ -257,6 +257,7 @@ public:
         float strength = 0.0f;
     };
     DispersiveLobes const& dispersiveLobes() const { return m_dispersiveLobes; }
+    float smoothRefractionDispersion() const override { return m_dispersiveLobes.strength; }
     bool noCutout() const override {
         const auto constant = constant_cutout();
         return constant && *constant >= 1.0f;

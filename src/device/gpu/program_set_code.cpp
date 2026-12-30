@@ -72,6 +72,7 @@ MdlShaderCode GenerateProgramShaderCode(std::vector<Material const*> const& mate
         record.diffuseEmission = material.diffuseEmission;
         record.smoothLobes = material.smoothLobes;
         record.smoothRefractionIor = material.smoothRefractionIor;
+        record.smoothRefractionDispersion = material.smoothRefractionDispersion;
         result.varyingEmitters = result.varyingEmitters || material.variesEmission;
         result.nestedDielectrics = result.nestedDielectrics || material.mayEnterInterior;
     }

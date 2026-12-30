@@ -64,6 +64,7 @@ struct MdlMaterialRecord {
     bool diffuseEmission = false;  // Material::diffuseEmission (kMaterialDiffuseEmission)
     bool smoothLobes = false;      // Material::smoothLobes (kMaterialSmoothLobes)
     float smoothRefractionIor = 0.0f; // Material::smoothRefractionIor
+    float smoothRefractionDispersion = 0.0f; // Material::smoothRefractionDispersion
     std::string error;
 };
 

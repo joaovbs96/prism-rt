@@ -84,6 +84,7 @@ ProgramSetMaterial ProgramSetMaterialOf(Material const* material)
     result.diffuseEmission = mdl->diffuseEmission();
     result.smoothLobes = mdl->smoothLobes();
     result.smoothRefractionIor = mdl->smoothRefractionIor();
+    result.smoothRefractionDispersion = mdl->smoothRefractionDispersion();
     result.variesEmission = mdl->variesEmission();
     result.mayEnterInterior = mdl->mayEnterInterior();
     return result;

@@ -970,6 +970,7 @@ void ApplyMdlShaderCode(GpuSceneData& data, MdlShaderCode const& code)
         if (data.causticPass && record.smoothLobes) {
             material.info.w |= kMaterialSmoothLobes;
             material.textures2.y = std::bit_cast<uint32_t>(record.smoothRefractionIor);
+            material.textures2.z = std::bit_cast<uint32_t>(record.smoothRefractionDispersion);
         }
         if (record.constantCutout) {
             material.info.w |= kMaterialConstantCutout;
