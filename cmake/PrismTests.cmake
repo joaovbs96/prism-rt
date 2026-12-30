@@ -189,6 +189,14 @@ add_test(NAME prism_callable_fallback_features_test COMMAND prism_callable_fallb
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/denoise.usda")
 set_tests_properties(prism_callable_fallback_features_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 
+# The caustic pass's material records (smooth lobes, the IOR at a wavelength)
+# are what the CPU device asks of the materials (no device).
+add_executable(prism_caustic_material_records_test tests/unit/devices/caustic_material_records.cpp)
+target_link_libraries(prism_caustic_material_records_test PRIVATE PrismRT::core)
+add_test(NAME prism_caustic_material_records_test COMMAND prism_caustic_material_records_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_mixed_glass.usda")
+set_tests_properties(prism_caustic_material_records_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
 # The Vulkan material shaders of several textured emitters and a rough
 # glass stay within the driver's compile budget (DXC only, no device).
 if(PRISM_ENABLE_VULKAN)
