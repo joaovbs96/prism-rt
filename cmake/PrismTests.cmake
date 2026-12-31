@@ -87,6 +87,8 @@ if(PRISM_ENABLE_METAL AND PRISM_METAL_SPIRV_CROSS)
                   "callables_layering|tests/hydra/fixtures/specular_layering_combined.usda|callables"
                   "caustic_aim|tests/hydra/fixtures/caustic_slit.usda|aim"
                   "caustic_aim_callables|tests/hydra/fixtures/caustic_mixed_glass.usda|aim_callables"
+                  "caustic_sun|tests/hydra/fixtures/caustic_sun_lamps.usda|aim_sun"
+                  "caustic_sun_callables|tests/hydra/fixtures/caustic_sun_lamps.usda|aim_sun_callables"
                   "hair|tests/hydra/fixtures/curves_hair.usda|hair" "hair_callables|tests/hydra/fixtures/curves_hair.usda|callables")
         string(REPLACE "|" ";" _fields "${_case}")
         list(GET _fields 0 _name)
@@ -807,33 +809,54 @@ add_test(NAME prism_caustic_aim_scene_test COMMAND prism_caustic_aim_scene_test
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_mirrored_emitter.usda"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_mirror.usda")
 set_tests_properties(prism_caustic_aim_scene_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
-# The density of aimed light paths as HLSL, read back and compared with the C++ values: DXC to
-# SPIR-V with the Vulkan device's options (unoptimized) and with the Metal SPIRV-Cross path's (-O3).
-if(PRISM_ENABLE_VULKAN AND PRISM_DXC_EXECUTABLE)
-    set(_prism_aim_kernel "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/caustic_aim_kernel.hlsl")
-    file(GLOB _prism_aim_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/integrator/*.h")
-    set(_prism_aim_spirv)
-    foreach(_opt O0 O3)
-        set(_spv "${CMAKE_BINARY_DIR}/caustic_aim_kernel_${_opt}.spv")
-        add_custom_command(OUTPUT "${_spv}"
+# What the caustic pass's light paths share with the path tracer, as HLSL, read back and compared
+# with the C++ values: the density of aimed ones, and the lines from distant lights. DXC to SPIR-V
+# with the Vulkan device's options (unoptimized) and with the Metal SPIRV-Cross path's (-O3).
+if(PRISM_DXC_EXECUTABLE)
+    file(GLOB _prism_caustic_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/integrator/*.h")
+    # The SPIR-V of a test kernel, compiled at the level OPT.
+    function(prism_add_caustic_kernel OUTPUT NAME OPT)
+        set(_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/${NAME}.hlsl")
+        add_custom_command(OUTPUT "${OUTPUT}"
             COMMAND "${PRISM_DXC_EXECUTABLE}" -T cs_6_6 -E main -HV 2021 -spirv -fspv-target-env=vulkan1.3
-                -${_opt} -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders" -Fo "${_spv}" "${_prism_aim_kernel}"
-            DEPENDS "${_prism_aim_kernel}" ${_prism_aim_headers}
-            COMMENT "Compiling the aimed light path test kernel (-${_opt})" VERBATIM)
-        list(APPEND _prism_aim_spirv "${_spv}")
-    endforeach()
-    add_custom_target(prism_caustic_aim_kernels ALL DEPENDS ${_prism_aim_spirv})
-    add_executable(prism_caustic_aim_vulkan_test tests/unit/integrator/caustic_aim_vulkan.cpp)
-    target_link_libraries(prism_caustic_aim_vulkan_test PRIVATE PrismRT::core Vulkan::Vulkan)
-    add_dependencies(prism_caustic_aim_vulkan_test prism_caustic_aim_kernels)
+                -${OPT} ${ARGN} -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders" -Fo "${OUTPUT}" "${_source}"
+            DEPENDS "${_source}" ${_prism_caustic_headers}
+            COMMENT "Compiling the test kernel ${NAME} (-${OPT} ${ARGN})" VERBATIM)
+    endfunction()
+endif()
+if(PRISM_ENABLE_VULKAN AND PRISM_DXC_EXECUTABLE)
     # Under the validation layer with GPU-assisted validation where the Vulkan SDK has it.
     set(_prism_aim_vulkan_env)
     if(WIN32 AND DEFINED ENV{VULKAN_SDK} AND EXISTS "$ENV{VULKAN_SDK}/Bin/VkLayer_khronos_validation.json")
         set(_prism_aim_vulkan_env "PRISM_TEST_VALIDATION=1")
     endif()
-    add_test(NAME prism_caustic_aim_vulkan_test COMMAND prism_caustic_aim_vulkan_test ${_prism_aim_spirv})
-    set_tests_properties(prism_caustic_aim_vulkan_test PROPERTIES ENVIRONMENT "${_prism_aim_vulkan_env}"
-        SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu TIMEOUT 300)
+    foreach(_kind aim sun)
+        set(_prism_caustic_spirv)
+        foreach(_opt O0 O3)
+            set(_spv "${CMAKE_BINARY_DIR}/caustic_${_kind}_kernel_${_opt}.spv")
+            prism_add_caustic_kernel("${_spv}" caustic_${_kind}_kernel ${_opt})
+            list(APPEND _prism_caustic_spirv "${_spv}")
+        endforeach()
+        add_custom_target(prism_caustic_${_kind}_kernels ALL DEPENDS ${_prism_caustic_spirv})
+        add_executable(prism_caustic_${_kind}_vulkan_test tests/unit/integrator/caustic_${_kind}_vulkan.cpp)
+        target_link_libraries(prism_caustic_${_kind}_vulkan_test PRIVATE PrismRT::core Vulkan::Vulkan)
+        add_dependencies(prism_caustic_${_kind}_vulkan_test prism_caustic_${_kind}_kernels)
+        add_test(NAME prism_caustic_${_kind}_vulkan_test COMMAND prism_caustic_${_kind}_vulkan_test ${_prism_caustic_spirv})
+        set_tests_properties(prism_caustic_${_kind}_vulkan_test PROPERTIES ENVIRONMENT "${_prism_aim_vulkan_env}"
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu TIMEOUT 300)
+    endforeach()
+endif()
+if(PRISM_ENABLE_METAL AND PRISM_METAL_SPIRV_CROSS AND PRISM_DXC_EXECUTABLE)
+    set(_spv "${CMAKE_BINARY_DIR}/caustic_sun_kernel_metal.spv")
+    prism_add_caustic_kernel("${_spv}" caustic_sun_kernel O3 -DPRISM_TEST_COUNT_BUFFER=1)
+    add_custom_target(prism_caustic_sun_metal_kernel ALL DEPENDS "${_spv}")
+    set_source_files_properties(tests/unit/integrator/caustic_sun_metal.mm PROPERTIES
+        LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+    add_executable(prism_caustic_sun_metal_test tests/unit/integrator/caustic_sun_metal.mm)
+    target_link_libraries(prism_caustic_sun_metal_test PRIVATE PrismRT::core "-framework Metal" "-framework Foundation")
+    add_dependencies(prism_caustic_sun_metal_test prism_caustic_sun_metal_kernel)
+    add_test(NAME prism_caustic_sun_metal_test COMMAND prism_caustic_sun_metal_test "${_spv}")
+    set_tests_properties(prism_caustic_sun_metal_test PROPERTIES SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu TIMEOUT 300)
 endif()
 # The pixel filter: camera sample positions and the caustic pass's pixels (shaders/integrator/pixel_filter.h).
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/pixel_filter.cpp")

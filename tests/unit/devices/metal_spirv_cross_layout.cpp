@@ -4,20 +4,21 @@
 // acceleration structure at kSlotAccel, the samplers from kSlotImageBase, the
 // volume buffer at SpirvVolumeSlot() and the images from SpirvImageBase(),
 // after them.
-//   prism_metal_spirv_cross_layout_test <scene.usda> [spheres|hair|volumes|aim|callables|volumes_callables|aim_callables]
+//   prism_metal_spirv_cross_layout_test <scene.usda> [spheres|hair|volumes|aim|aim_sun|callables|volumes_callables|aim_callables|aim_sun_callables]
 // With "spheres" the kernel must also commit procedural (sphere) candidates;
 // with "hair" also curve pieces, and dispatch the scene's hair BSDFs; with
 // "volumes" the kernel is a scene's with volumes and volume materials (the
 // volume code reads the buffer whatever the scene holds).
 // With "aim" the kernel also aims the caustic pass's light paths
-// (kFeatureCausticAim), which the scene's smooth surfaces must turn on.
+// (kFeatureCausticAim), which the scene's smooth surfaces must turn on; with
+// "aim_sun" it also traces them from distant lights (kFeatureCausticSun).
 // With "callables" the callable layout instead (metal_device.mm
 // compileSpirvCrossCallables): the kernel calls the material functions through
 // the visible function table at MaterialFunctionTableSlot(), each program is a
 // [[visible]] function of the table's type, both pass the same MaterialCall,
 // and each program takes every argument in the address space it is passed in
 // ("volumes_callables": with the kernel of a scene with volumes;
-// "aim_callables": of one with aimed light paths).
+// "aim_callables", "aim_sun_callables": of one with aimed light paths).
 #include "device/gpu/gpu_scene.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/hlsl_fp32_rewrite.h"
@@ -72,7 +73,7 @@ std::map<std::string, uint32_t> Members(std::string const& msl)
     return found;
 }
 
-int Callables(std::vector<Material const*> const& materials, GpuSceneData const& data, bool volumes, bool aim)
+int Callables(std::vector<Material const*> const& materials, GpuSceneData const& data, bool volumes, bool aim, bool sun)
 {
     namespace metal = prism::device::metal;
     auto set = CachedProgramShaderCode(materials);
@@ -81,6 +82,7 @@ int Callables(std::vector<Material const*> const& materials, GpuSceneData const&
     const uint64_t features = SceneKernelFeatures(data, *set, /*textureFeedback=*/false) |
         (volumes ? uint64_t(kFeatureVolumes | kFeatureVolumeMaterials) : 0u);
     check(((features & kFeatureCausticAim) != 0u) == aim, "the kernel of a scene to aim at, and no other, aims");
+    check(((features & kFeatureCausticSun) != 0u) == sun, "the kernel of a scene with a distant light, and no other, traces from it");
     std::string error, kernel, kernelMsl;
     check(AssembleShader("gpu/kernel.hlsl", {"gpu/metal_spirv"}, std::string(), &kernel, &error, /*costProfile=*/false,
                          volumes),
@@ -167,13 +169,14 @@ int main(int argc, char** argv)
 {
     if (argc < 2) {
         std::cerr << "usage: prism_metal_spirv_cross_layout_test <scene.usda> "
-                     "[spheres|hair|volumes|aim|callables|volumes_callables|aim_callables]\n";
+                     "[spheres|hair|volumes|aim|aim_sun|callables|volumes_callables|aim_callables|aim_sun_callables]\n";
         return 2;
     }
     const bool hair = argc > 2 && std::string_view(argv[2]) == "hair";
     const bool spheres = hair || (argc > 2 && std::string_view(argv[2]) == "spheres");
     const bool volumes = argc > 2 && std::string_view(argv[2]).starts_with("volumes");
     const bool aim = argc > 2 && std::string_view(argv[2]).starts_with("aim");
+    const bool sun = argc > 2 && std::string_view(argv[2]).starts_with("aim_sun");
     const bool callables = argc > 2 && std::string_view(argv[2]).ends_with("callables");
     const prism::Renderer renderer(prism::test::TestRendererOptions());
     prism::Scene api = renderer.createScene();
@@ -181,7 +184,7 @@ int main(int argc, char** argv)
     if (aim) scene.causticPassMode = prism::CausticPassMode::On;
     GpuSceneData data = BuildGpuScene(scene, /*causticPass=*/true, nullptr);
     std::vector<Material const*> materials(data.mdlMaterials.begin(), data.mdlMaterials.end());
-    if (callables) return Callables(materials, data, volumes, aim);
+    if (callables) return Callables(materials, data, volumes, aim, sun);
     std::string why, error;
     // The Metal device's compute kernel layout (programs translated alone).
     std::shared_ptr<const MdlShaderCode> code = CachedProgramKernelCode(materials, &why);
@@ -190,6 +193,7 @@ int main(int argc, char** argv)
     const uint64_t features = SceneKernelFeatures(data, *code, /*textureFeedback=*/false) |
         (volumes ? uint64_t(kFeatureVolumes | kFeatureVolumeMaterials) : 0u);
     check(((features & kFeatureCausticAim) != 0u) == aim, "the kernel of a scene to aim at, and no other, aims");
+    check(((features & kFeatureCausticSun) != 0u) == sun, "the kernel of a scene with a distant light, and no other, traces from it");
     std::string mdlCode, source;
     check(RewriteHlslToFp32(code->code, &mdlCode, &error) &&
               AssembleShader("gpu/kernel.hlsl", {"gpu/metal_spirv"}, mdlCode, &source, &error, /*costProfile=*/false,
