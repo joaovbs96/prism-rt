@@ -3,7 +3,7 @@
 // textures of 1 to 5 channels, even, odd and power-of-two sizes, every wrap
 // mode, closest and bilinear probes, no MIP, zero, degenerate, tiny and huge
 // derivatives and anisotropy beyond the clamp, channel offsets and counts.
-// A table of OpenImageIO 3.1.14's results on x86-64 for fixed lookups
+// A table of OpenImageIO's results on x86-64 for fixed lookups
 // (native_sampler_lookups.txt) pins the filter itself: when OpenImageIO's
 // lookup changes, both samplers still agree but the table no longer does.
 //
@@ -138,12 +138,12 @@ float FromHex(std::string const &text)
     return v;
 }
 
-// The pinned table holds on x86-64 with OpenImageIO 3.1.14 only: on other
+// The pinned table holds on x86-64 with OpenImageIO 3.1.20 only: on other
 // targets the prepared textures' texels themselves round differently (even
 // closest-texel lookups of the finest level differ in the last digits), so
 // the table is not compared there; the two samplers still must agree.
 #if defined(__x86_64__) || defined(_M_X64)
-constexpr bool kPinnedTableHolds = OIIO_VERSION == 30114;
+constexpr bool kPinnedTableHolds = OIIO_VERSION == 30120;
 constexpr bool kTableTarget = true;
 #else
 constexpr bool kPinnedTableHolds = false;
@@ -247,7 +247,7 @@ int main(int argc, char **argv)
             for (auto const &line : lines) out << line << '\n';
             require(bool(out), "cannot write the lookup table");
         } else if (!compare && kTableTarget) {
-            std::cerr << "native sampler: WARNING: pinned table NOT compared: it was checked with OpenImageIO 3.1.14 "
+            std::cerr << "native sampler: WARNING: pinned table NOT compared: it was checked with OpenImageIO 3.1.20 "
                          "and this build has " << OIIO_VERSION_STRING << "; run this test with --compare\n";
         } else if (!compare) {
             std::cout << "native sampler: pinned table not compared: it holds the results on x86-64, and this build "
