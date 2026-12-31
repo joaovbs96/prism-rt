@@ -722,8 +722,9 @@ inline CausticEmission sampleCausticSun(PRISM_IN(Backend) backend, LightRecord l
     e.p = xyz(disc) + (f.t * d.x + f.b * d.y) * disc.w;
     const float across = causticSunDensity(backend, light, e.p, e.w);
     e.density = causticSunPathDensity(backend, light, across);
-    // So narrow a cone that no float holds the density: as a parallel light.
-    e.delta = !isfinite(e.density);
+    // A parallel light, or so narrow a cone that no float holds the density. The
+    // first asks the light: fast math may take isfinite for true.
+    e.delta = !(light.u.x > 0.0f) || !isfinite(e.density);
     // The radiance (parallel lights: the irradiance) over the density.
     e.weight = xyz(light.radiance) * ((light.u.x > 0.0f ? 2.0f * kPi * light.u.x : 1.0f) / across);
     // A point that rounding put outside its own disc has the density of the
