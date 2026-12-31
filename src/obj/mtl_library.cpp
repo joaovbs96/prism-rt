@@ -18,6 +18,13 @@
 
 namespace prism::obj {
 
+namespace {
+// A map no image reader takes, or whose pixels cannot be read.
+struct UnreadableMap : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+} // namespace
+
 bool MaterialFiles::operator()(const std::string& name, std::vector<tinyobj::material_t>* materials,
                                std::map<std::string, int>* matMap, std::string* warn, std::string* err)
 {
@@ -63,12 +70,16 @@ MaterialConversion MtlConverter::convert(tinyobj::material_t const& material, st
     options.imageFile = [&](const std::string& map) -> std::string {
         const std::filesystem::path path = LocateMap(map, directories);
         if (path.empty()) return {};
+        // A damaged map is ignored with a warning, whichever of the two finds it:
+        // the image reader or PrismRT's own size limit.
         try {
             return publishMap(path);
         } catch (prism::ImageTooLarge const& refused) {
             std::cerr << "PrismRT OBJ: " << refused.what() << '\n';
-            return {};
+        } catch (UnreadableMap const& unreadable) {
+            std::cerr << "PrismRT OBJ: " << unreadable.what() << '\n';
         }
+        return {};
     };
     auto headerOf = [&](const std::string& map) -> ImageHeader {
         const std::filesystem::path path = LocateMap(map, directories);
@@ -136,7 +147,7 @@ std::string MtlConverter::publishMap(std::filesystem::path const& path)
         if (image.has_error()) (void)image.geterror(); // no header; read() gives the error again
         else prism::RequireImageFits(Utf8(path), claimed);
         if (!image.read(0, 0, true, OIIO::TypeDesc::UINT8))
-            throw std::runtime_error("cannot read map " + Utf8(path) + ": " + image.geterror());
+            throw UnreadableMap("cannot read map " + Utf8(path) + ": " + image.geterror());
         std::filesystem::create_directories(m_cache);
         const std::filesystem::path staging = m_cache /
             Utf8Path(Utf8(path.filename()) + ".transcode-" + std::to_string(std::hash<std::string>{}(Utf8(path))) + "-" +

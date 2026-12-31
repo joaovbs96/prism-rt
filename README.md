@@ -108,15 +108,28 @@ The `cpu` device runs on all three. PrismRT uses the GPU if it can, else the CPU
 - Security problems: report them privately, as [SECURITY.md](SECURITY.md) describes.
 - Citation: [CITATION.cff](CITATION.cff).
 
+## Related repositories
+
+Parts of the PrismRT project live in repositories of their own, to keep this one small and well organized:
+
+- [prism-rt-viewer](https://github.com/joaovbs96/prism-rt-viewer): PrismRT Viewer, the desktop app.
+- [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples): the sample scenes and materials.
+- [prism-rt-images](https://github.com/joaovbs96/prism-rt-images): the full-size images and animations of the website.
+- [prism-rt-deps](https://github.com/joaovbs96/prism-rt-deps): ready-made builds of the third-party libraries that PrismRT uses.
+
+These also work without PrismRT:
+
+- [hydra-viewport-ipc](https://github.com/joaovbs96/hydra-viewport-ipc): adds an OpenUSD viewport to Electron and Rune desktop apps. PrismRT Viewer is built on it.
+- [memtex](https://github.com/joaovbs96/memtex): gives textures to OpenUSD, Hydra and MaterialX straight from memory, without files. PrismRT can [read them](https://joaovbs96.github.io/prism-rt/in_memory_textures/).
+- [usd-pbrt](https://github.com/joaovbs96/usd-pbrt) and [usd-mitsuba](https://github.com/joaovbs96/usd-mitsuba): OpenUSD plug-ins that open pbrt-v4 and Mitsuba 3 scenes. They share [usd-scene-import-core](https://github.com/joaovbs96/usd-scene-import-core).
+
 ## Licence and credits
 
 - The code is licensed under the Apache License, Version 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - The project's own sample scenes, renders, images and materials are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-- Third-party assets keep their own licences. [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) lists the bundled assets and the scenes of the header image, which are not included; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the third-party libraries.
+- Scenes, models, materials and textures by others are the work of their credited authors and keep their own licences. [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) lists the bundled assets and the scenes of the header image, which are not included; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the third-party libraries.
 - The material preview uses the USD Working Group's [Standard Shader Ball](https://github.com/usd-wg/assets/tree/main/full_assets/StandardShaderBall), unchanged, under CC BY 4.0 ([attribution](resources/shaderball/ATTRIBUTION.md)).
 
 ## AI usage
 
 PrismRT's code and documentation are written with the help of AI coding assistants; the author reviews, edits and tests every change.
-
-Some of the sample scenes and materials are the project's own and were made the same way; [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) marks each of them. Every other scene, model, material and texture is the work of its credited authors; the project's changes to them, such as format conversions, are listed there too.

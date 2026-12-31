@@ -172,7 +172,7 @@
   "viewer": {
     "_comment": "PrismRT Viewer (preview) and its Hydra host, shipped in packages of their own with PrismRT's version. tools/build_viewer.py builds both from these repositories and commits, the viewer with this Rust version and the packages its Cargo.lock pins.",
     "repository": "joaovbs96/prism-rt-viewer",
-    "commit": "b0cf08ac3c5f8cd29669229ab8632a55b0879825",
+    "commit": "5bc7f6a27bfba2eb1377bb3256143d2086afcb0f",
     "host_repository": "joaovbs96/hydra-viewport-ipc",
     "host_commit": "d4f94f952e55dd7bdc98610f7a58d5e1718ce267",
     "rust": "1.99.1"
@@ -195,10 +195,10 @@
         "sha512": "26e441267305f6e58080460f96ab98645219a90d290a533410b1b0b1d2f870721c95f8384e342ee647c5e968385a5b7e30c2d04340c37f59b3e6d86762c3260c" },
       { "name": "imath", "version": "3.2.3", "repository": "AcademySoftwareFoundation/Imath", "ref": "v3.2.3",
         "sha512": "a89556f178de90e4b3d62b4d3b34f3d3eb6d511c24f70e2c066e15dac1bf0e89908c486d195b0bc2da00292aee800376f8a241b83253c33688dfd85a048a252f" },
-      { "name": "openjph", "version": "0.32.0", "repository": "aous72/OpenJPH", "ref": "0.32.0",
-        "sha512": "4207570b05deef8e46ca6d8b2dba0d5fd4a02e3bed8ddcc5d950b4404368505d918a6047c716143a56cd38e8e778f62c046b6472d7ff8bc0a71a2ab694bfdd07" },
-      { "name": "openexr", "version": "3.5.2", "repository": "AcademySoftwareFoundation/openexr", "ref": "v3.5.2",
-        "sha512": "4dba9cfb65a6bb98c10d9019b3b1e007c6ad751c8faac3df5e8b08e02c8a0ba6355fe35c25d0b175a91a7bdeb125d138cc87ab621f21cbf4050aad9b5391feab" },
+      { "name": "openjph", "version": "0.33.0", "repository": "aous72/OpenJPH", "ref": "0.33.0",
+        "sha512": "32cae0a395bc07d0a7b9e74026bac88c28475bb8cb7909eaeb19d6f762e4e0bb8b8abd813f7fc9e991101265e1161d6f7f608e716288d3a4d64a937067254161" },
+      { "name": "openexr", "version": "3.5.5", "repository": "AcademySoftwareFoundation/openexr", "ref": "v3.5.5",
+        "sha512": "df3f2bae270fbedc4fd1d09d06f24129c063d1d67362a64abd8dec8f78ee443fd06316c9c383a2114a312d427a6d9d3e54e05aae9582c6413dffb23d72f4d4ea" },
       { "name": "libjpeg-turbo", "version": "3.2.0", "repository": "libjpeg-turbo/libjpeg-turbo", "ref": "3.2.0",
         "sha512": "1ce063e9e126d55019385da3a6ff4521a9a3958edeab15e2465ae3435026dac6e598277eea066173ada47da37159d0f7812b2227869c10dd141dcfe2ddeab720" },
       { "name": "libpng", "version": "1.6.59", "repository": "pnggroup/libpng", "ref": "v1.6.59",
@@ -223,8 +223,8 @@
         "sha512": "9ea5dde14acd2f7d1efd0e38b11017b679d3aaabac61552f9c5f4c7f45f2563543e0fbb2d74429c6b1b9c37d8728ebc4f1cf0efad5f71807c11bb8a2a681a556" },
       { "name": "opencolorio", "version": "2.6.0", "repository": "AcademySoftwareFoundation/OpenColorIO", "ref": "v2.6.0",
         "sha512": "fa7a8b2d909ff754b591be2d5dffa6056bdcfc58738876cb7358e329187a30d46cf27c2b1387d57d58cc02248cf07e46f17bb27a532c6b3523c82ef8367f66bf" },
-      { "name": "openimageio", "version": "3.1.14.0", "repository": "AcademySoftwareFoundation/OpenImageIO", "ref": "v3.1.14.0",
-        "sha512": "dd5cb30edf8d6c2d61260cc2d91a7a29bbad11b18f83af93527f9308bff0e24b218584635fdad6a154a2c32f0c8c12a458a86261c76c36d9aa41106af8533a39" }
+      { "name": "openimageio", "version": "3.1.20.0", "repository": "AcademySoftwareFoundation/OpenImageIO", "ref": "v3.1.20.0",
+        "sha512": "c138b75e7d42444b05980bee718bfa5729173b907761ecea2d81222647f4050a4018d9186d0aa7826360091d06047a2ecdd6bb84bd4d7cb9ffc8d73f8db69917" }
     ]
   }
 }

@@ -74,8 +74,9 @@ inline MaterialResourceReader ArResourceReader(const PXR_NS::ArResolvedPath& res
         if (!asset) return std::nullopt;
         return AssetBytes(asset);
     };
-    // Raw pixels without a file format: read through OpenUSD's HioImage,
-    // whose plugins (found at run time) Storm reads such assets through.
+    // Raw pixels without a file format, and formats OpenImageIO has no reader
+    // for: read through OpenUSD's HioImage, whose plugins (found at run time)
+    // Storm reads such assets through.
     reader.decode = [resolved, resolverContext]() -> std::optional<MaterialResourceReader::Decoded> {
         PXR_NS::ArResolverContextBinder binder(resolverContext);
         auto image = DecodeWithHio(resolved.GetPathString());

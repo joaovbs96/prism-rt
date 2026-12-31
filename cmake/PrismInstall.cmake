@@ -71,19 +71,30 @@ include(\"${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismRelocateRuntime.cmake\")")
 install(FILES LICENSE NOTICE THIRD_PARTY_NOTICES.md
     DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 if(PRISM_INSTALL_ASSETS)
-    foreach(_prism_asset_dir environment materials textures)
+    foreach(_prism_asset_dir environment textures)
         if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/${_prism_asset_dir}")
             install(DIRECTORY assets/${_prism_asset_dir}
                 DESTINATION "${CMAKE_INSTALL_BINDIR}/assets")
         endif()
     endforeach()
+    # Each material in a folder of its own, like the samples, which bring the car paint below.
+    file(GLOB _prism_asset_materials CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/materials/*.mtlx")
+    foreach(_mtlx IN LISTS _prism_asset_materials)
+        get_filename_component(_name "${_mtlx}" NAME_WE)
+        if(NOT _name STREQUAL "open_pbr_car_paint")
+            install(FILES "${_mtlx}" DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/materials/${_name}")
+        endif()
+    endforeach()
 endif()
-# The sample scenes, each in its folder with its credits and licence. When they are not fetched, only the copies
-# that assets/scenes keeps.
+# The sample scenes and materials, each in its folder with its credits and licence. When they are not fetched, only the
+# copies in assets/scenes and assets/materials.
 if(PRISM_SAMPLES)
     install(DIRECTORY "${PRISM_SAMPLES_ROOT}/scenes/" DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/scenes")
+    install(DIRECTORY "${PRISM_SAMPLES_ROOT}/materials/" DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/materials")
 else()
     install(DIRECTORY assets/scenes/ DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/scenes")
+    install(FILES assets/materials/open_pbr_car_paint.mtlx
+        DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/materials/open_pbr_car_paint")
 endif()
 install(FILES assets/ATTRIBUTION.md DESTINATION "${CMAKE_INSTALL_BINDIR}/assets")
 if(PRISM_BUILD_HYDRA)

@@ -37,8 +37,8 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 
 - An install does not contain OpenUSD or the other libraries. `prism_env` in its `bin` folder reads `prism-runtime.json`, which records the dependency folders of the build: run it before the programs.
 - On Windows, the folders of those libraries must be on `PATH` and in `PXR_USD_WINDOWS_DLL_PATH`.
-- `PRISM_INSTALL_ASSETS=ON` also installs the environment, material and texture folders.
-- The sample scenes are installed in `bin/assets/scenes`, each in a folder of its own with its licence, when `tools/fetch_samples.py` has fetched them. Without them, only the three `.usda` files of `assets/scenes` and their skies are installed there.
+- `PRISM_INSTALL_ASSETS=ON` also installs the environment and texture folders and the other materials, each in a folder of its own.
+- The sample scenes and materials are installed in `bin/assets/scenes` and `bin/assets/materials`, each in a folder of its own with its licence, when `tools/fetch_samples.py` has fetched them. Without them, only the three `.usda` files of `assets/scenes` with their skies and the car paint of `assets/materials` are installed there.
 - Configure packages with `-DPRISM_EMBED_BUILD_PATHS=OFF`, so that the library does not contain the path of your DXC. `prism_binary_build_paths_test` looks for build paths in the binaries.
 
 `tools/validate_install.ps1` builds in a clean folder, runs the tests, installs, moves the install and runs it again. `-SkipUsdview`, `-BuildDirectory <folder>` and `-Resume` shorten a run.
@@ -143,13 +143,13 @@ The commands are the same on every system (`python` on Windows).
 - `build_viewer.py` stops if a crate has a licence that is not on the viewer's list, or no licence text.
 - `PRISM_VIEWER_ROOT` can name the prefix in place of `--viewer-root`. `--out` selects another folder for the package.
 - `RULES` in `package_viewer.py` lists the files that the viewer's package takes from PrismRT's. The script stops at a file that no rule names, and it adds the licences that go with the files.
-- Before it writes the archive, the script checks the folder: every library is found inside it, every library has its licence, every sample scene opens without a warning, and one of them renders with its materials, on the CPU and without a window. On macOS, it also checks the signature of the app.
+- Before it writes the archive, the script checks the folder: every library is found inside it, every library has its licence, every sample opens without a warning, and the stage of the material preview renders with its materials, on the CPU and without a window. On macOS, it also checks the signature of the app.
 
 **Windows.** The script makes the zip and the setup program from the same folder. It needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or later; `--skip-archive` makes only the folder. `tools/package/viewer/setup.iss` is its script. The setup program installs for one user, without an administrator, and removes an installed version with that version's own uninstaller first. Never change its `Id`: Windows knows the installed viewer by it. `tools/ci/test_viewer_setup.ps1` installs, updates and removes the viewer without a window. Run it only on a PC that has no viewer installed.
 
 **macOS.** `tools/disk_image.py` makes the disk image with `hdiutil`. It writes the look of the window (`.DS_Store`: size, background, places of the icons) itself, so it opens no Finder window.
 
-**Pictures.** The icon, the background of the disk image and the pictures of the setup program are in `tools/package/viewer/artwork`. The tall picture of the setup program is cut from `external/samples/scenes/YarnSpiral/wide.jpg` (`tools/fetch_samples.py`). After a change of that render, of the logo (`assets/logo/PrismRT_logo.svg`) or of the website's colours, make them again on a Mac and look at them:
+**Pictures.** The icon, the background of the disk image and the pictures of the setup program are in `tools/package/viewer/artwork`. The tall picture of the setup program is cut from `docs/images/samples/YarnSpiral/Wide.jpg` (`tools/docs/fetch_images.py`). After a change of that render, of the logo (`assets/logo/PrismRT_logo.svg`) or of the website's colours, make them again on a Mac and look at them:
 
 ```sh
 swift tools/package/viewer/artwork/make_artwork.swift
@@ -249,7 +249,7 @@ The workflows run on GitHub's hosted runners, which have no GPU. `ci.yml` runs o
 | `ci.yml` | Runs the three platform workflows with the full test suite on every push to `main` (never cancelled by a later push) and on request. The packages and wheels of a `main` run are kept for 90 days, those of other runs for 14. The platform workflows attest the build provenance of every package and wheel |
 | `pypi-release.yml` | Runs on a `vX.Y.Z` tag. Builds nothing: takes the packages and wheels of the `ci.yml` run of the tag's commit on `main` (see below), checks the twelve wheels (`tools/ci/check_dists.py`, `twine check`), attaches the packages, the wheels and their checksums to a draft release, and, when asked, uploads the wheels to PyPI with trusted publishing (see below) |
 
-The packages need the sample scenes of the [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples) repository, at the commit in `external/samples.lock`. The workflows fetch them with `tools/fetch_samples.py`; do the same before you configure a build for a package. The package scripts stop when the scenes are missing or at another commit. To change a scene, commit it to that repository and update the commit in the lock file. `assets/scenes` keeps copies of CornellBox, InOneWeekend and QuadTest for the tests and examples: change them too, or `prism_kept_samples_test` fails.
+The packages need the sample scenes and materials of the [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples) repository, at the commit in `external/samples.lock`. The workflows fetch them with `tools/fetch_samples.py`; do the same before you configure a build for a package. The package scripts stop when the scenes are missing or at another commit. To change a sample, commit it to that repository and update the commit in the lock file. `assets/scenes` keeps copies of CornellBox, InOneWeekend and QuadTest for the tests and examples, and `assets/materials` one of the car paint: change them too, or `prism_kept_samples_test` fails.
 
 The dependency caches of a run on the default branch serve the other branches and tags. The macOS cache keys come from `tools/ci/cache_key.py`, the Windows ones from `tools/ci/export_deps.ps1`. The Windows workflow also keeps the compiled shaders of the [shader pack](building.md#shader-pack) between runs, but not for runs on `main` or on a tag, whose files a release publishes: these compile every shader.
 

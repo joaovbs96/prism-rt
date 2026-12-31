@@ -84,8 +84,9 @@ MSVC_RUNTIME = re.compile(r"^(msvcp140(_\w+)?|vcruntime140(_\w+)?|concrt140|vcom
 # tools/package_windows.ps1.
 VULKAN_LOADER = "vulkan-1.dll"
 # USD plug-ins (plugin/usd) the wheel carries: the shader definitions, and
-# Hio's OpenEXR reader, through which the pbrt-v4 scene plugin reads the .exr
-# maps of environment lights.
+# Hio's OpenEXR reader for USD code that reads .exr files through HioImage.
+# PrismRT reads them with OpenImageIO, and the pbrt-v4 scene plugin decodes the
+# .exr maps of environment lights itself.
 USD_PLUGINS = ("usdShaders", "sdrGlslfx", "hioOpenEXR")
 # Libraries of the USD build that nothing in the wheel imports or loads:
 # Storm, GL, usdview, the execution system, imaging adapters and baking

@@ -28,7 +28,7 @@ Instances work: native instances and `PointInstancer`. So do light and shadow li
 
 **Widths.** Without widths, a curve is 1 scene unit wide, and the log says so. In a stage in metres that is very thick. Author `widths`, or change the default with `--default-curve-width`, `prism:geometry:defaultCurveWidth`, or `defaultCurveWidth` in C++ (`default_curve_width` in Python).
 
-**Shape.** Cubic curves are traced as curves, not as straight pieces: they stay smooth at any distance. Linear segments longer than 100 times their radius are traced in up to 16 equal parts, for precision; the shape, the widths and the primvars stay the same.
+**Shape.** Cubic curves are traced as curves, not as straight pieces: they stay smooth at any distance. The CPU, Vulkan and Metal use the same method for it, the roving capsules of [Reshetov and Hart 2024](#papers). Linear segments longer than 100 times their radius are traced in up to 16 equal parts, for precision; the shape, the widths and the primvars stay the same.
 
 **Curves that cannot be drawn.** A curve with a vertex count its basis does not allow, an invalid point or index, no width above 0, or points that all coincide is skipped with a message. If no curve of a prim can be drawn, the message names the prim and the reason, and the prim does not count as geometry.
 
@@ -47,13 +47,13 @@ With `balanced`, a cubic segment takes 0.5 to 0.6 KB, so ten million segments ta
 
 ## Materials
 
-Any surface material works on curves. For hair, use MaterialX's `chiang_hair_bsdf`, with these nodes to set it:
+Any surface material works on curves. For hair, use MaterialX's `chiang_hair_bsdf`, the hair model of [Chiang et al. 2016](#papers). It describes light that is reflected at the surface of a hair, passes through it or is reflected inside it. PrismRT runs it with the hair BSDF of NVIDIA's MDL SDK. These nodes set it:
 
-| Node | Gives |
-| --- | --- |
-| `chiang_hair_roughness` | The three roughness inputs, from a longitudinal and an azimuthal roughness |
-| `deon_hair_absorption_from_melanin` | The absorption, from a melanin amount |
-| `chiang_hair_absorption_from_color` | The absorption, from a colour |
+| Node | Gives | Paper |
+| --- | --- | --- |
+| `chiang_hair_roughness` | The three roughness inputs, from a longitudinal and an azimuthal roughness | [Chiang et al. 2016](#papers) |
+| `deon_hair_absorption_from_melanin` | The absorption, from a melanin amount | [d'Eon et al. 2011](#papers) |
+| `chiang_hair_absorption_from_color` | The absorption, from a colour | [Chiang et al. 2016](#papers) |
 
 `cuticle_angle` is in [0, 1]; 0.5 is no tilt. The hair BSDF ignores `tint_R`, `tint_TT`, `tint_TRT` and `curve_direction`. On geometry other than curves, a hair material renders black, with a warning.
 
@@ -212,3 +212,10 @@ In C++, fill a `CurvesDesc` and call `Scene::addCurves` ([C++ SDK](sdk.md#geomet
 - `GeomSubset` bindings on curves are not read.
 - Time-sampled `points` give no motion blur. Instance transforms do.
 - Emissive curves glow and light the scene by bounces only. They are not sampled as lights, so they are noisier than emissive meshes.
+
+## Papers
+
+- **Shape of cubic curves:** Alexander Reshetov, David Hart. [Modeling Hair Strands with Roving Capsules](https://doi.org/10.1145/3641519.3657450). SIGGRAPH 2024 Conference Papers. PrismRT's code is a changed version of the authors' [demonstration](https://github.com/areshetov/shadertoy_demo_of_rocaps).
+- **Hair material:** Matt Jen-Yuan Chiang, Benedikt Bitterli, Chuck Tappan, Brent Burley. [A Practical and Controllable Hair and Fur Model for Production Path Tracing](https://doi.org/10.1111/cgf.12830). Computer Graphics Forum 35(2), 2016 ([project page](https://benedikt-bitterli.me/pchfm/)).
+- **Hair colour from melanin:** Eugene d'Eon, Guillaume Francois, Martin Hill, Joe Letteri, Jean-Marie Aubry. [An Energy-Conserving Hair Reflectance Model](https://doi.org/10.1111/j.1467-8659.2011.01976.x). Computer Graphics Forum 30(4), 2011.
+- **The model that Chiang et al. and d'Eon et al. build on:** Stephen R. Marschner, Henrik Wann Jensen, Mike Cammarano, Steve Worley, Pat Hanrahan. [Light Scattering from Human Hair Fibers](https://doi.org/10.1145/882262.882345). ACM Transactions on Graphics 22(3), 2003.

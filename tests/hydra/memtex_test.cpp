@@ -271,6 +271,7 @@ public:
         Set("prism:sampling:sampleClamp", VtValue(0.0f));
         Set("prism:paths:maxDepth", VtValue(32));
         Set("prism:paths:rouletteDepth", VtValue(4));
+        Set("prism:denoise:enabled", VtValue(false));
         // The colour AOV in the working space, as the SDK returns it.
         Set("prism:color:outputSpace", VtValue(std::string("working")));
         _index.reset(HdRenderIndex::New(_delegate.Get(), {}));

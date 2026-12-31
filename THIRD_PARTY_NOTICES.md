@@ -10,9 +10,9 @@ PrismRT is licensed under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](N
 | --- | --- | --- | --- |
 | [Intel Embree](https://github.com/RenderKit/embree) | 4.4.0 | Apache-2.0 | CPU ray tracing; shared library shipped |
 | [oneTBB](https://github.com/uxlfoundation/oneTBB) | 2022.2.0 | Apache-2.0 | Parallelism; shared library shipped |
-| [OpenImageIO](https://github.com/AcademySoftwareFoundation/OpenImageIO) | 3.1.14 | Apache-2.0 (some files BSD-3-Clause) | Image input and output; built from source; shared library shipped |
+| [OpenImageIO](https://github.com/AcademySoftwareFoundation/OpenImageIO) | 3.1.20 | Apache-2.0 (some files BSD-3-Clause) | Image input and output; built from source; shared library shipped |
 | [OpenColorIO](https://github.com/AcademySoftwareFoundation/OpenColorIO) | 2.6.0 | BSD-3-Clause | Colour management; built from source; shared library shipped |
-| [OpenEXR](https://github.com/AcademySoftwareFoundation/openexr) and [Imath](https://github.com/AcademySoftwareFoundation/Imath) | 3.5.2, 3.2.3 | BSD-3-Clause | EXR output and the GPU texture files; built from source; shared libraries shipped |
+| [OpenEXR](https://github.com/AcademySoftwareFoundation/openexr) and [Imath](https://github.com/AcademySoftwareFoundation/Imath) | 3.5.5, 3.2.3 | BSD-3-Clause | EXR output and the GPU texture files; built from source; shared libraries shipped |
 | [zstd](https://github.com/facebook/zstd) | 1.5.7 | BSD-3-Clause (dual-licensed with GPL-2.0; used under BSD) | GPU texture file compression; built from source; shared library shipped |
 | [KTX-Software (libktx)](https://github.com/KhronosGroup/KTX-Software) | 4.4.2 | Apache-2.0, with the licences of what it bundles (Basis Universal: Apache-2.0; zstd: BSD-3-Clause) | KTX2 textures in glTF; built from source without ETC unpacking; shared library shipped |
 | [OpenUSD](https://github.com/PixarAnimationStudios/OpenUSD) | 26.11.1 | Tomorrow Open Source Technology License 1.0 (Apache-2.0 based), with its NOTICE | Scene loading, Hydra; built from source, unmodified; shared libraries shipped, and in the wheels also hdx's default dome texture |

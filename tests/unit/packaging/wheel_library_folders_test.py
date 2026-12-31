@@ -16,7 +16,7 @@ EXPECTED = {
     "libusd_plug.dylib": "usd/lib",
     "libtbb.12.16.dylib": "bin",
     "libembree4.4.dylib": "bin",
-    "libOpenImageIO.3.1.14.dylib": "bin",
+    "libOpenImageIO.3.1.20.dylib": "bin",
     "libOpenImageDenoise_core.2.5.1.dylib": "bin",
     "libMaterialXCore.1.39.6.dylib": "bin",
     "libosdCPU.3.6.1.dylib": "bin",

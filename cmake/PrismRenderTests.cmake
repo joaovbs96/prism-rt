@@ -1020,8 +1020,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # is not black.
     set(_samples)
     foreach(_sample "YarnSpiral:/World/Wide" "Cloud:/World/Inside" "GlassMugOfBeads:/World/Camera"
-            "ShaderballCarPaint:/standard_shader_ball_scene/camera" "BackdropToys:/World/Camera"
-            "BackdropWalls:/World/Camera")
+            "Dandelions:/World/Main" "BackdropToys:/World/Camera" "BackdropWalls:/World/Camera")
         string(REGEX REPLACE ":.*" "" _name "${_sample}")
         if(_name IN_LIST PRISM_SAMPLES AND (PRISM_ENABLE_OPENVDB OR NOT _name STREQUAL "Cloud"))
             list(APPEND _samples "${_sample}")
@@ -1042,6 +1041,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             # The scene turns the denoiser on for the command line. Without it single pixels are noise at so few
             # samples, as between two seeds; the mean agrees.
             set(_arguments TOLERANCE 0.6 MEAN_TOLERANCE 0.01 CLI_ARGS --denoise none)
+        elseif(_name STREQUAL "Dandelions")
+            # The exposure and the denoiser of the scene, as above.
+            set(_arguments ARGS --exposure 1.15 CLI_ARGS --denoise none)
         endif()
         prism_add_parity_fixture(NAME sample_${_name} SCENE external/samples/scenes/${_name}/${_name}.usda
             CAMERA ${_camera} NO_DOME ${_arguments})
@@ -1049,6 +1051,35 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             COMMAND prism_compare_images "${prism_parity_sample_${_name}_dir}/cli/image.exr"
                 --expect-mean 0 --mean-tolerance 1000 --min-peak 0.05)
         set_tests_properties(prism_sample_${_name}_not_black PROPERTIES FIXTURES_REQUIRED prism_parity_sample_${_name})
+    endforeach()
+
+    # The sample materials, on the shaderball. The mean of an area inside the ball, left of its opening, is the
+    # material's own: the ball without the material and the background alone are far from it.
+    set(_prism_sample_material_means "open_pbr_car_paint|0.235")
+    foreach(_name IN LISTS PRISM_SAMPLE_MATERIALS)
+        set(_image "${CMAKE_BINARY_DIR}/sample_materials/${_name}.exr")
+        add_test(NAME prism_sample_material_${_name}
+            COMMAND PrismRT --material "${PRISM_SAMPLES_ROOT}/materials/${_name}/${_name}.mtlx" --width 64 --height 64
+                --spp 16 --seed 7 ${_prism_fixed_sampling} --device cpu --output "${_image}")
+        set_tests_properties(prism_sample_material_${_name} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1"
+            FAIL_REGULAR_EXPRESSION "error material" FIXTURES_SETUP prism_sample_material_${_name})
+        set(_mean 0)
+        set(_tolerance 1000)
+        foreach(_case IN LISTS _prism_sample_material_means)
+            if(_case MATCHES "^${_name}\\|(.+)$")
+                set(_mean "${CMAKE_MATCH_1}")
+                set(_tolerance 0.05)
+            endif()
+        endforeach()
+        if(_mean EQUAL 0)
+            message(WARNING "No expected mean for the sample material ${_name} (cmake/PrismRenderTests.cmake)")
+        endif()
+        add_test(NAME prism_sample_material_${_name}_on_ball
+            COMMAND prism_compare_images "${_image}" --expect-mean ${_mean} --mean-tolerance ${_tolerance}
+                --min-peak 0.05 --crop 11 11 20 27)
+        set_tests_properties(prism_sample_material_${_name}_on_ball PROPERTIES
+            FIXTURES_REQUIRED prism_sample_material_${_name})
     endforeach()
 
     # Nested dielectrics: each

@@ -462,10 +462,10 @@ jobs:
         run: |
           python -c "import sys; sys.path.insert(0, 'tools'); import check_package_pictures as c; print([hex(f) for f in c.pixel_formats()], c.only_own_opengl())"
           if ($LASTEXITCODE) { throw "the pixel formats cannot be read" }
-      - name: Make the sample scenes from this repository's own
+      - name: Fetch the sample scenes
         run: |
-          python tools/ci/local_samples.py
-          if ($LASTEXITCODE) { throw "the scenes of external/samples.lock cannot be made" }
+          python tools/ci/retry.py -- python tools/fetch_samples.py
+          if ($LASTEXITCODE) { throw "the commit of external/samples.lock cannot be fetched" }
       - name: Check that GitHub has the viewer's commits
         run: |
           python tools/ci/check_viewer_commits.py
@@ -885,17 +885,6 @@ jobs:
           ./tools/ci/test_viewer_setup.ps1 -Setup $env:VIEWER_SETUP -Version $env:PACKAGE_VERSION `
             -Folder "$env:RUNNER_TEMP\viewer installed é\PrismRT Viewer"
 
-      # For tries on a computer with a graphics card. The checks below cannot take it away.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: viewer-windows
-          path: |
-            ${{ env.VIEWER_ZIP }}
-            ${{ env.VIEWER_SETUP }}
-          retention-days: 5
-          compression-level: 0 # both are already compressed
-          if-no-files-found: error
-
       # The package's SDK: a C++ program that finds it with find_package(Prism CONFIG) on the extracted
       # folder alone and renders on the CPU.
       - name: Build a program against the package's SDK
@@ -998,6 +987,16 @@ jobs:
           path: build\Testing\Temporary\LastTest*.log
           retention-days: 7
           if-no-files-found: ignore
+
+      # The CPU tests skip the sampler's pinned table with a new OpenImageIO. Late, so that a table
+      # that no longer holds fails the run and hides no other result; after the logs, which it replaces.
+      - name: Compare the sampler's pinned table
+        if: ${{ !cancelled() }}
+        run: |
+          . ./prism_env.ps1
+          $env:PRISM_DISABLE_VULKAN = "1"
+          python -I tools/ci/compare_sampler_table.py build --config RelWithDebInfo
+          if ($LASTEXITCODE) { throw "the sampler's pinned table does not hold, or was not compared" }
 
       # This run uploads no wheels, so the job wheel-test cannot get them: the other CPythons test
       # them here. Last, because setup-python changes the job's Python.

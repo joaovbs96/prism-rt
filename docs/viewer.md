@@ -66,7 +66,7 @@ Use **Open**, or drop a file on the window. On Windows, you can also right-click
 
 - **Open file** (`Ctrl+O`, `Cmd+O` on macOS)
 - **Reload file** (`Ctrl+R`, `Cmd+R` on macOS) reads the file from disk again, with its own settings and start camera.
-- **Open sample scene** shows the scenes and materials that come with the viewer. An empty window shows them too.
+- **Open sample** shows the scenes and materials that come with the viewer. An empty window shows them too.
 
 | File | What you see |
 | --- | --- |

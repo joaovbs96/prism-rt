@@ -533,8 +533,8 @@ std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement co
     return storage;
 }
 
-// A scene with deforming meshes rebuilds its top level (which holds the
-// meshes that are not instanced) at every time.
+// A scene with deforming meshes rebuilds the BVH over its meshes that are not
+// instanced at every time.
 static bool Deforming(PlacedTable const& placed)
 {
     for (int id = 0; id < placed.size(); ++id)
@@ -577,8 +577,9 @@ static void BuildEmbree(ShapeStorage& shape, RTCDevice device, BvhQuality qualit
     shape.embree = true;
 }
 
-// Places revision.placed[id] (visible) as Embree geometry `id` of the
-// revision's top-level scene, with its maps.
+// Places revision.placed[id] (visible) with its maps: an instance as Embree
+// geometry `id` of the revision's top-level scene; placeWorldMeshes attaches
+// the others.
 void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
 {
     const PlacedTable::Placed placed = revision.placed[int(id)];
@@ -593,7 +594,6 @@ void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
             BuildEmbree(shape, device, ResolveBvhQuality(options.bvhQuality, false, bool(shape.conversion)));
         manager.place(key, mesh, shape.instanced);
         if (!shape.instanced) {
-            rtcAttachGeometryByID(top, mesh->geom, id);
             if (!(world == Matrix4d())) manager.setFlattenedObject(key, PlacementTransformOf(world, false));
         } else {
             AttachInstance(device, top, shape.scene, world, id);
@@ -625,8 +625,12 @@ std::shared_ptr<Revision> Scene::Impl::copyRevision(Revision const& from, RTCDev
     copy->top = std::make_shared<TopLevel>();
     copy->top->scene = manager.scene;
     for (int id = 0; id < from.placed.size(); ++id)
-        if (from.instances.visible(from.placed[id].instance))
+        if (from.instances.visible(from.placed[id].instance) && previous.instanced(id))
             rtcAttachGeometryByID(manager.scene, rtcGetGeometry(from.top->scene, unsigned(id)), unsigned(id));
+    for (auto const& [id, geometry] : from.top->meshes) rtcAttachGeometryByID(manager.scene, geometry, id);
+    copy->top->meshes = from.top->meshes;
+    copy->top->apart = from.top->apart;
+    manager.meshScene = previous.meshScene;
     manager.sharePlacements(previous);
     copy->placed = from.placed;
     copy->instances = from.instances;
@@ -639,12 +643,60 @@ uint64_t Scene::Impl::NewState()
     return ++states;
 }
 
-// Removes placement `id` (attached) from the revision's top-level scene.
+// Removes placement `id` (attached) from the revision and its top-level
+// scene; placeWorldMeshes replaces a MeshLevel that holds it.
 void Scene::Impl::detach(Revision& revision, unsigned id)
 {
     SceneManager& manager = *revision.manager;
-    rtcDetachGeometry(revision.top->scene, id);
+    TopLevel& top = *revision.top;
+    auto const mesh = std::lower_bound(top.meshes.begin(), top.meshes.end(), id,
+                                       [](auto const& entry, unsigned other) { return entry.first < other; });
+    const bool holdsMesh = mesh != top.meshes.end() && mesh->first == id;
+    if (holdsMesh) mesh->second = nullptr;
+    if (holdsMesh || manager.instanced(int(id))) rtcDetachGeometry(top.scene, id);
     manager.removePlacement(int(id));
+}
+
+// Attaches the meshes the revision places in world space: to its top-level
+// scene, or beside instances to a scene of their own, the one it or the
+// committed revision has when that holds the same meshes.
+void Scene::Impl::placeWorldMeshes(Revision& revision, RTCDevice device)
+{
+    WorldMeshes meshes;
+    bool instanced = false;
+    for (int id = 0; id < revision.placed.size(); ++id) {
+        const PlacedTable::Placed placed = revision.placed[id];
+        if (!instances.records().visible(placed.instance)) continue;
+        if (placed.shape && !placed.shape->instanced) meshes.push_back({unsigned(id), placed.shape->mesh->geom});
+        else instanced = true;
+    }
+    TopLevel& top = *revision.top;
+    if (!instanced || meshes.empty()) {
+        top.apart.reset();
+    } else {
+        if (!top.apart || top.apart->meshes != meshes) {
+            if (committed && committed->top->apart && committed->top->apart->meshes == meshes) {
+                top.apart = committed->top->apart;
+            } else {
+                auto level = std::make_shared<MeshLevel>();
+                level->scene = rtcNewScene(device);
+                SetSceneBvhQuality(level->scene, revision.manager->bvhQuality);
+                for (auto const& [id, geometry] : meshes) rtcAttachGeometryByID(level->scene, geometry, id);
+                CommitLargeScene(level->scene);
+                level->meshes = std::move(meshes);
+                top.apart = std::move(level);
+                ++meshLevelBuilds;
+            }
+        }
+        meshes.clear();
+    }
+    if (top.meshes != meshes) {
+        for (auto const& [id, geometry] : top.meshes)
+            if (geometry) rtcDetachGeometry(top.scene, id);
+        for (auto const& [id, geometry] : meshes) rtcAttachGeometryByID(top.scene, geometry, id);
+        top.meshes = std::move(meshes);
+    }
+    revision.manager->meshScene = top.apart ? top.apart->scene : nullptr;
 }
 
 namespace {
@@ -1637,6 +1689,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         rtcReleaseScene(manager.scene);
         next->top = committed->top;
         manager.scene = next->top->scene;
+        manager.meshScene = previous.meshScene;
         manager.sharePlacements(previous);
         manager.disabled_placements = previous.disabled_placements;
         manager.single_sided_placements = previous.single_sided_placements;
@@ -1772,7 +1825,10 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
 
     beginPhase("scene.commit.acceleration");
     report("acceleration", 0, 0);
-    if (!result.accelerationShared) manager.commitScene();
+    if (!result.accelerationShared) {
+        placeWorldMeshes(*next, device);
+        manager.commitScene();
+    }
     phase.reset();
 
     // A scene with no lights, emissive geometry or environment would render

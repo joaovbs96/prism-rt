@@ -2124,7 +2124,7 @@ body[data-md-color-scheme="slate"] .pr-404 .pr-404__big {
   justify-content: space-between;
   gap: 0.6rem 1.2rem;
 }
-.md-typeset .pr-scene__head h2 {
+.md-typeset .pr-scene__head :is(h2, h3) {
   margin: 0;
   padding: 0;
   border: 0;

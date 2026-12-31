@@ -242,6 +242,8 @@ Material* SceneAccess::committedMaterial(Scene const& scene, MaterialId material
     Throw(ErrorCode::InvalidArgument, "the material is not committed (commit the scene after adding or editing it)");
 }
 
+uint64_t SceneAccess::meshLevelBuilds(Scene const& scene) { return scene.m_impl->meshLevelBuilds; }
+
 std::optional<PlacementInfo> SceneAccess::placement(Scene const& scene, unsigned geometryId)
 {
     auto const& revision = scene.m_impl->committed;

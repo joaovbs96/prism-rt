@@ -209,15 +209,18 @@ def test_session(folder: Path) -> None:
 VIEWER = "viewer.bat" if sys.platform == "win32" else "viewer.sh"
 START = """
 import importlib.util, sys
+from pathlib import Path
 spec = importlib.util.spec_from_file_location("check_package_pictures", sys.argv.pop(1))
 pictures = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pictures)
 pictures.VIEWER = sys.argv.pop(1)
+pictures.CLOSE_AFTER = 0.5
+pictures.close_window = lambda pid, folder: Path(sys.argv[1], "close").touch()  # the stand-in has no window
 sys.exit(pictures.main())
 """
 NO_DRIVER = {"qt": "windows", "opengl": "1.1.0, GDI Generic", "opengl_es": False}
 STAND_IN = """
-import json, os, shutil, sys
+import json, os, shutil, sys, time
 from pathlib import Path
 here, words = Path(__file__).parent, sys.argv[2:]
 if sys.argv[1] == "prism_render":
@@ -240,6 +243,15 @@ else:
         shutil.copy(here / "shot.png", words[words.index("--shot") + 1])
     log = here / "viewer.txt"
     Path(words[words.index("--log-dir") + 1], "viewer.log").write_text(log.read_text() if log.is_file() else "1.1 device: cpu\\n")
+    if (here / "host.txt").is_file():  # its host ended for good: the window stays open until it is closed
+        shutil.copy(here / "host.txt", Path(words[words.index("--log-dir") + 1], "host.log"))
+        end = time.monotonic() + 30
+        while not (here / "close").exists() and time.monotonic() < end:
+            time.sleep(0.1)
+        (here / "close").unlink(missing_ok=True)
+        if (here / "ends.txt").is_file():
+            print((here / "ends.txt").read_text())
+            sys.exit(1)
 """
 
 
@@ -388,6 +400,19 @@ def test_no_driver(folder: Path) -> None:
         check(any(flags & own == own for flags in pictures.pixel_formats()), "Windows lists its own formats with OpenGL")
 
 
+def test_close(folder: Path) -> None:
+    """A window is asked to close, and no program is ended by force."""
+    real, root, asked = (pictures.WINDOWS, pictures.subprocess), os.environ.get("SystemRoot"), []
+    pictures.WINDOWS, os.environ["SystemRoot"] = True, root or "C:\\Windows"
+    pictures.subprocess = types.SimpleNamespace(run=lambda command, **_: asked.append(command), DEVNULL=0, CREATE_NO_WINDOW=0,
+                                                TimeoutExpired=subprocess.TimeoutExpired)
+    pictures.close_window(42, folder)
+    pictures.WINDOWS, pictures.subprocess = real
+    if root is None:
+        del os.environ["SystemRoot"]
+    check(len(asked) == 1 and asked[0][0].endswith("taskkill.exe") and asked[0][1:] == ["/PID", "42", "/T"], f"the window is asked to close: {asked}")
+
+
 def test_package(folder: Path, package: Path) -> None:
     def run(name: str, *options: str, viewer: tuple[str, ...] = ("--viewer", str(package))) -> tuple[int, str]:
         done = subprocess.run([sys.executable, "-I", "-c", START, str(SCRIPT), VIEWER, str(package), *viewer, "--out", str(folder / name),
@@ -424,6 +449,24 @@ def test_package(folder: Path, package: Path) -> None:
     (package / "viewer.txt").write_text("1.1 viewer start\n", encoding="utf-8")
     code, text = run("silent viewer", *both, "--allow-not-run", "desktop/*")
     check(code == 1 and "failed     desktop/prism_viewer-cpu" in text, f"a viewer that shows and says nothing fails (exit {code}):\n{text}")
+
+    # The host of the viewer ended for good, and the viewer's window is still open.
+    over = "1.2 not restarting the producer: {}\n1.2 state failed\n"
+    driver = ("1.1 producer err: OpenGL: no OpenGL 4.5 compatibility context: the driver has 1.1.0 | GDI Generic\n"
+              + over.format("PrismRT's viewport needs an OpenGL 4.5 driver, also for CPU rendering. Install the graphics driver."))
+    ends = "[shot] PrismRT's viewport needs an OpenGL 4.5 driver\n[step] failed: wait:converged\n[shot] shot.png FAILED\n"
+    short = *both, "--allow-not-run", "desktop/*", "--limit", "10"
+    for name, says, last, expected, why in (
+            ("host without a driver", driver, "", 0, "not run    desktop/prism_viewer-cpu"),
+            ("viewer that ends itself", driver, ends, 0, "not run    desktop/prism_viewer-cpu"),
+            ("host that crashes", over.format("the producer stopped 3 times in a row: exit code 2"), "", 1,
+             "the viewer's host ended for good: the producer stopped 3 times in a row: exit code 2")):
+        (package / "host.txt").write_text(says, encoding="utf-8")
+        (package / "ends.txt").write_text(last, encoding="utf-8") if last else (package / "ends.txt").unlink(missing_ok=True)
+        code, text = run(name, *short)
+        check(code == expected and why in text and "left running" not in text, f"{name}: exit {code}:\n{text}")
+        check(bool(expected) == ("failed     desktop/prism_viewer-cpu" in text), f"{name}: only a missing driver is no failure:\n{text}")
+    (package / "host.txt").unlink()
     (package / VIEWER).unlink()
     code, text = run("missing", *both, "--allow-not-run", "desktop/*")
     check(code == 1 and f"the viewer's package has no {VIEWER}" in text, f"a missing viewer fails (exit {code}):\n{text}")
@@ -470,6 +513,7 @@ def main() -> int:
         stand_ins(package)
         test_usdview(Path(folder), package)
         test_no_driver(Path(folder))
+        test_close(Path(folder))
         test_packaging(package)
         test_package(Path(folder), package)
     print("package pictures: ok")

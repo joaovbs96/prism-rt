@@ -513,8 +513,8 @@ jobs:
 
       - name: Check the docs against tools/deps.json
         run: python3 tools/check_deps.py
-      - name: Make the sample scenes from this repository's own
-        run: python3 tools/ci/local_samples.py
+      - name: Fetch the sample scenes
+        run: python3 tools/ci/retry.py -- python3 tools/fetch_samples.py
       - name: Check that GitHub has the viewer's commits
         run: python3 tools/ci/check_viewer_commits.py
 

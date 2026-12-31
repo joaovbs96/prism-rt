@@ -96,7 +96,8 @@ struct MaterialResourceReader {
     // For a resource that is not a local file and whose bytes no image reader
     // of the texture service takes (raw pixels a resolver serves from memory):
     // its image encoded in a format they read, with that format's extension.
-    // Optional; nothing when it cannot decode the resource either.
+    // Optional; nothing when it cannot decode the resource either, or must not:
+    // a damaged file of a format those readers know stays unreadable.
     struct Decoded {
         std::vector<char> bytes;
         std::string extension;
@@ -223,7 +224,7 @@ inline bool Matches(std::filesystem::path const& path, const char* bytes, size_t
 }
 
 // Whether OpenImageIO opens `bytes` as an image (reads its header), trying
-// the reader of `extension` first.
+// the reader of `extension` first. A few of its readers take files only.
 inline bool ImageReadable(const char* bytes, size_t size, const std::string& extension)
 {
     OIIO::Filesystem::IOMemReader proxy(bytes, size);
@@ -264,6 +265,11 @@ struct ResolvedMaterialResource {
     std::filesystem::path path;
     std::string fingerprint;
     uint64_t sourceBytes = 0;
+    // A resource read through a resolver whose bytes OpenImageIO does not open
+    // as an image and nothing else decodes. It is published all the same: the
+    // copy may still open (some readers take files only), else whoever reads
+    // it fails on it.
+    bool unreadable = false;
     // Keep trusted-source generations alive from early preparation until a
     // native texture runtime acquires the same shared service.
     std::shared_ptr<prism::TextureService> textureService;
@@ -490,8 +496,9 @@ inline MaterialResourceResult PrepareMaterialResource(
             published = ".ktx2.png";
         }
         std::optional<MaterialResourceReader::Decoded> decoded;
-        if (!fileBacked && transcoded.empty() && reader.decode &&
-            !resource_detail::ImageReadable(data, dataSize, published)) {
+        if (!fileBacked && transcoded.empty() && reader.decode)
+            resource->unreadable = !resource_detail::ImageReadable(data, dataSize, published);
+        if (resource->unreadable) {
             decoded = reader.decode();
             if (decoded && !decoded->bytes.empty()) {
                 data = decoded->bytes.data();
@@ -500,6 +507,7 @@ inline MaterialResourceResult PrepareMaterialResource(
                 // Raw pixels carry neither size nor format: the artifact is
                 // named after the decoded image.
                 resource->fingerprint = OIIO::SHA1::digest(data, dataSize);
+                resource->unreadable = false;
             }
         }
         resource->path = artifactDir / Utf8Path(resource->fingerprint + published);

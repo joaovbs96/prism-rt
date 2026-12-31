@@ -96,8 +96,8 @@ bool EightBitColorImage(const VtValue& value)
     }
     if (!input) {
         (void)OIIO::geterror();
-        // Raw pixels a resolver serves from memory: what Hio's `auto` decides
-        // for them, as Storm reads them.
+        // Raw pixels a resolver serves from memory, or a format OpenImageIO has
+        // no reader for: what Hio's `auto` decides, as Storm reads them.
         if (!path.empty() && !std::filesystem::is_regular_file(Utf8Path(path), error))
             if (const auto srgb = prism::materialx::HioAutoColorSpaceIsSrgb(path)) return *srgb;
         std::string extension = Utf8(Utf8Path(authored).extension());

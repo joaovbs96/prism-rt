@@ -14,9 +14,9 @@ The packages and wheels are built and tested with these versions:
 | Embree | 4.4.0 |
 | Open Image Denoise | 2.5.1 |
 | OpenColorIO | 2.6.0 |
-| OpenImageIO | 3.1.14.0 |
+| OpenImageIO | 3.1.20.0 |
 | libktx | 4.4.2 |
-| OpenEXR | 3.5.2 |
+| OpenEXR | 3.5.5 |
 | OpenVDB | 14.0.0 |
 | nanobind | 3.1.0 |
 | Vulkan SDK | 1.4.321.0 |

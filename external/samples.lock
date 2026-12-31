@@ -1,4 +1,4 @@
-# The sample scenes of a trial build: tools/ci/local_samples.py makes this commit
-# in external/samples/ from assets/scenes.
+# The sample scenes: tools/fetch_samples.py checks out this commit of
+# the samples repository into external/samples/.
 url = https://github.com/joaovbs96/prism-rt-samples.git
-commit = d04bc1323bd300022a7992760f450f153aed83f5
+commit = 75299b35fe31eabf08a764c703b4a93b892976dc

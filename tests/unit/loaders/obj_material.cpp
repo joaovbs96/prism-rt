@@ -9,6 +9,7 @@
 // prism_obj_material_test --check-glass <render of glass.obj>
 //   (camera at 0,0,6 looking at the origin, vertical FOV 45 degrees).
 #include "obj/obj_material.h"
+#include "obj/mtl_library.h"
 #include "material/materialx/mdl_generator.h"
 #include "material/materialx/loader.h"
 #include "color/color_management.h"
@@ -16,6 +17,7 @@
 #include <MaterialXCore/Material.h>
 #include <OpenImageIO/imagebuf.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -449,6 +451,49 @@ int CheckGlass(const std::string& path)
     return failures ? 1 : 0;
 }
 
+// Maps in formats that are transcoded for MDL (Targa, BMP): a damaged one, or
+// one whose header claims an impossible size, is ignored with a warning. The
+// material keeps its other statements.
+void TestDamagedMaps()
+{
+    const auto root = std::filesystem::temp_directory_path() / ("prism_obj_material_test_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(root);
+    // An uncompressed 24-bit Targa header, and as many bytes as asked for.
+    auto targa = [&](const std::string& name, int width, int height, size_t pixelBytes) {
+        std::string bytes(18, '\0');
+        bytes[2] = 2;
+        bytes[12] = char(width & 255), bytes[13] = char(width >> 8);
+        bytes[14] = char(height & 255), bytes[15] = char(height >> 8);
+        bytes[16] = 24;
+        std::ofstream(root / name, std::ios::binary) << bytes << std::string(pixelBytes, '\x40');
+    };
+    targa("good.tga", 8, 8, 8 * 8 * 3);
+    targa("cut.tga", 64, 64, 100);
+    targa("huge.tga", 65535, 65535, 64);
+    std::ofstream(root / "garbage.bmp", std::ios::binary) << std::string(200, 'x');
+
+    prism::obj::MtlConverter converter(root / "cache");
+    for (const std::string map : {"good.tga", "cut.tga", "huge.tga", "garbage.bmp"}) {
+        const auto library = Parse("newmtl m\nKd 0.2 0.4 0.6\nmap_Kd " + map + "\n");
+        try {
+            const auto conversion = converter.convert(library.materials.at(0), library.statements.at("m"), {root});
+            const auto shader = mx::getShaderNodes(conversion.document->getMaterialNodes().at(0)).at(0);
+            const auto image = Upstream(shader, "base_color");
+            if (map == "good.tga")
+                Check(image && conversion.warnings.empty(), "a Targa map is read");
+            else
+                Check(!image && Value(shader, "base_color", mx::Color3(0.2f, 0.4f, 0.6f)) &&
+                      conversion.warnings.size() == 1 && conversion.warnings[0].find(map) != std::string::npos,
+                      map + " is ignored with a warning that names it");
+        } catch (const std::exception& error) {
+            Check(false, map + " failed the material: " + error.what());
+        }
+    }
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -469,6 +514,7 @@ int main(int argc, char** argv)
         TestPbr(dir);
         TestDefaultsAndUnsupported();
         TestDisplacement();
+        TestDamagedMaps();
         if (const char* libraries = std::getenv("PRISM_MATERIALX_LIBRARY_PATH"); libraries && *libraries)
             TestGeneration(dir, libraries);
         else

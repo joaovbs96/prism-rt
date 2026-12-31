@@ -43,16 +43,15 @@ FILES = """
 + bin/PrismRT{exe}
 + bin/assets/ATTRIBUTION.md
 + bin/assets/scenes/CornellBox/LICENSE.md
++ bin/assets/materials/open_pbr_car_paint/LICENSE.md
 + bin/assets/scenes/CornellBox/CornellBox.usda
-? bin/assets/scenes/ShaderballCarPaint/ShaderballCarPaint.usda
-? bin/assets/scenes/ShaderballCarPaint/open_pbr_car_paint.mtlx
-? bin/assets/scenes/ShaderballCarPaint/shaderball/ATTRIBUTION.md
-? bin/assets/scenes/ShaderballCarPaint/shaderball/layers/camera.usda
+? bin/assets/materials/open_pbr_car_paint/open_pbr_car_paint.mtlx
+- bin/assets/materials/open_pbr_car_paint/README.md
+- bin/assets/materials/open_pbr_car_paint/open_pbr_car_paint.jpg
 ? bin/assets/scenes/YarnSpiral/YarnSpiral.usda
 ? bin/assets/scenes/YarnSpiral/YarnSpiral_fibres.usdc
 - bin/assets/scenes/YarnSpiral/README.md
-- bin/assets/scenes/YarnSpiral/closeup.jpg
-- bin/assets/scenes/YarnSpiral/wide.jpg
+- bin/assets/scenes/YarnSpiral/YarnSpiral.jpg
 ? bin/assets/scenes/Cloud/Cloud.usda
 ? bin/assets/scenes/Cloud/fine.vdb
 ? bin/assets/scenes/Cloud/sky_evening.exr
@@ -582,6 +581,8 @@ def test_programs(base: Path) -> None:
         write(folder / file, f"#!/bin/bash\n{text}\n")
     for scene in fetch_samples.scenes():
         write(folder / "bin/assets/scenes" / scene.stem / scene.name)
+    for material in fetch_samples.materials():
+        write(folder / "bin/assets/materials" / material.stem / material.name)
     os.environ["PRISM_CHECK_TEST"] = "warning: a setting of this user"
     viewer.check_programs(folder, viewer.LINUX)
     del os.environ["PRISM_CHECK_TEST"]
@@ -606,6 +607,10 @@ def test_programs(base: Path) -> None:
     (folder / "bin/assets/scenes/QuadTest/QuadTest.usda").unlink()
     said = stops(viewer.check_programs, folder, viewer.LINUX)
     check("QuadTest.usda" in said, f"a package without one of the samples stops: '{said}'")
+    write(folder / "bin/assets/scenes/QuadTest/QuadTest.usda")
+    (folder / "bin/assets/materials/open_pbr_car_paint/open_pbr_car_paint.mtlx").unlink()
+    said = stops(viewer.check_programs, folder, viewer.LINUX)
+    check("open_pbr_car_paint.mtlx" in said, f"a package without one of the materials stops: '{said}'")
 
 
 def value(line: str) -> str:
