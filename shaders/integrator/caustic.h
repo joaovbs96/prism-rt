@@ -158,7 +158,8 @@ struct CausticEmission {
     float3 w;
     float3 weight;
     float2 texcoord;   // rect and disk lights (rectTexcoord)
-    float extent;      // spheres: the radius (the point's rounding)
+    float extent;      // spheres: the radius (the point's rounding); distant lights: the
+                       // object's disc's (0: the scene's)
     bool delta;        // point lights: a delta position; parallel lights: a delta direction
     bool valid;
 #if PRISM_FEATURE_CAUSTIC_AIM
@@ -649,6 +650,7 @@ inline CausticSlab causticSlab(CausticSlab s, float o, float h, float w)
 // way to the glass.
 struct CausticSunStart {
     float3 origin;
+    float along;    // from p to the origin along w (negative: before p)
     bool valid;     // false: the line misses the box
 };
 
@@ -660,10 +662,24 @@ inline CausticSunStart causticSunStart(LightRecord light, float3 p, float3 w)
     s = causticSlab(s, o.y, light.v.y, w.y);
     s = causticSlab(s, o.z, light.v.z, w.z);
     CausticSunStart start;
+    start.along = s.enter;
     start.origin = p + w * s.enter;
     start.valid = !s.misses && s.enter < s.leave && isfinite(start.origin.x) && isfinite(start.origin.y) &&
                   isfinite(start.origin.z);
     return start;
+}
+
+// A hit so many radii of the object's disc away is looked for again, from
+// this part of the way before it: a hit's rounding grows with the way to it,
+// and would send the next ray off beside glass that is small against that way.
+static const float kCausticSunFar = 1000.0f;
+static const float kCausticSunAgain = 1.0f / 1024.0f;
+
+// Where that ray starts, for a hit at `t` along the ray that entered the box:
+// counted from p, which is near the object, and not from the far entrance.
+inline float3 causticSunAgain(CausticSunStart start, float3 p, float3 w, float t)
+{
+    return p + w * (start.along + t * (1.0f - kCausticSunAgain));
 }
 
 // A distant light's path: up the point on the disc, ud the direction, `choice`
@@ -687,6 +703,7 @@ inline CausticEmission sampleCausticSun(PRISM_IN(Backend) backend, LightRecord l
             disc = backend.causticAimEntry(first + 2u * i);
             if (choice < backend.causticAimEntry(first + 2u * i + 1u).z) break;
         }
+        e.extent = disc.w;
     }
     const Frame f = frameAround(e.w);
     const float2 d = concentricDisk(up);

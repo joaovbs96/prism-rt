@@ -4932,11 +4932,15 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_SUN
         bool delta = emission.delta;
         float3 origin = causticLightOrigin(emission);
+        CausticSunStart entrance;
+        entrance.origin = origin;
+        entrance.along = 0.0f;
+        entrance.valid = false;
         if (light.info.x == kLightDistant) {
             // So narrow a cone that no float holds the density of all light
             // paths: as a parallel light. The path tracer's end weighs 0 then.
             delta = delta || !isfinite(lightDensity);
-            const CausticSunStart entrance = causticSunStart(light, emission.p, emission.w);
+            entrance = causticSunStart(light, emission.p, emission.w);
             if (!entrance.valid) return; // the line passes the scene
             origin = entrance.origin;
         }
@@ -4965,6 +4969,13 @@ struct PathTracer {
         int mneeXChain = 0;       // the smooth vertices from the light to x, x included
 #endif
         Hit hit = backend.intersect(ray);
+#if PRISM_FEATURE_CAUSTIC_SUN
+        if (entrance.valid && emission.extent > 0.0f && hit.surface.valid &&
+            hit.surface.t > kCausticSunFar * emission.extent) {
+            ray.ray.origin = causticSunAgain(entrance, emission.p, emission.w, hit.surface.t);
+            hit = backend.intersect(ray);
+        }
+#endif
         bool connect = true;
         for (int turn = 0; turn < 4 * 64; ++turn) {
             if (!hit.surface.valid) return;

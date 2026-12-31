@@ -83,8 +83,9 @@ PRISM_INTERNAL_API bool BuildCausticAlias(LightTable& lights);
 // frame's pose). A surface too wide to aim at from every light of the pass is
 // left out and marked in the header. The result depends on the spheres alone,
 // not on the placements' ids or order, so every front end gives the same list.
-// Empty: nothing to aim at. Distant lights are not aimed: they have no part in
-// the list, nor in what is left out of it.
+// Empty: nothing to aim at. With distant lights that the pass traces from, the
+// list ends with the discs their paths start on, made from the same surfaces
+// (none is too wide for a disc); the lamps' part is the one without them.
 // `cells`: the pairs of an analytic light and a target with the most light
 // also get cells, filled with rays through the scene, which must be committed.
 // lights: the records of the scene's light table.

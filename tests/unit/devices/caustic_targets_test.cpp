@@ -6,8 +6,9 @@
 // whatever the order of the placements; and nothing for surfaces too wide to
 // aim at, alone or beside one that is not. The CPU device and the GPU devices'
 // shared code build them once, for frames that trace light paths. Distant
-// lights carry the scene's box, take nothing from the lamps' list and are left
-// out for the GPU devices.
+// lights carry the scene's box, take nothing from the lamps' list, have discs of
+// their own, where a ball keeps its own beside a mirror floor or a window, and
+// are left out for the GPU devices.
 #include "device/caustic_scene.h"
 #include "device/cpu/cpu_device.h"
 #include "device/gpu/gpu_device.h"
@@ -713,6 +714,156 @@ void Frames()
     GpuFrames(s.scene, lights.records);
 }
 
+// The discs of distant lights in a list, and their shares.
+struct SunDisc {
+    float4 sphere;
+    float share, density, sum;
+};
+std::vector<SunDisc> DiscsOf(std::vector<float4> const& aim)
+{
+    std::vector<SunDisc> discs;
+    if (aim.empty() || asuint(aim[0].w) == 0u) return discs;
+    const size_t first = asuint(aim[0].w);
+    for (size_t k = 0; k < asuint(aim[first].x); ++k) {
+        const float4 share = aim[first + 2 + 2 * k];
+        discs.push_back({aim[first + 1 + 2 * k], share.x, share.y, share.z});
+    }
+    return discs;
+}
+
+// What stays the same for every list: the shares add up to all of the light
+// paths with the scene's disc, each at least half even, and the smooth points
+// lie in some disc.
+std::vector<SunDisc> SunDiscs(std::string const& name, TestScene& s)
+{
+    s.scene.commitScene();
+    LightRecord sun{};
+    sun.info = uint4(kLightDistant, 0u, kLightTextureNone, 0u);
+    sun.p0.w = 1.0f;
+    sun.n = float4(0.0f, -1.0f, 0.0f, 1.0f);
+    const std::vector<float4> aim = CausticTargets(s.scene, {sun});
+    const std::vector<SunDisc> discs = DiscsOf(aim);
+    Check(!discs.empty() && discs.size() <= prism::device::kCausticAimTargets && asuint(aim[0].x) == 0u &&
+              aim.size() == 2 + 2 * discs.size(),
+          name + ": " + std::to_string(discs.size()) + " discs");
+    double sum = kCausticAimBase, area = 0.0;
+    for (SunDisc const& d : discs) area += double(d.sphere.w) * d.sphere.w;
+    for (SunDisc const& d : discs) {
+        const double r2 = double(d.sphere.w) * d.sphere.w, share = (1.0 - kCausticAimBase) * 0.5 * (r2 / area + 1.0 / double(discs.size()));
+        sum += d.share;
+        Check(std::fabs(d.share - share) < 1e-5 * share && std::fabs(d.density * 3.14159265358979 * r2 / share - 1.0) < 1e-5 &&
+                  std::fabs(d.sum - sum) < 1e-5,
+              name + ": a disc has another share");
+    }
+    Check(std::fabs(sum - 1.0) < 1e-5, name + ": the shares do not add up to 1");
+    size_t outside = 0;
+    for (Float3 const& p : s.points)
+        outside += std::none_of(discs.begin(), discs.end(), [&](SunDisc const& d) { return Holds(d.sphere, p); });
+    Check(outside == 0, name + ": " + std::to_string(outside) + " smooth points outside every disc");
+    return discs;
+}
+
+// The discs for a ball's own surface: as wide as the ball, and a share of at
+// least its even part.
+void OwnDisc(std::string const& name, std::vector<SunDisc> const& discs, Float3 centre, float radius, float loose = 1.01f)
+{
+    const auto own = std::find_if(discs.begin(), discs.end(), [&](SunDisc const& d) {
+        return d.sphere.w < loose * radius && Holds(d.sphere, centre);
+    });
+    Check(own != discs.end() && own->share > 0.43f / float(discs.size()), name + ": the ball has no disc of its own");
+}
+
+void Discs()
+{
+    auto ball = [](TestScene& s, Float3 centre, float radius) {
+        auto sphere = std::make_unique<Sphere>(centre, radius, &s.glass);
+        s.attach(sphere.get());
+        s.expectSphere(centre, radius);
+        s.geometry.push_back(std::move(sphere));
+    };
+    {
+        TestScene s;
+        ball(s, Float3(0.0f, 4.0f, 0.0f), 4.0f);
+        Mesh* floor = s.box(Float3(-60.0f, -2.0f, -60.0f), Float3(60.0f, 0.0f, 60.0f), &s.glass);
+        s.attach(floor);
+        s.expect(floor->vertices);
+        const std::vector<SunDisc> discs = SunDiscs("a ball on a mirror floor", s);
+        Check(discs.size() == 2, "a ball on a mirror floor: not two discs");
+        OwnDisc("a ball on a mirror floor", discs, Float3(0.0f, 4.0f, 0.0f), 4.0f);
+    }
+    {
+        TestScene s;
+        ball(s, Float3(30.0f, 90.0f, 25.0f), 4.0f);
+        Mesh* pane = s.box(Float3(-140.0f, 0.0f, 0.0f), Float3(140.0f, 280.0f, 1.0f), &s.glass);
+        s.attach(pane);
+        s.expect(pane->vertices);
+        const std::vector<SunDisc> discs = SunDiscs("a ball beside a window", s);
+        Check(discs.size() == 2, "a ball beside a window: not two discs");
+        OwnDisc("a ball beside a window", discs, Float3(30.0f, 90.0f, 25.0f), 4.0f);
+    }
+    {
+        // Far from the origin and in small units a disc is hardly wider than its ball.
+        TestScene s;
+        ball(s, Float3(1000.0f, 0.0f, 1000.0f), 0.04f);
+        OwnDisc("a ball at 1000", SunDiscs("a ball at 1000", s), Float3(1000.0f, 0.0f, 1000.0f), 0.04f, 1.07f);
+        TestScene small;
+        ball(small, Float3(0.003f, 0.0f, 0.0f), 0.0005f);
+        OwnDisc("a ball of 0.0005", SunDiscs("a ball of 0.0005", small), Float3(0.003f, 0.0f, 0.0f), 0.0005f);
+        // Nothing that a float can weigh: the scene's disc alone.
+        TestScene none;
+        ball(none, Float3(0.0f), 1e-20f);
+        ball(none, Float3(0.0f, 1.0f, 0.0f), 0.1f);
+        none.points.clear();
+        Check(SunDiscs("a ball of nothing", none).size() == 1, "a ball of nothing has a disc");
+    }
+    // A thousand balls on a mirror floor beside a large one: few discs, the
+    // same whatever the order, and none of the small ones is left to the
+    // floor's.
+    std::vector<BatchedSpheres::Entry> balls;
+    std::mt19937 generator(5);
+    std::uniform_real_distribution<float> uniform(-1.0f, 1.0f);
+    while (balls.size() < 990) {
+        const Float3 at(5.0f * uniform(generator), 0.05f, 5.0f * uniform(generator));
+        if (std::max(std::fabs(at.x()), std::fabs(at.z())) > 2.0f) balls.push_back({at, 0.05f, nullptr});
+    }
+    for (int i = 0; i < 10; ++i) // by themselves, at the floor's centre
+        balls.push_back({Float3(0.2f * uniform(generator), 0.05f, 0.2f * uniform(generator)), 0.05f, nullptr});
+    balls.push_back({Float3(4.0f, 1.0f, 0.0f), 1.0f, nullptr});
+    std::vector<SunDisc> first;
+    for (int order = 0; order < 3; ++order) {
+        if (order > 0) std::shuffle(balls.begin(), balls.end(), generator);
+        TestScene s;
+        Mesh* floor = s.box(Float3(-20.0f, -0.1f, -20.0f), Float3(20.0f, 0.0f, 20.0f), &s.glass);
+        if (order == 0) s.attach(floor);
+        auto batch = std::make_unique<BatchedSpheres>();
+        batch->entries = balls;
+        for (auto& entry : batch->entries) entry.material = &s.glass, s.expectSphere(entry.center, entry.radius);
+        s.attach(batch.get());
+        s.geometry.push_back(std::move(batch));
+        if (order > 0) s.attach(floor);
+        const std::vector<SunDisc> discs = SunDiscs("a thousand balls on a floor", s);
+        size_t floors = 0;
+        for (Float3 const& p : s.points)
+            floors += std::none_of(discs.begin(), discs.end(), [&](SunDisc const& d) { return d.sphere.w < 5.0f && Holds(d.sphere, p); });
+        Check(discs.size() >= 16 && floors == 0, "a thousand balls on a floor: " + std::to_string(floors) + " points in wide discs alone");
+        if (order == 0) first = discs;
+        Check(first.size() == discs.size() && std::memcmp(first.data(), discs.data(), first.size() * sizeof(SunDisc)) == 0,
+              "a thousand balls on a floor: the discs depend on their order");
+    }
+    // The same objects as placements of their own, in two orders.
+    std::vector<SunDisc> placed[2];
+    for (int order = 0; order < 2; ++order) {
+        TestScene s;
+        for (int i = 0; i < 5; ++i) {
+            const int k = order ? 4 - i : i;
+            ball(s, Float3(3.0f * float(k), 0.5f, 0.2f * float(k)), 0.1f + 0.1f * float(k));
+        }
+        placed[order] = SunDiscs("five balls", s);
+    }
+    Check(placed[0].size() == 5 && placed[1].size() == 5 && std::memcmp(placed[0].data(), placed[1].data(), 5 * sizeof(SunDisc)) == 0,
+          "five balls: the discs depend on the placements' order");
+}
+
 // The box in a distant light's record holds the scene, wherever and however
 // large it is, and little more; the lamps' list is the same with and without
 // such a light.
@@ -763,7 +914,12 @@ void Suns()
         }
         const double diagonal = std::hypot(double(record.v.x), double(record.v.y), double(record.v.z));
         Check(std::fabs(record.p0.w - diagonal) < 1e-5 * diagonal && record.v.w == 0.0f, name + "the half diagonal");
-        Check(causticLightEligible(record) && CausticTargets(s.scene, table.records).empty(), name + "traced, and not aimed");
+        const std::vector<float4> aim = CausticTargets(s.scene, table.records);
+        const std::vector<SunDisc> discs = DiscsOf(aim);
+        Check(causticLightEligible(record) && discs.size() == 1u && asuint(aim[0].x) == 0u && Holds(discs[0].sphere, low) &&
+                  Holds(discs[0].sphere, high) &&
+                  discs[0].sphere.w < 1.003 * 0.5 * (high - low).length() + 2e-6 * (reach + place.size),
+              name + "traced, from the glass's own disc");
         Check(!CausticPassSceneBlocker(s.scene, &table), name + "the pass runs with a distant light alone");
 
         // As the GPU devices get it.
@@ -807,8 +963,14 @@ void Suns()
     s.scene.lights = {lamp, sun};
     LightTable both = BuildLightTable(s.scene);
     const std::vector<float4> a = CausticTargets(s.scene, alone.records), b = CausticTargets(s.scene, both.records);
-    Check(a.size() > kCausticAimCells && a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float4)) == 0,
+    std::vector<float4> lamps(b.begin(), b.begin() + std::ptrdiff_t(std::min(a.size(), b.size())));
+    Check(DiscsOf(a).empty() && DiscsOf(b).size() == 1u && asuint(b[0].w) == a.size() && a[0].w == 0.0f, "suns: the discs end the list");
+    lamps[0].w = 0.0f;
+    Check(a.size() > kCausticAimCells && std::memcmp(a.data(), lamps.data(), a.size() * sizeof(float4)) == 0,
           "suns: a distant light changes the lamps' list");
+    std::atomic<int> polled{0};
+    Check(CausticTargets(s.scene, both.records, true, [&] { return ++polled > 1; }).size() < a.size(),
+          "suns: a stopped list is whole");
     // Left out, the lamp takes all light paths, as without the distant light.
     RefuseCausticSuns(both);
     Check(both.causticSunsRefused && !alone.causticSunsRefused && BuildCausticAlias(both) && BuildCausticAlias(alone) &&
@@ -832,6 +994,7 @@ int main()
     Cells();
     Frames();
     Suns();
+    Discs();
     rtcReleaseDevice(device);
     if (failures) return 1;
     std::cout << "caustic targets ok\n";

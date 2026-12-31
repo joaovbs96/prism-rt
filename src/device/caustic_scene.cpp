@@ -21,6 +21,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <random>
 #include <string>
 #include <string_view>
@@ -380,19 +381,12 @@ std::vector<Ball> SmoothBalls(SceneManager& scene, CausticStop const& stop)
     };
     std::vector<Instance> instances;
     size_t corners = 0;
-    auto add = [&](Ball ball) {
-        double reach = 0.0;
-        for (double c : ball.c) {
-            // Such a placement cannot be hit, and one NaN would spoil every
-            // comparison between the spheres.
+    auto add = [&](Ball const& ball) {
+        // Such a placement cannot be hit, and one NaN would spoil every
+        // comparison between the spheres.
+        for (double c : ball.c)
             if (!std::isfinite(float(c))) return;
-            reach = std::max(reach, std::abs(c) + ball.r);
-        }
-        // Hits lie on their surfaces up to rounding; the margin also keeps
-        // glass out of the thin edge of a cone where a direction that the two
-        // ends round differently may be inside for one and outside for the other.
-        ball.r += 1e-3 * ball.r + 1e-4 * reach;
-        if (std::isfinite(float(ball.r)) && ball.r > 0.0) balls.push_back(ball);
+        balls.push_back(ball);
     };
     for (auto const& [id, geometry] : scene.placements()) {
         if (!geometry || scene.disabled_placements.contains(id)) continue;
@@ -454,6 +448,31 @@ std::vector<Ball> SmoothBalls(SceneManager& scene, CausticStop const& stop)
     }
     return balls;
 }
+
+// The spheres with a margin: a thousandth of their size and `share` of their
+// reach from the origin. Hits lie on their surfaces up to rounding, which grows
+// with the reach; the margin also keeps glass out of the thin edge of a cone or
+// a disc where a path that the two ends round differently may be inside for one
+// and outside for the other.
+std::vector<Ball> Padded(std::vector<Ball> const& balls, double share)
+{
+    std::vector<Ball> padded;
+    padded.reserve(balls.size());
+    for (Ball ball : balls) {
+        double reach = 0.0;
+        for (double c : ball.c) reach = std::max(reach, std::abs(c) + ball.r);
+        ball.r += 1e-3 * ball.r + share * reach;
+        if (std::isfinite(float(ball.r)) && ball.r > 0.0) padded.push_back(ball);
+    }
+    return padded;
+}
+
+// The margins' shares. A cone's edge turns with the point on the light and is
+// far from it; a line's distance from a centre is known to a few rounding steps
+// of the coordinates, and small objects far from the origin need that: a disc
+// twice as wide as its glass takes four times the light paths.
+constexpr double kConeMargin = 1e-4;
+constexpr double kDiscMargin = 1e-6;
 
 // The sphere around a light.
 Ball LampBall(LightRecord const& light)
@@ -598,12 +617,15 @@ std::vector<Ball> Grouped(std::vector<Ball> const& balls, size_t count)
 }
 
 // Joins the two spheres that waste the least, while there are more than
-// `count` or joining wastes nothing (they overlap).
-void Join(std::vector<Ball>& balls, size_t count)
+// `count` or joining wastes nothing (they overlap). Spheres whose radii differ
+// by more than `ratio` times waste all of the joined one: else a ball would
+// vanish in the sphere of the floor below it.
+void Join(std::vector<Ball>& balls, size_t count, double ratio = INFINITY)
 {
     const size_t n = balls.size();
     auto cost = [&](size_t a, size_t b) {
         const double r = Joined(balls[a], balls[b]).r;
+        if (std::max(balls[a].r, balls[b].r) > ratio * std::min(balls[a].r, balls[b].r)) return r * r;
         return r * r - balls[a].r * balls[a].r - balls[b].r * balls[b].r;
     };
     std::vector<double> costs(n * n, INFINITY); // of a < b
@@ -781,21 +803,11 @@ void AddTables(SceneManager& scene, std::vector<LightRecord> const& lights, std:
     aim.insert(aim.end(), cells.begin(), cells.end());
 }
 
-std::atomic<uint64_t> gTargetBuilds{0};
-
-} // namespace
-
-uint64_t CausticTargetBuilds() { return gTargetBuilds.load(std::memory_order_relaxed); }
-uint64_t CausticGroupVisits() { return gGroupVisits.load(std::memory_order_relaxed); }
-
-std::vector<float4> CausticTargets(SceneManager& scene, std::vector<LightRecord> const& lights, bool cells,
-                                   CausticStop const& stop)
+// The lamps' part of the list: the spheres their light paths are aimed at.
+std::vector<float4> LampTargets(SceneManager& scene, std::vector<LightRecord> const& lights, std::vector<Ball> const& lamps,
+                                std::vector<Ball> const& smooth, bool cells, CausticStop const& stop)
 {
-    gTargetBuilds.fetch_add(1, std::memory_order_relaxed);
-    const std::vector<Ball> lamps = LampBalls(lights);
-    if (lamps.empty()) return {}; // distant lights alone
-    std::vector<Ball> balls = SmoothBalls(scene, stop);
-    if (stop && stop()) return {};
+    std::vector<Ball> balls = Padded(smooth, kConeMargin);
     std::sort(balls.begin(), balls.end(), Before);
     // Before joining: a mirror floor would take in what stands on it.
     bool leftOut = DropWide(balls, lamps);
@@ -815,6 +827,101 @@ std::vector<float4> CausticTargets(SceneManager& scene, std::vector<LightRecord>
         for (size_t j = 0; j < balls.size(); ++j)
             text += std::format("PrismRT lights: target {}: centre {:.5g} {:.5g} {:.5g}, radius {:.5g}\n", j, balls[j].c[0],
                                 balls[j].c[1], balls[j].c[2], balls[j].r);
+        std::cerr << text;
+    }
+    return aim;
+}
+
+// Radii that differ by more than this many times are not the same size.
+constexpr double kSameSize = 4.0;
+
+// Grouped for each size of its own, so that a group is not as wide as the
+// largest sphere that happens to stand in it.
+std::vector<Ball> GroupedBySize(std::vector<Ball> balls, size_t count)
+{
+    std::sort(balls.begin(), balls.end(), [](Ball const& a, Ball const& b) {
+        return a.r != b.r ? a.r > b.r : Before(a, b);
+    });
+    std::vector<std::vector<Ball>> sizes;
+    for (Ball const& ball : balls) {
+        // The smallest ones share a group in the end: at most 16 sizes.
+        if (sizes.empty() || (sizes.size() < 16 && sizes.back().front().r > kSameSize * ball.r)) sizes.emplace_back();
+        sizes.back().push_back(ball);
+    }
+    std::vector<Ball> grouped;
+    for (std::vector<Ball> const& size : sizes) {
+        const size_t part = std::max<size_t>(1, count * size.size() / balls.size());
+        const std::vector<Ball> groups = size.size() > part ? Grouped(size, part) : size;
+        grouped.insert(grouped.end(), groups.begin(), groups.end());
+    }
+    return grouped;
+}
+
+// The discs of distant lights (sampleCausticSun): the scene's smooth surfaces
+// as at most kCausticAimTargets spheres. Nothing is too wide for a disc, and the
+// same discs serve every direction.
+std::vector<Ball> SunDiscs(std::vector<Ball> const& smooth)
+{
+    std::vector<Ball> balls = Padded(smooth, kDiscMargin);
+    // So small that a float holds no density for it: left to the scene's disc.
+    std::erase_if(balls, [](Ball const& ball) { return ball.r < 1e-15; });
+    std::sort(balls.begin(), balls.end(), Before);
+    if (balls.size() > 256) balls = GroupedBySize(std::move(balls), 256);
+    Join(balls, kCausticAimTargets, kSameSize);
+    std::sort(balls.begin(), balls.end(), Before);
+    return balls;
+}
+
+// Appends the discs to the list, with their shares of the light paths that do
+// not take the scene's disc: half by area, half evenly. By area alone a mirror
+// floor would leave next to nothing for the ball on it; evenly, no disc gets
+// less than half of what it would get by area.
+void AddSunDiscs(std::vector<Ball> const& balls, std::vector<float4>& aim)
+{
+    if (balls.empty()) return;
+    if (aim.empty()) aim.push_back(float4(asfloat(0u), asfloat(0u), asfloat(0u), 0.0f)); // no lamps' targets
+    aim[0].w = asfloat(uint(aim.size()));
+    aim.push_back(float4(asfloat(uint(balls.size())), 0.0f, 0.0f, 0.0f));
+    double area = 0.0, before = kCausticAimBase;
+    for (Ball const& ball : balls) area += ball.r * ball.r;
+    for (Ball const& ball : balls) {
+        const float radius = float(ball.r * (1.0 + 1e-6));
+        const double share = (1.0 - kCausticAimBase) * 0.5 * (ball.r * ball.r / area + 1.0 / double(balls.size()));
+        before += share;
+        aim.push_back(float4(float(ball.c[0]), float(ball.c[1]), float(ball.c[2]), radius));
+        aim.push_back(float4(float(share), float(share / (std::numbers::pi * double(radius) * radius)), float(before), 0.0f));
+    }
+}
+
+std::atomic<uint64_t> gTargetBuilds{0};
+
+} // namespace
+
+uint64_t CausticTargetBuilds() { return gTargetBuilds.load(std::memory_order_relaxed); }
+uint64_t CausticGroupVisits() { return gGroupVisits.load(std::memory_order_relaxed); }
+
+std::vector<float4> CausticTargets(SceneManager& scene, std::vector<LightRecord> const& lights, bool cells,
+                                   CausticStop const& stop)
+{
+    gTargetBuilds.fetch_add(1, std::memory_order_relaxed);
+    const std::vector<Ball> lamps = LampBalls(lights);
+    const bool suns = std::any_of(lights.begin(), lights.end(), [](LightRecord const& light) {
+        return light.info.x == kLightDistant && causticLightEligible(light);
+    });
+    if (lamps.empty() && !suns) return {};
+    const std::vector<Ball> smooth = SmoothBalls(scene, stop);
+    if (stop && stop()) return {};
+    std::vector<float4> aim;
+    if (!lamps.empty()) aim = LampTargets(scene, lights, lamps, smooth, cells, stop);
+    if (!suns || (stop && stop())) return aim;
+    const std::vector<Ball> discs = SunDiscs(smooth);
+    AddSunDiscs(discs, aim);
+    if (prism::logging::Debug("lights")) {
+        std::string text = std::format("PrismRT lights: light paths of distant lights start on {} discs\n", discs.size());
+        for (size_t j = 0; j < discs.size(); ++j)
+            text += std::format("PrismRT lights: disc {}: centre {:.5g} {:.5g} {:.5g}, radius {:.5g}, share {:.3g}\n", j,
+                                discs[j].c[0], discs[j].c[1], discs[j].c[2], discs[j].r,
+                                aim[asuint(aim[0].w) + 2u + 2u * uint(j)].x);
         std::cerr << text;
     }
     return aim;

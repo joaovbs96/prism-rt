@@ -501,6 +501,10 @@ void Parallel()
     // The flux across the face, all of it on the floor in the image.
     const double flux = 3.0 * aside.x * 0.2 * 0.2, pixel = 1.6 / kSize * 1.6 / kSize;
     same("off a mirror", pass.splats[1], pass.error[1], flux * albedo / 3.14159265358979323846 / pixel);
+    const Light unaimed = light(mirror, sun, nullptr, 2048u, 0u);
+    same("off a mirror, the scene's disc alone", unaimed.splats[1], unaimed.error[1], flux * albedo / 3.14159265358979323846 / pixel);
+    // At as many light paths.
+    Check(unaimed.error[1] * std::sqrt(8.0) > 3.0 * pass.error[1], "a disc around the mirror hardly lowers the noise");
     // So narrow a light that a float holds the density of one path, but not
     // that of all of them: neither end may give the path up.
     LightRecord narrow = sun;
@@ -511,6 +515,11 @@ void Parallel()
     Check(std::isfinite(one) && std::isinf(one * 256.0f), "a narrow light: the density of all paths fits a float");
     const Light thin = light(mirror, narrow, &disc, 256u, 0u);
     same("off a mirror, a narrow light", thin.splats[1], thin.error[1], flux * albedo / 3.14159265358979323846 / pixel);
+    // The light enters the scene a million units away: the hit is looked for
+    // again from nearby.
+    const LightRecord far = SunOver(aside, 0.0, 3.0f, 1e6f, 6e5f);
+    const Light distant = light(mirror, far, &disc, 256u, 0u);
+    same("off a mirror, from far away", distant.splats[1], distant.error[1], flux * albedo / 3.14159265358979323846 / pixel);
     const Light alone = light(mirror, sun, &disc, 64u, kCausticDebugPathTracer), none = light(mirror, sun, nullptr, 0u, 0u);
     Check(std::abs(alone.mean[1] - none.mean[1]) <= 4.0 * std::hypot(alone.error[1], none.error[1]) + 1e-6 &&
               pass.mean[1] > none.mean[1] + 0.5 * pass.splats[1],

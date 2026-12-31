@@ -99,6 +99,31 @@ def test_consistent_with_path_tracing(renderer, variant, name, options):
     assert_consistent(reference, block_stats(images), name)
 
 
+def test_a_far_away_object_changes_nothing(renderer, variant):
+    # The scene's box, where light paths start, reaches a million units towards
+    # the sun: they must still find the small glass, and leave it, as from near.
+    # A sun without a size: its caustic is all that the pass adds.
+    sun = ("float inputs:angle = 40", "float inputs:angle = 0")
+    far = '''    def Mesh "Far"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(300000, 1000000, 600000), (300001, 1000000, 600000), (300000, 1000000, 600001)]
+        uniform token subdivisionScheme = "none"
+    }
+'''
+
+    def caustic(scene):
+        return np.array([render(renderer, scene, caustic="on", samples=256, seed=s).mean() -
+                         render(renderer, scene, caustic="off", samples=256, seed=s).mean() for s in range(1, 9)])
+
+    near = caustic(variant(replace=[sun]))
+    away = caustic(variant(replace=[sun, (LOOKS, far + LOOKS)]))
+    assert near.std(ddof=1) / np.sqrt(len(near)) < 0.01 * near.mean()
+    # The same light paths, which agree far better than their noise.
+    assert abs(away.mean() / near.mean() - 1.0) < 0.005, (near.mean(), away.mean())
+
+
 MIRROR = '''#usda 1.0
 (
     defaultPrim = "World"
