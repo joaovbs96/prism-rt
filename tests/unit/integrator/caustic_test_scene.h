@@ -50,10 +50,14 @@ struct TestShading {
 };
 struct Glass {
     std::vector<float4> planes;  // dot(n, p) <= w inside
-    float ior;                   // kMirror, kBlack: not glass
-    float strength;              // dispersedIor's; 0: not dispersive
+    float ior;                   // kMirror, kBlack, kThin: not glass
+    float strength;              // dispersedIor's; 0: not dispersive. kThin: the angle it turns rays by
 };
 constexpr float kMirror = 0.0f, kBlack = -1.0f;
+// A wall without a thickness, all of the plane y = planes[0].w. Light that
+// goes through turns by a small angle in x and y, from above as from below, so
+// that a path is the same from both ends; by 0: a cutout.
+constexpr float kThin = -2.0f;
 
 struct TestBackend {
     std::vector<Glass> const* glass = nullptr;
@@ -70,16 +74,19 @@ struct TestBackend {
     AimList const* aim = nullptr;
     float3 sky = float3(0.0f);     // the dome's radiance, which only BSDF samples find
     bool floorBelow = false;       // rays from below meet the floor too
+    std::vector<Ray>* rays = nullptr;  // the rays traced, where a test asks for them
 
     bool lampHit(TestHit const& hit) const { return hit.object == kLamp; }
     bool lampShines(TestHit const& hit) const
     {
         return lampHit(hit) && (hit.surface.front_face || (lamp.info.y & kLightTwoSided) != 0u);
     }
-    bool isDispersive(TestHit const& hit) const { return hit.object >= 0 && (*glass)[hit.object].strength != 0.0f; }
+    bool isThin(TestHit const& hit) const { return hit.object >= 0 && (*glass)[hit.object].ior == kThin; }
+    bool isDispersive(TestHit const& hit) const { return hit.object >= 0 && !isThin(hit) && (*glass)[hit.object].strength != 0.0f; }
 
     TestHit intersect(PathRay const& ray) const
     {
+        if (rays) rays->push_back(ray.ray);
         TestHit best;
         best.surface = SurfaceHit{};
         const float3 o = ray.ray.origin, d = ray.ray.direction;
@@ -100,6 +107,17 @@ struct TestBackend {
             float enter = -infinity(), leave = infinity();
             int in = -1, out = -1;
             std::vector<float4> const& planes = (*glass)[g].planes;
+            if ((*glass)[g].ior == kThin) {
+                const float s = (planes[0].w - o.y) / d.y;
+                if (!(s > ray.ray.tnear) || !(s < t)) continue;
+                t = s;
+                found = true;
+                front = d.y < 0.0f;
+                best.object = int(g);
+                primitive = 0u;
+                n = float3(0.0f, 1.0f, 0.0f);
+                continue;
+            }
             for (size_t i = 0; i < planes.size(); ++i) {
                 const float slope = dot(xyz(planes[i]), d), gap = planes[i].w - dot(xyz(planes[i]), o);
                 if (slope < 0.0f && gap / slope > enter) {
@@ -203,6 +221,16 @@ struct TestBackend {
             s.scattered = false;
             return r;
         }
+        if (g.ior == kThin) {
+            const float angle = hit.surface.front_face ? g.strength : -g.strength;
+            const float c = std::cos(angle), e = std::sin(angle);
+            s.null_event = g.strength == 0.0f;
+            s.transmitted = true;
+            s.color = float3(1.0f);
+            s.pdf = 1.0f;
+            s.wi = s.null_event ? hit.surface.d : normalize(float3(-c * a.x + e * a.y, -e * a.x - c * a.y, -a.z));
+            return r;
+        }
         if (g.ior == kMirror) {
             s.delta = true;
             s.color = float3(1.0f);
@@ -237,7 +265,7 @@ struct TestBackend {
     bool provenOpaque(TestHit const&) const { return true; }
     bool reflectionOnly(TestShading const&) const { return false; }
     float cutoutOpacity(TestHit const&) const { return 1.0f; }
-    bool thinTransmissive(TestHit const&) const { return false; }
+    bool thinTransmissive(TestHit const& hit) const { return isThin(hit) && (*glass)[hit.object].strength != 0.0f; }
     BsdfSample thinSample(TestHit const&, float4) const { return noBsdfSample(); }
     bool occludedByOpaque(PathRay const& ray) const { return intersect(ray).surface.valid; }
     bool mayHaveCutouts() const { return false; }
@@ -276,13 +304,13 @@ struct TestBackend {
 
     bool dispersive(TestHit const& hit) const { return isDispersive(hit); }
     void setDispersionWavelength(float micrometres) { wavelength = micrometres; }
-    bool causticSmoothLobes(TestHit const& hit) const { return hit.object >= 0 && (*glass)[hit.object].ior != kBlack; }
+    bool causticSmoothLobes(TestHit const& hit) const { return hit.object >= 0 && !isThin(hit) && (*glass)[hit.object].ior != kBlack; }
     float causticIor(TestHit const& hit) const { return causticIorAt(hit, 0.0f); }
     float causticIorAt(TestHit const& hit, float l) const
     {
-        return hit.object >= 0 ? dispersedIor((*glass)[hit.object].ior, (*glass)[hit.object].strength, l) : 0.0f;
+        return hit.object >= 0 && !isThin(hit) ? dispersedIor((*glass)[hit.object].ior, (*glass)[hit.object].strength, l) : 0.0f;
     }
-    bool causticNoCutout(TestHit const&) const { return true; }
+    bool causticNoCutout(TestHit const& hit) const { return !isThin(hit) || (*glass)[hit.object].strength != 0.0f; }
     bool emitterCaustic(TestHit const& hit) const { return lampHit(hit); }
     uint causticAimTargets() const { return aim ? aim->causticAimTargets() : 0u; }
     float4 causticAimEntry(uint i) const { return aim->causticAimEntry(i); }

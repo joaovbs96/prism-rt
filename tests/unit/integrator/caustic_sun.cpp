@@ -404,6 +404,7 @@ void Weights()
                     surface.n_g = normalize(float3(next() - 0.5f, next() - 0.5f, next() - 0.5f));
                     ray.ray = makeRay(offsetRayOrigin(surface, -e.w), normalize(-e.w));
                     ray.footprint = emptyFootprint();
+                    tracer.path.causticLine = vertex;
                     const TestHit escaped = tracer.backend.intersect(ray);
                     const float3 found = tracer.crossedLights(ray, infinity(), true, false, true, 1.0f, 1.0f, ~0u, vertex,
                                                               false, 1u, escaped, false);
@@ -434,6 +435,114 @@ LightRecord SunOver(float3 travel, double degrees, float radiance, float height 
     LightRecord sun = Sun(travel, degrees, float3(0.0f, 0.5f * height, 0.0f), float3(width, 0.501f * height, width));
     sun.radiance = float4(radiance, radiance, radiance, 0.0f);
     return sun;
+}
+
+// The same behind walls that let the light through without a vertex: the path
+// tracer walks a light path back from a mirror through cutouts and thin walls,
+// which turn it slightly, and the line it meets the sun along is the one the
+// light path was drawn on.
+void WallWeights()
+{
+    Uniform next(29);
+    std::vector<double> film(3, 0.0);
+    struct Place {
+        std::string name;
+        float3 centre;
+        float size, disc;      // a unit of the scene; the small disc's radius in it
+        double rim;            // how near a rim rounding can turn the answer
+    };
+    for (Place const& place : {Place{"a room", float3(0.3f, 1.0f, -0.2f), 1.0f, 0.04f, 1e-4},
+                               Place{"1000 from the origin", float3(1000.0f, 1000.0f, 1000.0f), 1.0f, 0.4f, 3e-3},
+                               Place{"10000 from the origin", float3(1e4f, 1e4f, 1e4f), 10.0f, 0.4f, 3e-3}}) {
+        // The walls, from the light: the angles they turn it by.
+        for (std::vector<float> const& turns : {std::vector<float>{0.0f}, std::vector<float>{1e-3f}, std::vector<float>{0.012f},
+                                                std::vector<float>{0.01f, 0.0f, 0.01f, 0.01f}}) {
+            const float3 half = float3(8.0f, 4.0f, 8.0f) * place.size;
+            LightRecord sun = Sun(float3(0.3f, -1.0f, 0.2f), 40.0, place.centre, half);
+            sun.radiance = float4(1.0f, 1.0f, 1.0f, 0.0f);
+            const float4 small(place.centre, place.disc * place.size);
+            const AimList list = WithDiscs({}, {small});
+            std::vector<Glass> objects;
+            std::string name = place.name + ", walls";
+            for (size_t i = 0; i < turns.size(); ++i) {
+                Glass wall;
+                wall.planes = {float4(0.0f, 1.0f, 0.0f, place.centre.y + (3.0f - 0.7f * float(i)) * place.size)};
+                wall.ior = kThin;
+                wall.strength = turns[i];
+                objects.push_back(wall);
+                name += " " + std::to_string(turns[i]).substr(0, 5);
+            }
+            TestTracer tracer;
+            tracer.backend.lamp = sun;
+            tracer.backend.film = &film;
+            tracer.backend.aim = &list;
+            const SampleSettings settings = Settings(7u, 0u, kContributionAll);
+            int paths = 0, rims = 0, missed = 0, off = 0;
+            double worst = 0.0, sum = 0.0;
+            std::vector<Ray> rays;
+            constexpr int kPaths = 40000;
+            for (int i = 0; i < kPaths; ++i) {
+                // The light path: its rays to the first wall, between the
+                // walls and on from the last one, to the floor.
+                rays.clear();
+                tracer.backend.glass = &objects;
+                tracer.backend.rays = &rays;
+                tracer.path.sampler = {0u, tea64(uint(i), 3u), 0u, kSobolGroups};
+                tracer.traceCausticPath(Below(1.6f), kSize, kSize, settings);
+                tracer.backend.rays = nullptr;
+                if (rays.size() != turns.size() + 1) continue;
+                const float3 w = rays[0].direction;
+                const Double3 across = Cross(Unit(Wide(w)), Wide(xyz(small)) - Wide(rays[0].origin));
+                ++paths;
+                if (std::abs(std::sqrt(Dot(across, across)) / small.w - 1.0) < place.rim) {
+                    ++rims;
+                    continue;
+                }
+                const float drawn = causticSunPathDensity(tracer.backend, sun, causticSunDensity(tracer.backend, sun, rays[0].origin, w));
+                const float lightSide = 7.0f * causticAimLightDensity(sun, settings.causticMass, drawn);
+                // Below the last wall a small mirror sends a ray from its side back along it.
+                const float3 out = -normalize(rays.back().direction);
+                const float3 vertex = rays.back().origin - out * ((0.2f + 1.5f * next()) * place.size);
+                const float3 in = normalize(float3(next() - 0.5f, -0.2f, next() - 0.5f));
+                const float3 n = normalize(out - in);
+                const Frame f = frameAround(n);
+                Glass mirror;
+                mirror.ior = kMirror;
+                mirror.strength = 0.0f;
+                for (float3 const& axis : {n, -n, f.t, -f.t, f.b, -f.b})
+                    mirror.planes.push_back(float4(axis, dot(axis, vertex) + (dot(axis, n) > 0.5f ? 0.0f : 0.02f * place.size)));
+                std::vector<Glass> scene = objects;
+                scene.push_back(mirror);
+                tracer.backend.glass = &scene;
+                PathRay from;
+                from.ray = makeRay(vertex - in * (0.1f * place.size), in);
+                from.footprint = emptyFootprint();
+                tracer.path.sampler = {0u, uint(i), 0u, kSobolGroups};
+                tracer.beginPath(from, settings);
+                const float cameraSide = lightSide * std::exp(2.0f * (next() - 0.5f));
+                tracer.path.depth = 1;
+                tracer.path.causticCandidate = true;
+                tracer.path.causticDensity = cameraSide;
+                while (tracer.path.active) {
+                    const TestHit hit = tracer.extend();
+                    if (hit.surface.valid) tracer.scatterAtSurface(hit);
+                }
+                if (tracer.path.depth != 2 || !(tracer.path.radiance.x > 0.0f)) {
+                    ++missed; // rounding turned it out of the cone or off the mirror
+                    continue;
+                }
+                const double wrong = double(tracer.path.radiance.x) + powerHeuristic(lightSide, cameraSide) - 1.0;
+                sum += wrong;
+                if (!(std::abs(wrong) <= worst)) worst = std::abs(wrong);
+                off += !(std::abs(wrong) <= 1e-4);
+            }
+            std::printf("weights, %s: %d paths, %d on a rim, %d missed, %d off, by %.1e at most, %+.2e in the mean\n", name.c_str(),
+                        paths, rims, missed, off, worst, sum / paths);
+            Check(off == 0, name + ": the weights of " + std::to_string(off) + " paths do not add up to 1");
+            // Some lines pass the scene, or enter it below the first wall.
+            Check(paths > kPaths * 9 / 10 && rims < paths / 50 && missed < paths / 100, name + ": too few paths to tell");
+        }
+    }
 }
 
 Glass Prism() { return Solid(float3(-0.4f, 0.6f, -0.4f), float3(0.4f, 1.1f, 0.4f), true, 1.5f, 0.0f); }
@@ -554,6 +663,7 @@ int main()
     KnownCases();
     Starts();
     Weights();
+    WallWeights();
     Strategies(4096u);
     Parallel();
     AllAround();

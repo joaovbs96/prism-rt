@@ -217,6 +217,22 @@ inline PathRay spawnRay(SurfaceHit hit, float3 direction, bool nullEvent)
     return result;
 }
 
+#if PRISM_FEATURE_CAUSTIC_SUN
+// spawnRay for a distant light's path that crosses a wall without a vertex: as
+// far off the surface, but moved along the ray, so that it stays on the line
+// whose density the path tracer's end asks for (PathState::causticLine). A
+// grazing ray would pass over what stands on the wall: it starts as others.
+inline PathRay causticSpawnOn(SurfaceHit hit, float3 direction, bool nullEvent)
+{
+    PathRay result = spawnRay(hit, direction, nullEvent);
+    const float3 n = normalize(isZero(hit.n_g) ? hit.n : hit.n_g);
+    const float3 along = normalize(direction);
+    const float rise = dot(along, n);
+    if (abs(rise) > 0.125f) result.ray.origin = hit.p + along * (dot(result.ray.origin - hit.p, n) / rise);
+    return result;
+}
+#endif
+
 // A shadow ray from `hit` towards the point at `distance` along `direction`
 // (infinity: along the direction; nullEvent as in spawnRay). It aims from the
 // spawned origin, which sits off the surface, at that point and ends just
@@ -406,6 +422,13 @@ struct PathState {
     int causticChain;
     int causticInterior;
     uint causticObject;
+#if PRISM_FEATURE_CAUSTIC_SUN
+    // A point of the line the next segment is on: the vertex it left, or where
+    // a thin wall since turned the line. Not the ray's origin, which lies off
+    // the surface: far from the origin of the scene by more than the size of
+    // small glass.
+    float3 causticLine;
+#endif
 #endif
 #if PRISM_FEATURE_NEUTRAL_BACKDROP
     uint backdrop;             // kBackdrop*
@@ -1109,10 +1132,8 @@ struct PathTracer {
                 if (causticRound) {
 #if PRISM_FEATURE_CAUSTIC_SUN
                     // A distant light has no point that the segment reaches:
-                    // the vertex it left stands for the segment's line. Not the
-                    // ray's origin, which lies off the surface: far from the
-                    // origin of the scene by more than the size of small glass.
-                    float3 y = from;
+                    // any point of the segment's line stands for it.
+                    float3 y = path.causticLine;
                     if (light.info.x != kLightDistant) y = ray.ray.origin + ray.ray.direction * crossing.t;
                     const float caustic = causticLightWeight(i, light, y, -normalize(ray.ray.direction));
 #elif PRISM_FEATURE_CAUSTIC_AIM
@@ -2134,6 +2155,9 @@ struct PathTracer {
         path.causticChain = 0;
         path.causticInterior = 0;
         path.causticObject = 0u;
+#if PRISM_FEATURE_CAUSTIC_SUN
+        path.causticLine = ray.ray.origin;
+#endif
 #endif
 #if PRISM_FEATURE_NEUTRAL_BACKDROP
         backdropVertex = false;
@@ -4039,6 +4063,13 @@ struct PathTracer {
             }
             path.ray = spawnRay(hit.surface, bs.wi, false);
             ++path.nullCrossings;
+#if PRISM_FEATURE_CAUSTIC_SUN
+            // The next segment's line turns here: at the point of the last one
+            // that is nearest to the hit, which lies as far beside it as the
+            // ray started off its surface.
+            const float3 along = normalize(hit.surface.d);
+            path.causticLine += along * dot(hit.surface.p - path.causticLine, along);
+#endif
             return;
         }
 #if PRISM_FEATURE_CAUSTIC_PASS
@@ -4146,6 +4177,9 @@ struct PathTracer {
         }
 #endif
         path.ray = spawnRay(hit.surface, bs.wi, bs.null_event);
+#if PRISM_FEATURE_CAUSTIC_SUN
+        path.causticLine = hit.surface.p;
+#endif
         ++path.depth;
         path.nullCrossings = 0;
     }
@@ -5109,6 +5143,11 @@ struct PathTracer {
                         mneeXChain = chain;
                     }
                 }
+#endif
+#if PRISM_FEATURE_CAUSTIC_SUN
+                if (chain == 0 && light.info.x == kLightDistant)
+                    ray = causticSpawnOn(hit.surface, bs.wi, bs.null_event);
+                else
 #endif
                 ray = spawnRay(hit.surface, bs.wi, bs.null_event);
                 hit = backend.intersect(ray);
