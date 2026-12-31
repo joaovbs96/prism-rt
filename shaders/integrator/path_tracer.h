@@ -4928,8 +4928,12 @@ struct PathTracer {
 #endif
         PathRay ray;
 #if PRISM_FEATURE_CAUSTIC_SUN
+        bool delta = emission.delta;
         float3 origin = causticLightOrigin(emission);
         if (light.info.x == kLightDistant) {
+            // So narrow a cone that no float holds the density of all light
+            // paths: as a parallel light. The path tracer's end weighs 0 then.
+            delta = delta || !isfinite(lightDensity);
             const CausticSunStart entrance = causticSunStart(light, emission.p, emission.w);
             if (!entrance.valid) return; // the line passes the scene
             origin = entrance.origin;
@@ -5042,7 +5046,11 @@ struct PathTracer {
                     if (owner) continue;
                 }
 #endif
+#if PRISM_FEATURE_CAUSTIC_SUN
+                float weight = delta ? 1.0f : powerHeuristic(lightDensity, density);
+#else
                 float weight = emission.delta ? 1.0f : powerHeuristic(lightDensity, density);
+#endif
                 if (settings.causticDebug == kCausticDebugPathTracer) weight = 0.0f;
                 if (settings.causticDebug == kCausticDebugLightTracer) weight = 1.0f;
                 float3 c = beta * f.value *

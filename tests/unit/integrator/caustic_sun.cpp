@@ -496,6 +496,16 @@ void Parallel()
     // The flux across the face, all of it on the floor in the image.
     const double flux = 3.0 * aside.x * 0.2 * 0.2, pixel = 1.6 / kSize * 1.6 / kSize;
     same("off a mirror", pass.splats[1], pass.error[1], flux * albedo / 3.14159265358979323846 / pixel);
+    // So narrow a light that a float holds the density of one path, but not
+    // that of all of them: neither end may give the path up.
+    LightRecord narrow = sun;
+    narrow.u.x = 5.6e-38f;
+    const float radiance = 3.0f / (2.0f * kPi * narrow.u.x);
+    narrow.radiance = float4(radiance, radiance, radiance, 0.0f);
+    const float one = causticSunPathDensity(narrow, causticSunDensity(disc, narrow, float3(0.55f, 0.2f, 0.0f), aside));
+    Check(std::isfinite(one) && std::isinf(one * 256.0f), "a narrow light: the density of all paths fits a float");
+    const Light thin = light(mirror, narrow, &disc, 256u, 0u);
+    same("off a mirror, a narrow light", thin.splats[1], thin.error[1], flux * albedo / 3.14159265358979323846 / pixel);
     const Light alone = light(mirror, sun, &disc, 64u, kCausticDebugPathTracer), none = light(mirror, sun, nullptr, 0u, 0u);
     Check(std::abs(alone.mean[1] - none.mean[1]) <= 4.0 * std::hypot(alone.error[1], none.error[1]) + 1e-6 &&
               pass.mean[1] > none.mean[1] + 0.5 * pass.splats[1],
