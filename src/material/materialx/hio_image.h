@@ -106,7 +106,14 @@ inline std::string FormatOfSignature(std::string_view bytes)
 inline bool OnlyHioReads(std::string const& resolvedPath)
 {
     PXR_NS::ArResolver& resolver = PXR_NS::ArGetResolver();
-    if (OpenImageIOReadsExtension(PXR_NS::TfStringToLowerAscii(resolver.GetExtension(resolvedPath)))) return false;
+    const std::string extension = PXR_NS::TfStringToLowerAscii(resolver.GetExtension(resolvedPath));
+    if (OpenImageIOReadsExtension(extension)) return false;
+    // What memtex's resolver reports for raw pixels (encoded images keep their
+    // format's extension). They have no format, and any pixel values may start
+    // them, those of a signature too. Safe for an encoded image under this name
+    // as well: only memtex's own reader claims the extension, and it hands out
+    // the pixels the application published and decodes no image format.
+    if (extension == "memtex") return true;
     std::array<char, 16> start{};
     size_t size = 0;
     if (auto asset = resolver.OpenAsset(PXR_NS::ArResolvedPath(resolvedPath)))

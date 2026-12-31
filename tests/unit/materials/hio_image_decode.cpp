@@ -60,7 +60,8 @@ protected:
 AR_DEFINE_RESOLVER(PrismServedResolver, ArResolver);
 
 // Reads every asset as raw pixels: 3 x 2, in the format its extension names
-// (raw8: RGB, raw16: RGB, rawhalf: RGBA, rawgrey: grey and alpha), else RGB8.
+// (raw8: RGB, raw16: RGB, rawhalf: RGBA, rawgrey: grey and alpha, memtex: RGBA),
+// else RGB8.
 class PrismCountingImage final : public HioImage {
 public:
     static inline std::atomic<int> opened{0};
@@ -70,7 +71,8 @@ public:
     {
         const std::string extension = ArGetResolver().GetExtension(path);
         return extension == "raw16" ? HioFormatUInt16Vec3 : extension == "rawhalf" ? HioFormatFloat16Vec4
-            : extension == "rawgrey" ? HioFormatUNorm8Vec2 : HioFormatUNorm8Vec3;
+            : extension == "rawgrey" ? HioFormatUNorm8Vec2
+            : extension == "memtex" ? HioFormatUNorm8Vec4 : HioFormatUNorm8Vec3;
     }
     bool Read(StorageSpec const &storage) override
     {
@@ -146,7 +148,7 @@ void RegisterPlugins(fs::path const &folder)
             "PrismServedResolver": {"bases": ["ArResolver"], "uriSchemes": ["served"]},
             "PrismCountingImage": {"bases": ["HioImage"], "precedence": 1000, "imageTypes": [
                 "png", "exr", "jpg", "jpeg", "tif", "tiff", "bmp", "tga", "hdr", "webp",
-                "raw8", "raw16", "rawhalf", "rawgrey"]}}}}]})");
+                "raw8", "raw16", "rawhalf", "rawgrey", "memtex"]}}}}]})");
     PXR_NS::PlugRegistry::GetInstance().RegisterPlugins(folder.generic_string());
 }
 
@@ -317,6 +319,10 @@ int main()
     ThroughHio(folder, "raw8", raw(3 * 2 * 3), OIIO::TypeDesc::UINT8, 3, true);
     ThroughHio(folder, "raw16", raw(3 * 2 * 3 * 2), OIIO::TypeDesc::UINT16, 3, false);
     ThroughHio(folder, "rawgrey", raw(3 * 2 * 2), OIIO::TypeDesc::UINT8, 2, false);
+    // Pixels that start as a JPEG file does.
+    std::string pink = raw(3 * 2 * 4);
+    pink.replace(0, 4, "\xff\xd8\xff\xe0");
+    ThroughHio(folder, "memtex", pink, OIIO::TypeDesc::UINT8, 4, false);
     ThroughHio(folder, "rawhalf", raw(3 * 2 * 4 * 2), OIIO::TypeDesc::HALF, 4, false);
     Avif(folder);
 
