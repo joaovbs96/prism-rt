@@ -118,10 +118,11 @@ inline float dispersionWavelength(uint channel, float u)
     const float s = mass > 0.0f ? clamp((u - below) / mass, 0.0f, 1.0f) : 0.0f;
     // The t in [0, 1] below which a density going from a to b holds the share s
     // of the cell: a t + (b - a) t^2 / 2 = s (a + b) / 2. This form of the root
-    // subtracts no close numbers and holds for a = b and for a = 0.
+    // holds for a = b and for a = 0; at s = 1 with b = 0 rounding could take the
+    // square below zero.
     const float a = kDispersionDensity[base + lo];
     const float b = kDispersionDensity[base + hi];
-    const float root = a + sqrt(a * a + (b * b - a * a) * s);
+    const float root = a + sqrt(max(a * a + (b * b - a * a) * s, 0.0f));
     const float t = root > 0.0f ? min(s * (a + b) / root, 1.0f) : 0.0f;
     return kDispersionFirst + kDispersionStep * (float(lo) + t);
 }
