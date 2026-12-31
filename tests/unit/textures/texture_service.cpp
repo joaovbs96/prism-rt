@@ -770,15 +770,30 @@ int main()
                 }
                 return false;
             };
+            // OpenImageIO refuses such an .hdr file itself while it reads the
+            // header (since 3.1.16); older versions leave it to PrismRT. An error
+            // of any other step means that decoding had begun.
+            auto refusedByHeader = [&](std::filesystem::path const &file, int width, int height) {
+                const std::string w = std::to_string(width), h = std::to_string(height);
+                try {
+                    return refused(file, w + " x " + h);
+                } catch (std::exception const &error) {
+                    const std::string message = error.what();
+                    return message.starts_with("cannot inspect texture ") &&
+                        message.find(file.filename().string()) != std::string::npos &&
+                        message.find(w + "x" + h) != std::string::npos;
+                }
+            };
             const auto hugeHdr = root / "claims_huge.hdr";
             std::ofstream(hugeHdr, std::ios::binary)
                 << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1000000 +X 1000000\n" << std::string(64, '\x80');
-            require(refused(hugeHdr, "1000000 x 1000000"), "an HDR header with a wrong size was not refused");
+            require(refusedByHeader(hugeHdr, 1000000, 1000000), "an HDR header with a wrong size was not refused");
             const auto negativeHdr = root / "claims_negative.hdr";
             std::ofstream(negativeHdr, std::ios::binary)
                 << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 32 +X -1\n" << std::string(64, '\x80');
-            require(refused(negativeHdr, "-1 x 32"), "an HDR header with a negative size was not refused");
+            require(refusedByHeader(negativeHdr, -1, 32), "an HDR header with a negative size was not refused");
             // Only the display window is wrong: the data window is the file's.
+            // OpenImageIO opens this file, so the refusal is PrismRT's.
             std::vector<char> exr = original;
             const std::string name("displayWindow\0box2i\0", 20);
             const auto window = std::search(exr.begin(), exr.end(), name.begin(), name.end());
@@ -788,6 +803,17 @@ int main()
             const auto hugeExr = root / "claims_huge.exr";
             std::ofstream(hugeExr, std::ios::binary).write(exr.data(), std::streamsize(exr.size()));
             require(refused(hugeExr, "1000000 x 1000000"), "an EXR display window with a wrong size was not refused");
+            // PrismRT's own limit, for the sizes OpenImageIO may refuse first.
+            auto tooLarge = [](int width, int height) {
+                try {
+                    prism::RequireImageFits("claimed", OIIO::ImageSpec(width, height, 3, OIIO::TypeDesc::FLOAT));
+                } catch (prism::ImageTooLarge const &error) {
+                    return error.reason.find(std::to_string(width) + " x " + std::to_string(height) + " pixels") !=
+                        std::string::npos;
+                }
+                return false;
+            };
+            require(tooLarge(1000000, 1000000) && tooLarge(-1, 32), "an impossible size passes PrismRT's own limit");
             // What fits stays allowed, whatever the channels' type.
             prism::RequireImageFits("large", OIIO::ImageSpec(8192, 4096, 3, OIIO::TypeDesc::UINT8));
         }
