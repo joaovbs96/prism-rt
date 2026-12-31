@@ -172,9 +172,25 @@
 #define PRISM_FEATURE_CAUSTIC_AIM 1
 #endif
 #endif
+// Light paths of the caustic pass from distant lights (caustic.h). In the C++
+// backends only: a GPU kernel without it takes no distant light into the pass.
+// Their density is read with the aimed one's functions, so it brings those.
+#ifndef PRISM_FEATURE_CAUSTIC_SUN
+#ifdef __HLSL_VERSION
+#define PRISM_FEATURE_CAUSTIC_SUN 0
+#else
+#define PRISM_FEATURE_CAUSTIC_SUN 1
+#endif
+#endif
+#if PRISM_FEATURE_CAUSTIC_SUN
+#undef PRISM_FEATURE_CAUSTIC_AIM
+#define PRISM_FEATURE_CAUSTIC_AIM 1
+#endif
 #if !PRISM_FEATURE_CAUSTIC_PASS
 #undef PRISM_FEATURE_CAUSTIC_AIM
 #define PRISM_FEATURE_CAUSTIC_AIM 0
+#undef PRISM_FEATURE_CAUSTIC_SUN
+#define PRISM_FEATURE_CAUSTIC_SUN 0
 #endif
 // A backdrop that keeps light bounced to it neutral
 // (PathTracer::neutralBounce).

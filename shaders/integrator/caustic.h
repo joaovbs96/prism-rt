@@ -278,6 +278,7 @@ inline float causticLightDensity(LightRecord light, float eligibleMass)
 // direction is unaimed), and causticAimEntry(i), one buffer:
 //   0                     uint bits: x the targets N, y the pairs P,
 //                         z 1 if a target too wide for every light was left out
+//                         w the entry of the distant lights' discs (below; 0: none)
 //   1 .. N                centre, radius
 //   N + 1 .. 2N           if P > 0, uint bits: each target's pairs, x the first's
 //                         entry, y their number
@@ -541,6 +542,159 @@ inline float causticAimLightDensity(LightRecord light, float eligibleMass, float
     if (light.info.x == kLightPoint) return infinity();
     return light.n.w / eligibleMass / causticLightArea(light) * direction;
 }
+
+#if PRISM_FEATURE_CAUSTIC_SUN
+// ---------------------------------------------------------------------------
+// Distant lights. A light path of a distant light is a line: a direction w in
+// the light's cone and a point on a disc across w, that of a sphere around a
+// smooth object or, with the base share, that of the sphere around the scene's
+// box. The disc is across the path's own direction and not the light's axis,
+// so no cosine enters and a cone of any width works.
+//
+// The density of a line, per area across w, sums the discs it meets. It
+// depends on the line and the list alone: both ends of a path know the line,
+// from any point of it, and compute the same number (causticSunDensity).
+// Glass that no disc covers is reached through the scene's: noise, no loss.
+//
+// The record holds the scene's box, padded: p0.xyz its centre, v.xyz its half
+// extents, p0.w its half diagonal (0: no box, the light is not traced from).
+// The backend gives the objects' discs behind the list of targets:
+// causticSunList(), the entry they start at (0: none), and there
+//   0                     uint bits: x their number M
+//   1 + 2k                centre, radius of disc k
+//   2 + 2k                x its share of the light paths, y share / (pi radius^2),
+//                         z the sum of the shares up to its own, the scene's
+//                         (kCausticAimBase) first
+// ---------------------------------------------------------------------------
+
+template <typename Backend>
+inline uint causticSunDiscs(PRISM_IN(Backend) backend)
+{
+    const uint first = backend.causticSunList();
+    return first != 0u ? asuint(backend.causticAimEntry(first).x) : 0u;
+}
+
+// Whether the line through x along the unit w meets the disc across w around
+// `centre`. Any point of the line gives the same answer up to rounding, which
+// grows with the point's distance.
+inline bool causticSunMeets(float3 centre, float radius, float3 x, float3 w)
+{
+    const float3 across = cross(w, centre - x);
+    return dot(across, across) <= radius * radius;
+}
+
+// The density, per area across w, of the light paths on the line through x
+// along w.
+template <typename Backend>
+inline float causticSunDensity(PRISM_IN(Backend) backend, LightRecord light, float3 x, float3 w)
+{
+    const uint discs = causticSunDiscs(backend);
+    float density = 0.0f;
+    if (causticSunMeets(xyz(light.p0), light.p0.w, x, w))
+        density = (discs > 0u ? kCausticAimBase : 1.0f) / (kPi * light.p0.w * light.p0.w);
+    const uint first = backend.causticSunList() + 1u;
+    for (uint i = 0u; i < discs; ++i) {
+        const float4 disc = backend.causticAimEntry(first + 2u * i);
+        if (causticSunMeets(xyz(disc), disc.w, x, w)) density += backend.causticAimEntry(first + 2u * i + 1u).y;
+    }
+    return density;
+}
+
+// The density of a line and its direction together, per area across it and
+// solid angle: the line's (causticSunDensity) over the cone's solid angle.
+// Infinite for a parallel light, whose direction no camera path finds.
+inline float causticSunPathDensity(LightRecord light, float across)
+{
+    return light.u.x > 0.0f ? across / (2.0f * kPi * light.u.x) : infinity();
+}
+
+// One axis of a slab test (causticSunStart): o the point from the box's
+// centre, h the half extent, w the direction.
+struct CausticSlab {
+    float enter;
+    float leave;
+    bool misses;
+};
+
+// Nothing is divided by a component near 0, and no minimum or maximum sees a
+// NaN, whose order the shader compilers do not agree on: a light along an axis
+// is the common case.
+inline CausticSlab causticSlab(CausticSlab s, float o, float h, float w)
+{
+    CausticSlab r = s;
+    if (!(abs(w) >= 1e-6f)) {
+        // The line drifts by less than the box's padding on its way through.
+        r.misses = s.misses || !(abs(o) <= h);
+        return r;
+    }
+    const float side = w > 0.0f ? h : -h;
+    const float enter = (-side - o) / w;
+    const float leave = (side - o) / w;
+    if (enter > s.enter) r.enter = enter;
+    if (leave < s.leave) r.leave = leave;
+    return r;
+}
+
+// Where the line through p along w enters the scene's box: a light path that
+// started further in would pass what stands before its glass, and one that
+// started at the rim of the scene's sphere would lose its precision on the
+// way to the glass.
+struct CausticSunStart {
+    float3 origin;
+    bool valid;     // false: the line misses the box
+};
+
+inline CausticSunStart causticSunStart(LightRecord light, float3 p, float3 w)
+{
+    const float3 o = p - xyz(light.p0);
+    CausticSlab s = {-infinity(), infinity(), false};
+    s = causticSlab(s, o.x, light.v.x, w.x);
+    s = causticSlab(s, o.y, light.v.y, w.y);
+    s = causticSlab(s, o.z, light.v.z, w.z);
+    CausticSunStart start;
+    start.origin = p + w * s.enter;
+    start.valid = !s.misses && s.enter < s.leave && isfinite(start.origin.x) && isfinite(start.origin.y) &&
+                  isfinite(start.origin.z);
+    return start;
+}
+
+// A distant light's path: up the point on the disc, ud the direction, `choice`
+// the disc. The emission's p is the point on the disc, near the object, and not
+// the path's start (causticSunStart); its density that of
+// causticSunPathDensity.
+template <typename Backend>
+inline CausticEmission sampleCausticSun(PRISM_IN(Backend) backend, LightRecord light, float2 up, float2 ud, float choice)
+{
+    CausticEmission e;
+    e.n = (float3)0.0f;
+    e.texcoord = float2(0.0f, 0.0f);
+    e.extent = 0.0f;
+    e.w = normalize(xyz(light.n));
+    if (light.u.x > 0.0f) e.w = sampleConeOneMinusCos(e.w, light.u.x, ud);
+    float4 disc = light.p0;
+    const uint discs = causticSunDiscs(backend);
+    if (discs > 0u && !(choice < kCausticAimBase)) {
+        const uint first = backend.causticSunList() + 1u;
+        for (uint i = 0u; i < discs; ++i) {
+            disc = backend.causticAimEntry(first + 2u * i);
+            if (choice < backend.causticAimEntry(first + 2u * i + 1u).z) break;
+        }
+    }
+    const Frame f = frameAround(e.w);
+    const float2 d = concentricDisk(up);
+    e.p = xyz(disc) + (f.t * d.x + f.b * d.y) * disc.w;
+    const float across = causticSunDensity(backend, light, e.p, e.w);
+    e.density = causticSunPathDensity(light, across);
+    // So narrow a cone that no float holds the density: as a parallel light.
+    e.delta = !isfinite(e.density);
+    // The radiance (parallel lights: the irradiance) over the density.
+    e.weight = xyz(light.radiance) * ((light.u.x > 0.0f ? 2.0f * kPi * light.u.x : 1.0f) / across);
+    // A point that rounding put outside its own disc has the density of the
+    // other discs alone and would weigh far too much: it carries nothing.
+    e.valid = causticSunMeets(xyz(disc), disc.w, e.p, e.w) && isfinite(maxComponent(e.weight));
+    return e;
+}
+#endif
 
 // sampleCausticEmission with an aimed direction. `choice` picks between
 // unaimed emission and the targets, and the side of the former.

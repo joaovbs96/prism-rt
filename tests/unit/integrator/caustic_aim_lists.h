@@ -11,12 +11,14 @@
 #include <random>
 #include <vector>
 
-// Targets as a backend gives them (caustic.h): spheres, and cells of light 0.
+// Targets as a backend gives them (caustic.h): spheres, cells of light 0, and
+// the discs of distant lights.
 struct AimList {
     std::vector<float4> entries;
 
     uint causticAimTargets() const { return entries.empty() ? 0u : asuint(entries[0].x); }
     float4 causticAimEntry(uint i) const { return entries[i]; }
+    uint causticSunList() const { return entries.empty() ? 0u : asuint(entries[0].w); }
 };
 
 inline AimList Aim(std::vector<float4> const& spheres, bool leftOut = false)
@@ -52,5 +54,25 @@ inline AimList WithCells(AimList aim, float3 from)
         cells.insert(cells.end(), table.begin(), table.end());
     }
     aim.entries.insert(aim.entries.end(), cells.begin(), cells.end());
+    return aim;
+}
+
+// The same with the discs that distant lights' paths start on, behind the
+// rest: half of the light paths that are not the scene's by area, half evenly.
+inline AimList WithDiscs(AimList aim, std::vector<float4> const& spheres)
+{
+    if (aim.entries.empty()) aim.entries.push_back(float4(0.0f, 0.0f, 0.0f, 0.0f));
+    if (spheres.empty()) return aim;
+    aim.entries[0].w = asfloat(uint(aim.entries.size()));
+    aim.entries.push_back(float4(asfloat(uint(spheres.size())), 0.0f, 0.0f, 0.0f));
+    double area = 0.0, before = kCausticAimBase;
+    for (float4 const& s : spheres) area += double(s.w) * s.w;
+    for (float4 const& s : spheres) {
+        const double r2 = double(s.w) * s.w;
+        const double share = (1.0 - kCausticAimBase) * (0.5 * r2 / area + 0.5 / double(spheres.size()));
+        before += share;
+        aim.entries.push_back(s);
+        aim.entries.push_back(float4(float(share), float(share / (3.14159265358979323846 * r2)), float(before), 0.0f));
+    }
     return aim;
 }
