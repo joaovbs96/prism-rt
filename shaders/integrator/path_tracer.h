@@ -218,18 +218,14 @@ inline PathRay spawnRay(SurfaceHit hit, float3 direction, bool nullEvent)
 }
 
 #if PRISM_FEATURE_CAUSTIC_SUN
-// spawnRay for a distant light's path that crosses a wall without a vertex: as
-// far off the surface, but moved along the ray, so that it stays on the line
-// whose density the path tracer's end asks for (PathState::causticLine). A
-// grazing ray would pass over what stands on the wall: it starts as others.
-inline PathRay causticSpawnOn(SurfaceHit hit, float3 direction, bool nullEvent)
+// Where the line through y along the unit d meets the plane of a wall that a
+// ray near this line hit: beside the hit, as far as the ray started off its
+// surface.
+inline float3 causticCrossing(SurfaceHit hit, float3 y, float3 d)
 {
-    PathRay result = spawnRay(hit, direction, nullEvent);
-    const float3 n = normalize(isZero(hit.n_g) ? hit.n : hit.n_g);
-    const float3 along = normalize(direction);
-    const float rise = dot(along, n);
-    if (abs(rise) > 0.125f) result.ray.origin = hit.p + along * (dot(result.ray.origin - hit.p, n) / rise);
-    return result;
+    const float3 n = isZero(hit.n_g) ? hit.n : hit.n_g;
+    const float slope = dot(d, n);
+    return abs(slope) > 1e-6f ? y + d * (dot(hit.p - y, n) / slope) : y;
 }
 #endif
 
@@ -4064,11 +4060,7 @@ struct PathTracer {
             path.ray = spawnRay(hit.surface, bs.wi, false);
             ++path.nullCrossings;
 #if PRISM_FEATURE_CAUSTIC_SUN
-            // The next segment's line turns here: at the point of the last one
-            // that is nearest to the hit, which lies as far beside it as the
-            // ray started off its surface.
-            const float3 along = normalize(hit.surface.d);
-            path.causticLine += along * dot(hit.surface.p - path.causticLine, along);
+            path.causticLine = causticCrossing(hit.surface, path.causticLine, normalize(hit.surface.d));
 #endif
             return;
         }
@@ -4966,6 +4958,8 @@ struct PathTracer {
         PathRay ray;
 #if PRISM_FEATURE_CAUSTIC_SUN
         bool delta = emission.delta;
+        float lineDensity = lightDensity;    // of the line as the path tracer meets the light
+        float3 aside = (float3)0.0f;         // that line's place beside the light path's
         float3 origin = causticLightOrigin(emission);
         CausticSunStart entrance;
         entrance.origin = origin;
@@ -5095,7 +5089,7 @@ struct PathTracer {
                 }
 #endif
 #if PRISM_FEATURE_CAUSTIC_SUN
-                float weight = delta ? 1.0f : powerHeuristic(lightDensity, density);
+                float weight = delta ? 1.0f : powerHeuristic(lineDensity, density);
 #else
                 float weight = emission.delta ? 1.0f : powerHeuristic(lightDensity, density);
 #endif
@@ -5144,12 +5138,10 @@ struct PathTracer {
                     }
                 }
 #endif
-#if PRISM_FEATURE_CAUSTIC_SUN
-                if (chain == 0 && light.info.x == kLightDistant)
-                    ray = causticSpawnOn(hit.surface, bs.wi, bs.null_event);
-                else
-#endif
                 ray = spawnRay(hit.surface, bs.wi, bs.null_event);
+#if PRISM_FEATURE_CAUSTIC_SUN
+                if (chain == 0) aside += causticCrossing(hit.surface, ray.ray.origin, toCamera) - hit.surface.p;
+#endif
                 hit = backend.intersect(ray);
                 connect = true;
                 continue;
@@ -5165,6 +5157,17 @@ struct PathTracer {
             beta *= bs.color * correction;
             if (!(maxComponent(beta) > 0.0f) || !isfinite(maxComponent(beta))) return;
             ++chain;
+#if PRISM_FEATURE_CAUSTIC_SUN
+            if (chain == 1 && crossings > 0 && light.info.x == kLightDistant) {
+                // The path tracer comes back along the last ray and meets the
+                // light beside the line that this path was drawn on. Weights
+                // may take any density that both ends agree on: that of its line.
+                const float across = causticSunDensity(backend, light, emission.p + aside, emission.w);
+                lineDensity = float(settings.causticPaths) *
+                              causticAimLightDensity(light, settings.causticMass, causticSunPathDensity(backend, light, across));
+                delta = !(light.u.x > 0.0f) || !isfinite(lineDensity);
+            }
+#endif
 #if PRISM_FEATURE_MNEE
             if (mneeScan == 0) {
                 const bool glass = bs.transmitted && backend.smoothGlassIor(hit) > 0.0f;
