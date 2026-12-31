@@ -3,8 +3,9 @@
 // in place only when nothing holds it, edits then a render match a full
 // rebuild bit for bit, also random ones of some hundred instances, a
 // progressive render sees one revision at a time while commits run, a stress
-// of rapid edits, and no deadlock between commits, batch renders and
-// progressive sessions of one scene. CPU, the core only;
+// of rapid edits, no deadlock between commits, batch renders and progressive
+// sessions of one scene, and the world-space meshes' own Embree scene beside
+// instances (built only when the meshes change). CPU, the core only;
 // `vulkan-moves` and `metal-moves`, named alone, check the device's instance moves.
 //   prism_scene_incremental_test [test]
 #include <prism/renderer.h>
@@ -12,6 +13,8 @@
 #include <prism/session.h>
 
 #include "device/device.h"
+#include "device/opaque_occluders.h"
+#include "scene/bvh_quality.h"
 #include "scene/scene_manager.h"
 #include "scene/scene_internal.h"
 #include "session/session_internal.h"
@@ -118,6 +121,15 @@ struct State {
     float lightIntensity = 10.0f;
     Color3 environment{0.25f, 0.5f, 0.75f};
     bool extra = false;        // a second instance of the polygon quad
+    bool singleVisible = true, tri1Visible = true, ballVisible = true;
+    int extraTriangles = 0;    // further instances of the triangle list
+    float redOpacity = 1.0f;   // below 1: a cutout
+    bool strand = false, strandVisible = true;  // a curve
+    bool tri2Placed = true;
+    // Light and shadow linking: the light lights the polygon quads only, and
+    // only the first instance of the triangle list casts its shadows.
+    bool linked = false;
+    bool tri1Moves = false, singleMoves = false;  // while the shutter is open
 };
 
 struct Built {
@@ -125,25 +137,42 @@ struct Built {
     prism::MeshId polygon, triangles;
     prism::SpheresId sphere;
     prism::MaterialId red, green, glow;
-    prism::InstanceId single, tri1, tri2, ball, extra;
+    prism::InstanceId single, tri1, tri2, ball, extra, strand;
+    std::vector<prism::InstanceId> extraTriangles;
     prism::LightId light;
     prism::EnvironmentId environment;
     prism::CameraId camera;
 };
 
-prism::MaterialDesc diffuse(Color3 color)
+prism::MaterialDesc diffuse(Color3 color, float opacity = 1.0f)
 {
     prism::MaterialDesc desc;
     desc.color = color;
+    desc.opacity = opacity;
     return desc;
 }
 
-prism::LightDesc light(float intensity)
+prism::LightDesc light(float intensity, bool linked = false)
 {
     prism::LightDesc desc;
     desc.transform = prism::Constant(translate(0, 0, 4));
     desc.intensity = intensity;
+    if (linked) {
+        desc.lightLinkCategory = "lit";
+        desc.shadowLinkCategory = "casts";
+    }
     return desc;
+}
+
+// `world`, or a move from it while the shutter is open.
+prism::Sampled<prism::Matrix4d> placed(prism::Matrix4d const& world, bool moves)
+{
+    prism::Sampled<prism::Matrix4d> samples = prism::Constant(world);
+    if (!moves) return samples;
+    prism::Matrix4d later = world;
+    later[3][0] += 0.6;
+    samples.push_back({0.5, later});
+    return samples;
 }
 
 prism::EnvironmentDesc environment(Color3 color)
@@ -164,11 +193,32 @@ prism::InstanceDesc instance(prism::MeshId mesh, prism::Matrix4d const& world, p
     return desc;
 }
 
+// The second instance of the triangle list.
+prism::InstanceDesc second(Built const& b, State const& s)
+{
+    prism::InstanceDesc desc = instance(b.triangles, s.tri2, b.red, 3);
+    desc.visible = s.tri2Visible;
+    return desc;
+}
+
+// The second instance of the polygon quad.
+prism::InstanceDesc extra(Built const& b, State const& s)
+{
+    prism::InstanceDesc desc = instance(b.polygon, translate(-2.5, -1.5, 0), b.red, 5);
+    if (s.linked) desc.lightLinkCategories = {"lit"};
+    return desc;
+}
+
+prism::InstanceDesc extraTriangle(Built const& b, int i)
+{
+    return instance(b.triangles, translate(1.5 + 0.5 * i, -1.5, 0.1 * i), b.green, 6 + i);
+}
+
 Built build(prism::Renderer const& renderer, State const& s)
 {
     Built b{renderer.createScene()};
     prism::Scene& scene = b.scene;
-    b.red = scene.addMaterial(diffuse(s.red));
+    b.red = scene.addMaterial(diffuse(s.red, s.redOpacity));
     b.green = scene.addMaterial(diffuse(Color3(0.1f, 0.7f, 0.2f)));
     prism::MaterialDesc glow;
     glow.kind = prism::MaterialDesc::Kind::Emissive;
@@ -178,19 +228,44 @@ Built build(prism::Renderer const& renderer, State const& s)
     b.polygon = scene.addMesh(quad(false, 1.0f));
     b.triangles = scene.addMesh(quad(true, s.triSize));
     b.sphere = scene.addSpheres(spheres(s.sphereRadius));
-    b.single = scene.addInstance(instance(b.polygon, s.single, material(s.singleMaterial), 1));
-    b.tri1 = scene.addInstance(instance(b.triangles, s.tri1, material(s.tri1Material), 2));
-    prism::InstanceDesc second = instance(b.triangles, s.tri2, b.red, 3);
-    second.visible = s.tri2Visible;
-    b.tri2 = scene.addInstance(second);
+    prism::InstanceDesc single = instance(b.polygon, s.single, material(s.singleMaterial), 1);
+    single.transform = placed(s.single, s.singleMoves);
+    single.visible = s.singleVisible;
+    if (s.linked) single.lightLinkCategories = {"lit"};
+    b.single = scene.addInstance(single);
+    prism::InstanceDesc first = instance(b.triangles, s.tri1, material(s.tri1Material), 2);
+    first.transform = placed(s.tri1, s.tri1Moves);
+    first.visible = s.tri1Visible;
+    if (s.linked) first.shadowLinkCategories = {"casts"};
+    b.tri1 = scene.addInstance(first);
+    if (s.tri2Placed) b.tri2 = scene.addInstance(second(b, s));
     prism::InstanceDesc ball;
     ball.prototype = b.sphere;
     ball.transform = prism::Constant(s.sphere);
     ball.materials = {b.green};
     ball.primId = 4;
+    ball.visible = s.ballVisible;
     b.ball = scene.addInstance(ball);
-    if (s.extra) b.extra = scene.addInstance(instance(b.polygon, translate(-2.5, -1.5, 0), b.red, 5));
-    b.light = scene.addLight(light(s.lightIntensity));
+    if (s.extra) b.extra = scene.addInstance(extra(b, s));
+    for (int i = 0; i < s.extraTriangles; ++i) b.extraTriangles.push_back(scene.addInstance(extraTriangle(b, i)));
+    if (s.strand) {
+        static const std::vector<float> points{-0.8f, -0.3f, 0.2f, 0.7f, 0.4f, 0.3f};
+        static const std::vector<int32_t> counts{2};
+        static const std::vector<float> widths{0.3f, 0.2f};
+        prism::CurvesDesc curves;
+        curves.type = prism::CurvesDesc::Type::Linear;
+        curves.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+        curves.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+        curves.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
+        prism::InstanceDesc strand;
+        strand.prototype = scene.addCurves(curves);
+        strand.transform = prism::Constant(translate(-1.2, 0.2, 0.3));
+        strand.materials = {b.green};
+        strand.primId = 9;
+        strand.visible = s.strandVisible;
+        b.strand = scene.addInstance(strand);
+    }
+    b.light = scene.addLight(light(s.lightIntensity, s.linked));
     b.environment = scene.addEnvironment(environment(s.environment));
     prism::CameraDesc camera;
     camera.cameraToWorld = prism::Constant(translate(0, 0, 8));
@@ -208,21 +283,37 @@ void apply(Built& b, State const& a, State const& z)
 {
     prism::Scene& scene = b.scene;
     auto material = [&](int i) { return i == 0 ? b.red : i == 1 ? b.green : b.glow; };
-    if (!(a.single == z.single)) scene.setTransform(b.single, prism::Constant(z.single));
-    if (!(a.tri1 == z.tri1)) scene.setTransform(b.tri1, prism::Constant(z.tri1));
-    if (!(a.tri2 == z.tri2)) scene.setTransform(b.tri2, prism::Constant(z.tri2));
+    if (!(a.single == z.single) || a.singleMoves != z.singleMoves)
+        scene.setTransform(b.single, placed(z.single, z.singleMoves));
+    if (!(a.tri1 == z.tri1) || a.tri1Moves != z.tri1Moves) scene.setTransform(b.tri1, placed(z.tri1, z.tri1Moves));
+    if (a.tri2Placed != z.tri2Placed) {
+        if (z.tri2Placed) b.tri2 = scene.addInstance(second(b, z));
+        else scene.remove(b.tri2);
+    } else if (!(a.tri2 == z.tri2)) {
+        scene.setTransform(b.tri2, prism::Constant(z.tri2));
+    }
     if (!(a.sphere == z.sphere)) scene.setTransform(b.ball, prism::Constant(z.sphere));
     if (a.tri2Visible != z.tri2Visible) scene.setVisible(b.tri2, z.tri2Visible);
+    if (a.singleVisible != z.singleVisible) scene.setVisible(b.single, z.singleVisible);
+    if (a.tri1Visible != z.tri1Visible) scene.setVisible(b.tri1, z.tri1Visible);
+    if (a.ballVisible != z.ballVisible) scene.setVisible(b.ball, z.ballVisible);
+    if (z.strand && a.strandVisible != z.strandVisible) scene.setVisible(b.strand, z.strandVisible);
     if (a.singleMaterial != z.singleMaterial) scene.setMaterials(b.single, {material(z.singleMaterial)});
     if (a.tri1Material != z.tri1Material) scene.setMaterials(b.tri1, {material(z.tri1Material)});
-    if (!same(a.red, z.red)) scene.updateMaterial(b.red, diffuse(z.red));
+    if (!same(a.red, z.red) || a.redOpacity != z.redOpacity) scene.updateMaterial(b.red, diffuse(z.red, z.redOpacity));
     if (a.triSize != z.triSize) scene.updateMesh(b.triangles, quad(true, z.triSize));
     if (a.sphereRadius != z.sphereRadius) scene.updateSpheres(b.sphere, spheres(z.sphereRadius));
-    if (a.lightIntensity != z.lightIntensity) scene.updateLight(b.light, light(z.lightIntensity));
+    if (a.lightIntensity != z.lightIntensity) scene.updateLight(b.light, light(z.lightIntensity, z.linked));
     if (!same(a.environment, z.environment)) scene.updateEnvironment(b.environment, environment(z.environment));
     if (a.extra != z.extra) {
-        if (z.extra) b.extra = scene.addInstance(instance(b.polygon, translate(-2.5, -1.5, 0), b.red, 5));
+        if (z.extra) b.extra = scene.addInstance(extra(b, z));
         else scene.remove(b.extra);
+    }
+    for (int i = a.extraTriangles; i < z.extraTriangles; ++i)
+        b.extraTriangles.push_back(scene.addInstance(extraTriangle(b, i)));
+    for (int i = a.extraTriangles; i > z.extraTriangles; --i) {
+        scene.remove(b.extraTriangles.back());
+        b.extraTriangles.pop_back();
     }
 }
 
@@ -1183,6 +1274,201 @@ void metalMoves(prism::Renderer const& renderer)
     deviceMoves(renderer, prism::DevicePreference::Metal, prism::DeviceKind::Metal, "Metal");
 }
 
+// The committed revision, held as a session holds it.
+prism::detail::CommittedRevision held(prism::Scene const& scene)
+{
+    prism::detail::RenderLock lock(scene);
+    return prism::detail::SceneAccess::committedRevision(scene);
+}
+
+// Whether queries of a revision find what they find in one Embree scene that
+// holds all its placements: hits, ties included, blockers and bounds.
+void sameAsOneScene(prism::detail::CommittedRevision const& revision, std::string const& what)
+{
+    SceneManager& manager = *revision.manager;
+    RTCScene all = rtcNewScene(*manager.device);
+    prism::SetSceneBvhQuality(all, manager.bvhQuality);
+    for (auto const& [id, geometry] : manager.placements()) {
+        RTCGeometry attached = manager.attachedGeometry(id);
+        check(attached && (manager.instanced(id) || attached == geometry->geom),
+              what + ": placement " + std::to_string(id) + " is not attached");
+        if (attached) rtcAttachGeometryByID(all, attached, unsigned(id));
+    }
+    rtcCommitScene(all);
+    RTCBounds expected{};
+    rtcGetSceneBounds(all, &expected);
+    const RTCBounds bounds = manager.sceneBounds();
+    check(std::memcmp(&bounds.lower_x, &expected.lower_x, 3 * sizeof(float)) == 0 &&
+              std::memcmp(&bounds.upper_x, &expected.upper_x, 3 * sizeof(float)) == 0,
+          what + ": the bounds are not those of one scene");
+    const auto occluders = prism::device::OpaqueOccluders::Build(manager, false);
+    size_t differing = 0, blockers = 0, hits = 0;
+    for (int y = 0; y < 90; ++y)
+        for (int x = 0; x < 120; ++x) {
+            const RTCRay ray = initialize_ray(Float3(-5 + float(x) / 12, -3.7f + float(y) / 12, 5),
+                                              Float3(0.02f * float(x % 5), 0.01f * float(y % 7), -1));
+            const RTCRayHit found = manager.intersectRaw(prism::PathRay{ray, {}, nullptr});
+            RTCRayHit one{};
+            one.ray = ray;
+            one.hit.geomID = one.hit.primID = one.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
+            rtcIntersect1(all, &one);
+            const bool hit = one.hit.geomID != RTC_INVALID_GEOMETRY_ID;
+            hits += hit;
+            if (found.hit.geomID != one.hit.geomID ||
+                (hit && (found.hit.instID[0] != one.hit.instID[0] || found.hit.primID != one.hit.primID ||
+                         found.ray.tfar != one.ray.tfar || found.hit.u != one.hit.u || found.hit.v != one.hit.v)))
+                ++differing;
+            RTCRay a = ray, b = ray;
+            if (occluders.occluded(manager, a) != occluders.occluded(manager, b, all)) ++blockers;
+        }
+    check(hits > 0 && differing == 0, what + ": " + std::to_string(differing) + " hits are not those of one scene");
+    check(blockers == 0, what + ": " + std::to_string(blockers) + " blockers are not those of one scene");
+    rtcReleaseScene(all);
+}
+
+// World-space meshes beside Embree instances have an Embree scene of their own
+// (SceneManager::meshScene). Only a commit that changes those meshes builds it,
+// a held revision keeps its own, and every edit renders as a fresh scene.
+void worldMeshes(prism::Renderer const& renderer)
+{
+    struct Step {
+        std::string name;
+        std::function<void(State&)> edit;
+        uint64_t builds;  // of the meshes' scene
+        bool apart;       // the meshes have a scene of their own
+    };
+    const std::vector<Step> steps{
+        {"move an instance", [](State& s) { s.tri1 = translate(0.2, 1, 0); }, 0, true},
+        {"move it again", [](State& s) { s.tri1 = translate(0.4, 1, 0); }, 0, true},
+        // Coplanar with the mesh, which wins the tie.
+        {"move it onto the mesh", [](State& s) { s.tri1 = translate(-2, 1.2, 0); }, 0, true},
+        {"move the sphere", [](State& s) { s.sphere = scaled(0.7, 0.3, -1.4, 0); }, 0, true},
+        {"the instance's material", [](State& s) { s.tri1Material = 0; }, 0, true},
+        {"the mesh's material and a move", [](State& s) {
+             s.singleMaterial = 1;
+             s.tri1 = translate(-1.8, 1.1, 0);
+         }, 0, true},
+        {"the mesh's material again", [](State& s) { s.singleMaterial = 0; }, 0, true},
+        {"a cutout", [](State& s) { s.redOpacity = 0.4f; }, 0, true},
+        {"opaque again", [](State& s) { s.redOpacity = 1.0f; }, 0, true},
+        {"the light", [](State& s) { s.lightIntensity = 14.0f; }, 0, true},
+        {"move after the light", [](State& s) { s.tri2 = translate(2.3, 0.9, 0); }, 0, true},
+        {"move the mesh", [](State& s) { s.single = translate(-2.4, 1.3, 0); }, 1, true},
+        {"move the mesh and an instance", [](State& s) {
+             s.single = translate(-2.3, 1.1, 0);
+             s.tri1 = translate(0, 1, 0.5);
+         }, 1, true},
+        {"hide an instance", [](State& s) { s.tri2Visible = false; }, 0, true},
+        {"show it", [](State& s) { s.tri2Visible = true; }, 0, true},
+        {"add instances", [](State& s) { s.extraTriangles = 2; }, 0, true},
+        {"move beside them", [](State& s) { s.tri1 = translate(0.1, 0.9, 0.5); }, 0, true},
+        {"remove one", [](State& s) { s.extraTriangles = 1; }, 0, true},
+        {"another shape for the instances", [](State& s) { s.triSize = 0.8f; }, 0, true},
+        {"hide the mesh", [](State& s) { s.singleVisible = false; }, 0, false},
+        {"show the mesh, which the spare still has", [](State& s) { s.singleVisible = true; }, 0, true},
+        {"hide it again", [](State& s) { s.singleVisible = false; }, 0, false},
+        {"move without it", [](State& s) { s.tri1 = translate(-0.3, 0.8, 0); }, 0, false},
+        {"show it and move", [](State& s) {
+             s.singleVisible = true;
+             s.tri1 = translate(-0.2, 0.8, 0);
+         }, 1, true},
+        // Two placements of the polygon quad: Embree instances of a prototype.
+        {"place the mesh twice", [](State& s) { s.extra = true; }, 0, false},
+        {"move beside the prototype", [](State& s) { s.tri1 = translate(0.2, 0.9, 0); }, 0, false},
+        {"place it once again", [](State& s) { s.extra = false; }, 1, true},
+        {"move beside it", [](State& s) { s.tri1 = translate(0.3, 0.9, 0); }, 0, true},
+        // The meshes go to the top level, and back.
+        {"hide every instance", [](State& s) {
+             s.tri1Visible = s.tri2Visible = s.ballVisible = s.strandVisible = false;
+             s.extraTriangles = 0;
+         }, 0, false},
+        {"move the mesh alone", [](State& s) { s.single = translate(-1, 0.5, 0); }, 0, false},
+        {"hide everything", [](State& s) { s.singleVisible = false; }, 0, false},
+        {"show the mesh", [](State& s) { s.singleVisible = true; }, 0, false},
+        {"show an instance", [](State& s) { s.tri1Visible = true; }, 1, true},
+        // A triangle list's only instance is in world space at the identity.
+        {"remove the hidden instance", [](State& s) { s.tri2Placed = false; }, 0, true},
+        {"the triangle list in world space", [](State& s) { s.tri1 = prism::Matrix4d(); }, 0, false},
+        {"a material there", [](State& s) { s.singleMaterial = 1; }, 0, false},
+        {"the triangle list as an instance again", [](State& s) { s.tri1 = translate(0.2, 0.7, 0.1); }, 1, true},
+        {"show the sphere and the curve", [](State& s) { s.ballVisible = s.strandVisible = true; }, 0, true},
+        {"the triangle list in world space beside them", [](State& s) { s.tri1 = prism::Matrix4d(); }, 1, true},
+        {"as an instance, as the spare has it", [](State& s) { s.tri1 = translate(0.3, 0.7, 0.1); }, 0, true},
+        {"place the second instance", [](State& s) { s.tri2Placed = s.tri2Visible = true; }, 0, true},
+        {"an instance that moves in time", [](State& s) { s.tri1Moves = true; }, 0, true},
+        {"a mesh that moves in time", [](State& s) { s.singleMoves = true; }, 0, true},
+        {"still again", [](State& s) { s.tri1Moves = s.singleMoves = false; }, 0, true},
+        {"move at the end", [](State& s) { s.tri1 = translate(0.5, 0.9, 0); }, 0, true},
+    };
+    for (const bool linked : {false, true}) {
+        State state;
+        state.linked = linked;
+        state.strand = !linked;
+        Built b = build(renderer, state);
+        b.scene.commit();
+        prism::SessionOptions options = batchOptions(b.camera);
+        options.settings.shutter = {0.0, 0.5};
+        prism::Session session = renderer.createSession(b.scene, options);
+        auto builds = [&] { return prism::detail::SceneAccess::meshLevelBuilds(b.scene); };
+        check(builds() == 1 && held(b.scene).manager->meshScene, "the first commit builds the meshes' scene once");
+        for (Step const& step : steps) {
+            State next = state;
+            step.edit(next);
+            apply(b, state, next);
+            state = next;
+            const uint64_t before = builds();
+            const prism::CommitResult result = b.scene.commit();
+            const std::string what = step.name + " (" + (linked ? "linked, " : "") + describe(result) + ")";
+            check(builds() - before == step.builds, what + ": built the meshes' scene " +
+                      std::to_string(builds() - before) + " times instead of " + std::to_string(step.builds));
+            const prism::detail::CommittedRevision now = held(b.scene);
+            check(bool(now.manager->meshScene) == step.apart,
+                  what + ": the meshes' own scene is " + (step.apart ? "missing" : "there"));
+            if (now.manager->placements().size() > 0) sameAsOneScene(now, what);
+            Built fresh = build(renderer, state);
+            fresh.scene.commit();
+            prism::SessionOptions freshOptions = options;
+            freshOptions.camera = fresh.camera;
+            check(sameRender(session.render(), renderer.createSession(fresh.scene, freshOptions).render()),
+                  what + ": the render differs from a fresh scene's");
+        }
+    }
+
+    // Held revisions keep their meshes while later ones share or replace them.
+    State state;
+    Built b = build(renderer, state);
+    b.scene.commit();
+    auto placement = [](prism::detail::CommittedRevision const& revision, float y) {
+        return revision.manager->cast_ray(initialize_ray(Float3(-2.5f, y, 5), Float3(0, 0, -1))).geomid;
+    };
+    const prism::detail::CommittedRevision first = held(b.scene);
+    const int mesh = placement(first, 1.0f);
+    check(mesh >= 0 && !first.manager->instanced(mesh), "a hit on a world-space mesh has its placement's id");
+    b.scene.setTransform(b.tri1, prism::Constant(translate(0.2, 1, 0)));
+    b.scene.commit();
+    const prism::detail::CommittedRevision second = held(b.scene);
+    check(second.manager->meshScene == first.manager->meshScene, "moving an instance shares the meshes' scene");
+    for (double y : {-1.5, -1.6, -1.7}) {
+        b.scene.setTransform(b.single, prism::Constant(translate(-2.5, y, 0)));
+        b.scene.commit();
+    }
+    const prism::detail::CommittedRevision last = held(b.scene);
+    check(last.manager->meshScene != first.manager->meshScene && placement(last, 1.0f) != mesh &&
+              placement(last, -1.7f) == mesh, "moving the mesh gives the new revision its own");
+    check(placement(first, 1.0f) == mesh && placement(second, 1.0f) == mesh, "the held revisions keep theirs");
+
+    // Meshes alone stay in the top level.
+    prism::Scene alone = renderer.createScene();
+    const prism::InstanceId only = alone.addInstance(
+        instance(alone.addMesh(quad(false, 1.0f)), prism::Matrix4d(), alone.addMaterial(diffuse(state.red)), 1));
+    alone.addLight(light(1.0f));
+    alone.commit();
+    alone.setTransform(only, prism::Constant(translate(1, 0, 0)));
+    alone.commit();
+    check(!held(alone).manager->meshScene && prism::detail::SceneAccess::meshLevelBuilds(alone) == 0,
+          "a scene of world-space meshes alone keeps them in the top level");
+}
+
 // A progressive render while another thread commits: every published image
 // is of one revision (both quads always share a material and an offset), and
 // the final image equals a fresh scene's.
@@ -1372,6 +1658,7 @@ int main(int argc, char** argv)
         run("alternating-moves", alternatingMoves);
         run("move-contract", moveContract);
         run("move-to-identity", moveToIdentity);
+        run("world-meshes", worldMeshes);
         run("random-edits", randomMoves);
         run("random-motion", randomMotion);
         run("vulkan-moves", vulkanMoves, true);
