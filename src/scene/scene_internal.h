@@ -178,6 +178,9 @@ struct PRISM_INTERNAL_API SceneAccess {
     // Error(InvalidArgument) when it is not committed (new or edited since
     // the last commit). Call with the render lock held.
     static Material* committedMaterial(Scene const& scene, MaterialId material);
+    // How often commits built the BVH of the world-space meshes beside
+    // instances (SceneManager::meshScene).
+    static uint64_t meshLevelBuilds(Scene const& scene);
 };
 
 } // namespace prism::detail

@@ -277,7 +277,12 @@ bool OpaqueOccluders::blocks(SceneManager& scene, RTCRay const& ray, RTCHit cons
 bool OpaqueOccluders::occluded(SceneManager& scene, RTCRay& ray, RTCScene top, Blockers blockers) const
 {
     if (!top) top = scene.scene;
+    RTCScene meshes = scene.meshesBefore(top);
     if (m_allOpaque && blockers == Blockers::All) {
+        if (meshes) {
+            rtcOccluded1(meshes, &ray);
+            if (ray.tfar < 0.0f) return true;
+        }
         rtcOccluded1(top, &ray);
         return ray.tfar < 0.0f;
     }
@@ -293,6 +298,10 @@ bool OpaqueOccluders::occluded(SceneManager& scene, RTCRay& ray, RTCScene top, B
     args.context = &query.context;
     args.filter = OpaqueFilter;
     args.occluded = OpaqueCubic; // the only user geometry
+    if (meshes) {
+        rtcOccluded1(meshes, &ray, &args);
+        if (ray.tfar < 0.0f) return true;
+    }
     rtcOccluded1(top, &ray, &args);
     return ray.tfar < 0.0f;
 }
@@ -315,6 +324,7 @@ RTCRayHit OpaqueOccluders::Closest(SceneManager& scene, RTCRay const& ray, RTCSc
     hit.hit.geomID = RTC_INVALID_GEOMETRY_ID;
     hit.hit.primID = RTC_INVALID_GEOMETRY_ID;
     for (auto& id : hit.hit.instID) id = RTC_INVALID_GEOMETRY_ID;
+    if (RTCScene meshes = scene.meshesBefore(top)) rtcIntersect1(meshes, &hit, &args);
     rtcIntersect1(top, &hit, &args);
     return hit;
 }

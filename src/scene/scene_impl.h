@@ -184,7 +184,9 @@ struct GeometryDeleter {
 // same instances, a commit updates it in place (transforms, visibility,
 // materials, primvars) instead of building a new revision. Without such a
 // spare (the first edit, or a spare still held), a copy of the published
-// revision that shares its Embree geometry is updated in place.
+// revision that shares its Embree geometry is updated in place. The meshes in
+// world space beside Embree instances have an Embree scene of their own
+// (MeshLevel), which revisions share while they place the same ones.
 
 // A mesh's conversion for one set of inputs (ShapeKey).
 struct ShapeStorage {
@@ -255,9 +257,29 @@ struct SphereStorage {
     }
 };
 
+// Meshes in world space in the order of their placement ids, which are their
+// geometry ids in the Embree scene that holds them.
+using WorldMeshes = std::vector<std::pair<unsigned, RTCGeometry>>;
+
+// The world-space meshes of revisions that also place Embree instances
+// (SceneManager::meshScene): committed once and never edited, so a commit that
+// changes only instances keeps their BVH.
+struct MeshLevel {
+    RTCScene scene = nullptr;
+    WorldMeshes meshes;
+    ~MeshLevel()
+    {
+        if (scene) rtcReleaseScene(scene);
+    }
+};
+
 // The top-level Embree scene of one or more revisions (lighting edits share it).
 struct TopLevel {
     RTCScene scene = nullptr;
+    // The world-space meshes: of a revision without instances in `scene` (null
+    // geometry: detached since), of one with instances beside it.
+    WorldMeshes meshes;
+    std::shared_ptr<const MeshLevel> apart;
     ~TopLevel()
     {
         if (scene) rtcReleaseScene(scene);
@@ -289,7 +311,7 @@ struct DefaultDomeStorage {
 
 struct Revision {
     std::unique_ptr<SceneManager> manager;
-    std::shared_ptr<TopLevel> top;           // owns manager->scene
+    std::shared_ptr<TopLevel> top;           // owns manager->scene and meshScene
     PlacedTable placed;                      // by Embree geometry id; hidden ones are not attached
     scene_detail::InstanceRecords instances; // as this revision places them
     std::vector<std::shared_ptr<Material>> materials;
@@ -531,6 +553,8 @@ struct Scene::Impl {
     std::shared_ptr<const volume::VolumeSet> buildVolumes();
     void attach(Revision& revision, unsigned id, RTCDevice device);
     void detach(Revision& revision, unsigned id);
+    void placeWorldMeshes(Revision& revision, RTCDevice device);
+    uint64_t meshLevelBuilds = 0;  // MeshLevels made (SceneAccess::meshLevelBuilds)
     std::shared_ptr<Revision> copyRevision(Revision const& from, RTCDevice& device, BvhQuality quality);
     // A new SceneManager::state (commits, render settings).
     static uint64_t NewState();

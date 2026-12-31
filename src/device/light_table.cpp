@@ -389,8 +389,7 @@ inline bool MovingLightsExcluded()
 float LightSceneRadius(SceneManager const& scene)
 {
     if (!scene.scene) return 1.0f;
-    RTCBounds bounds{};
-    rtcGetSceneBounds(scene.scene, &bounds);
+    const RTCBounds bounds = scene.sceneBounds();
     const Float3 extent(bounds.upper_x - bounds.lower_x, bounds.upper_y - bounds.lower_y,
                         bounds.upper_z - bounds.lower_z);
     const float r = 0.5f * extent.length();

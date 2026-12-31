@@ -352,9 +352,40 @@ public:
         // intersect a single ray with the scene
         prism::profiling::Scope intersectionTimer(prism::profiling::Intersection,
                                                   prism::profiling::ShadowIntersection);
-        rtcIntersect1(pathRay.motion && pathRay.motion->scene ? pathRay.motion->scene : scene, &e_rayhit);
+        RTCScene top = pathRay.motion && pathRay.motion->scene ? pathRay.motion->scene : scene;
+        if (RTCScene meshes = meshesBefore(top)) rtcIntersect1(meshes, &e_rayhit);
+        rtcIntersect1(top, &e_rayhit);
         intersectionTimer.stop();
         return e_rayhit;
+    }
+
+    // The scene a query of `top` traces first (null: none): meshScene, unless
+    // `top` is a motion layer's scene, which places everything. The query of
+    // `top` then takes only nearer hits, so ties resolve as in one scene:
+    // Embree traces a scene's triangles before its instances.
+    RTCScene meshesBefore(RTCScene top) const { return top == scene ? meshScene : nullptr; }
+
+    // The Embree geometry of a placement of the static scene.
+    RTCGeometry attachedGeometry(int id) const
+    {
+        return rtcGetGeometry(meshScene && !instanced(id) ? meshScene : scene, unsigned(id));
+    }
+
+    // The bounds of everything the static scene places.
+    RTCBounds sceneBounds() const
+    {
+        RTCBounds bounds{};
+        rtcGetSceneBounds(scene, &bounds);
+        if (!meshScene) return bounds;
+        RTCBounds meshes{};
+        rtcGetSceneBounds(meshScene, &meshes);
+        bounds.lower_x = std::min(bounds.lower_x, meshes.lower_x);
+        bounds.lower_y = std::min(bounds.lower_y, meshes.lower_y);
+        bounds.lower_z = std::min(bounds.lower_z, meshes.lower_z);
+        bounds.upper_x = std::max(bounds.upper_x, meshes.upper_x);
+        bounds.upper_y = std::max(bounds.upper_y, meshes.upper_y);
+        bounds.upper_z = std::max(bounds.upper_z, meshes.upper_z);
+        return bounds;
     }
 
     // What hit preparation reads of a placement: its geometry, the Embree
@@ -797,6 +828,11 @@ public:
     std::shared_ptr<const prism::color::ColorManagement> colorManagement;
     RTCDevice *device;
     RTCScene scene;
+    // The world-space meshes of a scene that also places Embree instances, in
+    // a committed scene of their own with their placement ids (null: they are
+    // in `scene`): moving instances rebuilds only `scene`. Trace it through
+    // meshesBefore. Set and owned by the public scene's commit.
+    RTCScene meshScene = nullptr;
     // Placements disabled in the Embree scene (Hydra visibility). Embree
     // cannot be queried for this; GPU devices mirror the scene from here.
     std::unordered_set<int> disabled_placements;
