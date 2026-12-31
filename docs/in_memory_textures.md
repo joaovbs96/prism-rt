@@ -19,6 +19,8 @@ Raw pixels need an OpenUSD built with imaging, and a PrismRT built with `PRISM_U
 
 Textures in `.usdz` packages are also read through the resolver and need no plugin.
 
+OpenImageIO reads every image of a format it knows, by the file's extension and content. If it cannot read such a file, the texture is [unreadable](hydra_settings.md#strict-mode). OpenUSD's own image readers (Hio) read only the rest: raw pixels, and AVIF images where OpenUSD has its AVIF reader. An image plugin of your own therefore needs an extension that OpenImageIO does not use.
+
 ## Updating an image
 
 Publish the new image under the same name.
