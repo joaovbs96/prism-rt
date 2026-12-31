@@ -27,7 +27,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <exception>
 #include <memory>
 #include <set>
@@ -127,122 +126,6 @@ inline PXR_NS::HioImageSharedPtr Open(std::string const& resolvedPath)
     return HioImage::OpenForReading(resolvedPath, 0, 0, HioImage::Auto, /*suppressErrors=*/true);
 }
 
-// Whether Hio reads the image at an Ar-resolved path with its OpenEXR reader:
-// Hio picks the reader by the extension the resolver reports.
-inline bool ReadByOpenExr(std::string const& resolvedPath)
-{
-    return PXR_NS::TfStringToLowerAscii(PXR_NS::ArGetResolver().GetExtension(resolvedPath)) == "exr";
-}
-
-// OpenImageIO reads an Ar asset through this proxy: packaged and
-// resolver-served assets have no path it can open.
-class ArAssetProxy final : public OIIO::Filesystem::IOProxy {
-public:
-    explicit ArAssetProxy(std::shared_ptr<PXR_NS::ArAsset> asset)
-        : IOProxy("hio.exr", Read), m_asset(std::move(asset)) {}
-    const char* proxytype() const override { return "ar"; }
-    size_t read(void* buf, size_t size) override
-    {
-        const size_t n = pread(buf, size, m_pos);
-        m_pos += int64_t(n);
-        return n;
-    }
-    size_t pread(void* buf, size_t size, int64_t offset) override
-    {
-        if (offset < 0 || size_t(offset) >= m_asset->GetSize()) return 0;
-        return m_asset->Read(buf, std::min(size, m_asset->GetSize() - size_t(offset)), size_t(offset));
-    }
-    size_t size() const override { return m_asset->GetSize(); }
-
-private:
-    std::shared_ptr<PXR_NS::ArAsset> m_asset;
-};
-
-// The channel names in the OpenEXR header of the asset at an Ar-resolved path
-// (the header only, no pixels), in the current resolver context. Nothing when
-// OpenImageIO cannot read the header.
-inline std::optional<std::vector<std::string>> ExrChannelNames(std::string const& resolvedPath)
-{
-    auto asset = PXR_NS::ArGetResolver().OpenAsset(PXR_NS::ArResolvedPath(resolvedPath));
-    if (!asset) return std::nullopt;
-    ArAssetProxy proxy(std::move(asset));
-    auto input = OIIO::ImageInput::open("hio.exr", nullptr, &proxy);
-    if (!input || std::strcmp(input->format_name(), "openexr") != 0) {
-        (void)OIIO::geterror();
-        return std::nullopt;
-    }
-    std::vector<std::string> names = input->spec().channelnames;
-    input->close();
-    return names;
-}
-
-// The slot Hio's OpenEXR reader places a channel at, by its name as nanoexr
-// matches it (strIsComponent: the part after the last dot, one letter or the
-// whole word, ignoring case): red 0, green 1, blue 2, alpha 3, and Y at 0 when
-// no channel before it took red. -1 for a channel it does not read.
-inline int ExrSlotOfName(std::string name, bool redTaken)
-{
-    if (const size_t dot = name.rfind('.'); dot != std::string::npos) name.erase(0, dot + 1);
-    const std::string lower = PXR_NS::TfStringToLowerAscii(name);
-    auto is = [&](char const* component) {
-        return lower.size() == 1 ? lower[0] == component[0] : lower == component;
-    };
-    if (is("red") || (!redTaken && is("y"))) return 0;
-    if (is("green")) return 1;
-    if (is("blue")) return 2;
-    if (is("alpha")) return 3;
-    return -1;
-}
-
-// The decoded image of a four-slot OpenEXR read: how many channels it has and
-// the slot each one is copied from (-1: zero).
-struct ExrLayout {
-    int channels = 0;
-    std::array<int, 4> slots = {0, 1, 2, 3};
-};
-
-// The decoded layout of an OpenEXR file of `channels` channels. Alpha never
-// lands in a colour channel:
-// - Without the file's channel names: its `channels` first slots, the layout
-//   Hio itself gives a read of that many components (Hio's fill, so an R+G+A
-//   file reads as R, G and a copy of G, without alpha).
-// - With an alpha channel: a lone alpha stays one channel; alpha and one
-//   other channel are grey and alpha (Y+A, and R+A; an unread channel is a
-//   zero grey); with more channels the image is RGBA, a colour channel the
-//   file lacks being zero (R+G+A is R, G, 0, A).
-// - Without alpha: the slots its channels were placed at, in slot order (Y,
-//   R+G, RGB), then the unused slots for channels Hio does not read.
-inline ExrLayout ExrLayoutOf(int channels, std::optional<std::vector<std::string>> const& names)
-{
-    ExrLayout layout;
-    layout.channels = channels;
-    if (!names) return layout;
-    // nanoexr places channels in the file's order, which OpenEXR sorts by name.
-    std::vector<std::string> sorted = *names;
-    std::sort(sorted.begin(), sorted.end());
-    std::array<bool, 4> placed = {false, false, false, false};
-    for (std::string const& name : sorted)
-        if (const int slot = ExrSlotOfName(name, placed[0]); slot >= 0) placed[size_t(slot)] = true;
-    if (placed[3]) {
-        if (channels == 1) {
-            layout.slots = {3, 0, 1, 2};
-        } else if (channels == 2) {
-            const int grey = placed[0] ? 0 : placed[1] ? 1 : placed[2] ? 2 : -1;
-            layout.slots = {grey, 3, 1, 2};
-        } else {
-            layout.channels = 4;
-            for (int slot = 0; slot < 3; ++slot) layout.slots[size_t(slot)] = placed[size_t(slot)] ? slot : -1;
-            layout.slots[3] = 3;
-        }
-        return layout;
-    }
-    int n = 0;
-    for (int slot = 0; slot < 4; ++slot)
-        if (placed[size_t(slot)]) layout.slots[size_t(n++)] = slot;
-    for (int slot = 0; slot < 4 && n < 4; ++slot)
-        if (!placed[size_t(slot)]) layout.slots[size_t(n++)] = slot;
-    return layout;
-}
 } // namespace hio_detail
 #endif
 
@@ -259,7 +142,7 @@ inline std::optional<HioDecodedImage> DecodeWithHio([[maybe_unused]] std::string
         if (!image) return std::nullopt;
         const int width = image->GetWidth(), height = image->GetHeight();
         const HioFormat format = image->GetFormat();
-        if (width <= 0 || height <= 0 || HioIsCompressed(format)) return std::nullopt;
+        if (width <= 0 || height <= 0 || format == HioFormatInvalid || HioIsCompressed(format)) return std::nullopt;
         const int channels = HioGetComponentCount(format);
         if (channels < 1 || channels > 4) return std::nullopt;
         OIIO::TypeDesc type;
@@ -275,47 +158,19 @@ inline std::optional<HioDecodedImage> DecodeWithHio([[maybe_unused]] std::string
         const size_t pixelBytes = HioGetDataSizeOfFormat(format);
         if (pixelBytes != type.size() * size_t(channels)) return std::nullopt;
         prism::RequireImageFits(resolvedPath, OIIO::ImageSpec(width, height, 4, type));
-        const size_t pixelCount = size_t(width) * size_t(height);
-        // Hio's OpenEXR reader places each channel at the slot its name gives
-        // (R, G, B, A; Y as red) even when fewer components are requested, so
-        // a read in the file's own layout writes the alpha of a Y+A or R+G+A
-        // file past its pixel, and for the last pixel past the reader's
-        // buffer. Four slots of the file's component type hold every named
-        // channel (a missing green or blue is a copy of the channel to its
-        // left, a missing alpha is one); the file's channels are then copied
-        // out by the names in its header (ExrLayoutOf). Hio's other readers copy
-        // only their own layout and refuse any other, so they read in it.
-        const bool fourSlots = hio_detail::ReadByOpenExr(resolvedPath);
-        const size_t readPixelBytes = fourSlots ? type.size() * 4 : pixelBytes;
-        std::vector<unsigned char> pixels(pixelCount * readPixelBytes);
+        // Read in the reader's own layout, the one every Hio reader takes.
+        std::vector<unsigned char> pixels(size_t(width) * size_t(height) * pixelBytes);
         HioImage::StorageSpec storage;
         storage.width = width;
         storage.height = height;
         storage.depth = 1;
-        storage.format = fourSlots ? HioGetFormat(4, HioGetHioType(format), /*isSRGB=*/false) : format;
+        storage.format = format;
         storage.flipped = false;  // the first row is the image's top, as in a file
         storage.data = pixels.data();
-        if (storage.format == HioFormatInvalid || HioGetDataSizeOfFormat(storage.format) != readPixelBytes ||
-            !image->Read(storage))
-            return std::nullopt;
-        int outChannels = channels;
-        if (fourSlots) {
-            const size_t component = type.size();
-            const hio_detail::ExrLayout layout =
-                hio_detail::ExrLayoutOf(channels, hio_detail::ExrChannelNames(resolvedPath));
-            outChannels = layout.channels;
-            const size_t outPixelBytes = component * size_t(outChannels);
-            std::vector<unsigned char> packed(pixelCount * outPixelBytes, 0);
-            for (size_t p = 0; p < pixelCount; ++p)
-                for (int c = 0; c < outChannels; ++c)
-                    if (const int slot = layout.slots[size_t(c)]; slot >= 0)
-                        std::memcpy(&packed[p * outPixelBytes + size_t(c) * component],
-                                    &pixels[p * readPixelBytes + size_t(slot) * component], component);
-            pixels = std::move(packed);
-        }
+        if (!image->Read(storage)) return std::nullopt;
 
-        OIIO::ImageSpec spec(width, height, outChannels, type);
-        spec.alpha_channel = outChannels == 4 ? 3 : outChannels == 2 ? 1 : -1;
+        OIIO::ImageSpec spec(width, height, channels, type);
+        spec.alpha_channel = channels == 4 ? 3 : channels == 2 ? 1 : -1;
         // Straight alpha, as Hio's readers hand it to Storm.
         if (spec.alpha_channel >= 0) spec.attribute("oiio:UnassociatedAlpha", 1);
         if (type == OIIO::TypeDesc::UINT8 || type == OIIO::TypeDesc::UINT16)
