@@ -452,7 +452,8 @@ target_link_libraries(prism_native_sampler_test PRIVATE PrismRT::core OpenImageI
 add_test(NAME prism_native_sampler_test COMMAND prism_native_sampler_test
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/textures/native_sampler_lookups.txt")
-set_tests_properties(prism_native_sampler_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# Skipped: on x86-64, the table was not checked with this OpenImageIO version.
+set_tests_properties(prism_native_sampler_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
 
 # GPU texture copies: written on first GPU use, bit-identical from the
 # .tx.exr or the decode, counted against the disk budget.

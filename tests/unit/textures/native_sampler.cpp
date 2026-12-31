@@ -7,8 +7,13 @@
 // (native_sampler_lookups.txt) pins the filter itself: when OpenImageIO's
 // lookup changes, both samplers still agree but the table no longer does.
 //
-// prism_native_sampler_test <fixtures dir> <lookup table> [--write]
-// (--write records the table from OpenImageIO).
+// prism_native_sampler_test <fixtures dir> <lookup table> [--compare | --write]
+// --compare: compare the table with any OpenImageIO version. After an update,
+// run it on x86-64; when it passes, raise the version in kPinnedTableHolds.
+// --write: record the table from OpenImageIO, after a change of its lookup that
+// the native sampler follows.
+// On x86-64 with a version the table was not checked with, the test ends as
+// skipped (77) after its other checks.
 #include "texture/texture_service.h"
 #include "core/resource_limits.h"
 
@@ -139,8 +144,10 @@ float FromHex(std::string const &text)
 // the table is not compared there; the two samplers still must agree.
 #if defined(__x86_64__) || defined(_M_X64)
 constexpr bool kPinnedTableHolds = OIIO_VERSION == 30114;
+constexpr bool kTableTarget = true;
 #else
 constexpr bool kPinnedTableHolds = false;
+constexpr bool kTableTarget = false;
 #endif
 
 struct Texture {
@@ -153,9 +160,11 @@ struct Texture {
 int main(int argc, char **argv)
 {
     try {
-        require(argc >= 3, "usage: prism_native_sampler_test <fixtures dir> <lookup table> [--write]");
+        require(argc >= 3, "usage: prism_native_sampler_test <fixtures dir> <lookup table> [--compare | --write]");
         const std::filesystem::path fixtures = argv[1], table = argv[2];
-        const bool write = argc > 3 && std::string(argv[3]) == "--write";
+        const std::string option = argc > 3 ? argv[3] : "";
+        require(option.empty() || option == "--compare" || option == "--write", "unknown option " + option);
+        const bool write = option == "--write", compare = kPinnedTableHolds || option == "--compare";
         const auto root = std::filesystem::temp_directory_path() /
             ("prism_native_sampler_test_" +
              std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -237,9 +246,12 @@ int main(int argc, char **argv)
                    "prism_native_sampler_test's fixed lookups\n";
             for (auto const &line : lines) out << line << '\n';
             require(bool(out), "cannot write the lookup table");
-        } else if (!kPinnedTableHolds) {
-            std::cout << "native sampler: pinned table not compared: it holds OpenImageIO 3.1.14's results on "
-                         "x86-64, and this build is for another target or OpenImageIO version\n";
+        } else if (!compare && kTableTarget) {
+            std::cerr << "native sampler: WARNING: pinned table NOT compared: it was checked with OpenImageIO 3.1.14 "
+                         "and this build has " << OIIO_VERSION_STRING << "; run this test with --compare\n";
+        } else if (!compare) {
+            std::cout << "native sampler: pinned table not compared: it holds the results on x86-64, and this build "
+                         "is for another target\n";
         } else {
             std::ifstream in(table);
             require(bool(in), "cannot read the lookup table " + table.string());
@@ -273,8 +285,8 @@ int main(int argc, char **argv)
         std::filesystem::remove_all(root, ignored);
         std::cout << "native sampler: " << lookups << " lookups bit-identical to OpenImageIO; "
                   << lines.size() << " pinned lookups "
-                  << (write ? "written" : kPinnedTableHolds ? "match" : "not compared") << '\n';
-        return 0;
+                  << (write ? "written" : compare ? "match" : "not compared") << '\n';
+        return kTableTarget && !write && !compare ? 77 : 0;
     } catch (std::exception const &error) {
         std::cerr << "prism_native_sampler_test: " << error.what() << '\n';
         return 1;
