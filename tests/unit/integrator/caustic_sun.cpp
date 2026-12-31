@@ -397,10 +397,15 @@ void Weights()
                     low = std::min(low, lightSide);
                     tracer.path.causticDensity = cameraSide;
                     PathRay ray;
-                    ray.ray = makeRay(e.p + e.w * ((2.0f * next() - 1.0f) * place.object), normalize(-e.w));
+                    const float3 vertex = e.p + e.w * ((2.0f * next() - 1.0f) * place.object);
+                    // The ray starts off its vertex, as from a surface that faces anywhere.
+                    SurfaceHit surface{};
+                    surface.p = vertex;
+                    surface.n_g = normalize(float3(next() - 0.5f, next() - 0.5f, next() - 0.5f));
+                    ray.ray = makeRay(offsetRayOrigin(surface, -e.w), normalize(-e.w));
                     ray.footprint = emptyFootprint();
                     const TestHit escaped = tracer.backend.intersect(ray);
-                    const float3 found = tracer.crossedLights(ray, infinity(), true, false, true, 1.0f, 1.0f, ~0u, ray.ray.origin,
+                    const float3 found = tracer.crossedLights(ray, infinity(), true, false, true, 1.0f, 1.0f, ~0u, vertex,
                                                               false, 1u, escaped, false);
                     if (e.delta) {
                         Check(found.x == 0.0f, name + ": a camera path finds a parallel light");

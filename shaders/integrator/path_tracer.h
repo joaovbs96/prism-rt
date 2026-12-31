@@ -1109,8 +1109,10 @@ struct PathTracer {
                 if (causticRound) {
 #if PRISM_FEATURE_CAUSTIC_SUN
                     // A distant light has no point that the segment reaches:
-                    // any point of the segment's line stands for it.
-                    float3 y = ray.ray.origin;
+                    // the vertex it left stands for the segment's line. Not the
+                    // ray's origin, which lies off the surface: far from the
+                    // origin of the scene by more than the size of small glass.
+                    float3 y = from;
                     if (light.info.x != kLightDistant) y = ray.ray.origin + ray.ray.direction * crossing.t;
                     const float caustic = causticLightWeight(i, light, y, -normalize(ray.ray.direction));
 #elif PRISM_FEATURE_CAUSTIC_AIM
@@ -2013,7 +2015,7 @@ struct PathTracer {
     // An analytic light the path's segment crossed at y: the hit's weight if
     // the caustic pass weighs the path; -1 otherwise. w: the direction in
     // which a light path leaves y along the segment (crossings without a
-    // vertex keep it). Distant lights: y is any point of the segment.
+    // vertex keep it). Distant lights: y is any point of the segment's line.
 #if PRISM_FEATURE_CAUSTIC_AIM
     float causticLightWeight(uint index, LightRecord light, float3 y, float3 w)
 #else
