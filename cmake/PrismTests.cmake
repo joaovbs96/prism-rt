@@ -787,6 +787,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/caustic.cpp")
     target_link_libraries(prism_caustic_test PRIVATE PrismRT::core)
     add_test(NAME prism_caustic_test COMMAND prism_caustic_test)
 endif()
+# The channel bands of the wavelengths dispersive glass refracts with (shaders/integrator/dispersion.h).
+add_executable(prism_dispersion_bands_test tests/unit/integrator/dispersion.cpp)
+target_link_libraries(prism_dispersion_bands_test PRIVATE PrismRT::core)
+add_test(NAME prism_dispersion_bands_test COMMAND prism_dispersion_bands_test)
 # The spheres its light paths are aimed at (src/device/caustic_scene.h).
 add_executable(prism_caustic_targets_test tests/unit/devices/caustic_targets_test.cpp)
 target_link_libraries(prism_caustic_targets_test PRIVATE PrismRT::core)
