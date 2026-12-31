@@ -106,10 +106,12 @@ REQUIRED_TESTS: dict[str, tuple[str, ...]] = {
 OPENEXR_REASON = "it tests OpenEXR older than 3.2, and CI builds a newer one"
 SINGLE_RUNTIME_REASON = "it reads the import tables of Windows DLLs"
 WHEEL_REASON = "the build's OpenUSD has Python, which a wheel cannot carry"
+SAMPLER_REASON = "its table was made with an older OpenImageIO; tools/ci/compare_sampler_table.py compares it in this trial"
 ALLOWED_SKIPS: dict[str, dict[str, str]] = {
     "windows": {
         "prism_exr_dwa_older_openexr_test": OPENEXR_REASON,
         "prism_mdl_locale_thread_test": "Windows has no locale of a single thread (uselocale)",
+        "prism_native_sampler_test": SAMPLER_REASON,
         "prism_python_wheel_install": WHEEL_REASON,
     },
     "macos": {
@@ -122,6 +124,7 @@ ALLOWED_SKIPS: dict[str, dict[str, str]] = {
         "prism_exr_dwa_older_openexr_test": OPENEXR_REASON,
         "prism_mdl_locale_global_test": "the image has no locale with a decimal comma",
         "prism_mdl_locale_thread_test": "the image has no locale with a decimal comma",
+        "prism_native_sampler_test": SAMPLER_REASON,
         "prism_single_runtime_test": SINGLE_RUNTIME_REASON,
     },
 }

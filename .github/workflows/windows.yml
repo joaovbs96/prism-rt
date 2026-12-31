@@ -988,6 +988,16 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      # The CPU tests skip the sampler's pinned table with a new OpenImageIO. Late, so that a table
+      # that no longer holds fails the run and hides no other result; after the logs, which it replaces.
+      - name: Compare the sampler's pinned table
+        if: ${{ !cancelled() }}
+        run: |
+          . ./prism_env.ps1
+          $env:PRISM_DISABLE_VULKAN = "1"
+          python -I tools/ci/compare_sampler_table.py build --config RelWithDebInfo
+          if ($LASTEXITCODE) { throw "the sampler's pinned table does not hold, or was not compared" }
+
       # This run uploads no wheels, so the job wheel-test cannot get them: the other CPythons test
       # them here. Last, because setup-python changes the job's Python.
       - uses: ./.github/actions/wheel-test

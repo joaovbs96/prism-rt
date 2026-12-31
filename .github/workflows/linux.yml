@@ -328,3 +328,9 @@ jobs:
             ${{ env.OUT }}/logs
             ${{ env.OUT }}/test-logs
           retention-days: 7
+      # The CPU tests skip the sampler's pinned table with a new OpenImageIO.
+      - name: Compare the sampler's pinned table
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: |
+          podman run --rm prismrt-manylinux:prism-usdview \
+            python3 -I /src/prismrt/tools/ci/compare_sampler_table.py /build
