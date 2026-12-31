@@ -228,6 +228,7 @@ std::shared_ptr<const CpuSceneState> CpuDevice::AimedScene(SceneManager& scene,
         auto aimed = std::make_shared<CpuSceneState>(*state);
         if (!targets->empty() && asuint(targets->front().w) != 0u)
             aimed->causticChoice = std::make_shared<const CausticChoice>(ChooseCausticLights(state->lights->records, *targets));
+        aimed->causticPathsPerSample = CausticPathsPerSample(state->lights->records, *targets);
         if (!targets->empty()) aimed->causticAim = std::make_shared<const std::vector<float4>>(std::move(*targets));
         m_aimed = std::move(aimed);
         m_aimOf = state;
@@ -318,9 +319,8 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
         // Progress: the round's traced pixel-samples, added once per row.
         const uint64_t roundWork = uint64_t(active.Count()) * uint64_t(next - done);
         std::atomic<uint64_t> roundDone{0};
-        // The caustic pass traces one light path per pixel of the round and
-        // sample index.
-        if (caustic) settings.causticPaths = uint(active.Count());
+        // The caustic pass traces its light paths once per sample index.
+        if (caustic) settings.causticPaths = uint(CausticPathCount(active.Count(), state->causticPathsPerSample));
         tbb::parallel_for(0, height, [&](int y) {
             if (cancelled()) return;
             profiling::Attach rowProfile;
@@ -360,7 +360,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
         if (caustic) {
             for (int sample = done; sample < next; ++sample) {
                 TraceCausticRound(scene, *state, camera, settings, unsigned(width), unsigned(height),
-                                  unsigned(sample), active.Count(), request.seed, active.Mask(), causticFilm,
+                                  unsigned(sample), settings.causticPaths, request.seed, active.Mask(), causticFilm,
                                   cancelled);
                 if (cancelled()) return {};
                 tbb::parallel_for(0, height, [&](int y) {
@@ -476,8 +476,8 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
         request.shading.pixelCenters, ShaderPixelFilter(request.shading.pixelFilter),
         request.shading.nee.separateDome, uint(request.shading.nee.rouletteMode),
         uint(std::max(4, request.shading.nee.sobolGroups)), request.shading.nee.domeFolding};
-    // The caustic pass: one light path per pixel the pass traces, all traced
-    // before the tiles and added to their pixels.
+    // The caustic pass: at most one light path per pixel the pass traces
+    // (CausticPathCount), all traced before the tiles and added to their pixels.
     const bool caustic = request.traceColor && !request.tiles.empty() &&
                          CausticFrame(scene, *state, camera, motion, request.shading.pixelCenters,
                                       request.lightAovs != nullptr && !request.lightAovGuidesOnly);
@@ -495,6 +495,7 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
                     causticPaths += causticTraced[pixel] == 0;
                     causticTraced[pixel] = 1;
                 }
+        causticPaths = CausticPathCount(causticPaths, state->causticPathsPerSample);
         settings.causticPaths = uint(causticPaths);
         settings.causticMass = CausticMass(*state);
         settings.causticDebug = CausticDebugMode();

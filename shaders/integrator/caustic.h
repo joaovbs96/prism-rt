@@ -297,10 +297,17 @@ inline float causticLightDensity(LightRecord light, float eligibleMass)
 // probability where light reaches smooth surfaces.
 // ---------------------------------------------------------------------------
 
-// The least share of unaimed emission: where every target is aimed at, and
-// where one is too wide to be.
+// The least share of unaimed emission, and of aimed emission where a target is
+// fully lit.
 static const float kCausticAimBase = 0.125f;
-static const float kCausticAimWideBase = 0.5f;
+static const float kCausticAimLeastShare = 0.03125f;
+// The part of a light's emission that a surface too wide to aim at is taken to receive.
+static const float kCausticAimWideFlux = 0.5f;
+// The least weight of a lit target in a list of N, times N: this part of all
+// the targets' light.
+static const float kCausticAimFloor = 0.0625f;
+// What an aimed light path costs, in unaimed ones (causticAimPaths).
+static const float kCausticAimCost = 4.0f;
 // The squared sine of a cone's half angle from which its target counts less,
 // and from which it is not aimed at (45 degrees; and from inside).
 static const float kCausticAimNarrow = 0.25f;
@@ -406,13 +413,14 @@ inline CausticAimTerm causticAimTerm(float4 target, float3 y, float3 n, uint emi
 // The sums over the targets seen from one point.
 struct CausticAimSums {
     float cones;  // of lit h
+    float lits;   // of lit
     float lit;    // the largest
     float wide;   // the largest
 };
 
 inline CausticAimSums causticAimStart(uint leftOut)
 {
-    const CausticAimSums s = {0.0f, 0.0f, leftOut != 0u ? 1.0f : 0.0f};
+    const CausticAimSums s = {0.0f, 0.0f, 0.0f, leftOut != 0u ? 1.0f : 0.0f};
     return s;
 }
 
@@ -420,26 +428,39 @@ inline CausticAimSums causticAimAdd(CausticAimSums s, CausticAimTerm t)
 {
     CausticAimSums r;
     r.cones = s.cones + t.lit * t.h;
+    r.lits = s.lits + t.lit;
     r.lit = max(s.lit, t.lit);
     r.wide = max(s.wide, t.wide);
     return r;
 }
 
-// alpha: the cones' solid angle over that of unaimed emission, at least the
-// base share, and up to 1 as the last target fades out.
+// alpha: by the light the targets and the surfaces too wide to aim at receive
+// from unaimed emission, at least the cones' solid angle over that of unaimed
+// emission and the base share, and up to 1 as the targets fade out or the
+// light hardly shines there.
 inline float causticAimAlpha(CausticAimSums s, uint emits)
 {
     if (!(s.cones > 0.0f)) return 1.0f;
     const float share = 2.0f * kPi * s.cones * causticEmitDensity(emits);
-    const float base = kCausticAimBase + (kCausticAimWideBase - kCausticAimBase) * s.wide;
-    const float alpha = clamp(share, base, 1.0f);
-    return 1.0f - (1.0f - alpha) * min(1.0f, 16.0f * s.lit);
+    const float wide = kCausticAimWideFlux * s.wide;
+    const float alpha = min(max(max(share, kCausticAimBase), wide / (wide + share)), 1.0f - kCausticAimLeastShare);
+    return 1.0f - (1.0f - alpha) * s.lit;
 }
+
+// The light paths per camera sample where `aimed` of them are aimed: as many
+// as cost what one unaimed path does.
+inline float causticAimPaths(float aimed) { return 1.0f / (1.0f + (kCausticAimCost - 1.0f) * aimed); }
 
 inline bool causticAimInside(CausticAimTerm t, float3 w)
 {
     const float3 across = cross(w, t.v);
     return dot(w, t.v) > 0.0f && dot(across, across) <= t.r2;
+}
+
+// Added to every target's h where one is picked.
+inline float causticAimLeastWeight(CausticAimSums s, uint targets)
+{
+    return kCausticAimFloor * s.cones / float(targets);
 }
 
 // The frame of a pair's cells about the cone's axis: fixed by a coordinate
@@ -521,7 +542,8 @@ inline float causticAimDensity(PRISM_IN(Backend) backend, uint emits, uint light
     const uint targets = backend.causticAimTargets();
     if (targets == 0u) return emitted;
     CausticAimSums sums = causticAimStart(asuint(backend.causticAimEntry(0u).z));
-    float within = 0.0f;
+    float within = 0.0f;  // of the targets picked by their light
+    float floors = 0.0f;  // of those picked evenly
     for (uint i = 0u; i < targets; ++i) {
         const CausticAimTerm t = causticAimTerm(backend.causticAimEntry(1u + i), y, n, emits);
         sums = causticAimAdd(sums, t);
@@ -534,11 +556,14 @@ inline float causticAimDensity(PRISM_IN(Backend) backend, uint emits, uint light
             share *= float(kCausticAimCells) * backend.causticAimEntry(pair.z + cell).z;
         }
         within += share;
+        floors += share / t.h;
     }
     const float alpha = causticAimAlpha(sums, emits);
     const float cosine = emits == kCausticEmitsAround ? 1.0f : abs(dot(w, n));
     if (!(alpha < 1.0f) || !(cosine > 0.0f)) return emitted;
-    return alpha * emitted + (1.0f - alpha) * within / (2.0f * kPi * sums.cones * cosine);
+    const float least = causticAimLeastWeight(sums, targets);
+    return alpha * emitted +
+           (1.0f - alpha) * (within + least * floors) / (2.0f * kPi * (sums.cones + least * sums.lits) * cosine);
 }
 
 // causticLightDensity of a light path whose direction has the density
@@ -758,14 +783,15 @@ inline CausticEmission sampleCausticAimed(PRISM_IN(Backend) backend, LightRecord
         e = sampleCausticEmission(light, up, ud, choice / alpha);
     } else {
         // The target, by the light it receives.
-        const float place = (choice - alpha) / (1.0f - alpha) * sums.cones;
+        const float least = causticAimLeastWeight(sums, targets);
+        const float place = (choice - alpha) / (1.0f - alpha) * (sums.cones + least * sums.lits);
         float before = 0.0f;
         uint target = 0u;
         for (uint j = 0u; j < targets; ++j) {
             const CausticAimTerm t = causticAimTerm(backend.causticAimEntry(1u + j), e.p, e.n, emits);
             if (!(t.lit > 0.0f)) continue;
             target = j;
-            before += t.lit * t.h;
+            before += t.lit * (t.h + least);
             if (place < before) break;
         }
         const CausticAimTerm t = causticAimTerm(backend.causticAimEntry(1u + target), e.p, e.n, emits);

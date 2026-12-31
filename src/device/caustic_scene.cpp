@@ -931,6 +931,48 @@ std::atomic<uint64_t> gTargetBuilds{0};
 uint64_t CausticTargetBuilds() { return gTargetBuilds.load(std::memory_order_relaxed); }
 uint64_t CausticGroupVisits() { return gGroupVisits.load(std::memory_order_relaxed); }
 
+float CausticPathsPerSample(std::vector<LightRecord> const& lights, std::vector<float4> const& aim)
+{
+    const uint targets = aim.empty() ? 0u : asuint(aim[0].x);
+    if (targets == 0u) return 1.0f;
+    const uint suns = asuint(aim[0].w);
+    const double sunShare = suns != 0u ? double(aim[suns].y) : 1.0;
+    auto part = [&](LightRecord const& light) {
+        if (!causticLightEligible(light)) return 0.0;
+        return double(light.n.w) * (light.info.x == kLightDistant ? sunShare : 1.0);
+    };
+    double mass = 0.0;
+    for (LightRecord const& light : lights) mass += part(light);
+    if (!(mass > 0.0)) return 1.0f;
+    // As many points for each light as its part of the paths, and as many in
+    // all for any number of lights: emissive meshes have very many triangles.
+    constexpr int kPoints = 1024;
+    Uniform next;
+    int point = 0;
+    double before = 0.0, aimed = 0.0;
+    for (LightRecord const& light : lights) {
+        before += part(light);
+        for (; point < kPoints && (double(point) + 0.5) / kPoints * mass < before; ++point) {
+            const float u0 = next();
+            const float u1 = next();
+            const float side = next();
+            if (light.info.x == kLightDistant) continue;
+            const uint emits = causticEmits(light);
+            const CausticEmission e = sampleCausticEmission(light, float2(u0, u1), float2(0.5f, 0.5f), side);
+            CausticAimSums sums = causticAimStart(asuint(aim[0].z));
+            for (uint i = 0u; i < targets; ++i) sums = causticAimAdd(sums, causticAimTerm(aim[1u + i], e.p, e.n, emits));
+            aimed += 1.0 - double(causticAimAlpha(sums, emits));
+        }
+    }
+    return causticAimPaths(float(aimed / kPoints));
+}
+
+size_t CausticPathCount(size_t pixels, float perSample)
+{
+    if (pixels == 0) return 0;
+    return std::clamp(size_t(std::ceil(double(pixels) * double(perSample))), size_t(1), pixels);
+}
+
 std::vector<float4> CausticTargets(SceneManager& scene, std::vector<LightRecord> const& lights, bool cells,
                                    CausticStop const& stop)
 {

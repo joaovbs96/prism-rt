@@ -84,6 +84,17 @@ struct CausticChoice {
 };
 PRISM_INTERNAL_API CausticChoice ChooseCausticLights(std::vector<LightRecord> const& lights, std::vector<float4> const& aim);
 
+// The light paths of a round per camera sample, for lights whose paths are
+// aimed with the list `aim`: an aimed path costs more than one that leaves the
+// scene, so fewer are traced (causticAimPaths). From the lights and the list
+// alone, never from a clock: the same scene gives the same image. The paths of
+// distant lights count as unaimed.
+PRISM_INTERNAL_API float CausticPathsPerSample(std::vector<LightRecord> const& lights, std::vector<float4> const& aim);
+
+// The light paths of a round that traces `pixels` pixels, at least one. Both
+// ends of a path weigh with this number (SampleSettings::causticPaths).
+PRISM_INTERNAL_API size_t CausticPathCount(size_t pixels, float perSample);
+
 // Fills lights.causticAlias and causticMass from the eligible records, for
 // light paths without a list (ChooseCausticLights); false (and both empty):
 // there are none.

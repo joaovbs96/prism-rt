@@ -334,6 +334,8 @@ The pass needs at least one smooth mirror or smooth glass material. Smooth dispe
 
 The clamps limit the brightest channel of a contribution, and a path of one wavelength is brighter in some channels than in others. With a clamp set, the colours behind dispersive glass and in its caustics are therefore darkened earlier than white light.
 
+On the CPU the pass traces fewer light paths where it can aim them at smooth objects. Each of them then carries more light, so a clamp can take more of these caustics there than on Vulkan and Metal.
+
 With `on`, a scene that does not use the pass prints a warning with the reason. On the CPU, so does a frame that skips the pass for one of the reasons above; Vulkan and Metal skip it in those cases without the warning. `auto` decides alike, without the warning.
 
 ## Transparent background

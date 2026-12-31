@@ -47,6 +47,8 @@ struct CpuSceneState {
     std::shared_ptr<const std::vector<float4>> causticAim;
     // Its choice of lights with that list; null: the light table's (LightTable::causticAlias).
     std::shared_ptr<const CausticChoice> causticChoice;
+    // The caustic pass's light paths per camera sample (CausticPathsPerSample).
+    float causticPathsPerSample = 1.0f;
     // A blurring render's motion layer (its light table leaves the moving
     // emitters out); null: the static scene.
     std::shared_ptr<const prism::motion::Layer> motion;
