@@ -101,7 +101,7 @@ MDL has one IOR per material. The repair makes every input that reads the IOR ev
 n(l) = ior + (ior - 1) * (1/l^2 - 1/l_d^2) / (V * (1/l_F^2 - 1/l_C^2))
 ```
 
-`V` is the Abbe number: `20 / dispersion` for glTF, and `abbe_number / scale` for OpenPBR. The wavelength `l` is the scene data `prism:dispersion_wavelength`. `shaders/integrator/dispersion.h` selects it from the three channel bands and weights the channels with one-sample MIS.
+`V` is the Abbe number: `20 / dispersion` for glTF, and `abbe_number / scale` for OpenPBR. The wavelength `l` is the scene data `prism:dispersion_wavelength`. `shaders/integrator/dispersion.h` selects it from the three channel bands and weights the channels with one-sample MIS. The bands are the colour matching functions of ACEScg from 400 to 700 nm, without their negative parts, on a grid of 5 nm with linear interpolation (`tools/dispersion_bands.py`), so the spectrum behind a prism has no steps.
 
 ## Energy loss of layered dielectric transmission
 

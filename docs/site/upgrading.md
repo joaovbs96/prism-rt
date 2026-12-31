@@ -96,6 +96,7 @@ The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared 
 | Leaves and other cutouts look different from far away | Fixes: their opacity is no longer filtered, and texels that the cutout removes have no part in the colour | No switch |
 | Textures whose size is not a power of two look different from far away | Fix: the small mip levels average the whole texture | No switch |
 | Rare very bright pixels in smooth glass are gone | Fix | No switch |
+| Dispersive glass has slightly different colours, and the spectrum behind a prism has no hard lines | Fix: the wavelengths follow smooth bands | No switch |
 | Light through rough solid glass is brighter, as are lamps inside it or behind one sheet of it | Fix: it was too dark, by up to the square of the glass's IOR | No switch |
 | Subsurface and other dense scattering materials (skin, wax, milk) are brighter and cleaner, and a sample takes longer | Fix: light was lost, with colour casts and fireflies | No switch |
 | A USD light in a `PointInstancer` prototype or a native instance lights the scene once per visible instance | Fix | No switch |
