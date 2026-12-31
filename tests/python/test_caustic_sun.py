@@ -3,7 +3,7 @@ shaders/integrator/caustic.h) through a session: with a wide one the image is
 the path tracer's, wherever the scene lies, in small and large units, on a
 ground much larger than the glass and behind a pane with cutouts; one without
 a size, which no camera path finds, doubles the light where a perfect mirror
-sends it. CPU only."""
+sends it; and edits of the scene leave nothing of the state before. CPU only."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import prismrt as prism
+from conftest import cpu_session
 from test_caustic import assert_consistent, block_stats, render
 
 usd = pytest.importorskip("prismrt.usd")
@@ -138,6 +139,93 @@ def test_a_far_away_object_changes_nothing(renderer, variant):
     assert near.std(ddof=1) / np.sqrt(len(near)) < 0.01 * near.mean()
     # The same light paths, which agree far better than their noise.
     assert abs(away.mean() / near.mean() - 1.0) < 0.005, (near.mean(), away.mean())
+
+
+GLASS = """<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <open_pbr_surface name="surface" type="surfaceshader">
+    <input name="base_weight" type="float" value="0" />
+    <input name="specular_ior" type="float" value="1.5" />
+    <input name="specular_roughness" type="float" value="0" />
+    <input name="transmission_weight" type="float" value="1" />
+  </open_pbr_surface>
+  <surfacematerial name="Glass" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface" />
+  </surfacematerial>
+</materialx>"""
+
+
+def sun_over_glass(renderer, state):
+    """A glass ball at the height `ball` over a floor under a sun of the size `angle` and
+    the strength `sun`, with a lamp of the strength `lamp` (0: none)."""
+    scene = renderer.create_scene()
+    scene.add_material(diffuse=(0.5, 0.5, 0.5), name="white")
+    scene.add_material(mtlx_string=GLASS, name="glass")
+    scene.add_mesh(np.array([[-3, 0, -3], [-3, 0, 3], [3, 0, 3], [3, 0, -3]], np.float32),
+                   indices=np.array([0, 1, 2, 3], np.int32), counts=np.array([4], np.int32), name="floor")
+    scene.add_instance("floor", materials=["white"])
+    scene.add_spheres([[0, 0, 0]], [0.4], name="ball")
+    scene.add_instance("ball", prism.translate(0, state["ball"], 0), materials=["glass"], name="placed")
+    above = prism.look_at((0, 8, 0), (0, 0, 0), up=(0, 0, -1))
+    scene.add_light("distant", transform=above, angle=state["angle"], intensity=state["sun"], normalize=True, name="sun")
+    if state["lamp"]:
+        add_lamp(scene, state["lamp"])
+    scene.add_camera(camera_to_world=above, focal_length=60, near_clip=0.1, far_clip=100,
+                     name="camera")
+    return scene
+
+
+def add_lamp(scene, intensity):
+    scene.add_light("sphere", transform=prism.translate(1.5, 2, 0), radius=0.2, intensity=intensity, name="lamp")
+
+
+def test_edits_match_a_fresh_scene(renderer):
+    # What the light paths start from belongs to a state of the scene: its box,
+    # the discs around its glass and the lights' shares.
+    options = dict(camera="camera", samples=16, seed=1, indirect_clamp=0.0, width=32, height=32)
+
+    def session_of(scene, caustic="on"):
+        nee = prism.NeeSettings()
+        nee.caustic_pass = caustic
+        return cpu_session(renderer, scene, nee=nee, **options)
+
+    def image(session):
+        return np.array(session.render().aovs["color"])
+
+    state = dict(ball=0.6, angle=10.0, sun=3.0, lamp=0.0)
+    scene = sun_over_glass(renderer, state)
+    scene.commit()
+    session = session_of(scene)
+    before = image(session)
+    assert before[..., :3].mean() > 0.1 and not np.array_equal(before, image(session_of(scene, "off"))), "no light paths"
+    for what, change in [
+        ("the glass leaves the box the scene had", dict(ball=3.0)),
+        ("and comes back", dict(ball=0.8)),
+        ("a wider sun", dict(angle=30.0)),
+        ("a stronger sun", dict(sun=9.0)),
+        ("a lamp", dict(lamp=20.0)),
+        ("a weaker sun beside the lamp", dict(sun=0.5)),
+        ("the glass moves beside the lamp", dict(ball=1.5)),
+        ("a narrow sun", dict(angle=0.0)),
+        ("no lamp", dict(lamp=0.0)),
+        ("all at once", dict(ball=0.6, angle=20.0, sun=2.0, lamp=5.0)),
+    ]:
+        if change.get("lamp") and not state["lamp"]:
+            add_lamp(scene, change["lamp"])
+        elif "lamp" in change and not change["lamp"]:
+            scene.remove("lamp")
+        state.update(change)
+        if "ball" in change:
+            scene.set_transform("placed", prism.translate(0, state["ball"], 0))
+        if "angle" in change or "sun" in change:
+            scene.update_light("sun", angle=state["angle"], intensity=state["sun"])
+        scene.commit()
+        after = image(session)
+        assert not np.array_equal(before, after), f"{what}: nothing changed"
+        fresh = sun_over_glass(renderer, state)
+        fresh.commit()
+        assert np.array_equal(after, image(session_of(fresh))), f"{what}: not the image of a scene built fresh"
+        before = after
 
 
 MIRROR = '''#usda 1.0
