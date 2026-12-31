@@ -108,6 +108,21 @@ The `cpu` device runs on all three. PrismRT uses the GPU if it can, else the CPU
 - Security problems: report them privately, as [SECURITY.md](SECURITY.md) describes.
 - Citation: [CITATION.cff](CITATION.cff).
 
+## Related repositories
+
+Parts of the PrismRT project live in repositories of their own, to keep this one small and well organized:
+
+- [prism-rt-viewer](https://github.com/joaovbs96/prism-rt-viewer): PrismRT Viewer, the desktop app.
+- [prism-rt-samples](https://github.com/joaovbs96/prism-rt-samples): the sample scenes and materials.
+- [prism-rt-images](https://github.com/joaovbs96/prism-rt-images): the full-size images and animations of the website.
+- [prism-rt-deps](https://github.com/joaovbs96/prism-rt-deps): ready-made builds of the third-party libraries that PrismRT uses.
+
+These also work without PrismRT:
+
+- [hydra-viewport-ipc](https://github.com/joaovbs96/hydra-viewport-ipc): adds an OpenUSD viewport to Electron and Rune desktop apps. PrismRT Viewer is built on it.
+- [memtex](https://github.com/joaovbs96/memtex): gives textures to OpenUSD, Hydra and MaterialX straight from memory, without files. PrismRT can [read them](https://joaovbs96.github.io/prism-rt/in_memory_textures/).
+- [usd-pbrt](https://github.com/joaovbs96/usd-pbrt) and [usd-mitsuba](https://github.com/joaovbs96/usd-mitsuba): OpenUSD plug-ins that open pbrt-v4 and Mitsuba 3 scenes. They share [usd-scene-import-core](https://github.com/joaovbs96/usd-scene-import-core).
+
 ## Licence and credits
 
 - The code is licensed under the Apache License, Version 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
