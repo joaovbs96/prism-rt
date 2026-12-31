@@ -424,8 +424,7 @@ jobs:
     timeout-minutes: 350
     permissions:
       contents: read
-      id-token: write # the build provenance of the packages and wheels
-      attestations: write
+      actions: read # another run's dependency bundle
     env:
       # Not on main or a tag, whose files a release publishes: these runs
       # compile every shader of the pack.
@@ -458,6 +457,11 @@ jobs:
         run: |
           python tools/check_deps.py
           if ($LASTEXITCODE) { throw "the repository disagrees with tools/deps.json" }
+      # Early, so that a mistake in these calls shows long before the picture check.
+      - name: OpenGL pixel formats of this machine
+        run: |
+          python -c "import sys; sys.path.insert(0, 'tools'); import check_package_pictures as c; print([hex(f) for f in c.pixel_formats()], c.only_own_opengl())"
+          if ($LASTEXITCODE) { throw "the pixel formats cannot be read" }
       - name: Fetch the sample scenes
         run: |
           python tools/ci/retry.py -- python tools/fetch_samples.py
@@ -704,6 +708,14 @@ jobs:
             --retry-failed
           if ($LASTEXITCODE) { throw "ctest failed" }
 
+      - name: Test the folders outside ASCII
+        if: ${{ !inputs.full-tests }}
+        run: |
+          . ./prism_env.ps1
+          $env:PRISM_DISABLE_VULKAN = "1"
+          ctest --test-dir build -C RelWithDebInfo -R "^prism_python_non_ascii_folder$" --output-on-failure --timeout 900
+          if ($LASTEXITCODE) { throw "ctest failed" }
+
       # The wheels from a second build against the OpenUSD without Python
       # (and the scene plugins built against it): the Python package, prism
       # and prism_usd only, no Hydra delegate. tools/build_wheel.py fails if a
@@ -768,6 +780,21 @@ jobs:
           python tests/python/wheel_install_test.py --wheel-dir "$env:OUT\wheels" --build-dir build `
             --compare build\hydra\plugin\prism_compare_images.exe --work-dir "$env:OUT\wheel-test"
           if ($LASTEXITCODE) { throw "wheel install test failed" }
+
+      # What OpenUSD's shader registry finds in the folder of the test above.
+      - name: MaterialX libraries of the installed wheels
+        if: failure()
+        run: |
+          $python = Get-ChildItem "$env:OUT\wheel-test" -Recurse -Filter python.exe |
+            Where-Object { $_.Directory.Name -eq "Scripts" } | Select-Object -First 1
+          if (-not $python) { "no environment to look at"; exit 0 }
+          Get-ChildItem $python.Directory.Parent.FullName -Recurse -Directory -Filter libraries | ForEach-Object {
+            "$($_.FullName): $((Get-ChildItem $_.FullName -Recurse -File).Count) files" }
+          $env:TF_DEBUG = "SDR_PARSING SDR_DISCOVERY"
+          $code = "import prismrt as p, prismrt.usd; s = p.Renderer(disable_vulkan=True).create_scene(); " +
+            "p.usd.load(s, 'assets/scenes/CornellBox.usda'); s.commit(); print([d.message for d in s.diagnostics()])"
+          & $python.FullName -I -c $code 2>&1 | Select-Object -Last 120
+          exit 0
 
       # PrismRT Viewer and its Hydra host at the commits tools/deps.json pins,
       # against this build and its OpenUSD.
@@ -878,46 +905,79 @@ jobs:
           python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER" `
             --viewer $env:VIEWER_FOLDER --out "$env:OUT\pictures" --allow-not-run "desktop/*"
           if ($LASTEXITCODE) { throw "a program of the packages does not show the right picture" }
+
+      # The same programs with a software graphics driver (Mesa): its OpenGL lies beside usdview's Python in a
+      # second copy of the package, and nowhere else: PyOpenGL takes the first on PATH, which must be the
+      # one that the window uses. Its Vulkan device is named by the loader's variable.
+      - name: Get a software graphics driver
+        run: |
+          $mesa = "$env:RUNNER_TEMP\mesa"
+          New-Item -ItemType Directory $mesa | Out-Null
+          $files = @{
+            "mesa-llvmpipe-x64-26.3.3.7z" = "4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47"
+            "mesa-lavapipe-x64-26.3.3.7z" = "84cc781ee8dffac2caa06d8df2df259db88c4bd23e71d93b8b5af55ecff3954a"
+          }
+          foreach ($name in $files.Keys) {
+            Invoke-WebRequest "https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/$name" -OutFile "$mesa\$name"
+            if ((Get-FileHash "$mesa\$name" -Algorithm SHA256).Hash -ne $files[$name]) { throw "$name has another checksum" }
+            7z x "$mesa\$name" "-o$mesa" -y | Out-Null
+            if ($LASTEXITCODE) { throw "cannot unpack $name" }
+          }
+          $copy = "$env:RUNNER_TEMP\package with driver"
+          Copy-Item "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER" $copy -Recurse
+          Copy-Item "$mesa\opengl32.dll" "$copy\python"
+      - name: Check the pictures with the software driver
+        timeout-minutes: 40
+        run: |
+          python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package with driver" `
+            --out "$env:OUT\pictures-driver" --limit 600 --allow-not-run "*/prism_viewer-*"
+          if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
+      # OpenUSD's own tasks draw the previews: without a graphics card they go through host memory, with a reason.
+      - name: Check moving previews with the software driver
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          $env:FAST_PATH_NO_PAUSE = "1"
+          & cmd.exe /d /c "tests\windows_trial\fast_path.bat" "$env:RUNNER_TEMP\package with driver" --unattended `
+            --expect host --slow 4 --minutes 2 --out "$env:OUT\pictures-moving"
+          if ($LASTEXITCODE) { throw "a check of the moving previews failed ($LASTEXITCODE)" }
+      - name: Collect the facts about the computer
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\windows_trial\collect.ps1 -Root "$env:RUNNER_TEMP"
+          $made = Get-ChildItem ([Environment]::GetFolderPath("DesktopDirectory")) -Directory -Filter "PrismRT-test-*"
+          if (-not $made) { throw "collect.ps1 made no folder" }
+          Copy-Item $made.FullName "$env:OUT\pictures-collected" -Recurse
+      - name: Check the pictures on the software Vulkan device
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 40
+        run: |
+          # The Vulkan loader ignores the variable in elevated programs, which read the registry instead.
+          $drivers = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+          $icd = "$env:RUNNER_TEMP\mesa\lvp_icd.x86_64.json"
+          if (-not (Test-Path $drivers)) { New-Item $drivers -Force | Out-Null }
+          New-ItemProperty $drivers -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
+          try {
+            python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package with driver" --gpu --only "*/usdview-gpu" `
+              --out "$env:OUT\pictures-vulkan" --limit 1500 --env "VK_DRIVER_FILES=$icd"
+            if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
+          } finally {
+            Remove-ItemProperty $drivers -Name $icd
+          }
       - name: Keep the pictures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pictures-windows
           path: |
-            ${{ env.OUT }}\pictures
-            !${{ env.OUT }}\pictures\cache
+            ${{ env.OUT }}\pictures*
+            !${{ env.OUT }}\pictures*\cache
           retention-days: 14
           if-no-files-found: ignore
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: package-windows
-          path: |
-            ${{ env.ZIP }}
-            ${{ env.VIEWER_ZIP }}
-            ${{ env.VIEWER_SETUP }}
-          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
-          compression-level: 0 # the packages are already compressed
-          if-no-files-found: error
-      - name: Attest the provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            ${{ env.ZIP }}
-            ${{ env.VIEWER_ZIP }}
-            ${{ env.VIEWER_SETUP }}
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wheels-windows
-          path: ${{ env.OUT }}\wheels\*.whl
-          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
-          compression-level: 0
-          if-no-files-found: error
-      - name: Attest the provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ env.OUT }}\wheels\*.whl
 
       - name: Logs of failed tests
         if: failure()
@@ -928,6 +988,24 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      # This run uploads no wheels, so the job wheel-test cannot get them: the other CPythons test
+      # them here. Last, because setup-python changes the job's Python.
+      - uses: ./.github/actions/wheel-test
+        if: ${{ !cancelled() }}
+        with:
+          python-version: "3.13"
+          wheels: ${{ env.OUT }}\wheels
+      - uses: ./.github/actions/wheel-test
+        if: ${{ !cancelled() }}
+        with:
+          python-version: "3.14"
+          wheels: ${{ env.OUT }}\wheels
+      - uses: ./.github/actions/wheel-test
+        if: ${{ !cancelled() }}
+        with:
+          python-version: "3.15"
+          wheels: ${{ env.OUT }}\wheels
+
   # The wheels on every supported CPython (.github/actions/wheel-test), each
   # in a fresh venv with a sanitized environment. Any version failing fails
   # the run. Free-threaded CPython (3.13t and later) cannot load stable-ABI
@@ -935,8 +1013,8 @@ jobs:
   wheel-test:
     name: Wheels on CPython ${{ matrix.python }}
     needs: [build]
-    # Also when the dependency jobs before build are skipped.
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    # This run uploads no wheels.
+    if: ${{ false }}
     runs-on: windows-2022
     timeout-minutes: 90
     strategy:
