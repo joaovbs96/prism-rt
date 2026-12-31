@@ -94,6 +94,7 @@ The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared 
 | `gltf_pbr` with IOR 1 and no `specular` input has no white grazing reflection. A double-sided emissive USD mesh with `gltf_pbr` also emits from its back | Fixes, to match the glTF loader | No switch ([details](../materialx_compatibility.md#gltf_pbr-at-ior-1)) |
 | Some textured GPU renders differ slightly | GPU mip levels now keep their mean | No switch |
 | Leaves and other cutouts look different from far away | Fixes: their opacity is no longer filtered, and texels that the cutout removes have no part in the colour | No switch |
+| Models coloured from a palette texture change colour, where the corners of a face share one texture coordinate or lie along a line in the texture. So do meshes without texture coordinates that have a textured material | Fix: the face shows the texture at that point, or at (0, 0) without coordinates, instead of the texture's average | No switch |
 | Textures whose size is not a power of two look different from far away | Fix: the small mip levels average the whole texture | No switch |
 | Rare very bright pixels in smooth glass are gone | Fix | No switch |
 | Light through rough solid glass is brighter, as are lamps inside it or behind one sheet of it | Fix: it was too dark, by up to the square of the glass's IOR | No switch |

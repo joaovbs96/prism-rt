@@ -641,7 +641,8 @@ public:
     // in dP/du and dP/dv. Named primvars are linear in the barycentrics, so
     // these give their derivatives whatever their texture coordinates.
     // `e1`, `e2`: the triangle's prototype-space edges (TriangleFetch).
-    static void BaryDerivatives(RayHit &hit, Float3 e1, Float3 e2, PlacementTransform const *placement)
+    // False, without them, for a degenerate triangle.
+    static bool BaryDerivatives(RayHit &hit, Float3 e1, Float3 e2, PlacementTransform const *placement)
     {
         if (placement) {
             auto const &m = placement->tangent;
@@ -653,15 +654,16 @@ public:
         }
         const float a = dot(e1, e1), b = dot(e1, e2), c = dot(e2, e2);
         const float determinant = a * c - b * b;
-        if (!(determinant > 1.0e-7f * a * c) || !isFinite(determinant)) return;
+        if (!(determinant > 1.0e-7f * a * c) || !isFinite(determinant)) return false;
         float result[4];
         auto solve = [&](Float3 const &dp, float *du, float *dv) {
             const float x = dot(dp, e1), y = dot(dp, e2);
             *du = (c * x - b * y) / determinant; *dv = (a * y - b * x) / determinant; };
         solve(hit.dpdx, &result[0], &result[1]);
         solve(hit.dpdy, &result[2], &result[3]);
-        for (float value : result) if (!isFinite(value)) return;
+        for (float value : result) if (!isFinite(value)) return false;
         for (int i = 0; i < 4; ++i) hit.bary_derivatives[i] = result[i];
+        return true;
     }
 
     void prepareFootprint(RayHit &hit, Geometry *geom,
@@ -714,6 +716,8 @@ public:
 
         Float3 dpdu(0.0f), dpdv(0.0f);
         bool spherePole=false;
+        // The steps of a triangle's texture coordinates along its edges.
+        float du1=0.0f, dv1=0.0f, du2=0.0f, dv2=0.0f;
         if (triangle) {
             if (triangle->uvs) {
                 auto const *mesh = static_cast<Mesh const *>(geom);  // triangle geometry is always a Mesh
@@ -722,10 +726,10 @@ public:
                 const Float2 uv2 = mesh->texcoords[triangle->index[2]];
                 const Float3 e1=triangle->e1;
                 const Float3 e2=triangle->e2;
-                const float du1=uv1.u()-uv0.u();
-                const float dv1=uv1.v()-uv0.v();
-                const float du2=uv2.u()-uv0.u();
-                const float dv2=uv2.v()-uv0.v();
+                du1=uv1.u()-uv0.u();
+                dv1=uv1.v()-uv0.v();
+                du2=uv2.u()-uv0.u();
+                dv2=uv2.v()-uv0.v();
                 const float determinant=du1*dv2-du2*dv1;
                 if (std::abs(determinant)>1.0e-12f) {
                     const float inverse=1.0f/determinant;
@@ -765,7 +769,7 @@ public:
                               v.x()*m[2]+v.y()*m[5]+v.z()*m[8]); };
             dpdu=transform(dpdu); dpdv=transform(dpdv);
         }
-        if (triangle && triangle->positions)
+        const bool edges = triangle && triangle->positions &&
             BaryDerivatives(hit, triangle->e1, triangle->e2, placement);
         const float a=dot(dpdu,dpdu), b=dot(dpdu,dpdv), c=dot(dpdv,dpdv);
         const float determinant=a*c-b*b;
@@ -781,6 +785,17 @@ public:
                 isFinite(hit.texture_footprint.dvdx) &&
                 isFinite(hit.texture_footprint.dudy) &&
                 isFinite(hit.texture_footprint.dvdy);
+        }
+        if (!hit.texture_footprint.valid && triangle && (edges || !triangle->uvs)) {
+            // Coordinates that are constant over the triangle or run along a line
+            // have no dP/du and dP/dv, but known steps. Without coordinates all are 0.
+            auto const &d = hit.bary_derivatives;
+            hit.texture_footprint.dudx = du1*d[0] + du2*d[1];
+            hit.texture_footprint.dvdx = dv1*d[0] + dv2*d[1];
+            hit.texture_footprint.dudy = du1*d[2] + du2*d[3];
+            hit.texture_footprint.dvdy = dv1*d[2] + dv2*d[3];
+            hit.texture_footprint.valid = isFinite(hit.texture_footprint.dudx + hit.texture_footprint.dvdx +
+                                                   hit.texture_footprint.dudy + hit.texture_footprint.dvdy);
         }
         if(spherePole) {
             const float meridianScale=std::sqrt(std::max(c,1.0e-12f));

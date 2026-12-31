@@ -43,7 +43,7 @@ set(_prism_lit_parity_fixtures
     clipping_range_inverted clipping_range_negativenear clipping_range_zeronear color_acescg color_lin_rec709
     color_output_space color_rendering_space color_rendering_space_flag
     color_rendering_space_setting colorspace_open_pbr_acescg colorspace_open_pbr_lin_rec709
-    cornell_box cutout_clear cutout_medium declaration_repairs default_sampling_dome_sun
+    constant_coordinates cornell_box cutout_clear cutout_medium declaration_repairs default_sampling_dome_sun
     default_sampling_glass default_sampling_sss deferred_material_bindings denoise dispersion
     displacement displacement_shared_tangents displacement_subsets display_color_interpolation display_color_reader
     dome_camera_visibility dome_color_temperature dome_loose dome_noise_Horizon dome_noise_Up dome_orientation_NegZ

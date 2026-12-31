@@ -63,6 +63,22 @@ float3 gpu_plane_differential(SurfaceHit hit, float3 dO, float3 dD, float predic
     return value;
 }
 
+// `dp` in the edges of a triangle, dp = e1 x + e2 y (SceneManager::BaryDerivatives).
+// False for a degenerate triangle.
+bool gpu_edge_steps(float3 dp, float3 e1, float3 e2, out float2 steps)
+{
+    const float a = dot(e1, e1);
+    const float b = dot(e1, e2);
+    const float c = dot(e2, e2);
+    const float determinant = a * c - b * b;
+    steps = (float2)0.0f;
+    if (!(determinant > 1.0e-7f * a * c) || !isfinite(determinant)) return false;
+    const float x = dot(dp, e1);
+    const float y = dot(dp, e2);
+    steps = float2(c * x - b * y, a * y - b * x) / determinant;
+    return isfinite(steps.x) && isfinite(steps.y);
+}
+
 // SceneManager::prepareFootprint; `curveDpdu`, `curveDpdv`: a curve hit's
 // prototype-space derivatives (CurveGeometry::Axes).
 void gpu_prepare_footprint(inout SurfaceHit hit, GpuPrototype proto, GpuInstance inst,
@@ -85,14 +101,19 @@ void gpu_prepare_footprint(inout SurfaceHit hit, GpuPrototype proto, GpuInstance
     float3 dpdu = (float3)0.0f;
     float3 dpdv = (float3)0.0f;
     bool spherePole = false;
+    // A triangle's edges, and the steps of its texture coordinates along them.
+    float3 e1 = (float3)0.0f;
+    float3 e2 = (float3)0.0f;
+    float2 st1 = (float2)0.0f;
+    float2 st2 = (float2)0.0f;
     if (proto.info.x == kProtoTriangles) {
         if (proto.info2.x != 0u) {
             uint base = 3u * (proto.info.z + localPrimitive);
             uint i0 = proto.info.y + gpu_index(base);
             uint i1 = proto.info.y + gpu_index(base + 1u);
             uint i2 = proto.info.y + gpu_index(base + 2u);
-            float3 e1 = gpu_position(i1) - gpu_position(i0);
-            float3 e2 = gpu_position(i2) - gpu_position(i0);
+            e1 = gpu_position(i1) - gpu_position(i0);
+            e2 = gpu_position(i2) - gpu_position(i0);
             float2 t0 = gpu_texcoord(proto, i0);
             float2 t1 = gpu_texcoord(proto, i1);
             float2 t2 = gpu_texcoord(proto, i2);
@@ -100,6 +121,8 @@ void gpu_prepare_footprint(inout SurfaceHit hit, GpuPrototype proto, GpuInstance
             float dv1 = t1.y - t0.y;
             float du2 = t2.x - t0.x;
             float dv2 = t2.y - t0.y;
+            st1 = float2(du1, dv1);
+            st2 = float2(du2, dv2);
             float determinant = du1 * dv2 - du2 * dv1;
             if (abs(determinant) > 1.0e-12f) {
                 float inverse = 1.0f / determinant;
@@ -152,6 +175,25 @@ void gpu_prepare_footprint(inout SurfaceHit hit, GpuPrototype proto, GpuInstance
         hit.texture_footprint.valid =
             isfinite(hit.texture_footprint.dudx) && isfinite(hit.texture_footprint.dvdx) &&
             isfinite(hit.texture_footprint.dudy) && isfinite(hit.texture_footprint.dvdy);
+    }
+    if (!hit.texture_footprint.valid && proto.info.x == kProtoTriangles) {
+        // Coordinates that are constant over the triangle or run along a line
+        // have no dP/du and dP/dv, but known steps. Without coordinates all are 0.
+        if ((inst.info.y & kInstancePlacement) != 0u) {
+            e1 = gpu_transform(e1, inst.tangentColumns[0], inst.tangentColumns[1], inst.tangentColumns[2]);
+            e2 = gpu_transform(e2, inst.tangentColumns[0], inst.tangentColumns[1], inst.tangentColumns[2]);
+        }
+        float2 x = (float2)0.0f;
+        float2 y = (float2)0.0f;
+        if (proto.info2.x == 0u || (gpu_edge_steps(hit.dpdx, e1, e2, x) && gpu_edge_steps(hit.dpdy, e1, e2, y))) {
+            const float2 dx = st1 * x.x + st2 * x.y;
+            const float2 dy = st1 * y.x + st2 * y.y;
+            hit.texture_footprint.dudx = dx.x;
+            hit.texture_footprint.dvdx = dx.y;
+            hit.texture_footprint.dudy = dy.x;
+            hit.texture_footprint.dvdy = dy.y;
+            hit.texture_footprint.valid = isfinite(dx.x + dx.y + dy.x + dy.y);
+        }
     }
     if (spherePole) {
         float meridianScale = sqrt(max(c, 1.0e-12f));

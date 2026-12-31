@@ -1,0 +1,100 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Diffuse planes under a white dome that read white parts of a mostly black
+# texture at coordinates without an area: the same ones at all corners, as models
+# coloured from a palette have, ones along a line, and none (all 0, a white corner
+# of the texture). The planes are white: the lookups are not those of a pixel that
+# covers the texture, whose average is 0.19.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 50
+        float horizontalAperture = 30
+        float verticalAperture = 10
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:intensity = 1
+    }
+
+    def Mesh "Point" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.5, -0.5, 0), (-0.5, -0.5, 0), (-0.5, 0.5, 0), (-1.5, 0.5, 0)]
+        normal3f[] normals = [(0, 0, 1)] (interpolation = "constant")
+        texCoord2f[] primvars:st = [(0.5, 0.5), (0.5, 0.5), (0.5, 0.5), (0.5, 0.5)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Material>
+    }
+
+    def Mesh "Line" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)]
+        normal3f[] normals = [(0, 0, 1)] (interpolation = "constant")
+        texCoord2f[] primvars:st = [(0, 0.5), (0.1, 0.5), (0.1, 0.5), (0, 0.5)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Material>
+    }
+
+    def Mesh "None" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0.5, -0.5, 0), (1.5, -0.5, 0), (1.5, 0.5, 0), (0.5, 0.5, 0)]
+        normal3f[] normals = [(0, 0, 1)] (interpolation = "constant")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Material>
+    }
+
+    def Material "Material"
+    {
+        token outputs:surface.connect = </World/Material/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </World/Material/Texture.outputs:rgb>
+            float inputs:ior = 1
+            float inputs:roughness = 1
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./constant_coordinates.png@
+            token inputs:sourceColorSpace = "raw"
+            token inputs:wrapS = "repeat"
+            token inputs:wrapT = "repeat"
+            float2 inputs:st.connect = </World/Material/Reader.outputs:result>
+            float3 outputs:rgb
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+}

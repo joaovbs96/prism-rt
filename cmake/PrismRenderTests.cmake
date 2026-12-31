@@ -4253,6 +4253,34 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu" TIMEOUT 1800)
 endif()
 
+# Texture coordinates without an area (tests/hydra/fixtures/constant_coordinates.usda),
+# constant ones, ones along a line and none: planes that read white parts of a mostly
+# black texture are white, on every device.
+if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+    foreach(_device cpu vulkan metal)
+        string(TOUPPER ${_device} _option)
+        if(NOT _device STREQUAL "cpu" AND NOT PRISM_ENABLE_${_option})
+            continue()
+        endif()
+        set(_name constant_coordinates)
+        if(NOT _device STREQUAL "cpu")
+            set(_name constant_coordinates_${_device})
+        endif()
+        prism_add_parity_fixture(NAME ${_name} SCENE tests/hydra/fixtures/constant_coordinates.usda
+            WIDTH 96 HEIGHT 32 SPP 16 CLI_DEVICE ${_device} HYDRA_DEVICE ${_device})
+        foreach(_case "point:4,4,28,28" "line:36,4,60,28" "none:68,4,92,28")
+            string(REPLACE ":" ";" _parts "${_case}")
+            list(GET _parts 0 _plane)
+            list(GET _parts 1 _crop)
+            string(REPLACE "," ";" _crop "${_crop}")
+            add_test(NAME prism_${_name}_${_plane}
+                COMMAND prism_compare_images "${prism_parity_${_name}_dir}/cli/image.exr"
+                    --expect-mean 0.95 --mean-tolerance 0.02 --crop ${_crop})
+            set_tests_properties(prism_${_name}_${_plane} PROPERTIES FIXTURES_REQUIRED prism_parity_${_name})
+        endforeach()
+    endforeach()
+endif()
+
 # Texture filtering of sRGB images: one-texel black and white stripes seen 16
 # texels to a pixel average to 0.5 linear only when the texels are decoded
 # before the mips and bilinear taps average them (0.214 otherwise), and stay
