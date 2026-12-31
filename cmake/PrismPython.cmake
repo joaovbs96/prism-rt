@@ -271,6 +271,23 @@ if(PRISM_BUILD_HYDRA)
     endif()
     # Many CPU samples: room for a machine that runs other work.
     set_tests_properties(prism_python_caustic prism_python_caustic_settings prism_python_caustic_sun PROPERTIES TIMEOUT 1200)
+    # Light paths from distant lights on the GPU devices.
+    foreach(_prism_sun_device IN ITEMS vulkan metal)
+        string(TOUPPER "PRISM_ENABLE_${_prism_sun_device}" _prism_sun_enabled)
+        if(NOT ${_prism_sun_enabled})
+            continue()
+        endif()
+        add_test(NAME prism_python_caustic_sun_${_prism_sun_device}
+            COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_caustic_sun.py")
+        set(_env ${_prism_python_test_env} "PRISM_TEST_DEVICE=${_prism_sun_device}")
+        if(NOT _prism_sun_device STREQUAL "vulkan")
+            list(APPEND _env "PRISM_DISABLE_VULKAN=1")
+        endif()
+        set_tests_properties(prism_python_caustic_sun_${_prism_sun_device} PROPERTIES ENVIRONMENT "${_env}"
+            LABELS "python;gpu" RESOURCE_LOCK gpu TIMEOUT 1800
+            SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
+    endforeach()
     # A scene that does not fit in the GPU's memory (test hooks). The CPU
     # fallback is part of it, so strict mode is off.
     foreach(_prism_memory_device IN ITEMS vulkan metal)

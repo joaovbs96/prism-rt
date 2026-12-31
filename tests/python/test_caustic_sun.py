@@ -3,7 +3,9 @@ shaders/integrator/caustic.h) through a session: with a wide one the image is
 the path tracer's, wherever the scene lies, in small and large units, on a
 ground much larger than the glass and behind a pane with cutouts; one without
 a size, which no camera path finds, doubles the light where a perfect mirror
-sends it; and edits of the scene leave nothing of the state before. CPU only."""
+sends it; and edits of the scene leave nothing of the state before. On the CPU,
+and on a GPU device with PRISM_TEST_DEVICE, whose noise is then the CPU's, for
+renders in parts, progressive ones and adaptive ones too."""
 
 from __future__ import annotations
 
@@ -11,7 +13,7 @@ import numpy as np
 import pytest
 
 import prismrt as prism
-from conftest import cpu_session
+from conftest import DEVICE, cpu_session
 from test_caustic import assert_consistent, block_stats, render
 
 usd = pytest.importorskip("prismrt.usd")
@@ -373,3 +375,51 @@ def test_a_perfect_mirror_doubles_the_light(renderer, tmp_path, angle):
     error = means.std(ddof=1) / np.sqrt(len(means))
     assert error < 0.01 * expected
     assert abs(means.mean() - 2.0 * expected) < 4.0 * error + 0.003 * expected, (means.mean(), error, 2.0 * expected)
+
+
+def variance_of(renderer, scene, **options):
+    images = [render(renderer, scene, seed=s, **options) for s in range(1, 33)]
+    assert np.isfinite(images).all()
+    return np.mean(images, axis=0), np.var(images, axis=0, ddof=1)
+
+
+@pytest.mark.skipif(DEVICE == "cpu", reason="against the CPU device")
+@pytest.mark.parametrize("name", ["caustic_sun", "caustic_sun_lamps"])
+def test_the_noise_is_the_cpus(renderer, source_dir, name):
+    # Weights, shares and directions that are off leave more noise long before
+    # they show in a mean.
+    scene = load(renderer, source_dir / "tests" / "hydra" / "fixtures" / f"{name}.usda")
+    gpu_mean, gpu = variance_of(renderer, scene, caustic="on", samples=64)
+    cpu_mean, cpu = variance_of(renderer, scene, caustic="on", samples=64, device="cpu")
+    error = np.sqrt((gpu + cpu) / 32)
+    assert np.mean(np.abs(gpu_mean - cpu_mean) <= 4.0 * error + 1e-4) > 0.99, name
+    assert abs(gpu_mean.mean() / cpu_mean.mean() - 1.0) < 0.003, (gpu_mean.mean(), cpu_mean.mean())
+    ratio = np.median(gpu) / np.median(cpu)
+    assert 0.85 < ratio < 1.18, (name, ratio)
+
+
+@pytest.mark.skipif(DEVICE == "cpu", reason="dispatches of the GPU devices")
+def test_a_render_in_parts(renderer, source_dir, monkeypatch):
+    scene = load(renderer, source_dir / "tests" / "hydra" / "fixtures" / "caustic_sun_lamps.usda")
+    options = dict(caustic="on", samples=32, width=128, height=128)
+    whole = render(renderer, scene, **options)
+    monkeypatch.setenv("PRISM_GPU_BATCH_TARGET_MS", "0.01")
+    assert np.array_equal(whole, render(renderer, scene, **options))
+
+
+@pytest.mark.parametrize("adaptive", [0.0, 0.05])
+def test_a_progressive_render(renderer, source_dir, adaptive):
+    # Passes over the pixels still active, each with light paths for these.
+    scene = load(renderer, source_dir / "tests" / "hydra" / "fixtures" / "caustic_sun_lamps.usda")
+    reference = block_stats([render(renderer, scene, caustic="on", samples=512, seed=s) for s in range(1, 9)])
+    nee = prism.NeeSettings()
+    nee.caustic_pass = "on"
+
+    def image(seed):
+        session = cpu_session(renderer, scene, camera="/World/Camera", width=32, height=32, samples=256, seed=seed,
+                              nee=nee, indirect_clamp=0.0, adaptive_threshold=adaptive)
+        session.start()
+        session.wait(120)
+        return np.array(session.aov("color"))[..., :3].astype(np.float64)
+
+    assert_consistent(reference, block_stats([image(s) for s in range(101, 117)]), f"adaptive {adaptive}")

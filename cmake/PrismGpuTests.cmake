@@ -752,6 +752,8 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images)
                       "mirrored;caustic_mirrored_emitter;--default-dome;false"
                       "rim;caustic_rim;--default-dome;false"
                       "bathroom;caustic_bathroom;--default-dome;false"
+                      "sun;caustic_sun;--default-dome;false"
+                      "lamps;caustic_sun_lamps;--default-dome;false"
                       "adaptive;caustic_mixed_glass;--default-dome;false;--adaptive-threshold;0.05;--adaptive-min-samples;16"
                       "parts;caustic_dispersive_tumbler;")
             list(GET _case 0 _name)

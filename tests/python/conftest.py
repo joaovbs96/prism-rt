@@ -39,6 +39,9 @@ import numpy as np  # noqa: E402
 
 import prismrt as prism  # noqa: E402
 
+# The device of cpu_session and render in the test files that CTest also runs on
+# the GPU devices (test_caustic_sun.py).
+DEVICE = os.environ.get("PRISM_TEST_DEVICE", "cpu")
 SOURCE = Path(os.environ.get("PRISM_TEST_SOURCE", Path(__file__).resolve().parents[2]))
 
 
@@ -57,7 +60,10 @@ def output_dir() -> Path:
 @pytest.fixture(scope="session")
 def renderer() -> prism.Renderer:
     # CPU tests never open a GPU device (devices() would create one).
-    return prism.Renderer(working_space="lin_rec709", log=True, disable_vulkan=True)
+    renderer = prism.Renderer(working_space="lin_rec709", log=True, disable_vulkan=DEVICE != "vulkan")
+    if DEVICE != "cpu" and not any(d.kind.name.lower() == DEVICE for d in renderer.devices()):
+        pytest.skip(f"no {DEVICE} device")
+    return renderer
 
 
 def quad_scene(renderer: prism.Renderer, **scene_options) -> prism.Scene:
@@ -76,7 +82,7 @@ def quad_scene(renderer: prism.Renderer, **scene_options) -> prism.Scene:
 
 
 def cpu_session(renderer, scene, **kwargs) -> prism.Session:
-    options = dict(device="cpu", allow_fallback=False, width=32, height=24, camera="camera", samples=8,
+    options = dict(device=DEVICE, allow_fallback=False, width=32, height=24, camera="camera", samples=8,
                    adaptive_threshold=0.0)
     options.update(kwargs)
     return renderer.create_session(scene, **options)
