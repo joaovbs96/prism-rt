@@ -665,6 +665,7 @@ void GpuPathCounts(SceneManager& scene, std::vector<LightRecord> const& lights)
             fake.RenderPass(scene, pass);
             Round round;
             for (FakeGpu::Work const& work : fake.work) add(round, work, what);
+            Check(mask || round.parts == (parts ? 2u : 1u), what + ": the light paths' parts");
             Check(mask ? round.pixels > 1500u && round.pixels < 2560u : round.pixels == 2560u, what + ": its pixels");
             check(round, false, what);
         }

@@ -707,7 +707,9 @@ endif()
 # reflects an emissive triangle's light totally;
 # light paths aimed through a slit, from mirrored emissive triangles, at a
 # bead in front of a mirror and at many placed surfaces;
-# the mirror with the default pixel filter too) against the CPU's at the noise
+# the mirror with the default pixel filter too; adaptive sampling, whose rounds
+# trace fewer light paths than they list pixels; and light paths traced in
+# parts) against the CPU's at the noise
 # floor (the devices share the seeds of the light paths, so they agree far
 # below it), through the CLI's rounds per
 # sample and through Hydra's pass. And on the GPU alone, the pass's image
@@ -749,7 +751,9 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images)
                       "slit;caustic_slit;--default-dome;false"
                       "mirrored;caustic_mirrored_emitter;--default-dome;false"
                       "rim;caustic_rim;--default-dome;false"
-                      "bathroom;caustic_bathroom;--default-dome;false")
+                      "bathroom;caustic_bathroom;--default-dome;false"
+                      "adaptive;caustic_mixed_glass;--default-dome;false;--adaptive-threshold;0.05;--adaptive-min-samples;16"
+                      "parts;caustic_dispersive_tumbler;")
             list(GET _case 0 _name)
             list(GET _case 1 _scene)
             list(SUBLIST _case 2 -1 _extra)
@@ -762,9 +766,14 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images)
                 set(_device ${_gpu})
                 set(_env "${_prism_cpm_env}")
                 list(APPEND _env ${_gpu_env})
+                set(_fail "magenta error material;cannot render the scene on the GPU")
                 if(_render MATCHES "^cpu")
                     set(_device cpu)
                     set(_env "${_prism_cpm_env}")
+                elseif(_name STREQUAL "parts")
+                    # Whole, a sample is one dispatch of camera paths and one of light paths.
+                    list(APPEND _env "PRISM_GPU_BATCH_TARGET_MS=0.001" "PRISM_GPU_VERBOSE=1")
+                    list(APPEND _fail " 1?[0-9]?[0-9] dispatches")
                 endif()
                 add_test(NAME ${_prefix}_render_${_render}
                     COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_scene}.usda"
@@ -774,7 +783,12 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images)
                 set_tests_properties(${_prefix}_render_${_render} PROPERTIES
                     ENVIRONMENT "${_env};PRISM_DEVICE=${_device}"
                     FIXTURES_SETUP ${_prefix}
-                    FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
+                    FAIL_REGULAR_EXPRESSION "${_fail}")
+                if(_name STREQUAL "adaptive")
+                    # Some pixels stopped before the others.
+                    set_tests_properties(${_prefix}_render_${_render} PROPERTIES
+                        PASS_REGULAR_EXPRESSION "[(]adaptive, mean [0-9.]+, [0-9][0-9]?([.][0-9]+)?% of pixels at the maximum")
+                endif()
             endforeach()
             add_test(NAME ${_prefix}
                 COMMAND prism_compare_images "${_prism_cpm}/${_name}_cpu_1.exr" "${_prism_cpm}/${_name}_${_gpu}.exr"
@@ -782,26 +796,37 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images)
             set_tests_properties(${_prefix} PROPERTIES FIXTURES_REQUIRED ${_prefix})
         endforeach()
         set(_prefix prism_caustic_parity_hydra_${_variant})
-        foreach(_device cpu ${_gpu})
+        foreach(_render cpu ${_gpu} parts)
+            set(_device ${_gpu})
             set(_env "${_prism_cpm_env}")
             list(APPEND _env ${_gpu_env})
-            if(_device STREQUAL "cpu")
+            set(_fail "magenta error material;cannot render the scene on the GPU")
+            if(_render STREQUAL "cpu")
+                set(_device cpu)
                 set(_env "${_prism_cpm_env}")
+            elseif(_render STREQUAL "parts")
+                list(APPEND _env "PRISM_GPU_BATCH_TARGET_MS=0.001" "PRISM_GPU_VERBOSE=1")
+                list(APPEND _fail " 1 dispatches")
             endif()
-            add_test(NAME ${_prefix}_render_${_device}
+            add_test(NAME ${_prefix}_render_${_render}
                 COMMAND prism_hydra_render "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_tumbler.usda"
-                    /World/Camera "${_prism_cpm}/hydra_tumbler_${_device}.exr" 96 96 64 ${_prism_fixed_sampling}
+                    /World/Camera "${_prism_cpm}/hydra_tumbler_${_render}.exr" 96 96 64 ${_prism_fixed_sampling}
                     --seed 1 --caustic-pass on --indirect-clamp 0)
-            set_tests_properties(${_prefix}_render_${_device} PROPERTIES
+            set_tests_properties(${_prefix}_render_${_render} PROPERTIES
                 ENVIRONMENT "${_env};PRISM_DEVICE=${_device}"
                 FIXTURES_SETUP ${_prefix}
-                FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
+                FAIL_REGULAR_EXPRESSION "${_fail}")
         endforeach()
         add_test(NAME ${_prefix}
             COMMAND prism_compare_images "${_prism_cpm}/hydra_tumbler_cpu.exr" "${_prism_cpm}/hydra_tumbler_${_gpu}.exr"
                 --floor "${_prism_cpm}/tumbler_cpu_2.exr" 0.25 --mean-tolerance 0.01)
         set_tests_properties(${_prefix} PROPERTIES
             FIXTURES_REQUIRED "${_prefix};prism_caustic_parity_tumbler_${_variant}")
+        # A pass traced in parts is the pass traced whole.
+        add_test(NAME ${_prefix}_parts
+            COMMAND prism_compare_images "${_prism_cpm}/hydra_tumbler_${_gpu}.exr" "${_prism_cpm}/hydra_tumbler_parts.exr"
+                --exact)
+        set_tests_properties(${_prefix}_parts PROPERTIES FIXTURES_REQUIRED ${_prefix})
         set(_prefix prism_caustic_consistency_${_variant})
         set(_env "${_prism_cpm_env}")
         list(APPEND _env ${_gpu_env})

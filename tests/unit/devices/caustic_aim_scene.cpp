@@ -87,8 +87,9 @@ int main(int argc, char** argv)
         sun.radiance = Color3(3.0f);
         const auto lamps = scene.lights;
         scene.lights.push_back(sun);
-        GpuSceneData sunny = BuildGpuScene(scene, true);
-        check(sunny.causticPathsPerSample == 1.0f, what + "a new scene keeps the last one's number of light paths");
+        GpuSceneData last = data;
+        GpuSceneData sunny = BuildGpuScene(scene, true, &last);
+        check(!sunny.causticAimKnown && sunny.causticPathsPerSample == 1.0f, what + "a new scene keeps the last one's number of light paths");
         size_t suns = 0, traced = 0;
         for (LightRecord const& light : sunny.lights) {
             if (light.info.x != kLightDistant) continue;
