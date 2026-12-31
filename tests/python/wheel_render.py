@@ -237,10 +237,9 @@ def main() -> int:
                                               camera="camera", samples=8, adaptive_threshold=0.0, seed=17)
             write(name, renderer, session.render())
 
-        # An infinite light with an .exr map, which the pbrt plugin reads
-        # through Hio's OpenEXR reader (a USD plug-in the wheel carries): a
-        # square render of the arrays scene as the map. Without the reader
-        # the plugin puts a uniform white dome in its place.
+        # An infinite light with an .exr map, which the pbrt plugin decodes
+        # itself: a square render of the arrays scene as the map. For a map it
+        # cannot read, the plugin puts a uniform white dome in its place.
         scene = renderer.create_scene()
         scene.add_material(diffuse=(0.8, 0.1, 0.1), name="red")
         scene.add_spheres(np.array([[0, 0, 0]], np.float32), np.array([1.0], np.float32), name="ball")
