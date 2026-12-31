@@ -1020,7 +1020,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # is not black.
     set(_samples)
     foreach(_sample "YarnSpiral:/World/Wide" "Cloud:/World/Inside" "GlassMugOfBeads:/World/Camera"
-            "BackdropToys:/World/Camera" "BackdropWalls:/World/Camera")
+            "Dandelions:/World/Main" "BackdropToys:/World/Camera" "BackdropWalls:/World/Camera")
         string(REGEX REPLACE ":.*" "" _name "${_sample}")
         if(_name IN_LIST PRISM_SAMPLES AND (PRISM_ENABLE_OPENVDB OR NOT _name STREQUAL "Cloud"))
             list(APPEND _samples "${_sample}")
@@ -1041,6 +1041,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             # The scene turns the denoiser on for the command line. Without it single pixels are noise at so few
             # samples, as between two seeds; the mean agrees.
             set(_arguments TOLERANCE 0.6 MEAN_TOLERANCE 0.01 CLI_ARGS --denoise none)
+        elseif(_name STREQUAL "Dandelions")
+            # The exposure and the denoiser of the scene, as above.
+            set(_arguments ARGS --exposure 1.15 CLI_ARGS --denoise none)
         endif()
         prism_add_parity_fixture(NAME sample_${_name} SCENE external/samples/scenes/${_name}/${_name}.usda
             CAMERA ${_camera} NO_DOME ${_arguments})

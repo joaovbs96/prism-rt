@@ -18,7 +18,7 @@ prismrt --scene YarnSpiral.usda --camera /World/Wide --output yarn.png
 <div class="pr-scene__head" markdown>
 ## YarnSpiral
 <div class="pr-scene__get" markdown>
-CC BY 4.0<br>Created with AI assistance
+CC BY 4.0<br>Scene created with AI assistance
 { .pr-scene__facts }
 
 <!-- sample: yarn-spiral -->
@@ -52,7 +52,7 @@ Guide: [Curves and hair](../curves.md).
 <div class="pr-scene__head" markdown>
 ## Cloud
 <div class="pr-scene__get" markdown>
-CC BY 4.0<br>Created with AI assistance
+CC BY 4.0<br>Scene created with AI assistance
 { .pr-scene__facts }
 
 <!-- sample: cloud -->
@@ -86,7 +86,7 @@ Guide: [Volumes](../volumes.md).
 <div class="pr-scene__head" markdown>
 ## GlassMugOfBeads
 <div class="pr-scene__get" markdown>
-CC BY 4.0<br>Created with AI assistance
+CC BY 4.0<br>Scene created with AI assistance
 { .pr-scene__facts }
 
 <!-- sample: glass-mug-of-beads -->
@@ -107,6 +107,40 @@ A glass mug of gel beads on a dark table.
 
 <div class="pr-scene" markdown>
 <div class="pr-scene__head" markdown>
+## Dandelions
+<div class="pr-scene__get" markdown>
+CC BY 4.0, sky CC0<br>Scene created with AI assistance
+{ .pr-scene__facts }
+
+<!-- sample: dandelions -->
+</div>
+</div>
+<figure class="pr-scene__main" markdown="span">
+  ![White dandelion seed heads before green grass](../images/samples/Dandelions/Main.jpg){ loading=lazy }
+  <figcaption markdown="span">**Dandelions: Main** <span data-k="Camera">`/World/Main`</span></figcaption>
+</figure>
+<div class="pr-scene__more" markdown>
+<figure markdown="span">![A green hill full of dandelions under a blue sky](../images/samples/Dandelions/Wide.jpg){ width="400" loading=lazy }<figcaption markdown="span">**Wide** <span data-k="Scene">Dandelions</span> <span data-k="Camera">`/World/Wide`</span></figcaption></figure>
+<figure markdown="span">![Dandelions seen from the grass against the blue sky](../images/samples/Dandelions/Low.jpg){ width="400" loading=lazy }<figcaption markdown="span">**Low** <span data-k="Scene">Dandelions</span> <span data-k="Camera">`/World/Low`</span></figcaption></figure>
+<figure markdown="span">![One seed head from close by, with single hairs](../images/samples/Dandelions/Macro.jpg){ width="400" loading=lazy }<figcaption markdown="span">**Macro** <span data-k="Scene">Dandelions</span> <span data-k="Camera">`/World/Macro`</span></figcaption></figure>
+<figure markdown="span">![A thick corner of the meadow from above](../images/samples/Dandelions/Above.jpg){ width="400" loading=lazy }<figcaption markdown="span">**Above** <span data-k="Scene">Dandelions</span> <span data-k="Camera">`/World/Above`</span></figcaption></figure>
+<figure markdown="span">![Dandelions in the grass, upright](../images/samples/Dandelions/Portrait.jpg){ width="400" loading=lazy }<figcaption markdown="span">**Portrait** <span data-k="Scene">Dandelions</span> <span data-k="Camera">`/World/Portrait`</span></figcaption></figure>
+</div>
+
+A hill full of dandelion seed heads in low sun.
+
+- **Geometry:** each seed has its own parasol of fine hairs, made of USD curves. Seeds are instances in the heads, and plants and tufts of grass are instances on the hill (`PointInstancer`).
+- **Material:** the MaterialX hair shader for the hairs, OpenPBR for the rest. Stems and grass are thin, so some light goes through them.
+- **Light and camera:** a distant light for the sun, a dome light for the sky, and depth of field.
+- **How it was made:** a small Python program grows the plants. It is part of the download ([step by step](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/Dandelions/README.md)).
+- **Sky:** changed from Poly Haven's [Rustig Koppie (Pure Sky)](https://polyhaven.com/a/rustig_koppie_puresky) by Greg Zaal, sky edits by Jarod Guest, under CC0 1.0.
+- **Rendering:** the hairs are much thinner than a pixel, so it needs many samples.
+
+Guide: [Curves and hair](../curves.md).
+</div>
+
+<div class="pr-scene" markdown>
+<div class="pr-scene__head" markdown>
 ## InOneWeekend
 <div class="pr-scene__get" markdown>
 CC BY 4.0
@@ -120,7 +154,7 @@ CC BY 4.0
   <figcaption markdown="span">**InOneWeekend** <span data-k="Camera">`/World/Camera`</span></figcaption>
 </figure>
 
-The last picture of [*Ray Tracing in One Weekend*](https://raytracing.github.io/) by Peter Shirley as a USD scene. The sky is a gradient after the one in the book.
+The last picture of the book [*Ray Tracing in One Weekend*](https://raytracing.github.io/books/RayTracingInOneWeekend.html) by Peter Shirley, Trevor David Black and Steve Hollasch as a USD scene. The sky is a gradient after the one in the book.
 
 - **Geometry:** 485 USD `Sphere` prims, which PrismRT renders as exact spheres.
 - **Material:** OpenPBR glass, metal and matte surfaces.
@@ -143,7 +177,7 @@ CC BY 4.0
   <figcaption markdown="span">**CornellBox** <span data-k="Camera">`/World/Camera`</span></figcaption>
 </figure>
 
-The Cornell box, a classic test of light that bounces between walls.
+The Cornell box, a classic test of light that bounces between walls, with the measures and colours of the book [*Ray Tracing: The Next Week*](https://raytracing.github.io/books/RayTracingTheNextWeek.html) by Peter Shirley, Trevor David Black and Steve Hollasch.
 
 - **Geometry:** eight small meshes.
 - **Material:** four OpenPBR surfaces (MaterialX): matte green, red and white, and one that emits light for the lamp.
@@ -154,7 +188,7 @@ The Cornell box, a classic test of light that bounces between walls.
 <div class="pr-scene__head" markdown>
 ## BackdropToys
 <div class="pr-scene__get" markdown>
-CC BY 4.0<br>Created with AI assistance
+CC BY 4.0<br>Scene created with AI assistance
 { .pr-scene__facts }
 
 <!-- sample: backdrop-toys -->
@@ -177,7 +211,7 @@ Three toys on the studio backdrop.
 <div class="pr-scene__head" markdown>
 ## BackdropWalls
 <div class="pr-scene__get" markdown>
-CC BY 4.0<br>Created with AI assistance
+CC BY 4.0<br>Scene created with AI assistance
 { .pr-scene__facts }
 
 <!-- sample: backdrop-walls -->
@@ -211,7 +245,7 @@ CC BY 4.0
   <figcaption markdown="span">**QuadTest** <span data-k="Camera">`/World/Camera`</span></figcaption>
 </figure>
 
-Five green quads under a sky: a very small scene for a first try.
+Five green quads under a sky: a very small scene for a first try. They stand as in the book [*Ray Tracing: The Next Week*](https://raytracing.github.io/books/RayTracingTheNextWeek.html) by Peter Shirley, Trevor David Black and Steve Hollasch.
 
 - **Geometry:** five meshes of one quad each.
 - **Material:** OpenPBR surfaces (MaterialX), all the same matte green.
@@ -233,7 +267,7 @@ prismrt --material open_pbr_car_paint.mtlx --output paint.png
 <div class="pr-scene__head" markdown>
 ### open_pbr_car_paint
 <div class="pr-scene__get" markdown>
-CC BY 4.0<br>Created with AI assistance
+CC BY 4.0<br>Material created with AI assistance
 { .pr-scene__facts }
 
 <!-- sample: open-pbr-car-paint -->

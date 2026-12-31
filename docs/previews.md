@@ -9,7 +9,7 @@ There are two kinds of preview, chosen with `prism:preview:mode`. Filtered is th
   <figcaption markdown="span">The same camera move in each mode, recorded one after the other and played in real time. At the end the camera rests and the full render takes over.
     <span data-k="Device">CPU, 2048 × 2048 pixels per window, shown smaller here. Default settings except the mode</span>
     <span data-k="Source">[`InOneWeekend`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/InOneWeekend/README.md) in the samples repository (CC BY 4.0)</span>
-    <span data-k="About">After [_Ray Tracing in One Weekend_](https://raytracing.github.io/) by Peter Shirley</span>
+    <span data-k="About">After [_Ray Tracing in One Weekend_](https://raytracing.github.io/) by Peter Shirley, Trevor David Black and Steve Hollasch</span>
   </figcaption>
 </figure>
 

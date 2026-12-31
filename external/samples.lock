@@ -1,4 +1,4 @@
 # The sample scenes: tools/fetch_samples.py checks out this commit of
 # the samples repository into external/samples/.
 url = https://github.com/joaovbs96/prism-rt-samples.git
-commit = 279a796ec5739f3d0bbc0d7435ef236367603c3e
+commit = 75299b35fe31eabf08a764c703b4a93b892976dc
