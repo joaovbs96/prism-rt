@@ -127,11 +127,9 @@ These also work without PrismRT:
 
 - The code is licensed under the Apache License, Version 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - The project's own sample scenes, renders, images and materials are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-- Third-party assets keep their own licences. [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) lists the bundled assets and the scenes of the header image, which are not included; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the third-party libraries.
+- Scenes, models, materials and textures by others are the work of their credited authors and keep their own licences. [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) lists the bundled assets and the scenes of the header image, which are not included; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the third-party libraries.
 - The material preview uses the USD Working Group's [Standard Shader Ball](https://github.com/usd-wg/assets/tree/main/full_assets/StandardShaderBall), unchanged, under CC BY 4.0 ([attribution](resources/shaderball/ATTRIBUTION.md)).
 
 ## AI usage
 
 PrismRT's code and documentation are written with the help of AI coding assistants; the author reviews, edits and tests every change.
-
-Scenes, models, materials and textures by others are the work of their credited authors.
