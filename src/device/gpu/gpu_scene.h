@@ -174,6 +174,9 @@ struct GpuSceneData {
     bool causticAim = false;
     bool causticAimKnown = false;
     uint32_t causticAimOffset = 0;
+    // Host only: the light paths of a round per camera sample with that list
+    // (CausticPathsPerSample).
+    float causticPathsPerSample = 1.0f;
     // The boxes around MNEE's glass (MneeGlassBoxes) at entry mneeBoxOffset
     // of lightAlias, a min and a max entry each (mneeBoxCount boxes); not
     // known (every seed segment may meet glass) without MNEE, with more
@@ -221,7 +224,8 @@ struct GpuSceneData {
 PRISM_INTERNAL_API GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass = false,
                                               GpuSceneData* previous = nullptr);
 
-// Ends lightAlias with the caustic pass's targets.
+// Ends lightAlias with the caustic pass's targets, and takes the number of
+// light paths that goes with them.
 PRISM_INTERNAL_API void SetCausticAim(GpuSceneData& data, std::vector<float4> const& targets);
 
 // Updates `data` to what BuildGpuScene would make after only `placements` moved

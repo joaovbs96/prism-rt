@@ -825,6 +825,7 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
 void SetCausticAim(GpuSceneData& data, std::vector<float4> const& targets)
 {
     data.causticAimKnown = true;
+    data.causticPathsPerSample = CausticPathsPerSample(data.lights, targets);
     if (targets.empty()) return;
     data.causticAimOffset = uint32_t(data.lightAlias.size());
     data.lightAlias.insert(data.lightAlias.end(), targets.begin(), targets.end());

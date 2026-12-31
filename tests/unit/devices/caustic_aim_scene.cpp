@@ -2,7 +2,8 @@
 // GPU devices: preparing the scene builds no targets, but gives scenes with the
 // pass the kernel feature that reads them (kFeatureCausticAim); the light
 // records of the data give the list the CPU device gets from its light table;
-// SetCausticAim puts it at GpuSceneData::causticAimOffset of the light table. A
+// SetCausticAim puts it at GpuSceneData::causticAimOffset of the light table and
+// takes the number of light paths that the CPU device traces with it. A
 // scene whose smooth surfaces are too wide to aim at has an empty list, and one
 // without the pass keeps the text of its kernel. A distant light is left out of
 // the pass, which these devices do not trace from. No GPU device is opened.
@@ -73,6 +74,9 @@ int main(int argc, char** argv)
                   std::memcmp(data.lightAlias.data(), tables.data(), tables.size() * sizeof(float4)) == 0 &&
                   (cpu.empty() || std::memcmp(data.lightAlias.data() + tables.size(), cpu.data(), cpu.size() * sizeof(float4)) == 0),
               what + "the list ends the light table");
+        const float paths = prism::device::CausticPathsPerSample(prism::device::BuildLightTable(scene).records, cpu);
+        check(data.causticPathsPerSample == paths && (paths < 1.0f) == targets,
+              what + "as many light paths as the CPU device traces");
         check(SceneKernelFeatures(data, code, false) == features, what + "the list changes no kernel");
         // A distant light beside the lamps, and alone.
         prism::SceneLight sun;
@@ -83,7 +87,8 @@ int main(int argc, char** argv)
         sun.radiance = Color3(3.0f);
         const auto lamps = scene.lights;
         scene.lights.push_back(sun);
-        const GpuSceneData sunny = BuildGpuScene(scene, true);
+        GpuSceneData sunny = BuildGpuScene(scene, true);
+        check(sunny.causticPathsPerSample == 1.0f, what + "a new scene keeps the last one's number of light paths");
         size_t suns = 0, traced = 0;
         for (LightRecord const& light : sunny.lights) {
             if (light.info.x != kLightDistant) continue;
@@ -91,6 +96,9 @@ int main(int argc, char** argv)
             traced += causticLightEligible(light) || light.p0.w != 0.0f || light.v.x != 0.0f;
         }
         check(sunny.causticPass && suns == 1u && traced == 0u, what + "a distant light beside the lamps is left out");
+        // Nor does it take light paths from the lamps.
+        SetCausticAim(sunny, cpu);
+        check(sunny.causticPathsPerSample == paths, what + "a distant light that is left out changes the number of light paths");
         const uint64_t pass = kFeatureCausticPass | kFeatureCausticAim;
         check((SceneKernelFeatures(sunny, code, false) & pass) == (features & pass), what + "a distant light keeps the pass's kernel");
         scene.lights = {sun};
