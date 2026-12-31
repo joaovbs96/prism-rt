@@ -25,7 +25,7 @@ GpuMotion::GpuMotion(SceneManager& scene, GpuSceneData const& data, std::shared_
     // the static one: the static densities are dropped first.
     if (!m_layer->movingIds.empty() || !m_layer->lights.empty()) {
         LightTable table = BuildLightTable(scene, kMaxEmitterTriangles, m_layer);
-        RefuseCausticSuns(table);
+        ClearCausticBoxes(table); // motion blur keeps the caustic pass out
         m_table = std::make_shared<LightTable>(std::move(table));
         for (GpuMaterial& material : materials) material.emitter = float4(0.0f, 0.0f, 0.0f, 0.0f);
         for (GpuInstance& instance : instances) instance.emitters.x = kInstanceNoEmitters;

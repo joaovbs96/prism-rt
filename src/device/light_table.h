@@ -82,8 +82,6 @@ struct LightTable {
     // lights. Empty when the pass is not used.
     std::vector<float4> causticAlias;
     float causticMass = 0.0f;
-    // The pass leaves the distant lights to camera paths (RefuseCausticSuns).
-    bool causticSunsRefused = false;
 
     // Motion blur (docs/motion_blur.md): the table of a
     // blurring render keeps moving emitters and lights that move, placed at

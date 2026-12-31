@@ -45,13 +45,17 @@ bool TracedLamp(LightRecord const& light) { return light.info.x != kLightDistant
 
 } // namespace
 
-void RefuseCausticSuns(LightTable& lights)
+void ClearCausticBoxes(LightTable& lights)
 {
-    for (LightRecord& light : lights.records) {
-        if (light.info.x != kLightDistant) continue;
-        lights.causticSunsRefused = lights.causticSunsRefused || causticLightEligible(light);
-        light.p0 = light.v = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    }
+    for (LightRecord& light : lights.records)
+        if (light.info.x == kLightDistant) light.p0 = light.v = float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+bool TracesCausticSuns(LightTable const& lights)
+{
+    return std::any_of(lights.records.begin(), lights.records.end(), [](LightRecord const& light) {
+        return light.info.x == kLightDistant && causticLightEligible(light);
+    });
 }
 
 namespace {
@@ -97,8 +101,6 @@ char const* CausticPassSceneBlocker(SceneManager const& scene, LightTable const*
     if (!lights) return "the scene has no light table";
     if (lights->lobes) return "a light has inputs:diffuse or inputs:specular other than 1";
     if (!AnyEligibleLight(*lights)) {
-        if (lights->causticSunsRefused)
-            return "it traces distant lights on the CPU device only, and the scene has no other light for it";
         for (LightRecord const& light : lights->records)
             if (light.info.x == kLightDistant && !(light.p0.w > 0.0f))
                 return "the scene has no finite bounds, without which it traces from no distant light, and no other light "
@@ -131,10 +133,6 @@ bool CausticPassSceneEnabled(SceneManager const& scene, LightTable const* lights
     if (scene.causticPassMode == prism::CausticPassMode::Off) return false;
     char const* blocker = CausticPassSceneBlocker(scene, lights);
     WarnCausticPassUnused(scene, blocker);
-    if (!blocker && lights->causticSunsRefused && scene.causticPassMode == prism::CausticPassMode::On)
-        prism::logging::Current().warnOnce("caustic", "causticPass|suns",
-            "the caustic pass leaves out the scene's distant lights: it traces them on the CPU device only. Their caustics "
-            "here come from camera paths alone, which find none of a distant light with angle 0.");
     return blocker == nullptr;
 }
 

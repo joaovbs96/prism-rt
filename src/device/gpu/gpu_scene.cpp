@@ -780,10 +780,11 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
     for (auto const& light : scene.lights) data.shadowLinks |= scene.lightLinking && light.shadowLinkBit != 0u;
 
     LightTable lights = BuildLightTable(scene);
-    RefuseCausticSuns(lights);
     data.lightSceneRadius = LightSceneRadius(scene);
     data.mnee = MneeSceneEnabled(scene, &lights);
     data.causticPass = causticPass && CausticPassSceneEnabled(scene, &lights) && BuildCausticAlias(lights);
+    if (data.causticPass) data.causticSun = TracesCausticSuns(lights);
+    else ClearCausticBoxes(lights);
     data.analyticLights = lights.analyticCount;
     data.lightLobes = lights.lobes;
     data.samplingOptions = SamplingOptions(scene, lights);
@@ -829,6 +830,14 @@ void SetCausticAim(GpuSceneData& data, std::vector<float4> const& targets)
     if (targets.empty()) return;
     data.causticAimOffset = uint32_t(data.lightAlias.size());
     data.lightAlias.insert(data.lightAlias.end(), targets.begin(), targets.end());
+    // The discs of distant lights: their share scales these lights' part of the
+    // choice, which both ends of a path read. The table takes the place of the
+    // one without a list, of the same lights.
+    if (asuint(targets[0].w) == 0u) return;
+    const CausticChoice choice = ChooseCausticLights(data.lights, targets);
+    data.causticAliasCount = uint32_t(std::min<size_t>(choice.alias.size(), data.causticAliasCount));
+    std::copy_n(choice.alias.begin(), data.causticAliasCount, data.lightAlias.begin() + data.causticAliasOffset);
+    data.causticMass = choice.mass;
 }
 
 std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data, std::vector<int> const& placements)
@@ -845,13 +854,13 @@ std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data
     std::vector<float4> lightAlias;
     if (radius != data.lightSceneRadius) {
         LightTable lights = BuildLightTable(scene);
-        RefuseCausticSuns(lights);
         if (lights.records.size() != lights.analyticCount || !lights.emitters.empty() ||
             !lights.varyingEmitters.empty() || !lights.sphereEmitters.empty() ||
             lights.analyticCount != data.analyticLights || lights.lobes != data.lightLobes ||
             SamplingOptions(scene, lights) != data.samplingOptions || MneeSceneEnabled(scene, &lights) ||
             CausticPassSceneEnabled(scene, &lights))
             return std::nullopt;
+        ClearCausticBoxes(lights);
         bool imaged = true;
         GpuLights target{lightRecords, lightAlias, data.materials, data.instances, data.primitiveMaterials};
         ApplyLightTable(lights, target, [&](std::shared_ptr<const prism::TextureResource> const& resource) -> uint32_t {

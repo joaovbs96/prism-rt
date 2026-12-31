@@ -28,11 +28,13 @@ struct LightTable;
 // path connected through it cannot know.
 PRISM_INTERNAL_API bool CausticSceneMaterialsEligible(SceneManager const& scene);
 
-// For devices whose kernels trace no light paths from distant lights
-// (PRISM_FEATURE_CAUSTIC_SUN): takes the scene's box out of those lights'
-// records, so that no part of the pass counts them, and marks the table for
-// the messages below. Camera paths alone then find their light.
-PRISM_INTERNAL_API void RefuseCausticSuns(LightTable& lights);
+// Takes the scene's box, which only light paths read, out of the records of
+// distant lights, for a table without the pass: its records then stay the same
+// when a move shifts the box and keeps its size.
+PRISM_INTERNAL_API void ClearCausticBoxes(LightTable& lights);
+
+// The pass traces from one of the table's distant lights.
+PRISM_INTERNAL_API bool TracesCausticSuns(LightTable const& lights);
 
 // Why the scene's state keeps the caustic pass out, whatever its setting
 // (null: nothing does): light or shadow linking, light lobes, no light of
@@ -42,8 +44,7 @@ PRISM_INTERNAL_API char const* CausticPassSceneBlocker(SceneManager const& scene
 
 // The scene's setting is not off and nothing keeps the pass out
 // (CausticPassSceneBlocker). auto and on decide alike; on also warns, once
-// per logger and reason, when the pass is not used, or leaves out the distant
-// lights (RefuseCausticSuns).
+// per logger and reason, when the pass is not used.
 PRISM_INTERNAL_API bool CausticPassSceneEnabled(SceneManager const& scene, LightTable const* lights);
 
 // Warns once per logger and reason that the caustic pass is not used, when

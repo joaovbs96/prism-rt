@@ -95,6 +95,18 @@ prism::Matrix4d Translation(double x, double y, double z)
     return m;
 }
 
+const char* kGlass = R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <open_pbr_surface name="surface" type="surfaceshader">
+    <input name="base_weight" type="float" value="0" />
+    <input name="specular_roughness" type="float" value="0" />
+    <input name="transmission_weight" type="float" value="1" />
+  </open_pbr_surface>
+  <surfacematerial name="Glass" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface" />
+  </surfacematerial>
+</materialx>)";
+
 } // namespace
 
 int main()
@@ -212,6 +224,26 @@ int main()
             check(records && records->records.size() == 1 && !records->lights,
                   "a move that shifts the scene's box moves one instance record");
             CheckEqual(data, rebuilt, "a move that shifts the scene's box");
+            // With the caustic pass the record holds the box: a full preparation.
+            prism::MaterialDesc glass;
+            glass.kind = prism::MaterialDesc::Kind::MaterialXString;
+            glass.document = kGlass;
+            placed.materials = {pair.addMaterial(glass)};
+            placed.prototype = pair.addMesh(Box(0.25f));
+            pair.addInstance(placed);
+            pair.commit();
+            SceneManager& traced = prism::detail::SceneAccess::committed(pair);
+            traced.causticPassMode = prism::CausticPassMode::On;
+            GpuSceneData passed = BuildGpuScene(traced, true);
+            check(passed.causticSun && passed.lights[0].p0.w > 0.0f, "the pass traces from the distant light");
+            pair.setTransform(mover, prism::Constant(Translation(0.0, 0.0, 0.0)));
+            pair.commit();
+            SceneManager& back = prism::detail::SceneAccess::committed(pair);
+            back.causticPassMode = prism::CausticPassMode::On;
+            check(back.moves && !MoveGpuInstances(back, passed, back.moves->placements),
+                  "a move under the pass keeps the distant light's box");
+            check(std::memcmp(&BuildGpuScene(back, true).lights[0].p0, &passed.lights[0].p0, sizeof(float4)) != 0,
+                  "the move shifts the box in the record");
         }
 
         // One mesh's points: its key alone changes.

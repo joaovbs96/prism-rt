@@ -1222,20 +1222,18 @@ void Suns()
               name + "traced, from the glass's own disc");
         Check(!CausticPassSceneBlocker(s.scene, &table), name + "the pass runs with a distant light alone");
 
-        // As the GPU devices get it.
-        RefuseCausticSuns(table);
+        // As a GPU device without the pass gets it.
+        Check(TracesCausticSuns(table), name + "a distant light the pass traces from");
+        ClearCausticBoxes(table);
         const LightRecord bare = [&] {
             LightRecord fields = record;
             light_table_detail::SetDistantLightFields(fields, sun);
             fields.n.w = record.n.w;
             return fields;
         }();
-        Check(table.causticSunsRefused && !causticLightEligible(table.records[0]) &&
-                  std::memcmp(&table.records[0], &bare, sizeof(LightRecord)) == 0,
-              name + "refused, the record of a scene without a box");
-        const char* blocker = CausticPassSceneBlocker(s.scene, &table);
-        Check(blocker && std::string(blocker).find("CPU") != std::string::npos, name + "the reason names the CPU");
-        Check(!BuildCausticAlias(table), name + "refused, no light to start from");
+        Check(!TracesCausticSuns(table) && std::memcmp(&table.records[0], &bare, sizeof(LightRecord)) == 0,
+              name + "cleared, the record of a scene without a box");
+        Check(!BuildCausticAlias(table), name + "cleared, no light to start from");
     }
 
     // Nothing in the scene: no box.
@@ -1271,13 +1269,7 @@ void Suns()
     std::atomic<int> polled{0};
     Check(CausticTargets(s.scene, both.records, true, [&] { return ++polled > 1; }).size() < a.size(),
           "suns: a stopped list is whole");
-    // Left out, the lamp takes all light paths, as without the distant light.
-    RefuseCausticSuns(both);
-    Check(both.causticSunsRefused && !alone.causticSunsRefused && BuildCausticAlias(both) && BuildCausticAlias(alone) &&
-              both.records.size() == 2u && std::fabs(both.records[0].n.w / both.causticMass - 1.0f) < 1e-6f,
-          "suns: a refused distant light keeps light paths");
-    s.scene.causticPassMode = prism::CausticPassMode::On;
-    Check(CausticPassSceneEnabled(s.scene, &both), "suns: a refused distant light stops the lamps' pass");
+    Check(TracesCausticSuns(both) && !TracesCausticSuns(alone), "suns: a lamp counts as a distant light");
 }
 
 } // namespace

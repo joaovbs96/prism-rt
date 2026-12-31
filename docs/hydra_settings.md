@@ -74,7 +74,7 @@ In the CLI flag column, "Hydra" marks a setting that only exists in Hydra hosts.
 | `prism:paths:domeFolding` | false | | `--dome-folding` | Restart | Moves dome samples from below opaque surfaces to above them. Less noise under a dome |
 | `prism:paths:mediumGuiding` | true | | `--medium-guiding` | Restart | Samples lights through the surface of a scattering medium. Less noise in subsurface scattering and fog |
 | `prism:paths:mnee` | `auto` (`PRISM_MNEE`) | | `--mnee` | Restart | Finds small lights through smooth solid glass, such as a bulb in a globe. `auto`: when the scene has such a light and such glass. `on`: always. `off`: never. Not for dome, distant or point lights. Only glass that is a triangle mesh counts: analytic USD spheres of glass are skipped. Off in scenes with [volumes](site/usd_support.md#volumes) |
-| `prism:paths:causticPass` | `off` (`PRISM_CAUSTIC_PASS`) | | `--caustic-pass` | Restart | Traces [caustics](#caustic-pass) from the lights. `auto` and `on` do the same: use it when the scene has a small light or, on the CPU, a sun, and a smooth material |
+| `prism:paths:causticPass` | `off` (`PRISM_CAUSTIC_PASS`) | | `--caustic-pass` | Restart | Traces [caustics](#caustic-pass) from the lights. `auto` and `on` do the same: use it when the scene has a small light or a sun, and a smooth material |
 | `domeLightCameraVisibility` | true | | `--dome-camera-visibility` | Restart | Shows the dome to the camera. A hidden dome still lights the scene, and its pixels have alpha 0, also behind glass ([Transparent background](#transparent-background)). On a `RenderSettings` prim, the attribute is `prism:domeLightCameraVisibility` |
 
 These settings change the noise and speed, not the converged image, except `maxDepth`, `maxVolumeDepth` and `domeLightCameraVisibility`. `mediumGuiding` can also change the image when a clamp is on.
@@ -313,7 +313,7 @@ Each step inside a scattering medium counts as a bounce. The light AOVs are clam
 
 ## Caustic pass
 
-`prism:paths:causticPass` follows light from sphere, rect, disk, cylinder and point lights, emissive meshes and, on the CPU, distant lights through smooth mirrors and glass. The image converges to the same result with less noise in the caustics.
+`prism:paths:causticPass` follows light from sphere, rect, disk, cylinder and point lights, distant lights and emissive meshes through smooth mirrors and glass. The image converges to the same result with less noise in the caustics.
 
 The path tracer alone finds no caustic of a point light or of a distant light with angle 0. With the pass these caustics appear.
 
@@ -327,8 +327,6 @@ The pass is not used with:
 - dispersive materials that are thin-walled or have cutouts.
 
 It does not trace dome lights, lights inside closed glass, or surfaces seen through a medium. A sun that is painted into a dome's texture therefore gives noisy caustics: use a distant light for it.
-
-Vulkan and Metal do not trace distant lights either. Their caustics come from the path tracer alone there, and `on` says so.
 
 The pass needs at least one smooth mirror or smooth glass material. Smooth dispersive glass counts too: each light path takes one wavelength at the first dispersive surface it meets, as camera paths do, so a prism spreads the light into a spectrum. Such caustics need more samples than those of glass without dispersion. A dispersion so strong that the index of refraction comes close to 1 or falls below it between 400 and 700 nm keeps the glass out of the pass.
 

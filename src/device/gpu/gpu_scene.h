@@ -167,6 +167,8 @@ struct GpuSceneData {
     uint32_t causticAliasOffset = 0;
     uint32_t causticAliasCount = 0;
     float causticMass = 0.0f;
+    // One of those lights is distant (kFeatureCausticSun).
+    bool causticSun = false;
     // Its light paths may be aimed (kFeatureCausticAim; PRISM_CAUSTIC_AIM).
     // Where at is not known before the first frame that traces them
     // (GpuRenderDevice::AimLightPaths, causticAimKnown): the list of
@@ -193,8 +195,9 @@ struct GpuSceneData {
     // The scale of media (SceneManager::metersPerUnit; GpuFrame::color.w).
     float metersPerUnit = 1.0f;
     // Host only: the scene radius the light table weighs lights with
-    // (LightSceneRadius). The box in the records of distant lights is taken out
-    // (RefuseCausticSuns), so that a move that shifts it makes no light table.
+    // (LightSceneRadius). The records of distant lights hold the scene's box only
+    // where the caustic pass runs (ClearCausticBoxes), so that elsewhere a move
+    // that shifts it makes no light table.
     float lightSceneRadius = 1.0f;
     // The record of each scene material in `materials` (host only: a
     // blurring render's light table, GpuMotion).
@@ -224,8 +227,9 @@ struct GpuSceneData {
 PRISM_INTERNAL_API GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass = false,
                                               GpuSceneData* previous = nullptr);
 
-// Ends lightAlias with the caustic pass's targets, and takes the number of
-// light paths that goes with them.
+// Ends lightAlias with the caustic pass's targets, and takes what goes with them:
+// the number of light paths and, with distant lights, the choice of a light path's
+// light and its mass (ChooseCausticLights).
 PRISM_INTERNAL_API void SetCausticAim(GpuSceneData& data, std::vector<float4> const& targets);
 
 // Updates `data` to what BuildGpuScene would make after only `placements` moved
