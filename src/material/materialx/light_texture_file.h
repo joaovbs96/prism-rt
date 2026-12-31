@@ -8,6 +8,7 @@
 #include "cache/cache.h"
 
 #include <pxr/base/tf/diagnostic.h>
+#include <pxr/base/tf/stringUtils.h>
 #include <pxr/usd/ar/resolvedPath.h>
 #include <pxr/usd/sdf/assetPath.h>
 
@@ -49,11 +50,12 @@ inline std::string ResolveLightTextureFile(const PXR_NS::SdfAssetPath& asset,
         const auto result = PrepareMaterialResource(path, resolverContext, version,
                                                     prism::cache::Root() / "materials", extension);
         if (!result.resource) return {};
-        // What reads the copy names the copy, not the asset.
-        if (!result.resource->unreadable.empty())
-            TF_WARN("PrismRT: cannot read light texture '%s': %s", resolved.c_str(),
-                    result.resource->unreadable.c_str());
-        return Utf8(result.resource->path);
+        const std::string copy = Utf8(result.resource->path);
+        // What fails to read the copy names the copy: name the asset first.
+        if (result.resource->unreadable)
+            if (const std::string problem = prism::TextureFileProblem(result.resource->path); !problem.empty())
+                TF_WARN("PrismRT: %s", TfStringReplace(problem, copy, resolved).c_str());
+        return copy;
     } catch (const std::exception& e) {
         TF_WARN("PrismRT: cannot read light texture '%s': %s", resolved.c_str(), e.what());
     }

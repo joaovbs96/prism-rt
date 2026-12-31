@@ -172,6 +172,10 @@ struct PRISM_INTERNAL_API ImageTooLarge : std::runtime_error {
 // pixels, as float; preparing a texture can hold more than two for a while.
 PRISM_INTERNAL_API void RequireImageFits(std::string const &name, OIIO::ImageSpec const &spec);
 
+// Why the texture service cannot open an image file, as the error of preparing
+// it says (the header is read, no pixels); empty when it can.
+PRISM_INTERNAL_API std::string TextureFileProblem(std::filesystem::path const &path);
+
 class PRISM_INTERNAL_API TextureResource final {
 public:
     int width() const noexcept;

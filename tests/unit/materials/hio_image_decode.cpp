@@ -13,7 +13,10 @@
 #include <string>
 
 #ifdef PRISM_USD_HAVE_HIO
+#include "material/materialx/light_texture_file.h"
+
 #include <pxr/base/plug/registry.h>
+#include <pxr/base/tf/diagnosticMgr.h>
 #include <pxr/base/tf/type.h>
 #include <pxr/imaging/hio/image.h>
 #include <pxr/usd/ar/defineResolver.h>
@@ -198,9 +201,8 @@ void NotForHio(fs::path const &folder, std::string const &name, std::string cons
         PrismCountingImage::opened = 0;
         const auto resource = Prepare(folder / "cache", path);
         check(resource && ReadBytes(resource->path) == bytes, label + ": not published as it is");
-        check(resource && resource->unreadable.empty() == readable,
-              label + (readable ? ": reported as unreadable: " + (resource ? resource->unreadable : "")
-                                : ": not reported as unreadable"));
+        check(resource && resource->unreadable != readable,
+              label + (readable ? ": marked unreadable" : ": not marked unreadable"));
         // The colour space probe and the decoder themselves, whatever OpenImageIO said before.
         check(!prism::materialx::HioAutoColorSpaceIsSrgb(path), label + ": Hio decided its colour space");
         check(!prism::materialx::DecodeWithHio(path), label + ": Hio decoded it");
@@ -215,7 +217,7 @@ void ThroughHio(fs::path const &folder, std::string const &extension, std::strin
     ForEachPlace(folder, "pixels." + extension, bytes, [&](std::string const &path, std::string const &label) {
         PrismCountingImage::opened = 0;
         const auto resource = Prepare(folder / "cache", path);
-        check(resource && resource->unreadable.empty(), label + ": not decoded");
+        check(resource && !resource->unreadable, label + ": not decoded");
         check(PrismCountingImage::opened == 1, label + ": not read through Hio once");
         check(prism::materialx::HioAutoColorSpaceIsSrgb(path) == srgb, label + ": colour space");
         if (!resource) return;
@@ -233,6 +235,32 @@ void ThroughHio(fs::path const &folder, std::string const &extension, std::strin
         check(pixels.size() == bytes.size() && input->read_image(0, 0, 0, channels, type, pixels.data()) &&
                   pixels == bytes,
               label + ": the pixels changed");
+    });
+}
+
+// What the light loaders warn of a packaged or served texture: nothing, or one
+// line that names the asset and neither its copy nor a placeholder.
+void LightTexture(fs::path const &folder, std::string const &name, std::string const &bytes, bool warned)
+{
+    struct Warnings final : PXR_NS::TfDiagnosticMgr::Delegate {
+        std::vector<std::string> texts;
+        Warnings() { PXR_NS::TfDiagnosticMgr::GetInstance().AddDelegate(this); }
+        ~Warnings() override { PXR_NS::TfDiagnosticMgr::GetInstance().RemoveDelegate(this); }
+        void IssueError(PXR_NS::TfError const &) override {}
+        void IssueFatalError(PXR_NS::TfCallContext const &, std::string const &) override {}
+        void IssueStatus(PXR_NS::TfStatus const &) override {}
+        void IssueWarning(PXR_NS::TfWarning const &warning) override { texts.push_back(warning.GetCommentary()); }
+    };
+    ForEachPlace(folder, name, bytes, [&](std::string const &path, std::string const &label) {
+        Warnings warnings;
+        const std::string copy = prism::materialx::ResolveLightTextureFile(PXR_NS::SdfAssetPath(path, path), {});
+        check(!copy.empty() && ReadBytes(prism::Utf8Path(copy)) == bytes, label + ": no copy of the light texture");
+        check(warnings.texts.size() == size_t(warned), label + ": " + std::to_string(warnings.texts.size()) +
+                                                           " warnings about the light texture");
+        for (std::string const &text : warnings.texts)
+            check(text.find(path) != std::string::npos && text.find(copy) == std::string::npos &&
+                      text.find("resource.") == std::string::npos,
+                  label + ": the warning names another file: " + text);
     });
 }
 
@@ -271,7 +299,7 @@ void Avif(fs::path const &folder)
     const std::string bytes(reinterpret_cast<char const *>(kAvif), sizeof(kAvif));
     ForEachPlace(folder, "image.avif", bytes, [&](std::string const &path, std::string const &label) {
         const auto resource = Prepare(folder / "cache", path);
-        check(resource && resource->unreadable.empty(), label + ": not decoded");
+        check(resource && !resource->unreadable, label + ": not decoded");
         auto input = resource ? OIIO::ImageInput::open(prism::Utf8(resource->path)) : nullptr;
         check(input && input->spec().width == 64 && input->spec().height == 64, label + ": size");
     });
@@ -325,6 +353,13 @@ int main()
     ThroughHio(folder, "memtex", pink, OIIO::TypeDesc::UINT8, 4, false);
     ThroughHio(folder, "rawhalf", raw(3 * 2 * 4 * 2), OIIO::TypeDesc::HALF, 4, false);
     Avif(folder);
+
+    // OpenImageIO reads FITS from files only: the copy opens, the bytes do not.
+    const std::string fits = Encode(folder, "fits"), exr = Encode(folder, "exr");
+    LightTexture(folder, "light.fits", fits, false);
+    LightTexture(folder, "cut_light.fits", fits.substr(0, 40), true);
+    LightTexture(folder, "light.exr", exr, false);
+    LightTexture(folder, "cut_light.exr", exr.substr(0, 24), true);
 
     std::error_code error;
     fs::remove_all(folder, error);

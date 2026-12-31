@@ -125,6 +125,20 @@ SourceImage OpenSource(std::filesystem::path const &absolute)
     return source;
 }
 
+} // namespace texture_detail
+
+std::string TextureFileProblem(std::filesystem::path const &path)
+{
+    try {
+        (void)OpenSource(path);
+        return {};
+    } catch (std::exception const &error) {
+        return error.what();
+    }
+}
+
+namespace texture_detail {
+
 uint64_t PreparationBytes(OIIO::ImageSpec const &spec)
 {
     return static_cast<uint64_t>(std::max(spec.width, spec.full_width)) *
