@@ -7,10 +7,18 @@
 // origin, and whatever point of the line it is asked for; it matches known
 // cases. A path starts where its line enters the scene's box, never inside,
 // also along the axes and on the box's own planes.
+//
+// The two ends' weights of a path, each from its own computation, add up to 1.
+// In a small scene of its own the camera paths alone, the light paths alone
+// and both give the same light, with and without discs for the objects, before
+// a dome, behind what shades the glass and on a ground of any size; parallel
+// light through a pane and off a mirror, and a light all around, give the
+// light known for them.
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/path_tracer.h"
 #include "integrator/caustic.h"
 #include "caustic_aim_lists.h"
+#include "caustic_test_scene.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,15 +29,6 @@
 #include <vector>
 
 namespace {
-
-int failures = 0;
-
-void Check(bool ok, std::string const& what)
-{
-    if (ok) return;
-    std::printf("FAILED: %s\n", what.c_str());
-    ++failures;
-}
 
 struct Double3 {
     double x, y, z;
@@ -325,6 +324,204 @@ void Starts()
     Check(bad == 0, "a start from values that are not finite");
 }
 
+// The weights of one path from its two ends, each from what that end knows:
+// the light path from the line it drew, the path tracer from the segment that
+// left its last vertex and escapes into the light (crossedLights), given any
+// density of the path tracer's. They add up to 1. The vertex may lie anywhere
+// on the line: the glass, or a cutout or thin wall crossed after it. Left out
+// are lines on a disc's rim up to rounding, and directions that rounding turns
+// out of the light's cone, which no camera path finds.
+void Weights()
+{
+    Uniform next(23);
+    const std::vector<Glass> none;
+    std::vector<double> film(3, 0.0);
+    struct Place {
+        std::string name;
+        float3 centre, half;
+        float object, rim;     // the objects' size; how near a rim rounding can turn the answer
+    };
+    for (const double degrees : {0.0, 0.005, 0.53, 5.3, 40.0, 150.0, 360.0}) {
+        for (Place const& place : {Place{"a room", float3(0.3f, 1.0f, -0.2f), float3(3.0f, 1.0f, 2.0f), 1.0f, 1e-5f},
+                                   Place{"a wide ground", float3(0.0f, 1.0f, 0.0f), float3(1e4f, 1.0f, 1e4f), 1.0f, 1e-5f},
+                                   Place{"1000 from the origin", float3(1000.0f, 0.0f, 1000.0f), float3(3.0f, 1.0f, 2.0f), 1.0f, 3e-3f},
+                                   Place{"10000 from the origin", float3(1e4f, 1e4f, 1e4f), float3(30.0f, 10.0f, 20.0f), 10.0f, 3e-3f},
+                                   Place{"a small scene", float3(0.0f), float3(0.005f, 0.004f, 0.005f), 0.003f, 1e-5f}}) {
+            for (const bool objects : {false, true}) {
+                LightRecord sun = Sun(float3(0.3f, -1.0f, 0.2f), degrees, place.centre, place.half);
+                sun.radiance = float4(1.0f, 1.0f, 1.0f, 0.0f);
+                sun.n.w = 0.3f;
+                auto at = [&](float x, float y, float z, float r) { return float4(place.centre + float3(x, y, z) * place.object, r * place.object); };
+                const std::vector<float4> spheres = {at(0.2f, 0.0f, 0.0f, 0.5f), at(0.5f, 0.3f, 0.1f, 0.4f), at(-0.7f, 0.0f, 0.4f, 0.05f)};
+                const AimList list = objects ? WithDiscs({}, spheres) : AimList{};
+                const std::string name = std::to_string(degrees).substr(0, 5) + " degrees, " + place.name + (objects ? ", objects" : "");
+                std::vector<float4> discs = {sun.p0};
+                if (objects) discs.insert(discs.end(), spheres.begin(), spheres.end());
+                TestTracer tracer;
+                tracer.backend.glass = &none;
+                tracer.backend.lamp = sun;
+                tracer.backend.film = &film;
+                tracer.backend.aim = &list;
+                tracer.settings = Settings(7u, 0u, kContributionAll);
+                tracer.settings.causticMass = 0.8f;
+                tracer.mis = true;
+                tracer.mneeOn = false;
+                tracer.lobes = false;
+                tracer.causticRound = true;
+                tracer.path.depth = 2;
+                tracer.path.causticCandidate = true;
+                tracer.path.causticChain = 1;
+                tracer.path.causticInterior = 0;
+                int paths = 0, rims = 0, missed = 0, off = 0;
+                double worst = 0.0;
+                float peak = 0.0f, low = infinity();
+                constexpr int kPaths = 40000;
+                for (int i = 0; i < kPaths; ++i) {
+                    const float2 up(next(), next()), ud(next(), next());
+                    const CausticEmission e = sampleCausticAimed(tracer.backend, sun, 0u, up, ud, next());
+                    if (!e.valid) continue;
+                    ++paths;
+                    bool rim = false;
+                    for (float4 disc : discs) {
+                        const Double3 w = Unit(Wide(e.w)), across = Cross(w, Wide(xyz(disc)) - Wide(e.p));
+                        rim = rim || std::abs(std::sqrt(Dot(across, across)) / disc.w - 1.0) < place.rim;
+                    }
+                    if (rim) {
+                        ++rims;
+                        continue;
+                    }
+                    const float lightSide = 7.0f * causticAimLightDensity(sun, 0.8f, e.density);
+                    const float cameraSide = (e.delta ? 1.0f : lightSide) * std::exp(4.0f * (next() - 0.5f));
+                    const float weight = e.delta ? 1.0f : powerHeuristic(lightSide, cameraSide);
+                    peak = std::max(peak, lightSide);
+                    low = std::min(low, lightSide);
+                    tracer.path.causticDensity = cameraSide;
+                    PathRay ray;
+                    ray.ray = makeRay(e.p + e.w * ((2.0f * next() - 1.0f) * place.object), normalize(-e.w));
+                    ray.footprint = emptyFootprint();
+                    const TestHit escaped = tracer.backend.intersect(ray);
+                    const float3 found = tracer.crossedLights(ray, infinity(), true, false, true, 1.0f, 1.0f, ~0u, ray.ray.origin,
+                                                              false, 1u, escaped, false);
+                    if (e.delta) {
+                        Check(found.x == 0.0f, name + ": a camera path finds a parallel light");
+                    } else if (!escapedDistantLight(sun, ray.ray.direction).hit) {
+                        ++missed;
+                        continue;
+                    }
+                    const double share = std::abs(double(found.x) + weight - 1.0); // NaN fails too
+                    if (!(share <= worst)) worst = share;
+                    off += !(share <= 1e-4);
+                }
+                std::printf("weights, %s: %d paths, %d on a rim, %d out of the cone, densities %.3g to %.3g, sum off 1 by %.1e\n",
+                            name.c_str(), paths, rims, missed, low, peak, worst);
+                Check(off == 0, name + ": the weights of " + std::to_string(off) + " paths do not add up to 1");
+                Check(paths > kPaths * 99 / 100 && rims < paths / 50 && missed < paths / 500, name + ": too few paths to tell");
+                Check(!objects || degrees == 0.0 || peak > 2.0f * low, name + ": the density does not depend on the line");
+            }
+        }
+    }
+}
+
+// The box of the small scene's floor, as far as the image shows it, and what
+// stands on it.
+LightRecord SunOver(float3 travel, double degrees, float radiance, float height = 1.2f, float width = 1.5f)
+{
+    LightRecord sun = Sun(travel, degrees, float3(0.0f, 0.5f * height, 0.0f), float3(width, 0.501f * height, width));
+    sun.radiance = float4(radiance, radiance, radiance, 0.0f);
+    return sun;
+}
+
+Glass Prism() { return Solid(float3(-0.4f, 0.6f, -0.4f), float3(0.4f, 1.1f, 0.4f), true, 1.5f, 0.0f); }
+const float4 kAroundPrism(0.0f, 0.8f, 0.0f, 0.65f);
+
+void Strategies(uint rounds)
+{
+    const Glass prism = Prism();
+    const float3 slanted(0.25f, -1.0f, 0.1f), down(0.0f, -1.0f, 0.0f);
+    const AimList one = WithDiscs({}, {kAroundPrism});
+    const AimList overlapping = WithDiscs({}, {kAroundPrism, float4(0.2f, 0.9f, 0.1f, 0.5f), float4(-0.3f, 0.7f, -0.2f, 0.45f)});
+    Estimators("sun of 20 degrees, scene only", {prism}, 12, rounds, SunOver(slanted, 20.0, 10.0f), nullptr, 12u);
+    Estimators("sun of 40 degrees, scene only", {prism}, 12, rounds, SunOver(slanted, 40.0, 5.0f), nullptr, 32u);
+    Estimators("sun of 20 degrees, aimed", {prism}, 12, rounds, SunOver(slanted, 20.0, 10.0f), &one, 1u);
+    Estimators("sun of 40 degrees, overlapping discs", {prism}, 12, rounds, SunOver(slanted, 40.0, 5.0f), &overlapping, 8u);
+    Estimators("sun straight down", {prism}, 12, rounds, SunOver(down, 30.0, 10.0f), &one, 2u);
+    Estimators("sun and dome", {prism}, 12, rounds, SunOver(slanted, 30.0, 5.0f), &one, 2u, float3(0.03f, 0.04f, 0.05f));
+    const Glass beside = Solid(float3(-0.9f, 1.13f, -0.4f), float3(-0.45f, 1.18f, 0.4f), false, 1.5f, 0.0f);
+    Estimators("sun, a glass without a disc", {prism, beside}, 12, rounds, SunOver(slanted, 30.0, 5.0f), &one, 6u);
+    // What shades half of the glass stands far above it: a path that started
+    // near the glass would pass through.
+    const Glass shade = Solid(float3(-1.4f, 1.9f, -1.4f), float3(0.0f, 2.0f, 1.4f), false, kBlack, 0.0f);
+    Estimators("sun, half of the glass shaded", {prism, shade}, 12, rounds, SunOver(down, 20.0, 10.0f, 2.1f), &one, 1u);
+    // The size of the ground takes light paths from no object.
+    Estimators("sun on a ground of 10 km", {prism}, 12, rounds, SunOver(slanted, 20.0, 10.0f, 1.2f, 1e4f), &one, 1u);
+}
+
+// The light paths' light on the floor against what a parallel sun of
+// irradiance 3 across its direction sends there. No camera path finds it.
+void Parallel()
+{
+    const float3 travel = normalize(float3(0.5f, -1.0f, 0.2f));
+    const double cosine = -travel.y, albedo = 0.5;
+    const CameraParams camera = Below(1.6f);
+    auto light = [&](Glass const& solid, LightRecord const& sun, AimList const* aim, uint paths, uint debug) {
+        return Render({solid}, sun, camera, paths, debug, 4096u, 31u, 12, kContributionAll, float(albedo), 0.0f, aim);
+    };
+    auto same = [](std::string const& name, double value, double error, double expected) {
+        std::printf("parallel, %s: %.4f (%.4f), expected %.4f\n", name.c_str(), value, error, expected);
+        Check(std::abs(value - expected) <= 4.0 * error + 1e-3 * expected, name + ": another light than the known one");
+        Check(error < 0.01 * expected, name + ": too noisy to tell");
+    };
+    // Through a pane over all of the image: both surfaces let through
+    // 1 - R, and what they reflect to each other leaves in the end:
+    // (1 - R) / (1 + R). (Seven pairs of reflections are within the depth.)
+    const float ior = 1.5f;
+    const double sine = std::sqrt(1.0 - cosine * cosine) / ior, inside = std::sqrt(1.0 - sine * sine);
+    const double rs = (cosine - ior * inside) / (cosine + ior * inside), rp = (ior * cosine - inside) / (ior * cosine + inside);
+    const double reflectance = 0.5 * (rs * rs + rp * rp), through = (1.0 - reflectance) / (1.0 + reflectance);
+    const Glass pane = Solid(float3(-9.0f, 0.7f, -9.0f), float3(9.0f, 0.8f, 9.0f), false, ior, 0.0f);
+    LightRecord sun = SunOver(travel, 0.0, 3.0f, 0.8f, 9.0f);
+    const double pixels = kSize * kSize, lit = 3.0 * cosine * albedo / 3.14159265358979323846;
+    for (const bool aimed : {false, true}) {
+        const AimList disc = WithDiscs({}, {float4(0.0f, 0.75f, 0.0f, 2.5f)});
+        const Light pass = light(pane, sun, aimed ? &disc : nullptr, aimed ? 64u : 512u, 0u);
+        same(aimed ? "through a pane, aimed" : "through a pane", pass.splats[1], pass.error[1], lit * through * pixels);
+    }
+    // Off one side of a mirror box, which sends the light back to the floor
+    // before it.
+    Glass mirror = Solid(float3(0.5f, 0.1f, -0.1f), float3(0.6f, 0.3f, 0.1f), false, kMirror, 0.0f);
+    const float3 aside = normalize(float3(0.5f, -1.0f, 0.0f));
+    sun = SunOver(aside, 0.0, 3.0f, 0.8f, 1.5f);
+    const AimList disc = WithDiscs({}, {float4(0.55f, 0.2f, 0.0f, 0.2f)});
+    const Light pass = light(mirror, sun, &disc, 256u, 0u);
+    // The flux across the face, all of it on the floor in the image.
+    const double flux = 3.0 * aside.x * 0.2 * 0.2, pixel = 1.6 / kSize * 1.6 / kSize;
+    same("off a mirror", pass.splats[1], pass.error[1], flux * albedo / 3.14159265358979323846 / pixel);
+    const Light alone = light(mirror, sun, &disc, 64u, kCausticDebugPathTracer), none = light(mirror, sun, nullptr, 0u, 0u);
+    Check(std::abs(alone.mean[1] - none.mean[1]) <= 4.0 * std::hypot(alone.error[1], none.error[1]) + 1e-6 &&
+              pass.mean[1] > none.mean[1] + 0.5 * pass.splats[1],
+          "camera paths find a parallel light");
+}
+
+// A light of radiance 1 from every direction over a white floor: everything
+// looks 1, glass too, whichever strategy finds the light.
+void AllAround()
+{
+    // The floor has no end: a wide box, so that hardly any line from below it
+    // enters the box above it.
+    const LightRecord sky = SunOver(float3(0.3f, -1.0f, 0.2f), 360.0, 1.0f, 1.2f, 1e4f);
+    const AimList one = WithDiscs({}, {kAroundPrism});
+    const double pixels = kSize * kSize;
+    for (const uint debug : {0u, kCausticDebugPathTracer, kCausticDebugLightTracer}) {
+        const Light light = Render({Prism()}, sky, Below(1.6f), 128u, debug, 4096u, 41u + debug, 200, kContributionAll, 1.0f,
+                                   0.0f, &one, float3(0.0f), true);
+        std::printf("light all around, strategy %u: %.4f (%.4f), %.4f of it from light paths\n", debug, light.mean[1] / pixels,
+                    light.error[1] / pixels, light.splats[1] / pixels);
+        Check(std::abs(light.mean[1] - pixels) <= 4.0 * light.error[1] + 2e-4 * pixels, "a light all around is not 1");
+        Check(light.error[1] < 0.002 * pixels, "a light all around: too noisy to tell");
+        Check(debug == kCausticDebugPathTracer || light.splats[1] > 0.02 * pixels, "a light all around: no light paths");
+    }
+}
+
 } // namespace
 
 int main()
@@ -332,6 +529,10 @@ int main()
     AllLines();
     KnownCases();
     Starts();
+    Weights();
+    Strategies(4096u);
+    Parallel();
+    AllAround();
     if (failures) return 1;
     std::printf("caustic sun ok\n");
     return 0;

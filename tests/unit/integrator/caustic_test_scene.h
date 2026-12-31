@@ -1,8 +1,9 @@
 #pragma once
 
 // Test helper: a small scene for the whole integrator without a renderer, a
-// diffuse floor with convex glass and one light above it, and the light of its
-// image by the path tracer's strategies (shaders/integrator/caustic.h).
+// diffuse floor with convex glass, mirrors and black solids and one light above
+// it, and the light of its image by the path tracer's strategies
+// (shaders/integrator/caustic.h).
 
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/path_tracer.h"
@@ -49,9 +50,10 @@ struct TestShading {
 };
 struct Glass {
     std::vector<float4> planes;  // dot(n, p) <= w inside
-    float ior;
+    float ior;                   // kMirror, kBlack: not glass
     float strength;              // dispersedIor's; 0: not dispersive
 };
+constexpr float kMirror = 0.0f, kBlack = -1.0f;
 
 struct TestBackend {
     std::vector<Glass> const* glass = nullptr;
@@ -66,6 +68,8 @@ struct TestBackend {
     std::vector<float> shaded;
     std::vector<double>* film = nullptr;
     AimList const* aim = nullptr;
+    float3 sky = float3(0.0f);     // the dome's radiance, which only BSDF samples find
+    bool floorBelow = false;       // rays from below meet the floor too
 
     bool lampHit(TestHit const& hit) const { return hit.object == kLamp; }
     bool lampShines(TestHit const& hit) const
@@ -87,6 +91,11 @@ struct TestBackend {
             t = -o.y / d.y;
             found = true;
         }
+        if (floorBelow && d.y > 0.0f && -o.y / d.y > ray.ray.tnear && -o.y / d.y < t) {
+            t = -o.y / d.y;
+            found = true;
+            front = false;
+        }
         for (size_t g = 0; g < glass->size(); ++g) {
             float enter = -infinity(), leave = infinity();
             int in = -1, out = -1;
@@ -99,6 +108,8 @@ struct TestBackend {
                 } else if (slope > 0.0f && gap / slope < leave) {
                     leave = gap / slope;
                     out = int(i);
+                } else if (slope == 0.0f && gap < 0.0f) {
+                    enter = infinity(); // beside the solid
                 }
             }
             if (in < 0 || out < 0 || !(enter < leave)) continue;
@@ -153,7 +164,7 @@ struct TestBackend {
     {
         BsdfEvaluation e = {float3(0.0f), 0.0f, true, float3(0.0f)};
         const float cosine = dot(hit.surface.n, normalize(wi));
-        if (hit.object != kFloor || !(cosine > 0.0f)) return e;
+        if (hit.object != kFloor || !hit.surface.front_face || !(cosine > 0.0f)) return e;
         e.value = e.diffuse = float3(albedo * cosine / kPi);
         e.pdf = cosine / kPi;
         return e;
@@ -188,6 +199,17 @@ struct TestBackend {
             return r;
         }
         Glass const& g = (*glass)[hit.object];
+        if (g.ior == kBlack) {
+            s.scattered = false;
+            return r;
+        }
+        if (g.ior == kMirror) {
+            s.delta = true;
+            s.color = float3(1.0f);
+            s.pdf = 1.0f;
+            s.wi = normalize(n * (2.0f * dot(n, a)) - a);
+            return r;
+        }
         const float ior = dispersedIor(g.ior, g.strength, wavelength);
         const float eta = hit.surface.front_face ? 1.0f / ior : ior;
         const float cosA = dot(n, a);
@@ -220,7 +242,7 @@ struct TestBackend {
     bool occludedByOpaque(PathRay const& ray) const { return intersect(ray).surface.valid; }
     bool mayHaveCutouts() const { return false; }
     TestHit intersectNonOpaque(PathRay const& ray) const { return intersect(ray); }
-    float3 environmentRadiance(float3, float) const { return float3(0.0f); }
+    float3 environmentRadiance(float3, float) const { return sky; }
     EnvironmentLightSample sampleEnvironment(float4, float) const { return {float3(0.0f, 1.0f, 0.0f), float3(0.0f), 0.0f}; }
     float environmentPdf(float3) const { return 0.0f; }
     EnvironmentLobes environmentLobes(float3, float) const { return {float3(0.0f), float3(0.0f)}; }
@@ -254,7 +276,7 @@ struct TestBackend {
 
     bool dispersive(TestHit const& hit) const { return isDispersive(hit); }
     void setDispersionWavelength(float micrometres) { wavelength = micrometres; }
-    bool causticSmoothLobes(TestHit const& hit) const { return hit.object >= 0; }
+    bool causticSmoothLobes(TestHit const& hit) const { return hit.object >= 0 && (*glass)[hit.object].ior != kBlack; }
     float causticIor(TestHit const& hit) const { return causticIorAt(hit, 0.0f); }
     float causticIorAt(TestHit const& hit, float l) const
     {
@@ -264,6 +286,7 @@ struct TestBackend {
     bool emitterCaustic(TestHit const& hit) const { return lampHit(hit); }
     uint causticAimTargets() const { return aim ? aim->causticAimTargets() : 0u; }
     float4 causticAimEntry(uint i) const { return aim->causticAimEntry(i); }
+    uint causticSunList() const { return aim ? aim->causticSunList() : 0u; }
     uint causticLightCount() const { return 1u; }
     float4 causticAlias(uint) const { return float4(1.0f, asfloat(0u), 1.0f, asfloat(0u)); }
     bool causticTraced(uint) const { return true; }
@@ -326,7 +349,7 @@ constexpr uint kSize = 8u;
 
 Light Render(std::vector<Glass> const& glass, LightRecord const& lamp, CameraParams const& camera, uint paths,
              uint debug, uint rounds, uint seed, int depth, uint contributions = kContributionAll, float albedo = 0.5f,
-             float clamp = 0.0f, AimList const* aim = nullptr)
+             float clamp = 0.0f, AimList const* aim = nullptr, float3 sky = float3(0.0f), bool floorBelow = false)
 {
     SampleSettings settings = Settings(paths, debug, contributions);
     settings.indirectClamp = clamp;
@@ -345,6 +368,8 @@ Light Render(std::vector<Glass> const& glass, LightRecord const& lamp, CameraPar
         tracer.backend.albedo = albedo;
         tracer.backend.film = &splats;
         tracer.backend.aim = aim;
+        tracer.backend.sky = sky;
+        tracer.backend.floorBelow = floorBelow;
         for (uint sample = 0u; sample < rounds / kBatches; ++sample) {
             for (uint pixel = 0u; pixel < kSize * kSize; ++pixel) {
                 tracer.path.sampler = {sample, tea64(pixel, base), 0u, kSobolGroups};
@@ -423,12 +448,12 @@ CameraParams Below(float reach)
 // (causticDebug) agree per channel; the light paths have between a fifth and
 // four fifths of the weight. aim: where the light paths are aimed at.
 void Estimators(char const* name, std::vector<Glass> const& glass, int depth, uint rounds, LightRecord const& lamp,
-                AimList const* aim = nullptr, uint paths = 4u)
+                AimList const* aim = nullptr, uint paths = 4u, float3 sky = float3(0.0f))
 {
     const CameraParams camera = Below(1.6f);
-    const Light off = Render(glass, lamp, camera, 0u, 0u, rounds, 1u, depth);
+    const Light off = Render(glass, lamp, camera, 0u, 0u, rounds, 1u, depth, kContributionAll, 0.5f, 0.0f, nullptr, sky);
     auto render = [&](uint debug, uint seed) {
-        return Render(glass, lamp, camera, paths, debug, rounds, seed, depth, kContributionAll, 0.5f, 0.0f, aim);
+        return Render(glass, lamp, camera, paths, debug, rounds, seed, depth, kContributionAll, 0.5f, 0.0f, aim, sky);
     };
     const Light both = render(0u, 2u);
     const Light camera1 = render(kCausticDebugPathTracer, 3u);

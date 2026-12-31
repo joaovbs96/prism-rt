@@ -178,7 +178,8 @@ void Emissions()
     const CausticEmission e = sampleCausticEmission(point, float2(0.3f, 0.6f), float2(0.1f, 0.2f), 0.0f);
     Check(e.valid && e.delta && Near(length(e.w), 1.0f, 1e-5f) && Near(e.weight.y, 12.0f * kPi, 1e-5f), "point light");
     Check(std::isinf(causticLightDensity(point, 1.0f)), "point light density");
-    // Eligibility: the dome, distant lights, linked and varying lights are not traced from.
+    // Eligibility: the dome, linked and varying lights are not traced from, nor distant lights without the
+    // scene's box, where their paths would start.
     Check(causticLightEligible(sphere), "sphere eligible");
     LightRecord linked = sphere;
     linked.info.w = 4u;
@@ -188,7 +189,9 @@ void Emissions()
     Check(!causticLightEligible(shadowLinked), "shadow-linked light");
     LightRecord distant = Record(kLightDistant, false);
     distant.n.w = 0.25f;
-    Check(!causticLightEligible(distant), "distant light");
+    Check(!causticLightEligible(distant), "distant light without a box");
+    distant.p0.w = 1.0f;
+    Check(causticLightEligible(distant), "distant light");
     LightRecord varying = Record(kLightTriangle, false);
     varying.info.y |= kLightVaryingEmission;
     Check(!causticLightEligible(varying), "varying-emission triangle");

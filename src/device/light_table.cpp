@@ -396,6 +396,33 @@ float LightSceneRadius(SceneManager const& scene)
     return std::isfinite(r) && r > 0.0f ? r : 1.0f;
 }
 
+LightSceneBox LightSceneBounds(SceneManager const& scene)
+{
+    LightSceneBox box;
+    if (!scene.scene) return box;
+    const RTCBounds bounds = scene.sceneBounds();
+    const double low[3] = {bounds.lower_x, bounds.lower_y, bounds.lower_z};
+    const double high[3] = {bounds.upper_x, bounds.upper_y, bounds.upper_z};
+    double centre[3], half[3], reach = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(low[i]) || !std::isfinite(high[i]) || !(low[i] <= high[i])) return box;
+        centre[i] = 0.5 * (low[i] + high[i]);
+        half[i] = 0.5 * (high[i] - low[i]);
+        reach = std::max({reach, std::abs(low[i]), std::abs(high[i])});
+    }
+    // Geometry lies on the bounds' faces, and other devices place it a few
+    // rounding steps off Embree's: far from the origin those are more than a
+    // share of a small scene's size.
+    const double margin = 1e-3 * std::hypot(half[0], half[1], half[2]) + 1e-6 * reach;
+    for (double& h : half) h += margin;
+    const float radius = float(std::hypot(half[0], half[1], half[2]));
+    if (!std::isfinite(radius)) return box;
+    box.centre = float3(float(centre[0]), float(centre[1]), float(centre[2]));
+    box.half = float3(float(half[0]), float(half[1]), float(half[2]));
+    box.radius = radius;
+    return box;
+}
+
 LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
                            std::shared_ptr<const prism::motion::Layer> layer)
 {
@@ -414,6 +441,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
     auto moves = [&](int placement) { return layer && layer->find(placement); };
 
     const float sceneRadius = LightSceneRadius(scene);
+    const LightSceneBox sceneBox = LightSceneBounds(scene);
 
     table.lobes = EnvironmentHasLobes(scene.environment);
     std::vector<double> weights, brightestPower; // the second for BackgroundLight, of the analytic lights
@@ -475,7 +503,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
             record.v = F4(light.axisV, light.area);
             break;
         case prism::LightShape::Distant:
-            SetDistantLightFields(record, light);
+            SetDistantLightFields(record, light, sceneBox);
             break;
         }
         if (record.info.x != kLightDistant && record.info.x != kLightPoint && !(light.area > 0.0f)) continue;

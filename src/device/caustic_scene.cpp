@@ -39,7 +39,19 @@ bool AnyEligibleLight(LightTable const& lights)
     return false;
 }
 
+// A light whose paths are aimed at the targets: distant lights are not.
+bool TracedLamp(LightRecord const& light) { return light.info.x != kLightDistant && causticLightEligible(light); }
+
 } // namespace
+
+void RefuseCausticSuns(LightTable& lights)
+{
+    for (LightRecord& light : lights.records) {
+        if (light.info.x != kLightDistant) continue;
+        lights.causticSunsRefused = lights.causticSunsRefused || causticLightEligible(light);
+        light.p0 = light.v = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+}
 
 namespace {
 
@@ -84,8 +96,10 @@ char const* CausticPassSceneBlocker(SceneManager const& scene, LightTable const*
     if (!lights) return "the scene has no light table";
     if (lights->lobes) return "a light has inputs:diffuse or inputs:specular other than 1";
     if (!AnyEligibleLight(*lights))
-        return "no light it traces from (sphere, rect, disk, cylinder or point lights and emissive meshes of "
-               "constant emission; dome and distant lights are not traced)";
+        return lights->causticSunsRefused
+            ? "it traces distant lights on the CPU device only, and the scene has no other light for it"
+            : "no light it traces from (sphere, rect, disk, cylinder, point or distant lights and emissive meshes of "
+              "constant emission; dome lights are not traced)";
     switch (CausticSceneMaterials(scene)) {
     case MaterialsVerdict::Eligible: return nullptr;
     case MaterialsVerdict::NoSmooth: return "no material is a smooth mirror or smooth glass";
@@ -111,6 +125,10 @@ bool CausticPassSceneEnabled(SceneManager const& scene, LightTable const* lights
     if (scene.causticPassMode == prism::CausticPassMode::Off) return false;
     char const* blocker = CausticPassSceneBlocker(scene, lights);
     WarnCausticPassUnused(scene, blocker);
+    if (!blocker && lights->causticSunsRefused && scene.causticPassMode == prism::CausticPassMode::On)
+        prism::logging::Current().warnOnce("caustic", "causticPass|suns",
+            "the caustic pass leaves out the scene's distant lights: it traces them on the CPU device only. Their caustics "
+            "here come from camera paths alone, which find none of a distant light with angle 0.");
     return blocker == nullptr;
 }
 
@@ -457,7 +475,7 @@ std::vector<Ball> LampBalls(std::vector<LightRecord> const& lights)
 {
     std::vector<Ball> balls;
     for (LightRecord const& light : lights)
-        if (causticLightEligible(light)) balls.push_back(LampBall(light));
+        if (TracedLamp(light)) balls.push_back(LampBall(light));
     return balls;
 }
 
@@ -698,7 +716,7 @@ void AddTables(SceneManager& scene, std::vector<LightRecord> const& lights, std:
     std::vector<Pair> pairs;
     for (uint i = 0u; i < lights.size(); ++i) {
         LightRecord const& light = lights[i];
-        if (!causticLightEligible(light) || light.info.x == kLightTriangle) continue;
+        if (!TracedLamp(light) || light.info.x == kLightTriangle) continue;
         const uint emits = causticEmits(light);
         for (uint j = 0u; j < balls.size(); ++j) {
             // From the farthest point of the light.
@@ -769,9 +787,10 @@ std::vector<float4> CausticTargets(SceneManager& scene, std::vector<LightRecord>
                                    CausticStop const& stop)
 {
     gTargetBuilds.fetch_add(1, std::memory_order_relaxed);
+    const std::vector<Ball> lamps = LampBalls(lights);
+    if (lamps.empty()) return {}; // distant lights alone
     std::vector<Ball> balls = SmoothBalls(scene, stop);
     if (stop && stop()) return {};
-    const std::vector<Ball> lamps = LampBalls(lights);
     std::sort(balls.begin(), balls.end(), Before);
     // Before joining: a mirror floor would take in what stands on it.
     bool leftOut = DropWide(balls, lamps);

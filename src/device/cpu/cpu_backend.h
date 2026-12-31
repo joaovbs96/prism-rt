@@ -511,6 +511,7 @@ struct CpuBackend {
     std::vector<float4> const* causticAim = nullptr;
     uint causticAimTargets() const { return causticAim && !causticAim->empty() ? asuint(causticAim->front().x) : 0u; }
     float4 causticAimEntry(uint i) const { return (*causticAim)[i]; }
+    uint causticSunList() const { return causticAim && !causticAim->empty() ? asuint(causticAim->front().w) : 0u; }
     // The pass's film: the pixels traced this round and the light paths' sums.
     CausticFilm* causticFilm = nullptr;
     bool causticTraced(uint pixel) const { return causticFilm && causticFilm->traced(pixel); }

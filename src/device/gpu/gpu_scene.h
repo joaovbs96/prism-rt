@@ -11,6 +11,7 @@
 #include "shared/prism_gpu_types.h"
 #include "integrator/lights.h"
 #include "device/gpu/program_set_code.h"
+#include "device/light_scene_box.h"
 
 #include <algorithm>
 #include <array>
@@ -190,8 +191,9 @@ struct GpuSceneData {
     // The scale of media (SceneManager::metersPerUnit; GpuFrame::color.w).
     float metersPerUnit = 1.0f;
     // Host only: the scene radius the light table weighs lights with
-    // (LightSceneRadius).
+    // (LightSceneRadius), and the box it gives distant lights (LightSceneBounds).
     float lightSceneRadius = 1.0f;
+    LightSceneBox lightSceneBox;
     // The record of each scene material in `materials` (host only: a
     // blurring render's light table, GpuMotion).
     std::unordered_map<Material const*, uint32_t> materialIndices;

@@ -111,14 +111,18 @@ inline CausticInterior causticInteriorStep(CausticInterior s, bool entering, uin
 }
 
 // A light the pass traces from: sphere, rect, disk, cylinder and point
-// lights, emissive triangles of constant emission; not the dome, distant
-// lights, the light table's emissive spheres or varying emission, and not
-// linked.
+// lights, distant lights with the scene's box in their record, emissive
+// triangles of constant emission; not the dome, the light table's emissive
+// spheres or varying emission, and not linked.
 inline bool causticLightEligible(LightRecord light)
 {
     const uint type = light.info.x;
     if (type != kLightSphere && type != kLightRect && type != kLightDisk && type != kLightCylinder &&
-        type != kLightPoint && type != kLightTriangle)
+        type != kLightPoint && type != kLightTriangle
+#if PRISM_FEATURE_CAUSTIC_SUN
+        && !(type == kLightDistant && light.p0.w > 0.0f)
+#endif
+    )
         return false;
     if ((light.info.y & (kLightGeometric | kLightVaryingEmission)) != 0u) return false;
     if (light.info.w != 0u && light.info.w != ~0u) return false;
@@ -155,10 +159,11 @@ struct CausticEmission {
     float3 weight;
     float2 texcoord;   // rect and disk lights (rectTexcoord)
     float extent;      // spheres: the radius (the point's rounding)
-    bool delta;        // point lights: a delta position
+    bool delta;        // point lights: a delta position; parallel lights: a delta direction
     bool valid;
 #if PRISM_FEATURE_CAUSTIC_AIM
-    float density;     // the direction's, per projected solid angle (sampleCausticAimed)
+    float density;     // the direction's, per projected solid angle (sampleCausticAimed);
+                       // distant lights: the line's (causticSunPathDensity)
 #endif
 };
 
@@ -536,10 +541,13 @@ inline float causticAimDensity(PRISM_IN(Backend) backend, uint emits, uint light
 }
 
 // causticLightDensity of a light path whose direction has the density
-// `direction` (causticAimDensity).
+// `direction` (causticAimDensity; distant lights: causticSunPathDensity).
 inline float causticAimLightDensity(LightRecord light, float eligibleMass, float direction)
 {
     if (light.info.x == kLightPoint) return infinity();
+#if PRISM_FEATURE_CAUSTIC_SUN
+    if (light.info.x == kLightDistant) return light.n.w / eligibleMass * direction;
+#endif
     return light.n.w / eligibleMass / causticLightArea(light) * direction;
 }
 
@@ -702,6 +710,9 @@ template <typename Backend>
 inline CausticEmission sampleCausticAimed(PRISM_IN(Backend) backend, LightRecord light, uint index, float2 up,
                                           float2 ud, float choice)
 {
+#if PRISM_FEATURE_CAUSTIC_SUN
+    if (light.info.x == kLightDistant) return sampleCausticSun(backend, light, up, ud, choice);
+#endif
     const uint emits = causticEmits(light);
     CausticEmission e = sampleCausticEmission(light, up, ud, choice);
     e.density = causticEmitDensity(emits);

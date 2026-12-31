@@ -5,7 +5,9 @@
 // batched analytic spheres and curves; at most 32 of them, the same list
 // whatever the order of the placements; and nothing for surfaces too wide to
 // aim at, alone or beside one that is not. The CPU device and the GPU devices'
-// shared code build them once, for frames that trace light paths.
+// shared code build them once, for frames that trace light paths. Distant
+// lights carry the scene's box, take nothing from the lamps' list and are left
+// out for the GPU devices.
 #include "device/caustic_scene.h"
 #include "device/cpu/cpu_device.h"
 #include "device/gpu/gpu_device.h"
@@ -21,6 +23,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -409,6 +412,7 @@ struct Aimed {
     std::vector<float4> aim;
     uint causticAimTargets() const { return asuint(aim[0].x); }
     float4 causticAimEntry(uint i) const { return aim[i]; }
+    uint causticSunList() const { return asuint(aim[0].w); }
 };
 
 void Cells()
@@ -709,6 +713,108 @@ void Frames()
     GpuFrames(s.scene, lights.records);
 }
 
+// The box in a distant light's record holds the scene, wherever and however
+// large it is, and little more; the lamps' list is the same with and without
+// such a light.
+void Suns()
+{
+    using namespace prism::device;
+    prism::SceneLight sun;
+    sun.shape = prism::LightShape::Distant;
+    sun.normal = Float3(0.6f, -0.8f, 0.0f);
+    sun.oneMinusCosHalfAngle = 0.01f;
+    sun.cosHalfAngle = 0.99f;
+    sun.radiance = Color3(3.0f);
+    prism::SceneLight lamp;
+    lamp.position = Float3(0.0f, 5.0f, 0.0f);
+    lamp.radius = 0.1f;
+    lamp.area = 4.0f * 3.1415927f * 0.01f;
+    lamp.radiance = Color3(10.0f);
+    ColorTexture colour(Color3(0.0f));
+    ConstantColorBackground black(&colour);
+    struct Place {
+        Float3 at;
+        float size;
+    };
+    for (Place const& place : {Place{Float3(0.0f), 1.0f}, Place{Float3(1000.0f, 0.0f, -1000.0f), 1.0f},
+                               Place{Float3(10000.0f, -10000.0f, 0.0f), 1.0f}, Place{Float3(0.0f), 0.01f},
+                               Place{Float3(3.0f, 2.0f, 1.0f), 1e5f}}) {
+        const std::string name = "suns, size " + std::to_string(place.size) + " at " + std::to_string(place.at.x()) + ": ";
+        TestScene s;
+        const Float3 low = place.at - Float3(0.5f, 0.0f, 1.0f) * place.size, high = place.at + Float3(0.5f, 1.5f, 2.0f) * place.size;
+        s.attach(s.box(low, high, &s.glass));
+        s.scene.bind(0, {&s.glass, {}});
+        s.scene.environment = &black;
+        s.scene.lights = {sun};
+        s.scene.commitScene();
+        LightTable table = BuildLightTable(s.scene);
+        Check(table.records.size() == 1u && table.records[0].info.x == kLightDistant, name + "one record");
+        if (table.records.empty()) return;
+        const LightRecord record = table.records[0];
+        const float reach = std::max({std::fabs(place.at.x()), std::fabs(place.at.y()), std::fabs(place.at.z())});
+        // The faces keep a distance of some rounding steps of their place, and at most 1% of the size.
+        const double least = 4.0 * 6e-8 * (reach + place.size), most = 0.01 * place.size + 1e-5 * reach;
+        for (int i = 0; i < 3; ++i) {
+            const double centre = i == 0 ? record.p0.x : i == 1 ? record.p0.y : record.p0.z;
+            const double half = i == 0 ? record.v.x : i == 1 ? record.v.y : record.v.z;
+            const double under = double(low[i]) - (centre - half), over = centre + half - double(high[i]);
+            Check(under >= least && over >= least && under <= most && over <= most,
+                  name + "margins " + std::to_string(under) + " and " + std::to_string(over));
+        }
+        const double diagonal = std::hypot(double(record.v.x), double(record.v.y), double(record.v.z));
+        Check(std::fabs(record.p0.w - diagonal) < 1e-5 * diagonal && record.v.w == 0.0f, name + "the half diagonal");
+        Check(causticLightEligible(record) && CausticTargets(s.scene, table.records).empty(), name + "traced, and not aimed");
+        Check(!CausticPassSceneBlocker(s.scene, &table), name + "the pass runs with a distant light alone");
+
+        // As the GPU devices get it.
+        RefuseCausticSuns(table);
+        const LightRecord bare = [&] {
+            LightRecord fields = record;
+            light_table_detail::SetDistantLightFields(fields, sun);
+            fields.n.w = record.n.w;
+            return fields;
+        }();
+        Check(table.causticSunsRefused && !causticLightEligible(table.records[0]) &&
+                  std::memcmp(&table.records[0], &bare, sizeof(LightRecord)) == 0,
+              name + "refused, the record of a scene without a box");
+        const char* blocker = CausticPassSceneBlocker(s.scene, &table);
+        Check(blocker && std::string(blocker).find("CPU") != std::string::npos, name + "the reason names the CPU");
+        Check(!BuildCausticAlias(table), name + "refused, no light to start from");
+    }
+
+    // Nothing in the scene: no box.
+    TestScene empty;
+    empty.scene.environment = &black;
+    empty.scene.lights = {sun};
+    empty.scene.commitScene();
+    const LightTable none = BuildLightTable(empty.scene);
+    Check(LightSceneBounds(empty.scene) == LightSceneBox{} && none.records.size() == 1u && !causticLightEligible(none.records[0]),
+          "suns: an empty scene has a box");
+
+    // The lamps' list. The lamp's record itself differs: its selection probability does.
+    TestScene s;
+    s.attach(s.box(Float3(-0.5f, 0.0f, -0.5f), Float3(0.5f, 1.0f, 0.5f), &s.glass));
+    s.attach(s.box(Float3(-9.0f, -0.1f, -9.0f), Float3(9.0f, 0.0f, 9.0f), &s.wood));
+    s.scene.bind(0, {&s.glass, {}});
+    s.scene.bind(1, {&s.wood, {}});
+    s.scene.environment = &black;
+    s.scene.commitScene();
+    s.scene.lights = {lamp};
+    LightTable alone = BuildLightTable(s.scene);
+    s.scene.lights = {lamp, sun};
+    LightTable both = BuildLightTable(s.scene);
+    const std::vector<float4> a = CausticTargets(s.scene, alone.records), b = CausticTargets(s.scene, both.records);
+    Check(a.size() > kCausticAimCells && a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float4)) == 0,
+          "suns: a distant light changes the lamps' list");
+    // Left out, the lamp takes all light paths, as without the distant light.
+    RefuseCausticSuns(both);
+    Check(both.causticSunsRefused && !alone.causticSunsRefused && BuildCausticAlias(both) && BuildCausticAlias(alone) &&
+              both.records.size() == 2u && std::fabs(both.records[0].n.w / both.causticMass - 1.0f) < 1e-6f,
+          "suns: a refused distant light keeps light paths");
+    s.scene.causticPassMode = prism::CausticPassMode::On;
+    Check(CausticPassSceneEnabled(s.scene, &both), "suns: a refused distant light stops the lamps' pass");
+}
+
 } // namespace
 
 int main()
@@ -722,6 +828,7 @@ int main()
     NotFinite();
     Cells();
     Frames();
+    Suns();
     rtcReleaseDevice(device);
     if (failures) return 1;
     std::cout << "caustic targets ok\n";

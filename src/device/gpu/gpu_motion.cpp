@@ -1,5 +1,6 @@
 #include "gpu_motion.h"
 
+#include "device/caustic_scene.h"
 #include "device/light_table.h"
 #include "scene/scene_manager.h"
 
@@ -23,7 +24,9 @@ GpuMotion::GpuMotion(SceneManager& scene, GpuSceneData const& data, std::shared_
     // The blurring render's light table (moving lights kept), in place of
     // the static one: the static densities are dropped first.
     if (!m_layer->movingIds.empty() || !m_layer->lights.empty()) {
-        m_table = std::make_shared<LightTable>(BuildLightTable(scene, kMaxEmitterTriangles, m_layer));
+        LightTable table = BuildLightTable(scene, kMaxEmitterTriangles, m_layer);
+        RefuseCausticSuns(table);
+        m_table = std::make_shared<LightTable>(std::move(table));
         for (GpuMaterial& material : materials) material.emitter = float4(0.0f, 0.0f, 0.0f, 0.0f);
         for (GpuInstance& instance : instances) instance.emitters.x = kInstanceNoEmitters;
         std::unordered_map<const void*, uint32_t> images;

@@ -24,6 +24,7 @@
 #include "core/load_profile.h"
 #include "core/internal_export.h"
 #include "device/emitter_triangles.h"
+#include "device/light_scene_box.h"
 
 #include <tbb/parallel_for.h>
 
@@ -81,6 +82,8 @@ struct LightTable {
     // lights. Empty when the pass is not used.
     std::vector<float4> causticAlias;
     float causticMass = 0.0f;
+    // The pass leaves the distant lights to camera paths (RefuseCausticSuns).
+    bool causticSunsRefused = false;
 
     // Motion blur (docs/motion_blur.md): the table of a
     // blurring render keeps moving emitters and lights that move, placed at
@@ -150,10 +153,12 @@ inline float4 F4(Float3 const& v, float w) { return float4(v.x(), v.y(), v.z(), 
 
 // The record fields of a distant light: the direction it travels, and its cone as 1 - cos of the half
 // angle (u.x) next to the cosine (u.w); the shaders use the former, which keeps a narrow cone's solid
-// angle exact.
-inline void SetDistantLightFields(LightRecord& record, prism::SceneLight const& light)
+// angle exact. And the scene's box, where the caustic pass's light paths start.
+inline void SetDistantLightFields(LightRecord& record, prism::SceneLight const& light, LightSceneBox const& box = {})
 {
     record.info.x = kLightDistant;
+    record.p0 = float4(box.centre, box.radius);
+    record.v = float4(box.half, 0.0f);
     record.u = float4(light.oneMinusCosHalfAngle, 0.0f, 0.0f, light.cosHalfAngle);
     record.n = F4(light.normal.normalize(), 0.0f);
 }
@@ -374,6 +379,8 @@ void AppendShapingBlocks(LightTable& table, std::vector<prism::SceneLight const*
 // The radius of the scene's bounding sphere that distant lights and domes
 // weigh their power with (1 for an empty scene).
 float LightSceneRadius(SceneManager const& scene);
+// Its box (all 0 for an empty scene).
+PRISM_INTERNAL_API LightSceneBox LightSceneBounds(SceneManager const& scene);
 
 // `layer`: a blurring render's motion layer: its moving emitters and lights
 // stay in the table, placed at a ray's time (MovedLightRecord) and selected

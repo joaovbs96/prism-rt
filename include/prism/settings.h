@@ -79,10 +79,10 @@ inline const char* MneeModeName(MneeMode mode)
 }
 
 // The caustic pass (prism:paths:causticPass): light paths from small lights
-// through smooth mirrors and glass are connected to the camera and weighed
-// against the path tracer. Auto and On: used when the scene has such a light
-// and a smooth material. Off: never. Devices without a light-tracing kernel
-// render as Off.
+// (on the CPU from distant lights too) through smooth mirrors and glass are
+// connected to the camera and weighed against the path tracer. Auto and On:
+// used when the scene has such a light and a smooth material. Off: never.
+// Devices without a light-tracing kernel render as Off.
 enum class CausticPassMode { Auto, On, Off };
 
 // "off", "auto", "on" (also true/false and 1/0); false when the text is none of them.

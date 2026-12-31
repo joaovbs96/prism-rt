@@ -64,7 +64,8 @@ static const uint kLightTextureNone = 0xffffffffu;
 //   disk      p0 center; u, v radius vectors (local X, Y); n emitting normal (-Z)
 //   cylinder  p0 center; u half length along the axis (local X); v radius vector (local Y)
 //   distant   n direction the light travels (-Z); u.x 1 - cos of the half angle (0: parallel,
-//             a delta light), u.w cos of the half angle
+//             a delta light), u.w cos of the half angle; the scene's box, padded, for the light paths
+//             of the caustic pass (caustic.h): p0 center, w half diagonal (0: no box); v half extents
 //   point     p0 position; radiance is the intensity
 //   triangle  p0, u, v vertices; n front normal
 // v.w is the area of area lights, n.w the selection probability, radiance

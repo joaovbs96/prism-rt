@@ -84,6 +84,8 @@
 //   uint     backend.causticAimTargets(), float4 backend.causticAimEntry(uint)
 //                                                 where light paths are aimed at (caustic.h,
 //                                                 with PRISM_FEATURE_CAUSTIC_AIM); 0 targets: nowhere
+//   uint     backend.causticSunList()             the entry where the discs of distant lights start
+//                                                 (with PRISM_FEATURE_CAUSTIC_SUN); 0: none
 //
 // The integrator's own dimensions (pixel, lens, BSDF, light and roulette
 // samples) come from the low-discrepancy `path.sampler`, set up per pixel and
@@ -1105,7 +1107,13 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_PASS
                 // A path the caustic pass weighs (causticLightWeight).
                 if (causticRound) {
-#if PRISM_FEATURE_CAUSTIC_AIM
+#if PRISM_FEATURE_CAUSTIC_SUN
+                    // A distant light has no point that the segment reaches:
+                    // any point of the segment's line stands for it.
+                    float3 y = ray.ray.origin;
+                    if (light.info.x != kLightDistant) y = ray.ray.origin + ray.ray.direction * crossing.t;
+                    const float caustic = causticLightWeight(i, light, y, -normalize(ray.ray.direction));
+#elif PRISM_FEATURE_CAUSTIC_AIM
                     const float caustic = causticLightWeight(i, light, ray.ray.origin + ray.ray.direction * crossing.t,
                                                              -normalize(ray.ray.direction));
 #else
@@ -2005,7 +2013,7 @@ struct PathTracer {
     // An analytic light the path's segment crossed at y: the hit's weight if
     // the caustic pass weighs the path; -1 otherwise. w: the direction in
     // which a light path leaves y along the segment (crossings without a
-    // vertex keep it).
+    // vertex keep it). Distant lights: y is any point of the segment.
 #if PRISM_FEATURE_CAUSTIC_AIM
     float causticLightWeight(uint index, LightRecord light, float3 y, float3 w)
 #else
@@ -2018,6 +2026,12 @@ struct PathTracer {
             const bool twoSided = light.info.x != kLightSphere && (light.info.y & kLightTwoSided) != 0u;
             if (mneeOwnsAt(y, mneeLightNormal(light, y), mneeGap(light), twoSided, mneePickable(index, light)) > 0.0f)
                 return -1.0f;
+        }
+#endif
+#if PRISM_FEATURE_CAUSTIC_SUN
+        if (light.info.x == kLightDistant) {
+            const float across = causticSunDensity(backend, light, y, w);
+            return causticHitWeight(causticAimLightDensity(light, settings.causticMass, causticSunPathDensity(light, across)));
         }
 #endif
 #if PRISM_FEATURE_CAUSTIC_AIM
@@ -4904,8 +4918,8 @@ struct PathTracer {
 #if PRISM_FEATURE_NEUTRAL_BACKDROP
         const float3 emitted = beta;
 #endif
-        // N_L P_L: the light paths' density of the path (point lights: the
-        // path tracer cannot sample it).
+        // N_L P_L: the light paths' density of the path (point and parallel
+        // lights: the path tracer cannot sample it).
 #if PRISM_FEATURE_CAUSTIC_AIM
         const float lightDensity =
             float(settings.causticPaths) * causticAimLightDensity(light, settings.causticMass, emission.density);
@@ -4913,7 +4927,17 @@ struct PathTracer {
         const float lightDensity = float(settings.causticPaths) * causticLightDensity(light, settings.causticMass);
 #endif
         PathRay ray;
+#if PRISM_FEATURE_CAUSTIC_SUN
+        float3 origin = causticLightOrigin(emission);
+        if (light.info.x == kLightDistant) {
+            const CausticSunStart entrance = causticSunStart(light, emission.p, emission.w);
+            if (!entrance.valid) return; // the line passes the scene
+            origin = entrance.origin;
+        }
+        ray.ray = makeRay(origin, emission.w);
+#else
         ray.ray = makeRay(causticLightOrigin(emission), emission.w);
+#endif
         ray.ray.tnear = 0.0f;
         ray.footprint = emptyFootprint();
         // The light path's smooth vertices so far (k at the next surface) and

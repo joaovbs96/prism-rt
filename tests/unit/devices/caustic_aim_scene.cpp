@@ -4,12 +4,14 @@
 // records of the data give the list the CPU device gets from its light table;
 // SetCausticAim puts it at GpuSceneData::causticAimOffset of the light table. A
 // scene whose smooth surfaces are too wide to aim at has an empty list, and one
-// without the pass keeps the text of its kernel. No GPU device is opened.
+// without the pass keeps the text of its kernel. A distant light is left out of
+// the pass, which these devices do not trace from. No GPU device is opened.
 //   prism_caustic_aim_scene_test <scene with targets>... <scene without>
 #include "device/caustic_scene.h"
 #include "device/gpu/gpu_scene.h"
 #include "device/gpu/kernel_features.h"
 #include "device/light_table.h"
+#include "integrator/caustic.h"
 #include "scene/scene_manager.h"
 #include "../scene_api_test_util.h"
 
@@ -72,6 +74,31 @@ int main(int argc, char** argv)
                   (cpu.empty() || std::memcmp(data.lightAlias.data() + tables.size(), cpu.data(), cpu.size() * sizeof(float4)) == 0),
               what + "the list ends the light table");
         check(SceneKernelFeatures(data, code, false) == features, what + "the list changes no kernel");
+        // A distant light beside the lamps, and alone.
+        prism::SceneLight sun;
+        sun.shape = prism::LightShape::Distant;
+        sun.normal = Float3(0.0f, -1.0f, 0.0f);
+        sun.oneMinusCosHalfAngle = 0.01f;
+        sun.cosHalfAngle = 0.99f;
+        sun.radiance = Color3(3.0f);
+        const auto lamps = scene.lights;
+        scene.lights.push_back(sun);
+        const GpuSceneData sunny = BuildGpuScene(scene, true);
+        size_t suns = 0, traced = 0;
+        for (LightRecord const& light : sunny.lights) {
+            if (light.info.x != kLightDistant) continue;
+            ++suns;
+            traced += causticLightEligible(light) || light.p0.w != 0.0f || light.v.x != 0.0f;
+        }
+        check(sunny.causticPass && suns == 1u && traced == 0u, what + "a distant light beside the lamps is left out");
+        const uint64_t pass = kFeatureCausticPass | kFeatureCausticAim;
+        check((SceneKernelFeatures(sunny, code, false) & pass) == (features & pass), what + "a distant light keeps the pass's kernel");
+        scene.lights = {sun};
+        const prism::device::LightTable alone = prism::device::BuildLightTable(scene);
+        if (alone.records.size() == 1u) // no emissive meshes
+            check(causticLightEligible(alone.records[0]) && !BuildGpuScene(scene, true).causticPass,
+                  what + "a distant light alone starts the pass");
+        scene.lights = lamps;
         scene.causticPassMode = prism::CausticPassMode::Off;
         const GpuSceneData off = BuildGpuScene(scene, true);
         check(!off.causticAim && (SceneKernelFeatures(off, code, false) & kFeatureCausticAim) == 0u,
