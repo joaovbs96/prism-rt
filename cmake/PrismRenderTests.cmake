@@ -3825,13 +3825,15 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # same for the GPU devices.
     function(prism_add_caustic_aim_consistency PREFIX DEVICE DIRECTORY ENVIRONMENT)
         file(MAKE_DIRECTORY "${DIRECTORY}")
-        foreach(_render "both;PRISM_CAUSTIC_AIM=cells" "unaimed;PRISM_CAUSTIC_AIM=off" "pt;PRISM_CAUSTIC_DEBUG=pt"
-                        "lt;PRISM_CAUSTIC_DEBUG=lt")
+        # The light paths alone are the noisiest: more samples.
+        foreach(_render "both;PRISM_CAUSTIC_AIM=cells;1024" "unaimed;PRISM_CAUSTIC_AIM=off;1024"
+                        "pt;PRISM_CAUSTIC_DEBUG=pt;1024" "lt;PRISM_CAUSTIC_DEBUG=lt;3072")
             list(GET _render 0 _name)
             list(GET _render 1 _variable)
+            list(GET _render 2 _samples)
             add_test(NAME ${PREFIX}_render_${_name}
                 COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_panel.usda"
-                    --camera /World/Camera --width 64 --height 64 --spp 1024 --seed 1 ${_prism_fixed_sampling}
+                    --camera /World/Camera --width 64 --height 64 --spp ${_samples} --seed 1 ${_prism_fixed_sampling}
                     --max-indirect-radiance 0 --default-dome false --caustic-pass on --mnee off --denoise none
                     --no-progress --device ${DEVICE} --output "${DIRECTORY}/panel_${_name}.exr")
             set_tests_properties(${PREFIX}_render_${_name} PROPERTIES

@@ -391,6 +391,57 @@ void AimedEmission()
           "without targets the emission is not the unaimed one");
 }
 
+// The least shares of a light's paths: the unaimed directions keep an eighth, a
+// target that is lit but tiny beside another a part that does not depend on its
+// size, and all targets together a thirty-second where a surface too wide to
+// aim at takes nearly all the light.
+void AimedShares()
+{
+    const LightRecord lamp = Lamp(kLightPoint, false, float3(0.0f, 2.0f, 0.0f), 0.0f);
+    const float4 large(0.0f, 0.0f, 0.0f, 0.6f), tiny(2.0f, 0.0f, 0.0f, 2e-3f);
+    struct Case {
+        char const* name;
+        AimList aim;
+        double outside, small; // expected shares outside every cone and in the last target's
+    };
+    // Unaimed directions meet the large cone by its part of the sphere.
+    const double part = 0.5 * Cone(large, xyz(lamp.p0)).h, tinyPart = 0.5 * Cone(tiny, xyz(lamp.p0)).h;
+    const double least = (1.0 / 32.0) / (17.0 / 16.0);
+    const double wide = 1.0 / 32.0;
+    // So near that half of its weight is gone: half of what is aimed, by its
+    // light against the lost half's, goes back to the unaimed directions.
+    const float4 faded(0.0f, 0.0f, 0.0f, 2.0f * std::sqrt(0.5f * (kCausticAimNarrow + kCausticAimWide)));
+    const double fadedPart = 0.5 * Cone(faded, xyz(lamp.p0)).h, light = 0.5 * fadedPart;
+    const double half = 0.5 * (1.0 - 0.25 / (0.25 + light));
+    for (Case const& c : {Case{"a tiny target", Aim({large, tiny}), 0.125 * (1.0 - part), 0.875 * least},
+                          Case{"beside a wide surface", Aim({tiny}, true), (1.0 - wide) * (1.0 - tinyPart), wide},
+                          Case{"a target half faded", Aim({faded}), (1.0 - half) * (1.0 - fadedPart), half + (1.0 - half) * fadedPart}}) {
+        constexpr int kSamples = 1000000;
+        const std::vector<Cone> cones = [&] {
+            std::vector<Cone> made;
+            for (uint j = 0u; j < c.aim.causticAimTargets(); ++j) made.push_back(Cone(c.aim.causticAimEntry(1u + j), xyz(lamp.p0)));
+            return made;
+        }();
+        std::mt19937 generator(29);
+        std::uniform_real_distribution<float> uniform(0.0f, std::nextafter(1.0f, 0.0f));
+        auto next = [&] { return uniform(generator); };
+        double outside = 0.0, small = 0.0;
+        for (int i = 0; i < kSamples; ++i) {
+            const float2 up(next(), next()), ud(next(), next());
+            const CausticEmission e = sampleCausticAimed(c.aim, lamp, 0u, up, ud, next());
+            if (!e.valid) continue;
+            bool any = false;
+            for (Cone const& cone : cones) any = any || cone.place(e.w) <= 1.0 + 1e-3;
+            outside += any ? 0.0 : 1.0 / kSamples;
+            small += cones.back().place(e.w) <= 1.0 + 1e-3 ? 1.0 / kSamples : 0.0;
+        }
+        std::printf("shares, %s: %.4f outside (expected %.4f), %.4f at the last target (%.4f)\n", c.name, outside, c.outside,
+                    small, c.small);
+        Check(std::abs(outside / c.outside - 1.0) < 0.02, std::string(c.name) + ": the unaimed directions' share");
+        Check(std::abs(small / c.small - 1.0) < 0.04, std::string(c.name) + ": the target's least share");
+    }
+}
+
 // Rounding at the rims of cones and cells, at scenes near the origin and far
 // from it: an aimed direction carries at least the density of its own cone and
 // cell, so nothing weighs thousands of times too much, and hardly any is
@@ -1045,6 +1096,7 @@ int main()
     Interiors();
     Emissions();
     AimedEmission();
+    AimedShares();
     AimedEdges();
     Classification();
     CameraEnds();

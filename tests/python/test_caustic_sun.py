@@ -228,6 +228,64 @@ def test_edits_match_a_fresh_scene(renderer):
         before = after
 
 
+def test_targets_lights_and_path_count_change_together(renderer):
+    # Beside a lamp the number of light paths follows from how near the glass
+    # is and from the lights' shares: a list, a choice of lights or a number
+    # that an edit leaves behind changes the image.
+    options = dict(camera="camera", samples=16, seed=1, indirect_clamp=0.0, width=32, height=32)
+
+    def add_sun(scene, intensity):
+        scene.add_light("distant", transform=prism.look_at((0, 8, 0), (0, 0, 0), up=(0, 0, -1)), angle=10.0,
+                        intensity=intensity, normalize=True, name="sun")
+
+    def scene_of(state):
+        scene = sun_over_glass(renderer, dict(ball=0.5, angle=10.0, sun=1.0, lamp=20.0))
+        scene.remove("sun")
+        if state["sun"]:
+            add_sun(scene, state["sun"])  # after the lamp, as the edits do
+        scene.set_transform("placed", prism.translate(*state["ball"]))
+        scene.commit()
+        return scene
+
+    def session_of(scene):
+        nee = prism.NeeSettings()
+        nee.caustic_pass = "on"
+        return cpu_session(renderer, scene, nee=nee, **options)
+
+    def image(session):
+        return np.array(session.render().aovs["color"])
+
+    state = dict(ball=(0, 0.5, 0), sun=0.0)
+    scene = scene_of(state)
+    session = session_of(scene)
+    before = image(session)
+    for what, change in [
+        ("the glass moves to the lamp", dict(ball=(0.9, 2.0, 0))),
+        ("and away from it", dict(ball=(0, 4.0, 0))),
+        ("a sun is added", dict(sun=3.0)),
+        ("the glass moves under both", dict(ball=(0, 0.6, 0))),
+        ("a stronger sun", dict(sun=9.0)),
+        ("the sun is removed", dict(sun=0.0)),
+        ("the glass moves and a sun is added", dict(ball=(0.9, 2.0, 0), sun=2.0)),
+        ("the glass moves and the sun is removed", dict(ball=(0, 0.5, 0), sun=0.0)),
+    ]:
+        if "sun" in change:
+            if change["sun"] and not state["sun"]:
+                add_sun(scene, change["sun"])
+            elif change["sun"]:
+                scene.update_light("sun", intensity=change["sun"])
+            else:
+                scene.remove("sun")
+        if "ball" in change:
+            scene.set_transform("placed", prism.translate(*change["ball"]))
+        state.update(change)
+        scene.commit()
+        after = image(session)
+        assert not np.array_equal(before, after), f"{what}: nothing changed"
+        assert np.array_equal(after, image(session_of(scene_of(state)))), f"{what}: not the image of a scene built fresh"
+        before = after
+
+
 MIRROR = '''#usda 1.0
 (
     defaultPrim = "World"

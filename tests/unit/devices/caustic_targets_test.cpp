@@ -950,6 +950,91 @@ void Shares()
     Check(std::fabs(choice(1e4f, {sun}, true, "a sun alone")[0] - 1.0) < 1e-6, "a sun alone does not have all light paths");
 }
 
+// The light paths per camera sample: fewer where they are aimed, by the lights'
+// parts of them; a distant light's count as unaimed.
+void PathCounts()
+{
+    using namespace prism::device;
+    // The aimed part that a number of paths stands for.
+    auto aimed = [](float paths) { return (1.0 / double(paths) - 1.0) / (double(kCausticAimCost) - 1.0); };
+    auto per = [](std::vector<LightRecord> const& lights, float height, bool floor = false) {
+        TestScene s(lights);
+        s.attach(s.box(Float3(-0.5f, height, -0.5f), Float3(0.5f, height + 1.0f, 0.5f), &s.glass));
+        if (floor) s.attach(s.box(Float3(-90.0f, -0.1f, -90.0f), Float3(90.0f, 0.0f, 90.0f), &s.glass));
+        s.build();
+        const float plain = CausticPathsPerSample(s.lights.records, s.aim);
+        Check(plain > 0.0f && plain <= 1.0f, "path counts: out of range");
+        Check(plain == CausticPathsPerSample(s.lights.records, s.aim), "path counts: not repeatable");
+        return plain;
+    };
+    // Point lamps: the same from every fixed point on them.
+    auto point = [](float height, float weight) {
+        LightRecord light = TestScene::Lamp(Float3(0.0f, height, 0.0f), 0.0f);
+        light.info.x = kLightPoint;
+        light.n.w = weight;
+        return light;
+    };
+    const LightRecord lamp = point(10.0f, 1.0f);
+    const double far = aimed(per({lamp}, 0.0f)), near = aimed(per({lamp}, 8.0f)), wide = aimed(per({lamp}, 0.0f, true));
+    std::cout << "path counts: aimed far " << far << ", near " << near << ", beside a wide floor " << wide << "\n";
+    Check(std::fabs(far - 0.875) < 1e-4, "path counts: a small target far away does not get all but the least unaimed share");
+    Check(near < far - 0.02, "path counts: a target moved to the lamp keeps the number of paths");
+    Check(std::fabs(wide - 1.0 / 32.0) < 0.01, "path counts: beside a wide surface more than the least share is aimed");
+    // Two lamps: by the parts of the light paths they get.
+    const LightRecord second = point(2.0f, 3.0f);
+    const double alone = aimed(per({second}, 0.0f)), both = aimed(per({lamp, second}, 0.0f));
+    Check(alone < far - 0.02 && alone > 0.02, "path counts: two lamps too alike to tell by");
+    Check(std::fabs(both - (0.25 * far + 0.75 * alone)) < 1e-4, "path counts: two lamps do not count by their parts");
+    // A lamp in many pieces is the lamp, at the cost of one.
+    LightRecord piece = lamp;
+    piece.n.w = 1e-5f;
+    const double pieces = aimed(per(std::vector<LightRecord>(100000, piece), 0.0f));
+    Check(std::fabs(pieces - far) < 1e-4, "path counts: a lamp in pieces");
+    // Without a list every path is unaimed.
+    Check(CausticPathsPerSample({lamp}, {}) == 1.0f, "path counts: without targets");
+
+    // Lamps and a sun: the lamps' aimed part times their part of the choice.
+    prism::SceneLight sun;
+    sun.shape = prism::LightShape::Distant;
+    sun.normal = Float3(0.6f, -0.8f, 0.0f);
+    sun.oneMinusCosHalfAngle = 0.01f;
+    sun.cosHalfAngle = 0.99f;
+    sun.radiance = Color3(30.0f);
+    prism::SceneLight ball;
+    ball.position = Float3(0.0f, 5.0f, 0.0f);
+    ball.radius = 0.1f;
+    ball.area = 4.0f * 3.1415927f * 0.01f;
+    ball.radiance = Color3(10.0f);
+    ColorTexture colour(Color3(0.0f));
+    ConstantColorBackground black(&colour);
+    TestScene s;
+    s.attach(s.box(Float3(-0.5f, 0.0f, -0.5f), Float3(0.5f, 1.0f, 0.5f), &s.glass));
+    s.scene.bind(0, {&s.glass, {}});
+    s.scene.environment = &black;
+    s.scene.commitScene();
+    auto of = [&](std::vector<prism::SceneLight> const& lights, double* lampsPart) {
+        s.scene.lights = lights;
+        const LightTable table = BuildLightTable(s.scene);
+        const std::vector<float4> aim = CausticTargets(s.scene, table.records);
+        *lampsPart = 0.0;
+        for (float4 const& entry : ChooseCausticLights(table.records, aim).alias)
+            if (table.records[asuint(entry.w)].info.x != kLightDistant) *lampsPart += entry.z;
+        return aimed(CausticPathsPerSample(table.records, aim));
+    };
+    double part = 0.0;
+    const double lampAlone = of({ball}, &part);
+    Check(std::fabs(part - 1.0) < 1e-6 && lampAlone > 0.1, "path counts: a lamp alone");
+    const double mixed = of({ball, sun}, &part);
+    std::cout << "path counts: a lamp " << lampAlone << ", with a sun " << mixed << ", the lamp's part " << part << "\n";
+    Check(part > 0.02 && part < 0.98, "path counts: the lamp or the sun has no part to tell by");
+    Check(std::fabs(mixed - lampAlone * part) < 0.01 * lampAlone, "path counts: a sun's paths do not count as unaimed");
+    Check(std::fabs(of({sun}, &part)) < 1e-6, "path counts: a sun alone");
+
+    Check(CausticPathCount(0, 0.5f) == 0u && CausticPathCount(1, 0.3f) == 1u && CausticPathCount(100, 0.25f) == 25u &&
+              CausticPathCount(101, 0.25f) == 26u && CausticPathCount(100, 1.0f) == 100u && CausticPathCount(100, 1e-9f) == 1u,
+          "path counts: of a round");
+}
+
 // The box in a distant light's record holds the scene, wherever and however
 // large it is, and little more; the lamps' list is the same with and without
 // such a light.
@@ -1082,6 +1167,7 @@ int main()
     Suns();
     Discs();
     Shares();
+    PathCounts();
     rtcReleaseDevice(device);
     if (failures) return 1;
     std::cout << "caustic targets ok\n";
