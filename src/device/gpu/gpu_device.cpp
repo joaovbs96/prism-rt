@@ -134,10 +134,15 @@ bool GpuRenderDevice::AimLightPaths(SceneManager& scene, GpuFrame& frame, std::s
     return true;
 }
 
-void GpuRenderDevice::CausticSettings(GpuFrame& frame, uint32_t paths) const
+uint32_t GpuRenderDevice::CausticPaths(uint32_t listed) const
+{
+    return uint32_t(CausticPathCount(listed, Data().causticPathsPerSample));
+}
+
+void GpuRenderDevice::CausticSettings(GpuFrame& frame, uint32_t listed) const
 {
     frame.clamps.z = Data().causticMass;
-    frame.clamps.w = asfloat(paths);
+    frame.clamps.w = asfloat(CausticPaths(listed));
     const unsigned debug = CausticDebugMode();
     if (debug == kCausticDebugPathTracer) frame.settings.z |= kFrameCausticPathTracer;
     if (debug == kCausticDebugLightTracer) frame.settings.z |= kFrameCausticLightTracer;
@@ -154,18 +159,19 @@ bool GpuRenderDevice::ClearCausticFilm(uint32_t pixels, std::string* error)
     return UploadRenderBuffer(kSlotRng, {{base, bytes}}, error);
 }
 
-bool GpuRenderDevice::TraceCausticRound(GpuFrame const& frame, uint32_t sample, uint32_t paths, uint32_t seed,
+bool GpuRenderDevice::TraceCausticRound(GpuFrame const& frame, uint32_t sample, uint32_t listed, uint32_t seed,
                                         uint32_t pixels, PartSizes& sizes, std::vector<float>* color,
                                         double* gpuSeconds, std::string* error)
 {
     if (color && !ClearCausticFilm(pixels, error)) return false;
     GpuSceneData const& data = Data();
+    const uint32_t paths = CausticPaths(listed);
     GpuFrame f = frame;
     f.work = {paths, 0, kModeCaustic, 0};
     f.counts.z = sample;
     f.settings.w = seed;
     f.settings.z &= ~(kFrameSeedRng | kFramePrimaryHits | kFrameLightAovs | kFrameGuidesOnly);
-    CausticSettings(f, paths);
+    CausticSettings(f, listed);
     f.motion.y = asfloat(data.causticAliasOffset);
     f.motion.z = asfloat(data.causticAliasCount);
     f.motion.w = asfloat(pixels);
@@ -183,8 +189,8 @@ bool GpuRenderDevice::TraceCausticRound(GpuFrame const& frame, uint32_t sample, 
     if (!color) {
         // The resolve: one thread per listed pixel, the same float additions
         // as the host's below (kModeCausticResolve, gpu_caustic_resolve).
-        f.work = {paths, 0, kModeCausticResolve, 0};
-        return Dispatch(f, paths, gpuSeconds, error);
+        f.work = {listed, 0, kModeCausticResolve, 0};
+        return Dispatch(f, listed, gpuSeconds, error);
     }
     const size_t base = size_t(pixels) * 4, bytes = size_t(pixels) * 24;
     if (!DownloadRenderBuffer(kSlotRng, {{base, bytes}}, error)) return false;
@@ -748,9 +754,9 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
                 passSize += uint32_t(std::count_if(row, row + tile.width, [](uint8_t active) { return active != 0; }));
             }
         }
-    // The caustic pass: one light path per pixel the pass traces, all traced
-    // before the chunks and added to their pixels; its film follows the
-    // random states (TraceCausticRound).
+    // The caustic pass: at most one light path per pixel the pass traces
+    // (CausticPaths), all traced before the chunks and added to their pixels;
+    // its film follows the random states (TraceCausticRound).
     const bool caustic = traceColor && !request.tiles.empty() &&
                          CausticFrame(request.camera, request.shading.pixelCenters,
                                       lightAovs && !request.lightAovGuidesOnly);

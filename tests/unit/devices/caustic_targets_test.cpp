@@ -24,6 +24,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -523,6 +524,13 @@ public:
     bool refuses = false;
     // Of the light paths' dispatches: GpuFrame::mnee.w, 0 for the others.
     std::vector<uint32_t> aimed;
+    // Every dispatch and chunk, in order: its kernel mode, threads, first
+    // light path and the light paths its weights count.
+    struct Work {
+        uint32_t mode, threads, first, paths;
+    };
+    std::vector<Work> work;
+    uint32_t noisy = 0; // image samples of the pixels below it differ
 
 protected:
     bool PrepareScene(SceneManager&, std::string*) override { return true; }
@@ -544,9 +552,21 @@ protected:
         return view.data();
     }
     bool PrepareLightAovs(std::string*) override { return true; }
-    bool Dispatch(GpuFrame const& frame, uint32_t, double*, std::string*) override
+    bool Dispatch(GpuFrame const& frame, uint32_t threads, double*, std::string*) override
     {
         if (frame.work.z == kModeCaustic) aimed.push_back(frame.mnee.w);
+        work.push_back({frame.work.z, threads, frame.work.y, asuint(frame.clamps.w)});
+        if (frame.work.z == kModeImage) {
+            auto* sums = reinterpret_cast<float*>(m_views[kSlotAccumulation].data());
+            auto const* list = reinterpret_cast<const uint32_t*>(m_views[kSlotPixels].data());
+            for (uint32_t i = 0; i < threads; ++i)
+                for (uint32_t c = 0; c < 3; ++c) {
+                    const bool even = (frame.counts.z & 1u) == 0u;
+                    const float value = list[i] < noisy ? (even ? 2.0f : 0.0f) : 1.0f;
+                    sums[8 * list[i] + c] += value;
+                    if (even) sums[8 * list[i] + 4 + c] += value;
+                }
+        }
         return true;
     }
     const char* LogPrefix() const override { return "fake: "; }
@@ -554,6 +574,113 @@ protected:
 private:
     std::map<int, std::vector<uint8_t>> m_views;
 };
+
+void SetEnvironment(const char* name, const char* value)
+{
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    value[0] != 0 ? setenv(name, value, 1) : unsetenv(name);
+#endif
+}
+
+// A round of the GPU devices traces the CPU device's number of light paths, in
+// parts too, and the camera paths weigh with it. The resolve still runs over
+// every listed pixel. Also where adaptive sampling leaves some of the pixels, and
+// in passes over some tiles and active pixels.
+void GpuPathCounts(SceneManager& scene, std::vector<LightRecord> const& lights)
+{
+    using namespace prism::device;
+    const float perSample = CausticPathsPerSample(lights, CausticTargets(scene, lights));
+    Check(perSample < 0.75f, "GPU path counts: the scene has no fewer light paths");
+    FakeGpu fake(lights);
+    // Of a round over `pixels` pixels: the light paths' parts, and what every dispatch weighs with.
+    struct Round {
+        uint32_t pixels = 0, traced = 0, parts = 0, resolved = 0;
+        std::vector<uint32_t> weights;
+    };
+    auto check = [&](Round const& round, bool resolves, std::string const& what) {
+        const uint32_t paths = uint32_t(CausticPathCount(round.pixels, perSample));
+        Check(round.traced == paths, what + ": " + std::to_string(round.traced) + " light paths for " +
+                                         std::to_string(round.pixels) + " pixels, not " + std::to_string(paths));
+        Check(round.resolved == (resolves ? round.pixels : 0u),
+              what + ": " + std::to_string(round.resolved) + " of " + std::to_string(round.pixels) + " pixels resolved");
+        for (const uint32_t weight : round.weights)
+            Check(weight == paths, what + ": weights for " + std::to_string(weight) + " light paths, not " + std::to_string(paths));
+    };
+    auto add = [&](Round& round, FakeGpu::Work const& work, std::string const& what) {
+        if (work.mode != kModeCausticResolve) round.weights.push_back(work.paths);
+        if (work.mode == kModeImage || work.mode == kModePass) round.pixels += work.threads;
+        if (work.mode == kModeCausticResolve) round.resolved += work.threads;
+        if (work.mode != kModeCaustic) return;
+        Check(work.first == round.traced, what + ": a part that does not follow the last one");
+        round.traced += work.threads;
+        ++round.parts;
+    };
+    ImageRequest image;
+    image.width = image.height = 64;
+    image.samples = 12;
+    uint64_t build = 0;
+    for (const bool parts : {false, true}) {
+        // A tiny target cuts the dispatches into the smallest parts.
+        SetEnvironment("PRISM_GPU_BATCH_TARGET_MS", parts ? "0.001" : "10000");
+        for (const uint32_t noisy : {0u, 1000u}) {
+            const std::string what = std::string("GPU path counts, ") + (noisy ? "adaptive" : "fixed") + (parts ? ", in parts" : "");
+            fake.prepare(lights);
+            fake.data.build = ++build; // what the last view cost is not known
+            fake.work.clear();
+            fake.noisy = noisy;
+            image.adaptive.threshold = noisy ? 0.01f : 0.0f;
+            image.adaptive.minSamples = 4;
+            fake.RenderImage(scene, image);
+            std::vector<Round> rounds(1);
+            for (FakeGpu::Work const& work : fake.work) {
+                if (work.mode == kModeImage && rounds.back().resolved) rounds.emplace_back();
+                add(rounds.back(), work, what);
+            }
+            Check(rounds.size() == 12u && rounds.front().pixels == 4096u, what + ": " + std::to_string(rounds.size()) + " rounds");
+            const uint32_t last = rounds.back().pixels;
+            Check(noisy ? last >= noisy && last < 2048u : last == 4096u, what + ": " + std::to_string(last) + " pixels at the end");
+            Check(parts ? rounds.front().parts > 1u : rounds.front().parts == 1u, what + ": the light paths' parts");
+            for (Round const& round : rounds) check(round, true, what);
+        }
+        // Passes bring the film back to the host.
+        std::vector<Color3> colors(4096, Color3(0.0f));
+        std::vector<float> coverage(4096, 0.0f);
+        std::vector<unsigned> states(4096, 0u);
+        std::vector<uint8_t> active(4096, 1);
+        for (size_t p = 0; p < active.size(); p += 3) active[p] = 0;
+        const std::vector<PixelTile> tiles{{0, 0, 64, 32}, {16, 40, 32, 16}};
+        PassRequest pass;
+        pass.width = pass.height = 64;
+        pass.tiles = tiles;
+        pass.traceColor = true;
+        pass.colors = colors.data();
+        pass.coverage = coverage.data();
+        pass.rngStates = states.data();
+        for (uint8_t const* mask : {static_cast<uint8_t const*>(nullptr), static_cast<uint8_t const*>(active.data())}) {
+            const std::string what = std::string("GPU path counts, a pass") + (mask ? " of active pixels" : "") + (parts ? ", in parts" : "");
+            pass.activePixels = mask;
+            fake.work.clear();
+            fake.RenderPass(scene, pass);
+            Round round;
+            for (FakeGpu::Work const& work : fake.work) add(round, work, what);
+            Check(mask ? round.pixels > 1500u && round.pixels < 2560u : round.pixels == 2560u, what + ": its pixels");
+            check(round, false, what);
+        }
+    }
+    SetEnvironment("PRISM_GPU_BATCH_TARGET_MS", "");
+    // Without targets there is a light path for every pixel.
+    fake.prepare(lights);
+    fake.data.causticAim = false;
+    fake.work.clear();
+    image.adaptive = {};
+    image.samples = 1;
+    fake.RenderImage(scene, image);
+    uint32_t traced = 0;
+    for (FakeGpu::Work const& work : fake.work) traced += work.mode == kModeCaustic ? work.threads : 0u;
+    Check(traced == 4096u, "GPU path counts: " + std::to_string(traced) + " light paths that are not aimed for 4096 pixels");
+}
 
 void GpuFrames(SceneManager& scene, std::vector<LightRecord> const& lights)
 {
@@ -712,6 +839,7 @@ void Frames()
     Check(!FrameCausticTargets(s.scene, lights.records, [&] { return first.exchange(false); }),
           "frames: a stop that ends keeps an incomplete list");
     GpuFrames(s.scene, lights.records);
+    GpuPathCounts(s.scene, lights.records);
 }
 
 // The discs of distant lights in a list, and their shares.

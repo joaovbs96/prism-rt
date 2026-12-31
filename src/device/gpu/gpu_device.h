@@ -243,13 +243,14 @@ private:
     // The caustic pass (shaders/integrator/caustic.h) on a device whose
     // scene data runs it (GpuSceneData::causticPass): whether a frame uses
     // it (a perspective camera without motion blur, jittered pixel samples,
-    // no light AOVs, environment MIS); its settings on `frame` for `paths`
-    // light paths per round (the path tracer's weights); and one round:
-    // `paths` light paths of sample index `sample` and seed `seed` into the
-    // film after the `pixels` random states of kSlotRng. With `color`, the
-    // film is cleared first and read back into it (three floats per pixel);
-    // without, the device adds the film of the `paths` pixels listed in
-    // kSlotPixels to their accumulated sums (kModeImage) and clears it, so
+    // no light AOVs, environment MIS); the light paths of a round that traces
+    // `listed` pixels; its settings on `frame` for such rounds (the path
+    // tracer's weights); and one round: the light paths of sample index
+    // `sample` and seed `seed` into the film after the `pixels` random states
+    // of kSlotRng. With `color`, the film is cleared first and read back into
+    // it (three floats per pixel); without, the device adds the film of the
+    // `listed` pixels in kSlotPixels, more than there are light paths where
+    // those are aimed, to their accumulated sums (kModeImage) and clears it, so
     // the film of the other pixels must be cleared (ClearCausticFilm)
     // whenever the list changes. `sizes`: the parts of its light paths.
     bool CausticFrame(prism::CameraRayParameters const& camera, bool pixelCenters, bool lightAovs) const;
@@ -259,9 +260,11 @@ private:
     // call's stop ended it (no error; the next frame starts again) or the
     // device cannot take the list (with the reason).
     bool AimLightPaths(SceneManager& scene, GpuFrame& frame, std::string* error);
-    void CausticSettings(GpuFrame& frame, uint32_t paths) const;
+    // After AimLightPaths, as are the settings and the round: the targets decide how many.
+    uint32_t CausticPaths(uint32_t listed) const;
+    void CausticSettings(GpuFrame& frame, uint32_t listed) const;
     bool ClearCausticFilm(uint32_t pixels, std::string* error);
-    bool TraceCausticRound(GpuFrame const& frame, uint32_t sample, uint32_t paths, uint32_t seed, uint32_t pixels,
+    bool TraceCausticRound(GpuFrame const& frame, uint32_t sample, uint32_t listed, uint32_t seed, uint32_t pixels,
                            PartSizes& sizes, std::vector<float>* color, double* gpuSeconds, std::string* error);
 
     GpuFrame BaseFrame(prism::CameraRayParameters const& camera, unsigned width,

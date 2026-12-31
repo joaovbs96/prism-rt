@@ -306,7 +306,8 @@ static const float kCausticAimWideFlux = 0.5f;
 // The least weight of a lit target in a list of N, times N: this part of all
 // the targets' light.
 static const float kCausticAimFloor = 0.0625f;
-// What an aimed light path costs, in unaimed ones (causticAimPaths).
+// What an aimed light path costs, in unaimed ones (causticAimPaths), as
+// measured on the CPU device; the GPU devices use the same.
 static const float kCausticAimCost = 4.0f;
 // The squared sine of a cone's half angle from which its target counts less,
 // and from which it is not aimed at (45 degrees; and from inside).
