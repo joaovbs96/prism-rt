@@ -790,6 +790,9 @@ void Suns()
     const LightTable none = BuildLightTable(empty.scene);
     Check(LightSceneBounds(empty.scene) == LightSceneBox{} && none.records.size() == 1u && !causticLightEligible(none.records[0]),
           "suns: an empty scene has a box");
+    const char* unbound = CausticPassSceneBlocker(empty.scene, &none);
+    Check(unbound && std::string(unbound).find("no finite bounds") != std::string::npos,
+          "suns: without a box the reason is not the scene's bounds");
 
     // The lamps' list. The lamp's record itself differs: its selection probability does.
     TestScene s;

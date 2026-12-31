@@ -95,11 +95,16 @@ char const* CausticPassSceneBlocker(SceneManager const& scene, LightTable const*
     if (prism::volume::HasVolumes(scene.volumes)) return "the scene has volumes";
     if (!lights) return "the scene has no light table";
     if (lights->lobes) return "a light has inputs:diffuse or inputs:specular other than 1";
-    if (!AnyEligibleLight(*lights))
-        return lights->causticSunsRefused
-            ? "it traces distant lights on the CPU device only, and the scene has no other light for it"
-            : "no light it traces from (sphere, rect, disk, cylinder, point or distant lights and emissive meshes of "
-              "constant emission; dome lights are not traced)";
+    if (!AnyEligibleLight(*lights)) {
+        if (lights->causticSunsRefused)
+            return "it traces distant lights on the CPU device only, and the scene has no other light for it";
+        for (LightRecord const& light : lights->records)
+            if (light.info.x == kLightDistant && !(light.p0.w > 0.0f))
+                return "the scene has no finite bounds, without which it traces from no distant light, and no other light "
+                       "for it (sphere, rect, disk, cylinder or point lights and emissive meshes of constant emission)";
+        return "no light it traces from (sphere, rect, disk, cylinder, point or distant lights and emissive meshes of "
+               "constant emission; dome lights are not traced)";
+    }
     switch (CausticSceneMaterials(scene)) {
     case MaterialsVerdict::Eligible: return nullptr;
     case MaterialsVerdict::NoSmooth: return "no material is a smooth mirror or smooth glass";
