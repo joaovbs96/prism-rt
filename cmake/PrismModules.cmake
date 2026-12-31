@@ -24,11 +24,12 @@ if(MSVC)
     target_compile_options(prism_usd PRIVATE "${PRISM_TRIM_SOURCE_PATH_OPTION}")
 endif()
 target_link_libraries(prism_usd PUBLIC prism ${PXR_LIBRARIES} PRIVATE prism_io)
-# Textures without a file format (raw pixels a resolver plugin serves from
-# memory) are read through OpenUSD's HioImage (src/material/materialx/hio_image.h,
+# Packaged and resolver-served textures that OpenImageIO has no reader for (raw
+# pixels a resolver plugin serves from memory, AVIF files) are read through
+# OpenUSD's HioImage (src/material/materialx/hio_image.h,
 # included by the USD module and everything that builds on it); an OpenUSD
 # built without imaging has no hio and reads only image files.
-option(PRISM_USD_HIO "Read textures without a file format through OpenUSD's HioImage" ON)
+option(PRISM_USD_HIO "Read textures that OpenImageIO has no reader for through OpenUSD's HioImage" ON)
 if(PRISM_USD_HIO AND TARGET hio)
     target_compile_definitions(prism_usd PUBLIC PRISM_USD_HAVE_HIO=1)
 endif()

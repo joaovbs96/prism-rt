@@ -96,7 +96,8 @@ struct MaterialResourceReader {
     // For a resource that is not a local file and whose bytes no image reader
     // of the texture service takes (raw pixels a resolver serves from memory):
     // its image encoded in a format they read, with that format's extension.
-    // Optional; nothing when it cannot decode the resource either.
+    // Optional; nothing when it cannot decode the resource either, or must not:
+    // a damaged file of a format those readers know stays unreadable.
     struct Decoded {
         std::vector<char> bytes;
         std::string extension;

@@ -1,155 +1,282 @@
-// DecodeWithHio (material/materialx/hio_image.h) on OpenEXR files of one to
-// four channels, alpha among them, in half and float: the decoded image must
-// hold the file's channels in its own layout, exactly. CPU only; OpenUSD's
-// hioOpenEXR plugin decodes the files, plain and packaged in a .usdz (read
-// through Ar). The decoded layouts by channel names, and without them
-// (ExrLayoutOf), are checked directly.
-//
-// On Linux CTest runs this test with glibc's malloc checker preloaded, which
-// aborts the test when a write lands past the end of a heap block.
-#include "material/materialx/hio_image.h"
+// Which images OpenUSD's HioImage may read (material/materialx/hio_image.h):
+// OpenImageIO alone decodes the formats it has a reader for, by the name and by
+// the content of the image; the rest still loads through Hio. The images come
+// out of .usdz packages and from a resolver that serves them from memory. A Hio
+// plugin of this test claims those formats too and counts what reaches Hio.
+// CPU only.
+#include "material/materialx/resolved_resource.h"
 
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imageio.h>
-#ifdef PRISM_USD_HAVE_HIO
-#include <pxr/usd/sdf/zipFile.h>
-#endif
 
-#include <array>
-#include <chrono>
 #include <cstdio>
-#include <filesystem>
-#include <optional>
 #include <string>
+
+#ifdef PRISM_USD_HAVE_HIO
+#include <pxr/base/plug/registry.h>
+#include <pxr/base/tf/type.h>
+#include <pxr/imaging/hio/image.h>
+#include <pxr/usd/ar/defineResolver.h>
+#include <pxr/usd/ar/inMemoryAsset.h>
+#include <pxr/usd/ar/writableAsset.h>
+#include <pxr/usd/sdf/zipFile.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
 #include <vector>
+
+PXR_NAMESPACE_OPEN_SCOPE
+
+// Serves "served:" assets from memory.
+class PrismServedResolver final : public ArResolver {
+public:
+    static inline std::map<std::string, std::string> assets;
+
+protected:
+    std::string _CreateIdentifier(std::string const &path, ArResolvedPath const &) const override { return path; }
+    std::string _CreateIdentifierForNewAsset(std::string const &path, ArResolvedPath const &) const override
+    {
+        return path;
+    }
+    ArResolvedPath _Resolve(std::string const &path) const override { return ArResolvedPath(path); }
+    ArResolvedPath _ResolveForNewAsset(std::string const &path) const override { return ArResolvedPath(path); }
+    std::shared_ptr<ArAsset> _OpenAsset(ArResolvedPath const &path) const override
+    {
+        const auto found = assets.find(path.GetPathString());
+        if (found == assets.end()) return nullptr;
+        auto bytes = std::make_shared<std::string>(found->second);
+        return ArInMemoryAsset::FromBuffer(std::shared_ptr<char const>(bytes, bytes->data()), bytes->size());
+    }
+    std::shared_ptr<ArWritableAsset> _OpenAssetForWrite(ArResolvedPath const &, WriteMode) const override
+    {
+        return nullptr;
+    }
+};
+AR_DEFINE_RESOLVER(PrismServedResolver, ArResolver);
+
+// Reads every asset as raw pixels: 3 x 2, in the format its extension names
+// (raw8: RGB, raw16: RGB, rawhalf: RGBA, rawgrey: grey and alpha), else RGB8.
+class PrismCountingImage final : public HioImage {
+public:
+    static inline std::atomic<int> opened{0};
+    static constexpr int kWidth = 3, kHeight = 2;
+
+    static HioFormat FormatOf(std::string const &path)
+    {
+        const std::string extension = ArGetResolver().GetExtension(path);
+        return extension == "raw16" ? HioFormatUInt16Vec3 : extension == "rawhalf" ? HioFormatFloat16Vec4
+            : extension == "rawgrey" ? HioFormatUNorm8Vec2 : HioFormatUNorm8Vec3;
+    }
+    bool Read(StorageSpec const &storage) override
+    {
+        const auto asset = ArGetResolver().OpenAsset(ArResolvedPath(_path));
+        const size_t size = HioGetDataSizeOfFormat(GetFormat()) * kWidth * kHeight;
+        return asset && storage.format == GetFormat() && asset->Read(storage.data, size, 0) == size;
+    }
+    bool ReadCropped(int, int, int, int, StorageSpec const &) override { return false; }
+    bool Write(StorageSpec const &, VtDictionary const &) override { return false; }
+    std::string const &GetFilename() const override { return _path; }
+    int GetWidth() const override { return kWidth; }
+    int GetHeight() const override { return kHeight; }
+    HioFormat GetFormat() const override { return FormatOf(_path); }
+    int GetBytesPerPixel() const override { return int(HioGetDataSizeOfFormat(GetFormat())); }
+    int GetNumMipLevels() const override { return 1; }
+    bool IsColorSpaceSRGB() const override { return GetFormat() == HioFormatUNorm8Vec3; }
+    bool GetMetadata(TfToken const &, VtValue *) const override { return false; }
+    bool GetSamplerMetadata(HioAddressDimension, HioAddressMode *) const override { return false; }
+
+protected:
+    bool _OpenForReading(std::string const &path, int, int, SourceColorSpace, bool) override
+    {
+        ++opened;
+        _path = path;
+        return true;
+    }
+    bool _OpenForWriting(std::string const &) override { return false; }
+
+private:
+    std::string _path;
+};
+
+TF_REGISTRY_FUNCTION(TfType)
+{
+    TfType::Define<PrismCountingImage, TfType::Bases<HioImage>>().SetFactory<HioImageFactory<PrismCountingImage>>();
+}
+
+PXR_NAMESPACE_CLOSE_SCOPE
 
 namespace {
 
+using PXR_NS::PrismCountingImage;
+namespace fs = std::filesystem;
+
 int failures = 0;
 
-void check(bool condition, std::string const& message)
+void check(bool condition, std::string const &message)
 {
     if (condition) return;
     std::fprintf(stderr, "FAIL: %s\n", message.c_str());
     ++failures;
 }
 
-// A distinct value per pixel and channel, exact in half: alpha is far from
-// every colour value.
-float Sample(int x, int y, std::string const& name)
+std::string ReadBytes(fs::path const &path)
 {
-    const float base = float(1 + x + 8 * y) / 64.0f;
-    if (name == "R" || name == "Y") return base;
-    if (name == "G") return base + 0.25f;
-    if (name == "B") return base + 0.5f;
-    if (name == "0") return 0.0f;  // a colour channel the file lacks
-    return 2.0f + float(x + 8 * y) / 8.0f;  // A
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
-struct Case {
-    std::vector<std::string> channels;  // written to the file
-    std::vector<std::string> expected;  // the file channel each decoded channel holds
-    bool greenIsRed = false;            // green holds red's values in every pixel
-    bool packaged = false;              // read from inside a .usdz
-};
-
-void Run(std::filesystem::path const& folder, Case const& test, OIIO::TypeDesc type)
+void WriteBytes(fs::path const &path, std::string const &bytes)
 {
-    std::string name;
-    for (auto const& channel : test.channels) name += channel;
-    if (test.greenIsRed) name += "_GisR";
-    name += type == OIIO::TypeDesc::HALF ? "_half" : "_float";
-    if (test.packaged) name += "_usdz";
-    auto value = [&](int x, int y, std::string const& channel) {
-        return Sample(x, y, test.greenIsRed && channel == "G" ? "R" : channel);
-    };
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), std::streamsize(bytes.size()));
+}
 
-    // Hio's OpenEXR reader fails on a packaged file smaller than the chunk
-    // its header read asks for (a packaged asset reads nothing past its end),
-    // so the packaged images are larger.
-    const int width = test.packaged ? 64 : 5, height = test.packaged ? 32 : 3;
-    const int fileChannels = int(test.channels.size());
-    OIIO::ImageSpec spec(width, height, fileChannels, type);
-    spec.channelnames = test.channels;
-    spec.alpha_channel = -1;
-    for (int c = 0; c < fileChannels; ++c)
-        if (test.channels[c] == "A") spec.alpha_channel = c;
-    spec.attribute("compression", "none");
-    std::vector<float> values(size_t(width) * height * fileChannels);
-    for (int y = 0; y < height; ++y)
-        for (int x = 0; x < width; ++x)
-            for (int c = 0; c < fileChannels; ++c)
-                values[(size_t(y) * width + x) * fileChannels + c] = value(x, y, test.channels[c]);
-    const std::string path = (folder / (name + ".exr")).string();
+// Before the first use of the resolver and of Hio, which collect their plugins
+// then. The highest precedence: Hio would take this reader before its own.
+void RegisterPlugins(fs::path const &folder)
+{
+    fs::create_directories(folder);
+    WriteBytes(folder / "plugInfo.json", R"({"Plugins": [{"Name": "prismImageReaderTest", "Type": "resource",
+        "Root": ".", "ResourcePath": ".", "Info": {"Types": {
+            "PrismServedResolver": {"bases": ["ArResolver"], "uriSchemes": ["served"]},
+            "PrismCountingImage": {"bases": ["HioImage"], "precedence": 1000, "imageTypes": [
+                "png", "exr", "jpg", "jpeg", "tif", "tiff", "bmp", "tga", "hdr", "webp",
+                "raw8", "raw16", "rawhalf", "rawgrey"]}}}}]})");
+    PXR_NS::PlugRegistry::GetInstance().RegisterPlugins(folder.generic_string());
+}
+
+// An image file OpenImageIO writes, as its bytes.
+std::string Encode(fs::path const &folder, std::string const &extension)
+{
+    const std::string path = (folder / ("source." + extension)).string();
+    const OIIO::ImageSpec spec(32, 32, 3, extension == "exr" || extension == "hdr" ? OIIO::TypeDesc::FLOAT
+                                                                                    : OIIO::TypeDesc::UINT8);
+    std::vector<float> pixels(size_t(32) * 32 * 3);
+    for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = float(i % 97) / 97.0f;
     auto writer = OIIO::ImageOutput::create(path);
     const bool written = writer && writer->open(path, spec) &&
-        writer->write_image(OIIO::TypeDesc::FLOAT, values.data()) && writer->close();
-    check(written, name + ": cannot write the test image");
-    if (!written) return;
-    std::string source = path;
-#ifdef PRISM_USD_HAVE_HIO
-    if (test.packaged) {
-        // Stored uncompressed in a .usdz, which only Ar opens (as Storm reads
-        // textures from packages): OpenImageIO cannot open the packaged path.
-        const std::string package = (folder / (name + ".usdz")).string();
-        auto zip = PXR_NS::SdfZipFileWriter::CreateNew(package);
-        const bool added = !zip.AddFile(path, "image.exr").empty() && zip.Save();
-        check(added, name + ": cannot write the package");
-        if (!added) return;
-        source = package + "[image.exr]";
-        check(!OIIO::ImageInput::open(source), name + ": OpenImageIO opens the packaged path");
-        (void)OIIO::geterror();
-    }
-#endif
-
-    const auto decoded = prism::materialx::DecodeWithHio(source);
-    check(decoded.has_value(), name + ": not decoded");
-    if (!decoded) return;
-    check(decoded->extension == ".exr", name + ": extension " + decoded->extension);
-
-    std::vector<unsigned char> bytes(decoded->bytes.begin(), decoded->bytes.end());
-    OIIO::Filesystem::IOMemReader memory(bytes.data(), bytes.size());
-    auto reader = OIIO::ImageInput::open("decoded.exr", nullptr, &memory);
-    check(bool(reader), name + ": the decoded image cannot be read: " + OIIO::geterror());
-    if (!reader) return;
-    const OIIO::ImageSpec& out = reader->spec();
-    const int channels = int(test.expected.size());
-    check(out.width == width && out.height == height, name + ": size");
-    check(out.nchannels == channels,
-          name + ": " + std::to_string(out.nchannels) + " channels, expected " + std::to_string(channels));
-    check(out.format == type, name + ": component type " + out.format.c_str());
-    if (out.width != width || out.height != height || out.nchannels != channels) return;
-    std::vector<float> pixels(size_t(width) * height * channels);
-    check(reader->read_image(0, 0, 0, channels, OIIO::TypeDesc::FLOAT, pixels.data()),
-          name + ": the decoded pixels cannot be read");
-    reader->close();
-    for (int y = 0; y < height; ++y)
-        for (int x = 0; x < width; ++x)
-            for (int c = 0; c < channels; ++c) {
-                const float got = pixels[(size_t(y) * width + x) * channels + c];
-                const float want = value(x, y, test.expected[c]);
-                check(got == want, name + ": pixel " + std::to_string(x) + "," + std::to_string(y) +
-                                       " channel " + std::to_string(c) + " is " + std::to_string(got) +
-                                       ", expected " + std::to_string(want));
-            }
+        writer->write_image(OIIO::TypeDesc::FLOAT, pixels.data()) && writer->close();
+    check(written, "cannot write a ." + extension + " image: " + OIIO::geterror());
+    return ReadBytes(path);
 }
 
-#ifdef PRISM_USD_HAVE_HIO
-// "<channels>:<slot of each channel>", z for a zero channel.
-void CheckLayout(int channels, std::optional<std::vector<std::string>> const& names, std::string const& want)
+// The asset as a member of a package and as the resolver serves it: how the
+// USD loaders reach an image that is not a file.
+void ForEachPlace(fs::path const &folder, std::string const &name, std::string const &bytes,
+                  std::function<void(std::string const &path, std::string const &label)> const &visit)
 {
-    std::string label = std::to_string(channels) + " channels, names";
-    if (!names) label += " unknown";
-    else
-        for (auto const& name : *names) label += " " + name;
-    const auto layout = prism::materialx::hio_detail::ExrLayoutOf(channels, names);
-    std::string got = std::to_string(layout.channels) + ":";
-    for (int c = 0; c < layout.channels; ++c)
-        got += layout.slots[size_t(c)] < 0 ? std::string("z") : std::to_string(layout.slots[size_t(c)]);
-    check(got == want, "layout of " + label + ": " + got + ", expected " + want);
+    const std::string served = "served:/" + name;
+    PXR_NS::PrismServedResolver::assets[served] = bytes;
+    visit(served, name + " from the resolver");
+
+    const fs::path file = folder / name, package = folder / (name + ".usdz");
+    WriteBytes(file, bytes);
+    auto zip = PXR_NS::SdfZipFileWriter::CreateNew(package.string());
+    const bool added = !zip.AddFile(file.string(), name).empty() && zip.Save();
+    check(added, name + ": cannot write the package");
+    if (added) visit(package.string() + "[" + name + "]", name + " in a package");
 }
-#endif
+
+std::shared_ptr<const prism::materialx::ResolvedMaterialResource> Prepare(fs::path const &cache,
+                                                                          std::string const &path)
+{
+    return prism::materialx::PrepareMaterialResource(PXR_NS::ArResolvedPath(path), PXR_NS::ArResolverContext(), "1",
+                                                     cache, fs::path(path).extension().string()).resource;
+}
+
+// OpenImageIO's own: published as it is, never opened by Hio. `readable`: OpenImageIO opens it.
+void NotForHio(fs::path const &folder, std::string const &name, std::string const &bytes, bool readable)
+{
+    ForEachPlace(folder, name, bytes, [&](std::string const &path, std::string const &label) {
+        PrismCountingImage::opened = 0;
+        const auto resource = Prepare(folder / "cache", path);
+        check(resource && ReadBytes(resource->path) == bytes, label + ": not published as it is");
+        check(resource && resource->unreadable.empty() == readable,
+              label + (readable ? ": reported as unreadable: " + (resource ? resource->unreadable : "")
+                                : ": not reported as unreadable"));
+        // The colour space probe and the decoder themselves, whatever OpenImageIO said before.
+        check(!prism::materialx::HioAutoColorSpaceIsSrgb(path), label + ": Hio decided its colour space");
+        check(!prism::materialx::DecodeWithHio(path), label + ": Hio decoded it");
+        check(PrismCountingImage::opened == 0, label + ": it reached Hio");
+    });
+}
+
+// A format only Hio knows: published as the image Hio decodes.
+void ThroughHio(fs::path const &folder, std::string const &extension, std::string const &bytes, OIIO::TypeDesc type,
+                int channels, bool srgb)
+{
+    ForEachPlace(folder, "pixels." + extension, bytes, [&](std::string const &path, std::string const &label) {
+        PrismCountingImage::opened = 0;
+        const auto resource = Prepare(folder / "cache", path);
+        check(resource && resource->unreadable.empty(), label + ": not decoded");
+        check(PrismCountingImage::opened == 1, label + ": not read through Hio once");
+        check(prism::materialx::HioAutoColorSpaceIsSrgb(path) == srgb, label + ": colour space");
+        if (!resource) return;
+        // As stored: OpenImageIO would multiply the straight alpha of a PNG in.
+        OIIO::ImageSpec config;
+        config.attribute("oiio:UnassociatedAlpha", 1);
+        auto input = OIIO::ImageInput::open(prism::Utf8(resource->path), &config);
+        check(bool(input), label + ": the decoded image cannot be read: " + OIIO::geterror());
+        if (!input) return;
+        const OIIO::ImageSpec &spec = input->spec();
+        check(spec.width == PrismCountingImage::kWidth && spec.height == PrismCountingImage::kHeight &&
+                  spec.nchannels == channels && spec.format == type,
+              label + ": size, channels or component type");
+        std::string pixels(size_t(spec.image_bytes()), '\0');
+        check(pixels.size() == bytes.size() && input->read_image(0, 0, 0, channels, type, pixels.data()) &&
+                  pixels == bytes,
+              label + ": the pixels changed");
+    });
+}
+
+// A 64 x 64 AVIF image of one colour (220, 30, 20).
+constexpr unsigned char kAvif[] = {
+    0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 0x00, 0x00, 0x00, 0x00, 0x4d, 0x69, 0x50,
+    0x72, 0x61, 0x76, 0x69, 0x66, 0x6d, 0x69, 0x61, 0x66, 0x6d, 0x69, 0x66, 0x31, 0x00, 0x00, 0x01, 0x21, 0x6d, 0x65,
+    0x74, 0x61, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x21, 0x68, 0x64, 0x6c, 0x72, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x70, 0x69, 0x63, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x24, 0x64, 0x69, 0x6e, 0x66, 0x00, 0x00, 0x00, 0x1c, 0x64, 0x72, 0x65, 0x66, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0c, 0x75, 0x72, 0x6c, 0x20, 0x00, 0x00, 0x00, 0x01, 0x00,
+    0x00, 0x00, 0x0e, 0x70, 0x69, 0x74, 0x6d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x23, 0x69, 0x69,
+    0x6e, 0x66, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x15, 0x69, 0x6e, 0x66, 0x65, 0x02, 0x00, 0x00,
+    0x00, 0x00, 0x01, 0x00, 0x00, 0x61, 0x76, 0x30, 0x31, 0x00, 0x00, 0x00, 0x00, 0x81, 0x69, 0x70, 0x72, 0x70, 0x00,
+    0x00, 0x00, 0x60, 0x69, 0x70, 0x63, 0x6f, 0x00, 0x00, 0x00, 0x13, 0x63, 0x6f, 0x6c, 0x72, 0x6e, 0x63, 0x6c, 0x78,
+    0x00, 0x02, 0x00, 0x02, 0x00, 0x06, 0x80, 0x00, 0x00, 0x00, 0x0c, 0x63, 0x6c, 0x6c, 0x69, 0x00, 0xcb, 0x00, 0x40,
+    0x00, 0x00, 0x00, 0x14, 0x69, 0x73, 0x70, 0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
+    0x40, 0x00, 0x00, 0x00, 0x09, 0x69, 0x72, 0x6f, 0x74, 0x00, 0x00, 0x00, 0x00, 0x10, 0x70, 0x69, 0x78, 0x69, 0x00,
+    0x00, 0x00, 0x00, 0x03, 0x08, 0x08, 0x08, 0x00, 0x00, 0x00, 0x0c, 0x61, 0x76, 0x31, 0x43, 0x81, 0x00, 0x0c, 0x00,
+    0x00, 0x00, 0x00, 0x19, 0x69, 0x70, 0x6d, 0x61, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x06,
+    0x81, 0x02, 0x03, 0x05, 0x86, 0x84, 0x00, 0x00, 0x00, 0x1e, 0x69, 0x6c, 0x6f, 0x63, 0x00, 0x00, 0x00, 0x00, 0x44,
+    0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x51, 0x00, 0x00, 0x00, 0x2a, 0x00, 0x00,
+    0x00, 0x01, 0x6d, 0x64, 0x61, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3a, 0x12, 0x00, 0x0a, 0x0d, 0x00,
+    0x00, 0x00, 0x02, 0xaf, 0xff, 0x9f, 0xff, 0x02, 0x04, 0x04, 0x0d, 0x08, 0x32, 0x17, 0x10, 0x01, 0x92, 0x00, 0x08,
+    0x20, 0x82, 0x20, 0xb4, 0x55, 0x54, 0xfc, 0x34, 0x92, 0x55, 0x85, 0xce, 0x8d, 0xcf, 0x84, 0x17, 0xb0, 0x50,
+};
+
+// OpenUSD's own AVIF reader, where this OpenUSD has it and OpenImageIO has none.
+void Avif(fs::path const &folder)
+{
+    if (!PXR_NS::HioImage::IsSupportedImageFile("image.avif") ||
+        prism::materialx::hio_detail::OpenImageIOReadsExtension("avif")) {
+        std::printf("no AVIF check: OpenUSD has no reader for it, or OpenImageIO has one\n");
+        return;
+    }
+    const std::string bytes(reinterpret_cast<char const *>(kAvif), sizeof(kAvif));
+    ForEachPlace(folder, "image.avif", bytes, [&](std::string const &path, std::string const &label) {
+        const auto resource = Prepare(folder / "cache", path);
+        check(resource && resource->unreadable.empty(), label + ": not decoded");
+        auto input = resource ? OIIO::ImageInput::open(prism::Utf8(resource->path)) : nullptr;
+        check(input && input->spec().width == 64 && input->spec().height == 64, label + ": size");
+    });
+}
+
 } // namespace
+#endif
 
 int main()
 {
@@ -157,52 +284,44 @@ int main()
     std::printf("hio image decode: no Hio in this build\n");
     return 77;
 #else
-    const auto folder = std::filesystem::temp_directory_path() /
+    const fs::path folder = fs::temp_directory_path() /
         ("prism_hio_image_decode_test_" +
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::create_directories(folder);
-    const std::vector<Case> cases = {
-        {{"R", "G", "B", "A"}, {"R", "G", "B", "A"}},
-        {{"R", "G", "B"}, {"R", "G", "B"}},
-        {{"Y"}, {"Y"}},
-        {{"Y", "A"}, {"Y", "A"}},
-        {{"R", "G"}, {"R", "G"}},
-        // Green equal to red everywhere: still red and green, by name.
-        {{"R", "G"}, {"R", "G"}, true},
-        // Alpha never in a colour channel: RGBA with a zero blue.
-        {{"R", "G", "A"}, {"R", "G", "0", "A"}},
-        {{"A"}, {"A"}},
-        {{"Y", "A"}, {"Y", "A"}, false, true},
-        {{"R", "G"}, {"R", "G"}, true, true},
-        {{"R", "G", "A"}, {"R", "G", "0", "A"}, false, true},
-    };
-    for (OIIO::TypeDesc type : {OIIO::TypeDesc::FLOAT, OIIO::TypeDesc::HALF})
-        for (Case const& test : cases) Run(folder, test, type);
+    fs::create_directories(folder);
+    RegisterPlugins(folder / "plugin");
 
-    // By name as nanoexr matches it, in the file's (sorted) order.
-    using Names = std::vector<std::string>;
-    CheckLayout(2, Names{"diffuse.A", "diffuse.Y"}, "2:03");
-    CheckLayout(2, Names{"red", "Alpha"}, "2:03");
-    CheckLayout(2, Names{"G", "A"}, "2:13");
-    CheckLayout(2, Names{"Z", "A"}, "2:z3");    // Z is not read: a zero grey
-    CheckLayout(1, Names{"A"}, "1:3");
-    CheckLayout(3, Names{"R", "G", "A"}, "4:01z3");
-    CheckLayout(3, Names{"B", "G", "A"}, "4:z123");
-    CheckLayout(4, Names{"R", "G", "B", "A"}, "4:0123");
-    CheckLayout(4, Names{"R", "G", "A", "Z"}, "4:01z3");
-    CheckLayout(2, Names{"G", "B"}, "2:12");
-    CheckLayout(2, Names{"R", "Y"}, "2:01");    // Y does not take red's slot
-    CheckLayout(2, Names{"Y", "Z"}, "2:01");    // Z is not read: the next free slot
-    CheckLayout(1, Names{"depth"}, "1:0");
-    CheckLayout(3, Names{"R", "G", "B"}, "3:012");
-    // Without the names: the slots Hio gives a read of that many components;
-    // three channels of an R+G+A file are R, G and Hio's copy of G.
-    CheckLayout(1, std::nullopt, "1:0");
-    CheckLayout(2, std::nullopt, "2:01");
-    CheckLayout(3, std::nullopt, "3:012");
-    CheckLayout(4, std::nullopt, "4:0123");
+    for (std::string const extension : {"png", "exr", "jpg", "tif", "bmp", "webp"}) {
+        const std::string good = Encode(folder, extension);
+        NotForHio(folder, "good." + extension, good, true);
+        NotForHio(folder, "cut." + extension, good.substr(0, 12), false);
+    }
+    // The header's fields overwritten, the signature kept.
+    for (std::string const extension : {"png", "exr"}) {
+        std::string garbled = Encode(folder, extension);
+        garbled.replace(8, 24, 24, '\xff');
+        NotForHio(folder, "garbled." + extension, garbled, false);
+        // Under a name only Hio knows, and one nothing knows: the content decides.
+        NotForHio(folder, "garbled_" + extension + ".raw8", garbled, false);
+        NotForHio(folder, "garbled_" + extension + ".unknown", garbled, false);
+    }
+    // Something else under a name OpenImageIO knows.
+    NotForHio(folder, "text.PNG", "not an image", false);
+    if (!prism::materialx::hio_detail::OpenImageIOReadsFormat("gif"))
+        NotForHio(folder, "gif.png", std::string("GIF89a\x01\0\x01\0\0\0\0;", 14), false);
+
+    auto raw = [](size_t size) {
+        std::string bytes(size, '\0');
+        for (size_t i = 0; i < size; ++i) bytes[i] = char(17 + 5 * i);
+        return bytes;
+    };
+    ThroughHio(folder, "raw8", raw(3 * 2 * 3), OIIO::TypeDesc::UINT8, 3, true);
+    ThroughHio(folder, "raw16", raw(3 * 2 * 3 * 2), OIIO::TypeDesc::UINT16, 3, false);
+    ThroughHio(folder, "rawgrey", raw(3 * 2 * 2), OIIO::TypeDesc::UINT8, 2, false);
+    ThroughHio(folder, "rawhalf", raw(3 * 2 * 4 * 2), OIIO::TypeDesc::HALF, 4, false);
+    Avif(folder);
+
     std::error_code error;
-    std::filesystem::remove_all(folder, error);
+    fs::remove_all(folder, error);
     if (failures) {
         std::fprintf(stderr, "hio image decode: %d failures\n", failures);
         return 1;

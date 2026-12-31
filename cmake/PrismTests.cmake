@@ -648,25 +648,15 @@ add_test(NAME prism_resolved_material_resource_test
 # Its loop needs three threads, also where USD's thread limit is set lower.
 set_tests_properties(prism_resolved_material_resource_test PROPERTIES
     ENVIRONMENT "${_prism_test_environment};PXR_WORK_THREAD_LIMIT=0")
-# Images decoded through OpenUSD's HioImage: OpenEXR files of one to four
-# channels. The decoder writes into heap blocks sized from the image, so on
-# Linux the test runs with glibc's malloc checker, which aborts on a write past
-# the end of a block (not with a sanitizer, which brings its own allocator).
+# Which images OpenUSD's HioImage may read: those of formats OpenImageIO has no
+# reader for, out of packages and from a resolver.
 add_executable(prism_hio_image_decode_test tests/unit/materials/hio_image_decode.cpp)
 target_include_directories(prism_hio_image_decode_test PRIVATE ${PXR_INCLUDE_DIRS})
 target_link_libraries(prism_hio_image_decode_test PRIVATE
     PrismRT::core ${PXR_LIBRARIES} OpenImageIO::OpenImageIO)
 add_test(NAME prism_hio_image_decode_test COMMAND prism_hio_image_decode_test)
-set(_prism_hio_decode_environment ${_prism_test_environment})
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-    find_library(PRISM_MALLOC_DEBUG_LIBRARY NAMES libc_malloc_debug.so.0)
-    if(PRISM_MALLOC_DEBUG_LIBRARY)
-        list(APPEND _prism_hio_decode_environment
-            "LD_PRELOAD=${PRISM_MALLOC_DEBUG_LIBRARY}" "MALLOC_CHECK_=3")
-    endif()
-endif()
 set_tests_properties(prism_hio_image_decode_test PROPERTIES
-    ENVIRONMENT "${_prism_hio_decode_environment}" SKIP_RETURN_CODE 77)
+    ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
 # Timestamp readers on many threads at once, each round in a fresh process.
 add_test(NAME prism_resolved_material_resource_readers_stress
     COMMAND prism_resolved_material_resource_test --stress 25)
