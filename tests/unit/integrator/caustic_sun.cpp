@@ -228,7 +228,7 @@ void KnownCases()
         const float3 y = xyz(lamp.p0) + xyz(lamp.u) * at.x + xyz(lamp.v) * at.y;
         const float3 x(12.0f * next(), 0.1f, 12.0f * next()), w = normalize(x - y);
         const double near = causticAimLightDensity(lamp, 1.0f, causticAimDensity(cone, kCausticEmitsFront, 0u, y, xyz(lamp.n), w));
-        const double far = causticSunPathDensity(sun, causticSunDensity(disc, sun, x, w));
+        const double far = causticSunPathDensity(disc, sun, causticSunDensity(disc, sun, x, w));
         worst = std::max(worst, std::abs(near / far - 1.0));
     }
     std::printf("a far lamp against the distant light it looks like: densities differ by %.1e\n", worst);
@@ -353,7 +353,7 @@ void Weights()
                 sun.n.w = 0.3f;
                 auto at = [&](float x, float y, float z, float r) { return float4(place.centre + float3(x, y, z) * place.object, r * place.object); };
                 const std::vector<float4> spheres = {at(0.2f, 0.0f, 0.0f, 0.5f), at(0.5f, 0.3f, 0.1f, 0.4f), at(-0.7f, 0.0f, 0.4f, 0.05f)};
-                const AimList list = objects ? WithDiscs({}, spheres) : AimList{};
+                const AimList list = objects ? WithDiscs({}, spheres, 0.03f) : AimList{};
                 const std::string name = std::to_string(degrees).substr(0, 5) + " degrees, " + place.name + (objects ? ", objects" : "");
                 std::vector<float4> discs = {sun.p0};
                 if (objects) discs.insert(discs.end(), spheres.begin(), spheres.end());
@@ -511,7 +511,7 @@ void Parallel()
     narrow.u.x = 5.6e-38f;
     const float radiance = 3.0f / (2.0f * kPi * narrow.u.x);
     narrow.radiance = float4(radiance, radiance, radiance, 0.0f);
-    const float one = causticSunPathDensity(narrow, causticSunDensity(disc, narrow, float3(0.55f, 0.2f, 0.0f), aside));
+    const float one = causticSunPathDensity(disc, narrow, causticSunDensity(disc, narrow, float3(0.55f, 0.2f, 0.0f), aside));
     Check(std::isfinite(one) && std::isinf(one * 256.0f), "a narrow light: the density of all paths fits a float");
     const Light thin = light(mirror, narrow, &disc, 256u, 0u);
     same("off a mirror, a narrow light", thin.splats[1], thin.error[1], flux * albedo / 3.14159265358979323846 / pixel);

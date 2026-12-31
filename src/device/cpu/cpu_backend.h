@@ -504,9 +504,14 @@ struct CpuBackend {
     bool causticNoCutout(CpuHit const& hit) const { return !hit.material || hit.material->noCutout(); }
     // An emissive triangle the pass traces light paths from (constant emission).
     bool emitterCaustic(CpuHit const& hit) const { return hit.material && !hit.material->variesEmission(); }
-    // The lights the pass traces from (LightTable::causticAlias).
-    uint causticLightCount() const { return lights ? uint(lights->causticAlias.size()) : 0u; }
-    float4 causticAlias(uint i) const { return lights->causticAlias[i]; }
+    // The lights the pass traces from (LightTable::causticAlias), or the choice
+    // with the discs of distant lights (CpuSceneState::causticChoice).
+    std::vector<float4> const* causticLights = nullptr;
+    uint causticLightCount() const
+    {
+        return causticLights ? uint(causticLights->size()) : lights ? uint(lights->causticAlias.size()) : 0u;
+    }
+    float4 causticAlias(uint i) const { return causticLights ? (*causticLights)[i] : lights->causticAlias[i]; }
     // Where its light paths are aimed at (CpuSceneState::causticAim; null: nowhere).
     std::vector<float4> const* causticAim = nullptr;
     uint causticAimTargets() const { return causticAim && !causticAim->empty() ? asuint(causticAim->front().x) : 0u; }

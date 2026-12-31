@@ -2033,7 +2033,8 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_SUN
         if (light.info.x == kLightDistant) {
             const float across = causticSunDensity(backend, light, y, w);
-            return causticHitWeight(causticAimLightDensity(light, settings.causticMass, causticSunPathDensity(light, across)));
+            return causticHitWeight(
+                causticAimLightDensity(light, settings.causticMass, causticSunPathDensity(backend, light, across)));
         }
 #endif
 #if PRISM_FEATURE_CAUSTIC_AIM

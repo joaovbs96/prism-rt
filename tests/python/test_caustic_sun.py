@@ -99,6 +99,22 @@ def test_consistent_with_path_tracing(renderer, variant, name, options):
     assert_consistent(reference, block_stats(images), name)
 
 
+def test_consistent_beside_lamps(renderer, source_dir):
+    # Two suns that overlap, a lamp and an emissive mesh over a wide floor.
+    scene = load(renderer, source_dir / "tests" / "hydra" / "fixtures" / "caustic_sun_lamps.usda")
+    reference = block_stats([render(renderer, scene, caustic="off", samples=1024, seed=s) for s in range(1, 17)])
+    test = block_stats([render(renderer, scene, caustic="on", samples=256, seed=s) for s in range(1, 17)])
+    assert_consistent(reference, test, "suns beside lamps")
+
+    # The weights add up to 1 with any chances of the lights that both kinds of
+    # paths agree on; only those the light paths are drawn with lower the noise.
+    def variance(caustic):
+        images = [render(renderer, scene, caustic=caustic, samples=64, seed=s) for s in range(1, 17)]
+        return np.median(np.var(np.array(images), axis=0, ddof=1))
+
+    assert variance("on") < 0.8 * variance("off")
+
+
 def test_a_far_away_object_changes_nothing(renderer, variant):
     # The scene's box, where light paths start, reaches a million units towards
     # the sun: they must still find the small glass, and leave it, as from near.

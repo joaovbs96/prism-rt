@@ -569,7 +569,7 @@ inline float causticAimLightDensity(LightRecord light, float eligibleMass, float
 // extents, p0.w its half diagonal (0: no box, the light is not traced from).
 // The backend gives the objects' discs behind the list of targets:
 // causticSunList(), the entry they start at (0: none), and there
-//   0                     uint bits: x their number M
+//   0                     x their number M (uint bits), y causticSunShare
 //   1 + 2k                centre, radius of disc k
 //   2 + 2k                x its share of the light paths, y share / (pi radius^2),
 //                         z the sum of the shares up to its own, the scene's
@@ -581,6 +581,16 @@ inline uint causticSunDiscs(PRISM_IN(Backend) backend)
 {
     const uint first = backend.causticSunList();
     return first != 0u ? asuint(backend.causticAimEntry(first).x) : 0u;
+}
+
+// The factor of the distant lights' selection probability n.w among the light
+// paths (causticMass counts them with it): n.w holds the power through the whole
+// scene's disc, and a wide ground would take the lamps' light paths for it.
+template <typename Backend>
+inline float causticSunShare(PRISM_IN(Backend) backend)
+{
+    const uint first = backend.causticSunList();
+    return first != 0u ? backend.causticAimEntry(first).y : 1.0f;
 }
 
 // Whether the line through x along the unit w meets the disc across w around
@@ -610,11 +620,13 @@ inline float causticSunDensity(PRISM_IN(Backend) backend, LightRecord light, flo
 }
 
 // The density of a line and its direction together, per area across it and
-// solid angle: the line's (causticSunDensity) over the cone's solid angle.
-// Infinite for a parallel light, whose direction no camera path finds.
-inline float causticSunPathDensity(LightRecord light, float across)
+// solid angle: the line's (causticSunDensity) over the cone's solid angle,
+// times the light's share of its n.w (causticSunShare), which both ends must
+// count. Infinite for a parallel light, whose direction no camera path finds.
+template <typename Backend>
+inline float causticSunPathDensity(PRISM_IN(Backend) backend, LightRecord light, float across)
 {
-    return light.u.x > 0.0f ? across / (2.0f * kPi * light.u.x) : infinity();
+    return light.u.x > 0.0f ? causticSunShare(backend) * (across / (2.0f * kPi * light.u.x)) : infinity();
 }
 
 // One axis of a slab test (causticSunStart): o the point from the box's
@@ -709,7 +721,7 @@ inline CausticEmission sampleCausticSun(PRISM_IN(Backend) backend, LightRecord l
     const float2 d = concentricDisk(up);
     e.p = xyz(disc) + (f.t * d.x + f.b * d.y) * disc.w;
     const float across = causticSunDensity(backend, light, e.p, e.w);
-    e.density = causticSunPathDensity(light, across);
+    e.density = causticSunPathDensity(backend, light, across);
     // So narrow a cone that no float holds the density: as a parallel light.
     e.delta = !isfinite(e.density);
     // The radiance (parallel lights: the irradiance) over the density.

@@ -174,24 +174,34 @@ CausticAim CausticAimMode()
 
 unsigned CausticPassSeed(unsigned seed, unsigned firstPixel) { return tea64(seed, firstPixel ^ 0x2545f491u); }
 
+CausticChoice ChooseCausticLights(std::vector<LightRecord> const& lights, std::vector<float4> const& aim)
+{
+    const uint suns = aim.empty() ? 0u : asuint(aim[0].w);
+    const double share = suns != 0u ? double(aim[suns].y) : 1.0;
+    CausticChoice choice;
+    std::vector<uint32_t> records;
+    std::vector<double> pmf;
+    double mass = 0.0;
+    for (size_t i = 0; i < lights.size(); ++i) {
+        if (!causticLightEligible(lights[i])) continue;
+        records.push_back(uint32_t(i));
+        pmf.push_back(double(lights[i].n.w) * (lights[i].info.x == kLightDistant ? share : 1.0));
+        mass += pmf.back();
+    }
+    if (records.empty() || !(mass > 0.0)) return choice;
+    for (double& p : pmf) p /= mass;
+    choice.alias = BuildAliasTable(pmf);
+    for (size_t k = 0; k < records.size(); ++k) choice.alias[k].w = asfloat(records[k]);
+    choice.mass = float(mass);
+    return choice;
+}
+
 bool BuildCausticAlias(LightTable& lights)
 {
-    lights.causticAlias.clear();
-    lights.causticMass = 0.0f;
-    std::vector<uint32_t> records;
-    double mass = 0.0;
-    for (size_t i = 0; i < lights.records.size(); ++i) {
-        if (!causticLightEligible(lights.records[i])) continue;
-        records.push_back(uint32_t(i));
-        mass += double(lights.records[i].n.w);
-    }
-    if (records.empty() || !(mass > 0.0)) return false;
-    std::vector<double> pmf(records.size());
-    for (size_t k = 0; k < records.size(); ++k) pmf[k] = double(lights.records[records[k]].n.w) / mass;
-    lights.causticAlias = BuildAliasTable(pmf);
-    for (size_t k = 0; k < records.size(); ++k) lights.causticAlias[k].w = asfloat(records[k]);
-    lights.causticMass = float(mass);
-    return true;
+    CausticChoice choice = ChooseCausticLights(lights.records, {});
+    lights.causticAlias = std::move(choice.alias);
+    lights.causticMass = choice.mass;
+    return !lights.causticAlias.empty();
 }
 
 namespace {
@@ -872,18 +882,39 @@ std::vector<Ball> SunDiscs(std::vector<Ball> const& smooth)
     return balls;
 }
 
+// Of the light paths, distant lights get at least this part beside lamps.
+constexpr double kLeastSuns = 0.1;
+
+// causticSunShare for discs of the squared radii's sum `area`: the part of the
+// scene's disc that they cover, so that the lights' mass counts the power that
+// reaches smooth surfaces and not that on the ground around them. The lamps'
+// probabilities are of all their light, wherever it goes: hence a least part.
+// Neither depends on the size of the ground. Without lamps: 1.
+float SunShare(std::vector<LightRecord> const& lights, double area)
+{
+    double suns = 0.0, lamps = 0.0, scene = 0.0;
+    for (LightRecord const& light : lights) {
+        if (!causticLightEligible(light)) continue;
+        if (light.info.x == kLightDistant) scene = double(light.p0.w) * light.p0.w;
+        (light.info.x == kLightDistant ? suns : lamps) += light.n.w;
+    }
+    if (!(suns > 0.0) || !(lamps > 0.0)) return 1.0f;
+    const double share = std::max(std::min(1.0, area / scene), kLeastSuns / (1.0 - kLeastSuns) * lamps / suns);
+    return share < 1e30 ? float(std::max(share, 1e-30)) : 1.0f;
+}
+
 // Appends the discs to the list, with their shares of the light paths that do
 // not take the scene's disc: half by area, half evenly. By area alone a mirror
 // floor would leave next to nothing for the ball on it; evenly, no disc gets
 // less than half of what it would get by area.
-void AddSunDiscs(std::vector<Ball> const& balls, std::vector<float4>& aim)
+void AddSunDiscs(std::vector<LightRecord> const& lights, std::vector<Ball> const& balls, std::vector<float4>& aim)
 {
     if (balls.empty()) return;
     if (aim.empty()) aim.push_back(float4(asfloat(0u), asfloat(0u), asfloat(0u), 0.0f)); // no lamps' targets
     aim[0].w = asfloat(uint(aim.size()));
-    aim.push_back(float4(asfloat(uint(balls.size())), 0.0f, 0.0f, 0.0f));
     double area = 0.0, before = kCausticAimBase;
     for (Ball const& ball : balls) area += ball.r * ball.r;
+    aim.push_back(float4(asfloat(uint(balls.size())), SunShare(lights, area), 0.0f, 0.0f));
     for (Ball const& ball : balls) {
         const float radius = float(ball.r * (1.0 + 1e-6));
         const double share = (1.0 - kCausticAimBase) * 0.5 * (ball.r * ball.r / area + 1.0 / double(balls.size()));
@@ -915,9 +946,10 @@ std::vector<float4> CausticTargets(SceneManager& scene, std::vector<LightRecord>
     if (!lamps.empty()) aim = LampTargets(scene, lights, lamps, smooth, cells, stop);
     if (!suns || (stop && stop())) return aim;
     const std::vector<Ball> discs = SunDiscs(smooth);
-    AddSunDiscs(discs, aim);
+    AddSunDiscs(lights, discs, aim);
     if (prism::logging::Debug("lights")) {
-        std::string text = std::format("PrismRT lights: light paths of distant lights start on {} discs\n", discs.size());
+        std::string text = std::format("PrismRT lights: light paths of distant lights start on {} discs, {:.3g} of their power\n",
+                                       discs.size(), discs.empty() ? 1.0f : aim[asuint(aim[0].w)].y);
         for (size_t j = 0; j < discs.size(); ++j)
             text += std::format("PrismRT lights: disc {}: centre {:.5g} {:.5g} {:.5g}, radius {:.5g}, share {:.3g}\n", j,
                                 discs[j].c[0], discs[j].c[1], discs[j].c[2], discs[j].r,

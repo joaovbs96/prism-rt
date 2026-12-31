@@ -8,6 +8,7 @@
 
 #include "cpu_backend.h"
 #include "cpu_device.h"
+#include "device/caustic_scene.h"
 #include "device/motion_time.h"
 #include "core/rng.h"
 
@@ -51,6 +52,7 @@ SampleResult TraceWith(SceneManager& scene, CpuSceneState const& state, CameraPa
     tracer.backend.depthLimit = overrides.depthLimit;
     tracer.backend.mneeGlass = state.mneeGlass.get();
     tracer.backend.causticAim = state.causticAim.get();
+    if (state.causticChoice) tracer.backend.causticLights = &state.causticChoice->alias;
 #if PRISM_FEATURE_VOLUMES
     tracer.backend.volumes = state.volumes.get();
 #endif
@@ -95,6 +97,7 @@ inline void TraceCausticPath(SceneManager& scene, CpuSceneState const& state, Ca
     tracer.backend.mnee = state.mnee;
     tracer.backend.mneeGlass = state.mneeGlass.get();
     tracer.backend.causticAim = state.causticAim.get();
+    if (state.causticChoice) tracer.backend.causticLights = &state.causticChoice->alias;
     tracer.backend.causticFilm = &film;
     tracer.backend.rng.state = causticPathRng(pathSeed, sample);
     tracer.path.sampler = {sample, pathSeed, 0u, kSobolGroups};

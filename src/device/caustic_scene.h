@@ -73,8 +73,20 @@ PRISM_INTERNAL_API CausticAim CausticAimMode();
 // different tiles, which then trace different light paths.
 PRISM_INTERNAL_API unsigned CausticPassSeed(unsigned seed, unsigned firstPixel);
 
-// Fills lights.causticAlias and causticMass from the eligible records; false
-// (and both empty): there are none.
+// The choice of a light path's light among the eligible records: an alias
+// table (LightTable::causticAlias) and the mass it is made of, by the records'
+// selection probabilities n.w. `aim`: the list of CausticTargets (or empty),
+// whose share for the distant lights (causticSunShare) scales theirs; the lamps
+// keep their shares among each other. Empty: no record is eligible.
+struct CausticChoice {
+    std::vector<float4> alias;
+    float mass = 0.0f;
+};
+PRISM_INTERNAL_API CausticChoice ChooseCausticLights(std::vector<LightRecord> const& lights, std::vector<float4> const& aim);
+
+// Fills lights.causticAlias and causticMass from the eligible records, for
+// light paths without a list (ChooseCausticLights); false (and both empty):
+// there are none.
 PRISM_INTERNAL_API bool BuildCausticAlias(LightTable& lights);
 
 // Where the pass's light paths are aimed at, the list of

@@ -106,6 +106,12 @@ bool CausticFrame(SceneManager const& scene, CpuSceneState const& state, CameraP
     return blocker == nullptr;
 }
 
+// The mass of the lights that the pass's light paths choose from.
+float CausticMass(CpuSceneState const& state)
+{
+    return state.causticChoice ? state.causticChoice->mass : state.lights->causticMass;
+}
+
 // One round of the caustic pass: `paths` light paths of sample index
 // `sample` into `film`, for the pixels `traced` marks (null: all). Path t's
 // sampler scramble is a hash of t and the render's seed, so renders of
@@ -220,6 +226,8 @@ std::shared_ptr<const CpuSceneState> CpuDevice::AimedScene(SceneManager& scene,
         auto targets = FrameCausticTargets(scene, state->lights->records, stop);
         if (!targets) return nullptr;
         auto aimed = std::make_shared<CpuSceneState>(*state);
+        if (!targets->empty() && asuint(targets->front().w) != 0u)
+            aimed->causticChoice = std::make_shared<const CausticChoice>(ChooseCausticLights(state->lights->records, *targets));
         if (!targets->empty()) aimed->causticAim = std::make_shared<const std::vector<float4>>(std::move(*targets));
         m_aimed = std::move(aimed);
         m_aimOf = state;
@@ -267,7 +275,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     if (caustic) {
         state = AimedScene(scene, state, cancelled);
         if (!state) return {};
-        settings.causticMass = state->lights->causticMass;
+        settings.causticMass = CausticMass(*state);
         settings.causticDebug = CausticDebugMode();
     }
     CausticFilm causticFilm;
@@ -488,7 +496,7 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
                     causticTraced[pixel] = 1;
                 }
         settings.causticPaths = uint(causticPaths);
-        settings.causticMass = state->lights->causticMass;
+        settings.causticMass = CausticMass(*state);
         settings.causticDebug = CausticDebugMode();
     }
     CausticFilm causticFilm;

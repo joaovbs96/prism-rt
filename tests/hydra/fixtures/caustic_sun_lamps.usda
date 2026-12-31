@@ -1,0 +1,162 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+)
+
+# The caustic pass with every kind of light at once: two suns 40 degrees wide
+# that overlap in the sky, a sphere light and an emissive mesh, over a glass
+# ball (IOR 1.5) and a mirror ball on a floor much wider than both. Each kind
+# of light reaches the floor on light paths and on camera paths.
+def Xform "World"
+{
+    def Mesh "Floor" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-30, 0, -30), (-30, 0, 30), (30, 0, 30), (30, 0, -30)]
+        normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Floor>
+    }
+
+    def Sphere "Glass" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 0.4
+        double3 xformOp:translate = (-0.5, 0.6, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/Glass>
+    }
+
+    def Sphere "Chrome" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 0.3
+        double3 xformOp:translate = (0.6, 0.3, -0.3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/Chrome>
+    }
+
+    def Mesh "Glow" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.4, 1.6, -0.6), (-0.8, 1.6, -0.6), (-0.8, 1.6, 0), (-1.4, 1.6, 0)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Glow>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Glow"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Glow/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_weight = 0
+                float inputs:specular_weight = 0
+                float inputs:emission_luminance = 6
+                color3f inputs:emission_color = (0.4, 0.6, 1)
+                token outputs:out
+            }
+        }
+
+        def Material "Floor"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Floor/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.5, 0.5, 0.5)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+
+        def Material "Glass"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Glass/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_weight = 0
+                float inputs:specular_ior = 1.5
+                float inputs:specular_roughness = 0
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Chrome"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Chrome/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.9, 0.9, 0.9)
+                float inputs:base_metalness = 1
+                float inputs:specular_roughness = 0
+                token outputs:out
+            }
+        }
+    }
+
+    def Camera "Camera"
+    {
+        float focalLength = 24
+        float horizontalAperture = 26.51
+        float verticalAperture = 26.51
+        float2 clippingRange = (0.01, 100)
+        double3 xformOp:translate = (0, 2.2, 2.6)
+        float3 xformOp:rotateXYZ = (-38, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:angle = 40
+        color3f inputs:color = (1, 0.95, 0.9)
+        float inputs:intensity = 3
+        bool inputs:normalize = 1
+        float3 xformOp:rotateXYZ = (-60, 25, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+
+    def DistantLight "OtherSun"
+    {
+        float inputs:angle = 40
+        color3f inputs:color = (0.5, 1, 0.5)
+        float inputs:intensity = 1.5
+        bool inputs:normalize = 1
+        float3 xformOp:rotateXYZ = (-75, 60, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+
+    def SphereLight "Lamp"
+    {
+        float inputs:radius = 0.25
+        color3f inputs:color = (1, 0.4, 0.2)
+        float inputs:intensity = 10
+        double3 xformOp:translate = (0.9, 1.7, 0.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 0.05
+    }
+}

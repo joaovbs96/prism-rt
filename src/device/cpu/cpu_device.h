@@ -13,6 +13,7 @@ namespace prism::motion { struct Layer; }
 
 namespace prism::device {
 
+struct CausticChoice;
 struct MneeGlassBounds;
 
 struct LightTable;
@@ -44,6 +45,8 @@ struct CpuSceneState {
     // Where its light paths are aimed at (CausticTargets). Null: not built,
     // or nowhere; only frames that trace them build it (CpuDevice::AimedScene).
     std::shared_ptr<const std::vector<float4>> causticAim;
+    // Its choice of lights with that list; null: the light table's (LightTable::causticAlias).
+    std::shared_ptr<const CausticChoice> causticChoice;
     // A blurring render's motion layer (its light table leaves the moving
     // emitters out); null: the static scene.
     std::shared_ptr<const prism::motion::Layer> motion;

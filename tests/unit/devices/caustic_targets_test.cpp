@@ -864,6 +864,92 @@ void Discs()
           "five balls: the discs depend on the placements' order");
 }
 
+// The choice between distant lights and lamps with their list: probabilities
+// that add up to 1, the lamps' in the proportions they have without it, and a
+// lamp's part that does not depend on the ground's size.
+void Shares()
+{
+    using namespace prism::device;
+    prism::SceneLight sun;
+    sun.shape = prism::LightShape::Distant;
+    sun.normal = Float3(0.6f, -0.8f, 0.0f);
+    sun.oneMinusCosHalfAngle = 0.01f;
+    sun.cosHalfAngle = 0.99f;
+    sun.radiance = Color3(3.0f / (2.0f * 3.1415927f * 0.01f)); // irradiance 3
+    prism::SceneLight other = sun;
+    other.normal = Float3(-0.6f, -0.8f, 0.0f);
+    other.radiance = Color3(1.0f / (2.0f * 3.1415927f * 0.01f));
+    auto lamp = [](float x, float radiance) {
+        prism::SceneLight light;
+        light.position = Float3(x, 5.0f, 0.0f);
+        light.radius = 0.1f;
+        light.area = 4.0f * 3.1415927f * 0.01f;
+        light.radiance = Color3(radiance);
+        return light;
+    };
+    ColorTexture colour(Color3(0.0f));
+    ConstantColorBackground black(&colour);
+    // The probabilities of the records: the table keeps this order, lamps first.
+    auto choice = [&](float ground, std::vector<prism::SceneLight> const& lights, bool listed, std::string const& name) {
+        TestScene s;
+        s.attach(s.box(Float3(-0.5f, 0.0f, -0.5f), Float3(0.5f, 1.0f, 0.5f), &s.glass));
+        s.attach(s.box(Float3(-ground, -0.1f, -ground), Float3(ground, 0.0f, ground), &s.wood));
+        s.scene.bind(0, {&s.glass, {}});
+        s.scene.bind(1, {&s.wood, {}});
+        s.scene.environment = &black;
+        s.scene.lights = lights;
+        s.scene.commitScene();
+        const LightTable table = BuildLightTable(s.scene);
+        const CausticChoice made =
+            ChooseCausticLights(table.records, listed ? CausticTargets(s.scene, table.records, false) : std::vector<float4>());
+        std::vector<double> pmf(lights.size(), 0.0);
+        double sum = 0.0, mass = 0.0;
+        std::vector<double> drawn(lights.size(), 0.0);
+        for (float4 const& entry : made.alias) {
+            pmf.at(asuint(entry.w)) = entry.z;
+            sum += entry.z;
+            // What the alias table draws.
+            drawn.at(asuint(entry.w)) += double(entry.x) / double(made.alias.size());
+            drawn.at(asuint(made.alias.at(asuint(entry.y)).w)) += (1.0 - double(entry.x)) / double(made.alias.size());
+        }
+        // Both ends' number for a lamp: n.w over the mass is its probability.
+        const auto aim = listed ? CausticTargets(s.scene, table.records, false) : std::vector<float4>();
+        const double share = DiscsOf(aim).empty() ? 1.0 : double(aim[asuint(aim[0].w)].y);
+        for (size_t i = 0; i < lights.size(); ++i) {
+            const double own = table.records[i].n.w * (table.records[i].info.x == kLightDistant ? share : 1.0);
+            mass += own;
+            Check(std::fabs(own / made.mass / pmf[i] - 1.0) < 1e-5 && std::fabs(drawn[i] - pmf[i]) < 1e-5,
+                  name + ": a light is drawn with another probability than the density says");
+        }
+        Check(made.alias.size() == lights.size() && std::fabs(sum - 1.0) < 1e-5 && std::fabs(mass / made.mass - 1.0) < 1e-5,
+              name + ": the probabilities do not add up to 1");
+        return pmf;
+    };
+    std::vector<double> first;
+    for (const float ground : {10.0f, 100.0f, 1e4f}) {
+        const std::string name = "a ground of " + std::to_string(int(ground));
+        const std::vector<double> plain = choice(ground, {lamp(0.0f, 10.0f), lamp(1.0f, 30.0f), other, sun}, false, name + ", no discs");
+        const std::vector<double> pmf = choice(ground, {lamp(0.0f, 10.0f), lamp(1.0f, 30.0f), other, sun}, true, name);
+        std::cout << name << ": lamps " << pmf[0] << " and " << pmf[1] << ", suns " << pmf[2] << " and " << pmf[3] << " (by n.w: "
+                  << plain[0] << ", " << plain[1] << ", " << plain[2] << ", " << plain[3] << ")\n";
+        if (first.empty()) first = pmf;
+        for (size_t i = 0; i < pmf.size(); ++i)
+            Check(std::fabs(pmf[i] / first[i] - 1.0) < 1e-3, name + ": the lights' parts depend on its size");
+        Check(std::fabs(pmf[1] / pmf[0] - plain[1] / plain[0]) < 1e-4 && std::fabs(pmf[3] / pmf[2] - 3.0) < 1e-4,
+              name + ": the lamps' or the suns' own proportions change");
+        // The power of the suns through the sphere of the unit cube, and that of the lamps.
+        const double suns = (3.0 + 1.0) * 3.14159265 * 0.75, lamps = (10.0 + 30.0) * 3.14159265 * 4.0 * 3.14159265 * 0.01;
+        Check(std::fabs((pmf[2] + pmf[3]) / (suns / (suns + lamps)) - 1.0) < 0.005, name + ": the suns' part is not that of their power");
+    }
+    // A lamp far brighter leaves the suns their least part.
+    for (const float ground : {10.0f, 1e4f}) {
+        const std::vector<double> pmf = choice(ground, {lamp(0.0f, 1e6f), sun}, true, "a bright lamp");
+        Check(std::fabs(pmf[1] - 0.1) < 1e-4, "a bright lamp: the sun's part is not the least");
+    }
+    // Alone, whatever the ground.
+    Check(std::fabs(choice(1e4f, {sun}, true, "a sun alone")[0] - 1.0) < 1e-6, "a sun alone does not have all light paths");
+}
+
 // The box in a distant light's record holds the scene, wherever and however
 // large it is, and little more; the lamps' list is the same with and without
 // such a light.
@@ -995,6 +1081,7 @@ int main()
     Frames();
     Suns();
     Discs();
+    Shares();
     rtcReleaseDevice(device);
     if (failures) return 1;
     std::cout << "caustic targets ok\n";

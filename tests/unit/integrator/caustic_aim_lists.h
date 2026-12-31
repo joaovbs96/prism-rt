@@ -59,12 +59,13 @@ inline AimList WithCells(AimList aim, float3 from)
 
 // The same with the discs that distant lights' paths start on, behind the
 // rest: half of the light paths that are not the scene's by area, half evenly.
-inline AimList WithDiscs(AimList aim, std::vector<float4> const& spheres)
+// `share`: causticSunShare.
+inline AimList WithDiscs(AimList aim, std::vector<float4> const& spheres, float share = 1.0f)
 {
     if (aim.entries.empty()) aim.entries.push_back(float4(0.0f, 0.0f, 0.0f, 0.0f));
     if (spheres.empty()) return aim;
     aim.entries[0].w = asfloat(uint(aim.entries.size()));
-    aim.entries.push_back(float4(asfloat(uint(spheres.size())), 0.0f, 0.0f, 0.0f));
+    aim.entries.push_back(float4(asfloat(uint(spheres.size())), share, 0.0f, 0.0f));
     double area = 0.0, before = kCausticAimBase;
     for (float4 const& s : spheres) area += double(s.w) * s.w;
     for (float4 const& s : spheres) {
