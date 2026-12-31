@@ -73,7 +73,7 @@ std::vector<std::string> WrapList(std::vector<std::string> const& items, size_t 
     return lines;
 }
 
-// Four-part versions print as three when the last part is zero ("3.1.14.0"), as the other libraries do.
+// Four-part versions print as three when the last part is zero ("3.1.20.0"), as the other libraries do.
 std::string ShortVersion(std::string version)
 {
     size_t dots = std::count(version.begin(), version.end(), '.');

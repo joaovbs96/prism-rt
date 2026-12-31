@@ -5,7 +5,7 @@
 .EXAMPLE
   Import-Module ./tools/deps.psm1
   (Get-PrismDeps).openusd.tag          # v26.08
-  Get-PrismCacheKey -Stack images      # images-oiio3.1.14.0-ocio-2.6.0-...-<script hash>
+  Get-PrismCacheKey -Stack images      # images-oiio3.1.20.0-ocio-2.6.0-...-<script hash>
   Get-PrismCacheKey -Stack usd         # usd-26.08-osd-3.6.1-...-ocio-2.6.0-...-<script hash>
   Get-PrismCacheKey -Stack mdl         # mdl-2026.0.2-nocuda-clang-...-<script hash>
   Get-PrismCacheKey -Stack oidn        # oidn-2.5.1-ispc-1.30.0-tbb-2022.2.0-...-<script hash>
