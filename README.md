@@ -134,4 +134,4 @@ These also work without PrismRT:
 
 PrismRT's code and documentation are written with the help of AI coding assistants; the author reviews, edits and tests every change.
 
-Some of the sample scenes and materials are the project's own and were made the same way; [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) marks each of them. Every other scene, model, material and texture is the work of its credited authors; the project's changes to them, such as format conversions, are listed there too.
+Scenes, models, materials and textures by others are the work of their credited authors.
