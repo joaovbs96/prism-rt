@@ -178,6 +178,7 @@ In short:
 - **Strict mode: volumes.** `--strict` (`SceneOptions::strict`, `create_scene(strict=True)`) now also stops at a volume whose `.vdb` file is missing.
 - **Command line: messages for people.** The `PrismRT` program prints the warnings of the scene's USD and materials as `PrismRT: ...`, without a source file and line, and the summary of a loaded USD file counts its materials instead of saying `Total materials: 0`.
 - **Self-test: a list that stays readable.** What the renderer prints during `PrismRT --self-test` goes to the report instead of between the lines of the list.
+- **OBJ: damaged maps in formats such as Targa and BMP.** Such a map made its whole material render as the magenta error material, and the command line returned an error code. It is now ignored with a warning, and the material keeps its other values.
 
 ## 1.0.1 - 2026-12-17
 
