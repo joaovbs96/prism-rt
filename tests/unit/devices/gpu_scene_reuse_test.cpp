@@ -234,16 +234,39 @@ int main()
             pair.commit();
             SceneManager& traced = prism::detail::SceneAccess::committed(pair);
             traced.causticPassMode = prism::CausticPassMode::On;
+            traced.mneeMode = prism::MneeMode::Off; // which would prepare the scene too
             GpuSceneData passed = BuildGpuScene(traced, true);
-            check(passed.causticSun && passed.lights[0].p0.w > 0.0f, "the pass traces from the distant light");
+            check(!passed.mnee && passed.causticSun && passed.lights[0].p0.w > 0.0f, "the pass traces from the distant light");
             pair.setTransform(mover, prism::Constant(Translation(0.0, 0.0, 0.0)));
             pair.commit();
             SceneManager& back = prism::detail::SceneAccess::committed(pair);
             back.causticPassMode = prism::CausticPassMode::On;
+            back.mneeMode = prism::MneeMode::Off;
             check(back.moves && !MoveGpuInstances(back, passed, back.moves->placements),
                   "a move under the pass keeps the distant light's box");
             check(std::memcmp(&BuildGpuScene(back, true).lights[0].p0, &passed.lights[0].p0, sizeof(float4)) != 0,
                   "the move shifts the box in the record");
+        }
+        {
+            // Without the pass: a move that changes the scene's size weighs the
+            // distant light again, and still leaves the box out.
+            prism::Scene lone = renderer.createScene();
+            prism::InstanceDesc placed;
+            placed.prototype = lone.addMesh(Box(1.0f));
+            placed.transform = prism::Constant(Translation(8.0, 0.0, 0.0));
+            lone.addInstance(placed);
+            const prism::InstanceId mover = lone.addInstance(placed);
+            prism::LightDesc sun;
+            sun.shape = prism::LightDesc::Shape::Distant;
+            lone.addLight(sun);
+            lone.commit();
+            GpuSceneData data = BuildGpuScene(prism::detail::SceneAccess::committed(lone), true);
+            lone.setTransform(mover, prism::Constant(Translation(20.0, 0.0, 0.0)));
+            lone.commit();
+            SceneManager& wider = prism::detail::SceneAccess::committed(lone);
+            const auto records = wider.moves ? MoveGpuInstances(wider, data, wider.moves->placements) : std::nullopt;
+            check(records && records->lights, "a move that changes the scene's size weighs a distant light again");
+            CheckEqual(data, BuildGpuScene(wider, true), "a move that changes the scene's size");
         }
 
         // One mesh's points: its key alone changes.
