@@ -655,6 +655,12 @@ inline float causticSunPathDensity(PRISM_IN(Backend) backend, LightRecord light,
     return light.u.x > 0.0f ? causticSunShare(backend) * (across / (2.0f * kPi * light.u.x)) : infinity();
 }
 
+// Finite stand-ins, for shader compilers that take floats for finite: a place
+// beyond every scene, and the density from which a cone counts as parallel. No
+// camera path's density shows beside one so high, so its end needs no such test.
+static const float kCausticSunNowhere = 1e30f;
+static const float kCausticSunParallel = 1e30f;
+
 // One axis of a slab test (causticSunStart): o the point from the box's
 // centre, h the half extent, w the direction.
 struct CausticSlab {
@@ -695,7 +701,7 @@ struct CausticSunStart {
 inline CausticSunStart causticSunStart(LightRecord light, float3 p, float3 w)
 {
     const float3 o = p - xyz(light.p0);
-    CausticSlab s = {-infinity(), infinity(), false};
+    CausticSlab s = {-kCausticSunNowhere, kCausticSunNowhere, false};
     s = causticSlab(s, o.x, light.v.x, w.x);
     s = causticSlab(s, o.y, light.v.y, w.y);
     s = causticSlab(s, o.z, light.v.z, w.z);
@@ -735,11 +741,14 @@ inline CausticEmission sampleCausticSun(PRISM_IN(Backend) backend, LightRecord l
     if (light.u.x > 0.0f) e.w = sampleConeOneMinusCos(e.w, light.u.x, ud);
     float4 disc = light.p0;
     const uint discs = causticSunDiscs(backend);
+    float own = (discs > 0u ? kCausticAimBase : 1.0f) / (kPi * disc.w * disc.w);
     if (discs > 0u && !(choice < kCausticAimBase)) {
         const uint first = backend.causticSunList() + 1u;
         for (uint i = 0u; i < discs; ++i) {
             disc = backend.causticAimEntry(first + 2u * i);
-            if (choice < backend.causticAimEntry(first + 2u * i + 1u).z) break;
+            const float4 share = backend.causticAimEntry(first + 2u * i + 1u);
+            own = share.y;
+            if (choice < share.z) break;
         }
         e.extent = disc.w;
     }
@@ -748,14 +757,15 @@ inline CausticEmission sampleCausticSun(PRISM_IN(Backend) backend, LightRecord l
     e.p = xyz(disc) + (f.t * d.x + f.b * d.y) * disc.w;
     const float across = causticSunDensity(backend, light, e.p, e.w);
     e.density = causticSunPathDensity(backend, light, across);
-    // A parallel light, or so narrow a cone that no float holds the density. The
-    // first asks the light: fast math may take isfinite for true.
-    e.delta = !(light.u.x > 0.0f) || !isfinite(e.density);
+    // A parallel light, or so narrow a cone that it is as good as one.
+    e.delta = !(light.u.x > 0.0f) || !(e.density < kCausticSunParallel);
     // The radiance (parallel lights: the irradiance) over the density.
     e.weight = xyz(light.radiance) * ((light.u.x > 0.0f ? 2.0f * kPi * light.u.x : 1.0f) / across);
     // A point that rounding put outside its own disc has the density of the
-    // other discs alone and would weigh far too much: it carries nothing.
-    e.valid = causticSunMeets(xyz(disc), disc.w, e.p, e.w) && isfinite(maxComponent(e.weight));
+    // other discs alone and would weigh far too much: it carries nothing. The
+    // density says so too, whose own test a compiler may have rounded otherwise.
+    e.valid = causticSunMeets(xyz(disc), disc.w, e.p, e.w) && across >= 0.5f * own &&
+              isfinite(maxComponent(e.weight));
     return e;
 }
 #endif

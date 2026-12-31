@@ -4966,9 +4966,9 @@ struct PathTracer {
         entrance.along = 0.0f;
         entrance.valid = false;
         if (light.info.x == kLightDistant) {
-            // So narrow a cone that no float holds the density of all light
-            // paths: as a parallel light. The path tracer's end weighs 0 then.
-            delta = delta || !isfinite(lightDensity);
+            // So narrow a cone that the density of all light paths is out of
+            // reach: as a parallel light. The path tracer's end weighs 0 then.
+            delta = delta || !(lightDensity < kCausticSunParallel);
             entrance = causticSunStart(light, emission.p, emission.w);
             if (!entrance.valid) return; // the line passes the scene
             origin = entrance.origin;
@@ -5165,7 +5165,7 @@ struct PathTracer {
                 const float across = causticSunDensity(backend, light, emission.p + aside, emission.w);
                 lineDensity = float(settings.causticPaths) *
                               causticAimLightDensity(light, settings.causticMass, causticSunPathDensity(backend, light, across));
-                delta = !(light.u.x > 0.0f) || !isfinite(lineDensity);
+                delta = !(light.u.x > 0.0f) || !(lineDensity < kCausticSunParallel);
             }
 #endif
 #if PRISM_FEATURE_MNEE
