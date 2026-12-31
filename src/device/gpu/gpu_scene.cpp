@@ -782,7 +782,6 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
     LightTable lights = BuildLightTable(scene);
     RefuseCausticSuns(lights);
     data.lightSceneRadius = LightSceneRadius(scene);
-    data.lightSceneBox = LightSceneBounds(scene);
     data.mnee = MneeSceneEnabled(scene, &lights);
     data.causticPass = causticPass && CausticPassSceneEnabled(scene, &lights) && BuildCausticAlias(lights);
     data.analyticLights = lights.analyticCount;
@@ -840,12 +839,10 @@ std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data
     // Distant lights and domes weigh their power with the scene's bounds: a
     // move that changes them makes the light table again, when it holds
     // analytic lights alone.
-    // The whole box counts: one can move and keep its size.
     const float radius = LightSceneRadius(scene);
-    const LightSceneBox box = LightSceneBounds(scene);
     std::vector<LightRecord> lightRecords;
     std::vector<float4> lightAlias;
-    if (radius != data.lightSceneRadius || !(box == data.lightSceneBox)) {
+    if (radius != data.lightSceneRadius) {
         LightTable lights = BuildLightTable(scene);
         RefuseCausticSuns(lights);
         if (lights.records.size() != lights.analyticCount || !lights.emitters.empty() ||
@@ -896,7 +893,6 @@ std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data
         data.lights = std::move(lightRecords);
         data.lightAlias = std::move(lightAlias);
         data.lightSceneRadius = radius;
-        data.lightSceneBox = box;
     }
     // Measured where the glass stands.
     if (data.transparentBackground) data.backgroundLight = BuildLightTable(scene).backgroundLight;

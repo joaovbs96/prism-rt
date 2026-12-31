@@ -8,10 +8,11 @@
 // - SameGeometry decides by the keys, also against a build whose arrays moved
 //   on, and by the arrays for builds without the same keys;
 // - instance moves alone: MoveGpuInstances gives what a build from nothing
-//   does, also when a move changes the scene's bounds, or shifts them and keeps
-//   their size.
+//   does, also when a move changes the scene's bounds; one that shifts them and
+//   keeps their size makes no light table.
 // CPU only, no device.
 #include "device/gpu/gpu_scene.h"
+#include "device/light_table.h"
 #include "scene/scene_manager.h"
 #include "scene/scene_internal.h"
 #include "../scene_api_test_util.h"
@@ -19,7 +20,6 @@
 #include <prism/renderer.h>
 #include <prism/scene.h>
 
-#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <optional>
@@ -58,8 +58,7 @@ void CheckEqual(GpuSceneData const& a, GpuSceneData const& b, std::string const&
     check(Same(a.primvarValues, b.primvarValues) && Same(a.primvars, b.primvars) && a.primvarNames == b.primvarNames,
           what + ": the primvars equal a build from nothing");
     check(Same(a.lights, b.lights) && Same(a.lightAlias, b.lightAlias), what + ": the lights equal a build from nothing");
-    check(a.lightSceneRadius == b.lightSceneRadius && a.lightSceneBox == b.lightSceneBox,
-          what + ": the bounds the lights use equal a build from nothing's");
+    check(a.lightSceneRadius == b.lightSceneRadius, what + ": the radius the lights use equals a build from nothing's");
     check(a.prototypeKeys == b.prototypeKeys, what + ": the prototype keys equal a build from nothing's");
 }
 
@@ -178,7 +177,9 @@ int main()
 
         {
             // Two placements of one mesh under a distant light; one passes the
-            // other, and the box around both shifts by its own length.
+            // other, and the box around both shifts by its own length. An
+            // emissive mesh stands in the first: with its triangles a new light
+            // table would be a full preparation.
             prism::Scene pair = renderer.createScene();
             prism::InstanceDesc placed;
             placed.prototype = pair.addMesh(Box(1.0f));
@@ -186,22 +187,31 @@ int main()
             pair.addInstance(placed);
             placed.transform = prism::Constant(Translation(0.0, 0.0, 0.0));
             const prism::InstanceId mover = pair.addInstance(placed);
+            prism::MaterialDesc glow;
+            glow.kind = prism::MaterialDesc::Kind::Emissive;
+            placed.prototype = pair.addMesh(Box(0.5f));
+            placed.transform = prism::Constant(Translation(8.0, 0.25, 0.0));
+            placed.materials = {pair.addMaterial(glow)};
+            pair.addInstance(placed);
             prism::LightDesc sun;
             sun.shape = prism::LightDesc::Shape::Distant;
             pair.addLight(sun);
             pair.commit();
             GpuSceneData data = BuildGpuScene(prism::detail::SceneAccess::committed(pair), true);
             const float radius = data.lightSceneRadius;
-            const prism::device::LightSceneBox box = data.lightSceneBox;
+            const prism::device::LightSceneBox box = prism::device::LightSceneBounds(prism::detail::SceneAccess::committed(pair));
             pair.setTransform(mover, prism::Constant(Translation(16.0, 0.0, 0.0)));
             pair.commit();
             SceneManager& shifted = prism::detail::SceneAccess::committed(pair);
             const auto records = shifted.moves ? MoveGpuInstances(shifted, data, shifted.moves->placements) : std::nullopt;
-            check(records && records->lights && data.lightSceneRadius == radius &&
-                      std::abs(data.lightSceneBox.radius - box.radius) < 1e-4f &&
-                      data.lightSceneBox.centre.x > box.centre.x + 7.0f,
-                  "a move that shifts the scene's box and keeps its size");
-            CheckEqual(data, BuildGpuScene(shifted, true), "a move that shifts the scene's box");
+            check(data.lights.size() > data.analyticLights && data.analyticLights == 1u, "a distant light and emissive triangles");
+            const GpuSceneData rebuilt = BuildGpuScene(shifted, true);
+            check(rebuilt.lightSceneRadius == radius &&
+                      prism::device::LightSceneBounds(shifted).centre.x > box.centre.x + 7.0f,
+                  "the move shifts the scene's box and keeps its size");
+            check(records && records->records.size() == 1 && !records->lights,
+                  "a move that shifts the scene's box moves one instance record");
+            CheckEqual(data, rebuilt, "a move that shifts the scene's box");
         }
 
         // One mesh's points: its key alone changes.
