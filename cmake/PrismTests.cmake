@@ -1937,6 +1937,7 @@ set(_prism_strict_view --camera-position 0,0,4 --camera-target 0,0,0 --env-color
 foreach(_case
         "usd_texture_missing:strict_texture_missing.usda:/World/Looks/Mat:./textures/missing.png"
         "usd_texture_unreadable:strict_texture_unreadable.usda:/World/Looks/Mat:./textures/garbage.png"
+        "usdz_texture_unreadable:strict_usdz_texture_unreadable.usda:/World/Looks/Mat:./textures/unreadable.usdz"
         "usd_mtlx_texture_missing:strict_mtlx_texture_missing.usda:/World/Looks/Mat:missing.png"
         "usd_mtlx_texture_anchored_missing:strict_mtlx_texture_anchored_missing.usda:/World/Looks/Mat:./no_such_texture.png"
         "usd_dome_missing:strict_dome_missing.usda:/World/Dome:./textures/missing_dome.exr"
