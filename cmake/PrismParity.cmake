@@ -39,7 +39,7 @@
 # is not added to a lit scene, so both front ends render without one.
 set(_prism_lit_parity_fixtures
     animated_time animated_xform_time binding_allpurpose binding_preview camera_exposure
-    caustic_bathroom caustic_dispersive caustic_mirror caustic_mirror_settings caustic_mixed_glass clipping_range_infinitefar
+    caustic_bathroom caustic_dispersive caustic_mirror caustic_mirror_settings caustic_mixed_glass caustic_sun clipping_range_infinitefar
     clipping_range_inverted clipping_range_negativenear clipping_range_zeronear color_acescg color_lin_rec709
     color_output_space color_rendering_space color_rendering_space_flag
     color_rendering_space_setting colorspace_open_pbr_acescg colorspace_open_pbr_lin_rec709

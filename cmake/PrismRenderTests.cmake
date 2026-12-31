@@ -3685,6 +3685,10 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME caustic_prism SCENE tests/hydra/fixtures/caustic_prism.usda NO_DOME
         WIDTH 64 HEIGHT 64 SPP 256 TOLERANCE 0.2 MEAN_TOLERANCE 0.01 ARGS --caustic-pass on
         CLI_ARGS --max-indirect-radiance 0 --dome-camera-visibility false HYDRA_ARGS --indirect-clamp 0)
+    # A distant light: its light paths start on the scene's box.
+    prism_add_parity_fixture(NAME caustic_sun SCENE tests/hydra/fixtures/caustic_sun.usda
+        WIDTH 64 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 ARGS --caustic-pass on
+        CLI_ARGS --max-indirect-radiance 0 HYDRA_ARGS --indirect-clamp 0)
     prism_add_parity_fixture(NAME caustic_mirror_settings SCENE tests/hydra/fixtures/caustic_mirror_settings.usda
         WIDTH 64 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 ARGS --render-settings /Render/Settings
         CLI_ARGS --max-indirect-radiance 0 HYDRA_ARGS --indirect-clamp 0)
@@ -3748,7 +3752,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     set_tests_properties(prism_caustic_scaled_camera PROPERTIES FIXTURES_REQUIRED prism_caustic_scaled_camera)
     # Aimed light paths. Emissive triangles on mirrored instances: with the
     # light paths alone and with the camera paths alone (PRISM_CAUSTIC_DEBUG)
-    # the light is the same. Glass that MNEE connects beside glass it does not:
+    # the light is the same; so it is for a wide distant light. Glass that MNEE connects beside glass it does not:
     # the same light with MNEE and without. A mirror behind the rim of a very
     # narrow cone: the same light with aimed paths and without.
     set(_prism_caustic_aim_args --spp 1024 ${_prism_fixed_sampling} --max-indirect-radiance 0 --default-dome false
@@ -3756,6 +3760,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     foreach(_render "mirrored_lt_1;caustic_mirrored_emitter;1;PRISM_CAUSTIC_DEBUG=lt;off"
                     "mirrored_pt_1;caustic_mirrored_emitter;1;PRISM_CAUSTIC_DEBUG=pt;off"
                     "mirrored_pt_2;caustic_mirrored_emitter;2;PRISM_CAUSTIC_DEBUG=pt;off"
+                    "sun_lt_1;caustic_sun;1;PRISM_CAUSTIC_DEBUG=lt;off"
+                    "sun_pt_1;caustic_sun;1;PRISM_CAUSTIC_DEBUG=pt;off"
+                    "sun_pt_2;caustic_sun;2;PRISM_CAUSTIC_DEBUG=pt;off"
                     "share_mnee_1;caustic_mixed_glass;1;PRISM_CAUSTIC_AIM=cells;on"
                     "share_mnee_2;caustic_mixed_glass;2;PRISM_CAUSTIC_AIM=cells;on"
                     "share_light_1;caustic_mixed_glass;1;PRISM_CAUSTIC_AIM=cells;off"
@@ -3777,6 +3784,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             FAIL_REGULAR_EXPRESSION "magenta error material|caustic pass is on but not used")
     endforeach()
     foreach(_case "mirrored_emitter;mirrored_pt_1;mirrored_lt_1;mirrored_pt_2"
+                  "sun;sun_pt_1;sun_lt_1;sun_pt_2"
                   "mnee_share;share_mnee_1;share_light_1;share_mnee_2"
                   "rim;rim_unaimed_1;rim_aimed_1;rim_unaimed_2")
         list(GET _case 0 _name)

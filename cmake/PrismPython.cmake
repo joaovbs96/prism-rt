@@ -236,7 +236,7 @@ if(PRISM_BUILD_HYDRA)
         "PRISM_TEST_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
         "PRISM_TEST_VERSION=${PRISM_VERSION_STRING}"
         "PRISM_TEST_OUTPUT=${CMAKE_BINARY_DIR}/python_tests")
-    foreach(_prism_python_test IN ITEMS api volume defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion instance_edits images output_attributes material_aovs uv_layout caustic caustic_settings pixel_filter exr_metadata cache_policy render_settings cli_equivalents scene_files curves non_ascii_folder platform self_test vulkan)
+    foreach(_prism_python_test IN ITEMS api volume defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion instance_edits images output_attributes material_aovs uv_layout caustic caustic_settings caustic_sun pixel_filter exr_metadata cache_policy render_settings cli_equivalents scene_files curves non_ascii_folder platform self_test vulkan)
         set(_name prism_python_${_prism_python_test})
         if(_prism_python_test STREQUAL "vulkan")
             if(NOT PRISM_ENABLE_VULKAN)
@@ -270,7 +270,7 @@ if(PRISM_BUILD_HYDRA)
             "PRISM_TEST_TBB_VERSION=${TBB_VERSION}")
     endif()
     # Many CPU samples: room for a machine that runs other work.
-    set_tests_properties(prism_python_caustic prism_python_caustic_settings PROPERTIES TIMEOUT 1200)
+    set_tests_properties(prism_python_caustic prism_python_caustic_settings prism_python_caustic_sun PROPERTIES TIMEOUT 1200)
     # A scene that does not fit in the GPU's memory (test hooks). The CPU
     # fallback is part of it, so strict mode is off.
     foreach(_prism_memory_device IN ITEMS vulkan metal)

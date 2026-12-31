@@ -576,7 +576,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/curves_edit_test.cpp")
     endforeach()
 endif()
 # Edits of dispersive glass with the caustic pass: its light paths follow the
-# Abbe number, the dispersion and the IOR.
+# Abbe number, the dispersion and the IOR; and a glass ball moved under a
+# distant light, whose light paths start on the scene's box.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/dispersion_edit_test.cpp")
     add_executable(prism_hydra_dispersion_edit tests/hydra/dispersion_edit_test.cpp)
     target_include_directories(prism_hydra_dispersion_edit PRIVATE ${PXR_INCLUDE_DIRS})
@@ -588,7 +589,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/dispersion_edit_test.cpp")
     set_target_properties(prism_hydra_dispersion_edit PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
     set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_prism.usda")
-    add_test(NAME prism_hydra_dispersion_edit_cpu COMMAND prism_hydra_dispersion_edit cpu "${_scene}")
+    add_test(NAME prism_hydra_dispersion_edit_cpu COMMAND prism_hydra_dispersion_edit cpu "${_scene}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_sun.usda")
     set_tests_properties(prism_hydra_dispersion_edit_cpu PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/dispersion_edit/cache_cpu"
         TIMEOUT 900)

@@ -6,12 +6,15 @@
 // edit the image differs from the one before and equals, bit for bit, a new
 // delegate's of the same stage. On Metal's shader converter path both may
 // differ by rounding.
-//   prism_hydra_dispersion_edit <cpu|vulkan|metal> <caustic_prism.usda>
+// With a second scene, moves of its glass ball under a distant light: the light
+// paths start on the scene's box, which follows the ball out of its old place.
+//   prism_hydra_dispersion_edit <cpu|vulkan|metal> <caustic_prism.usda> [<caustic_sun.usda>]
 #include <pxr/base/gf/vec4d.h>
 #include <pxr/base/vt/dictionary.h>
 #include <pxr/imaging/hd/renderBuffer.h>
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usdGeom/xformCommonAPI.h>
 #include <pxr/usd/usdShade/shader.h>
 #include <pxr/usdImaging/usdImagingGL/engine.h>
 #include <pxr/usdImaging/usdImagingGL/renderParams.h>
@@ -136,12 +139,35 @@ double Nrmse(std::vector<float> const& a, std::vector<float> const& b)
     return std::sqrt(squared / reference);
 }
 
+void Moves(char const* path)
+{
+    UsdStageRefPtr stage = UsdStage::Open(path);
+    if (!stage) throw std::runtime_error(std::string("cannot open ") + path);
+    stage->SetEditTarget(stage->GetSessionLayer());
+    UsdGeomXformCommonAPI ball(stage->GetPrimAtPath(SdfPath("/World/Glass")));
+    auto engine = MakeEngine("on");
+    std::vector<float> shown = Render(*engine, stage);
+    if (Render(*MakeEngine("off"), stage) == shown) Fail("the caustic pass does not run with a distant light");
+    // Above the scene, back, and past the floor's edge towards the light.
+    for (GfVec3d const& to : {GfVec3d(-0.5, 1.6, 0.2), GfVec3d(-0.5, 0.6, 0.0), GfVec3d(0.4, 1.2, 1.0)}) {
+        if (!ball.SetTranslate(to)) throw std::runtime_error("cannot move the ball");
+        const std::vector<float> updated = Render(*engine, stage);
+        const std::vector<float> fresh = Render(*MakeEngine("on"), stage);
+        if (updated == shown) Fail("a move did not change the image");
+        if (updated != fresh)
+            Fail("a move: the image differs from a new delegate's (NRMSE " + std::to_string(Nrmse(updated, fresh)) + ")");
+        else
+            std::printf("ok: a move to height %g\n", to[1]);
+        shown = updated;
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
-    if (argc != 3) {
-        std::cerr << "usage: prism_hydra_dispersion_edit <cpu|vulkan|metal> <caustic_prism.usda>\n";
+    if (argc != 3 && argc != 4) {
+        std::cerr << "usage: prism_hydra_dispersion_edit <cpu|vulkan|metal> <caustic_prism.usda> [<caustic_sun.usda>]\n";
         return 2;
     }
     g_device = argv[1];
@@ -180,6 +206,7 @@ int main(int argc, char** argv)
                 std::printf("ok: %s%s\n", edit.name, updated == fresh ? "" : " (rounding only)");
             shown = updated;
         }
+        if (argc == 4) Moves(argv[3]);
     } catch (std::exception const& error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;
