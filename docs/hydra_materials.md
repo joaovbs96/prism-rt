@@ -12,6 +12,7 @@ Both USD loaders use one service (`src/usd/material_service/material_service.cpp
 ## Textures and primvars
 
 - USD's resolver finds the textures, also in USDZ packages and from [memory](in_memory_textures.md).
+- Outside the image, the wrap mode `black` of `UsdUVTexture` gives black with an alpha of 0, before `scale` and `bias`. Without a wrap mode, or with `useMetadata`, the image repeats.
 - A primvar reader whose `varname` is `st`, `st1` or `uv2` reads that coordinate set. Any other name reads the mesh primvar.
 
 ## Failures

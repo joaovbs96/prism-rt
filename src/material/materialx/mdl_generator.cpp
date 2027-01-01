@@ -43,6 +43,19 @@ namespace {
 // The calling thread's logger shows "mdl" debug output (PRISM_MDL_VERBOSE).
 bool VerboseMdl() { return prism::logging::Debug("mdl"); }
 
+// UsdUVTexture passes its wrap modes on to an image node, but its definition does
+// not list the image node's "constant", which the generator then refuses.
+void AllowConstantWrapModes(MaterialX::DocumentPtr const& library) {
+    for (auto const& definition : library->getMatchingNodeDefs("UsdUVTexture"))
+        for (const char* name : {"wrapS", "wrapT"}) {
+            auto const input = definition->getInput(name);
+            if (!input || input->hasAttribute(MaterialX::ValueElement::ENUM_VALUES_ATTRIBUTE)) continue;
+            const std::string modes = input->getAttribute(MaterialX::ValueElement::ENUM_ATTRIBUTE);
+            if (modes.empty() || modes.find("constant") != std::string::npos) continue;
+            input->setAttribute(MaterialX::ValueElement::ENUM_ATTRIBUTE, modes + ",constant");
+        }
+}
+
 MaterialX::DocumentPtr SharedStandardLibrary(const std::string& path) {
     static std::mutex mutex;
     static std::map<std::string, MaterialX::DocumentPtr> libraries;
@@ -55,6 +68,7 @@ MaterialX::DocumentPtr SharedStandardLibrary(const std::string& path) {
         search.append(MaterialX::FilePath(path));
         prism::materialx::LoadLibraryDocuments(search, loaded);
         prism::materialx::AddStandardColorSpaces(loaded);
+        AllowConstantWrapModes(loaded);
         // Documents are immutable after publication. MaterialX protects its
         // internal lookup-cache construction; generator/GenContext stay local.
         library = std::move(loaded);

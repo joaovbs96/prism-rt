@@ -271,6 +271,37 @@ int main()
                         "values that leave a repair on do not share a template");
             }
         }
+        // UDIM tiles share no template with an image where the wrap mode "black"
+        // converts differently for them.
+        {
+            using namespace prism::materialx;
+            auto structure=[](char const* file, char const* mode) {
+                CapturedMaterialGraph graph, result;
+                CapturedNode node;
+                node.name=TfToken("Texture");
+                node.type=TfToken("ND_UsdUVTexture_23");
+                for (auto const& [name, value] : {std::pair<char const*, VtValue>{"file", VtValue(SdfAssetPath(file))},
+                                                  {"wrapS", VtValue(TfToken(mode))},
+                                                  {"roughness", VtValue(0.3f)}}) {
+                    CapturedParameter parameter;
+                    parameter.name=TfToken(name);
+                    parameter.data.value=value;
+                    node.parameters.push_back(parameter);
+                }
+                graph.nodes.push_back(node);
+                HdMaterialNetworkInterface::InputConnection terminal;
+                terminal.upstreamNodeName=node.name;
+                terminal.upstreamOutputName=TfToken("rgb");
+                graph.terminals.emplace_back(TfToken("surface"), terminal);
+                require(CompatibleTemplateStructure(graph, &result), "texture fixture has no template values");
+                return result;
+            };
+            require(!(structure("a.png","black")==structure("a.<UDIM>.png","black")),
+                    "an image and UDIM tiles with the wrap mode black share a template");
+            require(structure("a.png","black")==structure("b.png","black") &&
+                        structure("a.png","repeat")==structure("a.<UDIM>.png","repeat"),
+                    "textures with one conversion do not share a template");
+        }
         // The values of nodes that the multi-output-node-names repair renames
         // find their parameters, unless two nodes could have the same name.
         {
