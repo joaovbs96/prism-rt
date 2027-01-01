@@ -507,6 +507,45 @@ mi::neuraylib::Texture_handler_deriv_vtable const &NativeTextureRuntime::Vtable(
     }();
     return table;
 }
+
+mi::neuraylib::Texture_handler_deriv_vtable const &NativeTextureRuntime::RecordingVtable()
+{
+    static const auto table=[] {
+        mi::neuraylib::Texture_handler_deriv_vtable v=Vtable();
+        v.m_tex_lookup_float4_2d=[](float out[4],Base const *base,unsigned index,
+            Deriv2 const *coord,mi::neuraylib::Tex_wrap_mode,mi::neuraylib::Tex_wrap_mode,
+            float const cu[2],float const cv[2],float) {
+            auto *recorder=const_cast<Recorder *>(reinterpret_cast<Recorder const *>(base));
+            out[0]=out[1]=out[2]=out[3]=recorder->value;
+            if(coord) recorder->lookups.push_back({index,coord->val.x,coord->val.y,coord->dx.x,coord->dx.y,
+                                                   coord->dy.x,coord->dy.y,!FullCrop(cu,cv)});
+        };
+        v.m_tex_lookup_float3_2d=[](float out[3],Base const *base,unsigned index,
+            Deriv2 const *coord,mi::neuraylib::Tex_wrap_mode wu,
+            mi::neuraylib::Tex_wrap_mode wv,float const cu[2],float const cv[2],float frame) {
+            float value[4];
+            RecordingVtable().m_tex_lookup_float4_2d(value,base,index,coord,wu,wv,cu,cv,frame);
+            out[0]=value[0];out[1]=value[1];out[2]=value[2];
+        };
+        v.m_tex_texel_float4_2d=[](float out[4],Base const *base,unsigned index,
+            int const[2],int const[2],float) {
+            auto *recorder=const_cast<Recorder *>(reinterpret_cast<Recorder const *>(base));
+            out[0]=out[1]=out[2]=out[3]=recorder->value;
+            recorder->lookups.push_back({index,0.0f,0.0f,0.0f,0.0f,0.0f,0.0f,true});
+        };
+        return v;
+    }();
+    return table;
+}
+
+NativeTextureRuntime::Recorder NativeTextureRuntime::recorder() const
+{
+    Recorder result;
+    result.vtable=&RecordingVtable();
+    result.owner=this;
+    return result;
+}
+
 NativeTextureRuntime::ThreadShading& NativeTextureRuntime::Thread()
 {
     static thread_local ThreadShading shading;

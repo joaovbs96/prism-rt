@@ -567,6 +567,9 @@ add_custom_target(prism_clean_test_caches
 add_executable(prism_texture_streaming_test tests/unit/textures/texture_streaming.cpp)
 target_link_libraries(prism_texture_streaming_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_streaming_test COMMAND prism_texture_streaming_test)
+add_executable(prism_texture_plan_test tests/unit/textures/texture_plan.cpp)
+target_link_libraries(prism_texture_plan_test PRIVATE PrismRT::core)
+add_test(NAME prism_texture_plan_test COMMAND prism_texture_plan_test)
 add_executable(prism_gpu_buffer_limits_test tests/unit/devices/gpu_buffer_limits.cpp)
 target_link_libraries(prism_gpu_buffer_limits_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_buffer_limits_test COMMAND prism_gpu_buffer_limits_test)
@@ -1368,6 +1371,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     target_link_libraries(prism_height_gradient_test PRIVATE prism)
     add_test(NAME prism_height_gradient_test COMMAND prism_height_gradient_test)
     set_tests_properties(prism_height_gradient_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # Where materials read their images, for the GPU devices' texture plan.
+    add_executable(prism_texture_uses_test tests/unit/materials/texture_uses.cpp)
+    target_link_libraries(prism_texture_uses_test PRIVATE prism)
+    add_test(NAME prism_texture_uses_test COMMAND prism_texture_uses_test)
+    set_tests_properties(prism_texture_uses_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
     # Opaque surfaces keep their base colour (the Cornell box's walls), per channel.
     add_executable(prism_material_albedo_test tests/unit/materials/material_albedo.cpp)
