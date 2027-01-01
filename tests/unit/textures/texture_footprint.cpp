@@ -63,15 +63,15 @@ int main()
         }
         if (lookup.probes < 2.0f) {
             ++single;
-            check(lookup.level >= level && lookup.level <= level + 1.001f, "one probe's level", x, y);
+            check(lookup.level >= level && lookup.level <= level + 0.501f, "one probe's level", x, y);
             continue;
         }
         ++bounded;
         const double read = SamplerLevel(lookup.x, lookup.y);
         check(read >= level - 1e-3, "no level finer than the bound", x, y);
-        check(read <= level + 0.59, "at most one probe fewer", x, y); // 2 of just under 3 probes: log2(3 / 2)
+        check(read <= level + 0.30, "the nearer number of probes", x, y); // 2 of 2.45: log2(sqrt(6) / 2)
         const float along = std::hypot(lookup.x.x, lookup.x.y);
-        check(std::abs(along - major) <= 1e-3f * major, "the long side is kept", x, y);
+        check(along >= 0.999f * major && along <= 1.415f * major, "the long side is kept or lengthened", x, y);
         // The direction of a round footprint is free.
         if (major > 1.5f * minor)
             check(std::abs(lookup.x.x * v.x + lookup.x.y * v.y) <= 0.01f * major, "the direction is kept", x, y);

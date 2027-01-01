@@ -31,10 +31,11 @@ inline float textureMinLevel(float2 x, float2 y)
     return 0.5f * log2(max(minor2, 1.0f));
 }
 
-// Gradients for samplers that take no finest level: the same ellipse, its short
-// side widened until its long side is a whole number of short sides, the number
-// of probes such samplers then take without rounding it up. `probes` below 2:
-// one probe at `level` covers the footprint.
+// Gradients for samplers that take no finest level: the same ellipse with a long
+// side of a whole number of short sides, the number of probes such samplers then
+// take without rounding it up. Its short side is widened or its long side
+// lengthened, whichever changes it less (by a factor of at most the square root
+// of 2). `probes` below 2: one probe at `level` covers the footprint.
 struct TextureProbes {
     float2 x;     // along the long side, in texels
     float2 y;     // along the short side
@@ -50,11 +51,16 @@ inline TextureProbes textureProbes(float2 x, float2 y, float minLevel)
     result.probes = 0.0f;
     result.level = 0.0f;
     if (minLevel <= 0.0f) return result; // the finest level is the bound
-    const float major = sqrt(textureFootprint(x, y).x);
+    float major = sqrt(textureFootprint(x, y).x);
+    const float width = exp2(minLevel);
     // The factors take up the rounding here and in the sampler.
-    result.probes = floor(major / exp2(minLevel) * 1.0001f);
+    const float ratio = min(major / width * 1.0001f, kMaxTextureProbes);
+    const float fewer = floor(ratio);
+    const bool more = ratio * ratio > fewer * (fewer + 1.0f);
+    result.probes = more ? fewer + 1.0f : fewer;
     result.level = max(log2(major), minLevel);
     if (result.probes < 2.0f) return result;
+    major = max(major, result.probes * width);
     const float minor = major / result.probes * 1.0002f;
     const float a = dot(x, x);
     const float b = 2.0f * dot(x, y);
