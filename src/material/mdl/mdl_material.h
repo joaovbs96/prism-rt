@@ -385,6 +385,9 @@ public:
                                 const std::string& mx_libraries_path, const std::string& mx_mdl_path,
                                 const std::string& log_label);
     PRISM_INTERNAL_API prism::MaterialOutputs const* outputs() const override;
+    // Found by running the material's code at a few points of the texture space
+    // with a texture runtime that notes the coordinates instead of reading texels.
+    PRISM_INTERNAL_API std::vector<prism::TextureUse> textureUses() const override;
     // Compile seconds of declared output k (tests and measurements).
     PRISM_INTERNAL_API double outputSeconds(size_t k) const;
 private:
