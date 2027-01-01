@@ -704,7 +704,8 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
         if (m_devicePreparedEpoch == epoch) return true;
     }
     if (m_devicePreparation.valid()) {
-        // A superseded job still owns the device; it cannot be cancelled.
+        // A superseded job still owns the device; only its textures can be
+        // stopped (PrepareRenderDevice).
         if (m_devicePreparation.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return false;
         try {
@@ -728,7 +729,9 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
     }
     // The job owns the scene (its holder's snapshot), so a published
     // replacement cannot free or edit the scene it is reading.
+    m_devicePreparationStop = std::make_shared<std::atomic<bool>>(false);
     m_devicePreparation = std::async(std::launch::async, [this, device, prepared, view = m_preparedView,
+                                                          stop = m_devicePreparationStop,
                                                           work = exit_guard::Work(exit_guard::Hosted())]() mutable {
         const exit_guard::Work running = std::move(work);
         logging::Bind logBinding(&m_renderer->logger());
@@ -739,7 +742,9 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
         // that covers it.
         if (const char *delay = std::getenv("PRISM_TEST_GPU_PREPARATION_DELAY_MS"); delay && *delay)
             std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(delay)));
-        if (view) device->PrepareView(*prepared, view->rays, view->width, view->height, view->repeatable);
+        if (view)
+            device->PrepareView(*prepared, view->rays, view->width, view->height, view->repeatable,
+                                [stop] { return stop->load(); });
         else device->Prepare(*prepared);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         std::lock_guard lock(m_mutex);
@@ -749,7 +754,9 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
 }
 
 // Runs the device's per-scene preparation as a job and waits for it. Render
-// thread only; false if a stop was requested first.
+// thread only; false if a stop was requested first, which also ends the load of
+// the view's textures: the next view then waits for no more than the image, or the
+// batch of images, that is being loaded.
 bool ProgressiveEngine::PrepareRenderDevice(std::shared_ptr<device::RenderDevice> const &device,
                                             std::shared_ptr<SceneManager> const &prepared,
                                             ProgressiveTarget const &target)
@@ -757,6 +764,7 @@ bool ProgressiveEngine::PrepareRenderDevice(std::shared_ptr<device::RenderDevice
     while (!AdvanceDevicePreparation(device, prepared)) {
         if (m_devicePreparation.valid() && !WaitForDeviceJob(m_devicePreparation, target)) {
             ++devicePreparationsInterrupted;
+            m_devicePreparationStop->store(true);
             return false;
         }
     }

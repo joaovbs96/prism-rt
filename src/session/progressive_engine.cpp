@@ -84,8 +84,10 @@ void ProgressiveEngine::CancelJobs()
 
 void ProgressiveEngine::WaitForJobs()
 {
-    // A preparation job owns its device and scene; let it finish.
+    // A preparation job owns its device and scene; let it finish, without the
+    // textures of its view that it has not loaded yet.
     if (m_devicePreparation.valid()) {
+        m_devicePreparationStop->store(true);
         try { m_devicePreparation.get(); }
         catch (...) {}
     }

@@ -830,26 +830,35 @@ bool VulkanDevice::Impl::loadImages(SceneManager& scene, uint64_t textureBudget,
         earlySkippedNow = earlySkipped;
         earlySecondsNow = earlySeconds;
     }
+    for (auto it = imageCache.begin(); it != imageCache.end();) {
+        if (!it->second.resource.expired()) { ++it; continue; }
+        destroyImage(it->second.image);
+        it = imageCache.erase(it);
+    }
+    // Before image i is loaded (nothing in flight uses it).
+    auto release = [&](size_t i) {
+        imageViews[i] = VK_NULL_HANDLE;
+        auto found = imageCache.find(d.images[i].get());
+        if (found == imageCache.end()) return;
+        destroyImage(found->second.image);
+        imageCache.erase(found);
+    };
+    // An image on the device at another level keeps it until its own replacement is
+    // loaded, so that the device can render whenever a stop ends the load.
     std::vector<size_t> missing;
     for (size_t i = 0; i < d.images.size(); ++i) {
         auto const& resource = d.images[i];
-        info[i].info = {uint32_t(resource->width()), uint32_t(resource->height()), uint32_t(resource->channels()),
-                        gpu::LoadedSize(uint32_t(resource->width()), uint32_t(resource->height()), uint32_t(shift[i]))};
-        auto found = imageCache.find(resource.get());
-        if (CachedImage const* held = cached(i); held && held->shift == shift[i]) {
-            imageViews[i] = found->second.image.view;
-            continue;
-        }
-        if (found != imageCache.end()) {
-            vkDestroyImageView(device, found->second.image.view, nullptr);
-            vkDestroyImage(device, found->second.image.image, nullptr);
-            freeMemory(found->second.image.memory);
-            imageCache.erase(found);
+        if (CachedImage const* held = cached(i)) {
+            imageViews[i] = held->image.view;
+            if (held->shift == shift[i]) continue;
+        } else {
+            release(i);
         }
         if (shift[i] == 0 && copies[i].valid && !isEnvironment[i]) {
             std::lock_guard lock(earlyMutex);
             auto early = earlyImages.find(Utf8(copies[i].path));
             if (early != earlyImages.end() && early->second.storage == copies[i].storage) {
+                release(i);
                 imageCache[resource.get()] = {resource, early->second.image, false, 0};
                 imageCache[resource.get()].precision = sceneTexturePrecision;
                 imageViews[i] = early->second.image.view;
@@ -869,10 +878,34 @@ bool VulkanDevice::Impl::loadImages(SceneManager& scene, uint64_t textureBudget,
             (copies[i].valid && UsesStoredMips(copies[i].header) ? storedMissing : rest).push_back(i);
         missing.swap(rest);
     }
+    // Images that get smaller come first, then the others, new ones among them: no
+    // more memory is held meanwhile than before or after.
+    auto takeOthers = [&](std::vector<size_t>& images) {
+        const auto first = std::stable_partition(images.begin(), images.end(), [&](size_t i) {
+            CachedImage const* held = cached(i);
+            return held && held->shift < shift[i];
+        });
+        std::vector<size_t> result(first, images.end());
+        images.erase(first, images.end());
+        return result;
+    };
+    std::vector<size_t> missingLater = takeOthers(missing), storedLater = takeOthers(storedMissing);
+    const size_t loads = missing.size() + missingLater.size() + storedMissing.size() + storedLater.size();
+    size_t loaded = 0;
+    // Before each batch: once a stop is asked for, only images the device does not
+    // hold at all are still loaded.
+    viewStopped = false;
+    auto heedStop = [&](std::vector<size_t>& images, size_t first) {
+        if (!viewStop || !viewStop()) return;
+        const auto kept = std::remove_if(images.begin() + ptrdiff_t(first), images.end(),
+                                         [&](size_t i) { return cached(i) != nullptr; });
+        viewStopped = viewStopped || kept != images.end();
+        images.erase(kept, images.end());
+    };
     // The calling thread's model, also for the image workers.
     prism::Progress* const uploadProgress = prism::Progress::Current();
-    progress::SetTotal(Phase::Upload, missing.size() + storedMissing.size());
-    progress::Detail(Phase::Upload, missing.empty() ? "images (cached)" : "images");
+    progress::SetTotal(Phase::Upload, loads);
+    progress::Detail(Phase::Upload, loads == 0 ? "images (cached)" : "images");
 
     using Prepared = PreparedImage;
     std::atomic<uint64_t> readNanoseconds{0}, convertNanoseconds{0}, stagedBytes{0}, copiedImages{0};
@@ -968,102 +1001,115 @@ bool VulkanDevice::Impl::loadImages(SceneManager& scene, uint64_t textureBudget,
     // memory, and each batch is uploaded with one submission.
     constexpr uint64_t batchBytes = uint64_t(2) << 30;
     uint64_t prepareNanoseconds = 0, submitNanoseconds = 0;
-    for (size_t first = 0; first < missing.size();) {
-        size_t last = first;
-        uint64_t bytes = 0;
-        while (last < missing.size()) {
-            auto const& resource = d.images[missing[last]];
-            // The float texels and the converted copy (at most as large).
-            const uint64_t imageBytes = uint64_t(resource->width()) * uint64_t(resource->height()) *
-                uint64_t(std::clamp(resource->channels(), 1, 4)) * 8;
-            if (last > first && bytes + imageBytes > batchBytes) break;
-            bytes += imageBytes;
-            ++last;
-        }
-        std::vector<Prepared> prepared(last - first);
-        const auto batchStart = Clock::now();
-        tbb::parallel_for(first, last, [&](size_t m) { prepare(missing[m], prepared[m - first]); });
-        prepareNanoseconds += nanosecondsSince(batchStart);
-        const auto submitStart = Clock::now();
-        std::vector<Buffer> staging(prepared.size());
-        std::vector<Image> images(prepared.size());
-        VkCommandBuffer commands = beginCommands();
-        bool recorded = true;
-        for (size_t k = 0; k < prepared.size() && recorded; ++k) {
-            if (!createBuffer(prepared[k].staging.size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &staging[k])) {
-                if (error) *error = "cannot allocate an image staging buffer";
-                recorded = false;
-                break;
+    auto loadDecoded = [&](std::vector<size_t>& missing) {
+        for (size_t first = 0; first < missing.size();) {
+            heedStop(missing, first);
+            if (first == missing.size()) break;
+            size_t last = first;
+            uint64_t bytes = 0;
+            while (last < missing.size()) {
+                auto const& resource = d.images[missing[last]];
+                // The float texels and the converted copy (at most as large).
+                const uint64_t imageBytes = uint64_t(resource->width()) * uint64_t(resource->height()) *
+                    uint64_t(std::clamp(resource->channels(), 1, 4)) * 8;
+                if (last > first && bytes + imageBytes > batchBytes) break;
+                bytes += imageBytes;
+                ++last;
             }
-            std::memcpy(staging[k].mapped, prepared[k].staging.data.get(), prepared[k].staging.size);
-            Bytes().swap(prepared[k].staging);
-            if (!record(commands, prepared[k], staging[k], &images[k])) {
-                if (error) *error = "cannot allocate an image";
-                recorded = false;
+            std::vector<Prepared> prepared(last - first);
+            const auto batchStart = Clock::now();
+            tbb::parallel_for(first, last, [&](size_t m) { prepare(missing[m], prepared[m - first]); });
+            prepareNanoseconds += nanosecondsSince(batchStart);
+            const auto submitStart = Clock::now();
+            std::vector<Buffer> staging(prepared.size());
+            std::vector<Image> images(prepared.size());
+            for (size_t m = first; m < last; ++m) release(missing[m]);
+            VkCommandBuffer commands = beginCommands();
+            bool recorded = true;
+            for (size_t k = 0; k < prepared.size() && recorded; ++k) {
+                if (!createBuffer(prepared[k].staging.size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &staging[k])) {
+                    if (error) *error = "cannot allocate an image staging buffer";
+                    recorded = false;
+                    break;
+                }
+                std::memcpy(staging[k].mapped, prepared[k].staging.data.get(), prepared[k].staging.size);
+                Bytes().swap(prepared[k].staging);
+                if (!record(commands, prepared[k], staging[k], &images[k])) {
+                    if (error) *error = "cannot allocate an image";
+                    recorded = false;
+                }
             }
+            const bool submitted = submit(commands, recorded ? error : nullptr) && recorded;
+            submitNanoseconds += nanosecondsSince(submitStart);
+            for (auto& buffer : staging) destroyBuffer(buffer);
+            if (!submitted) {
+                for (auto& image : images) destroyImage(image);
+                return false;
+            }
+            for (size_t k = 0; k < prepared.size(); ++k) {
+                const size_t i = missing[first + k];
+                imageCache[d.images[i].get()] = {d.images[i], images[k], bool(isEnvironment[i]), shift[i]};
+                imageCache[d.images[i].get()].precision = sceneTexturePrecision;
+                imageViews[i] = images[k].view;
+                ++loaded;
+            }
+            first = last;
         }
-        const bool submitted = submit(commands, recorded ? error : nullptr) && recorded;
-        submitNanoseconds += nanosecondsSince(submitStart);
-        for (auto& buffer : staging) destroyBuffer(buffer);
-        if (!submitted) {
-            for (auto& image : images) destroyImage(image);
-            return false;
+        return true;
+    };
+    auto loadStored = [&](std::vector<size_t>& storedMissing) {
+        for (size_t first = 0; first < storedMissing.size();) {
+            heedStop(storedMissing, first);
+            if (first == storedMissing.size()) break;
+            std::vector<LevelJob> jobs;
+            uint64_t bytes = 0;
+            size_t last = first;
+            while (last < storedMissing.size() && (last == first || bytes < UploadBatchBytes())) {
+                const size_t i = storedMissing[last++];
+                jobs.push_back({&copies[i], uint32_t(shift[i])});
+                bytes += gpu_texture::LevelRangeBytes(copies[i].header, uint32_t(shift[i]),
+                                                      copies[i].header.levelCount - uint32_t(shift[i]));
+            }
+            for (size_t m = first; m < last; ++m) release(storedMissing[m]);
+            std::vector<Image> images;
+            uint64_t staged = 0;
+            if (!createStoredImages(jobs, commandPool, fence, &images, &staged, error)) return false;
+            stagedBytes += staged;
+            copiedImages += images.size();
+            for (size_t k = 0; k < images.size(); ++k) {
+                const size_t i = storedMissing[first + k];
+                CachedImage cached{d.images[i], images[k], bool(isEnvironment[i]), shift[i]};
+                cached.storage = copies[i].storage;
+                cached.precision = sceneTexturePrecision;
+                imageCache[d.images[i].get()] = cached;
+                imageViews[i] = images[k].view;
+                if (uploadProgress) uploadProgress->Add(Phase::Upload);
+                ++loaded;
+            }
+            first = last;
         }
-        for (size_t k = 0; k < prepared.size(); ++k) {
-            const size_t i = missing[first + k];
-            imageCache[d.images[i].get()] = {d.images[i], images[k], bool(isEnvironment[i]), shift[i]};
-            imageCache[d.images[i].get()].precision = sceneTexturePrecision;
-            imageViews[i] = images[k].view;
-        }
-        first = last;
-    }
-    for (size_t first = 0; first < storedMissing.size();) {
-        std::vector<LevelJob> jobs;
-        uint64_t bytes = 0;
-        size_t last = first;
-        while (last < storedMissing.size() && (last == first || bytes < UploadBatchBytes())) {
-            const size_t i = storedMissing[last++];
-            jobs.push_back({&copies[i], uint32_t(shift[i])});
-            bytes += gpu_texture::LevelRangeBytes(copies[i].header, uint32_t(shift[i]),
-                                                  copies[i].header.levelCount - uint32_t(shift[i]));
-        }
-        std::vector<Image> images;
-        uint64_t staged = 0;
-        if (!createStoredImages(jobs, commandPool, fence, &images, &staged, error)) return false;
-        stagedBytes += staged;
-        copiedImages += images.size();
-        for (size_t k = 0; k < images.size(); ++k) {
-            const size_t i = storedMissing[first + k];
-            CachedImage cached{d.images[i], images[k], bool(isEnvironment[i]), shift[i]};
-            cached.storage = copies[i].storage;
-            cached.precision = sceneTexturePrecision;
-            imageCache[d.images[i].get()] = cached;
-            imageViews[i] = images[k].view;
-            if (uploadProgress) uploadProgress->Add(Phase::Upload);
-        }
-        first = last;
-    }
-    missing.insert(missing.end(), storedMissing.begin(), storedMissing.end()); // counted in the summary
-    for (auto it = imageCache.begin(); it != imageCache.end();) {
-        if (!it->second.resource.expired()) { ++it; continue; }
-        vkDestroyImageView(device, it->second.image.view, nullptr);
-        vkDestroyImage(device, it->second.image.image, nullptr);
-        freeMemory(it->second.image.memory);
-        it = imageCache.erase(it);
+        return true;
+    };
+    if (!loadDecoded(missing) || !loadStored(storedMissing) || !loadDecoded(missingLater) || !loadStored(storedLater))
+        return false;
+    for (size_t i = 0; i < d.images.size(); ++i) {
+        const uint32_t width = uint32_t(d.images[i]->width()), height = uint32_t(d.images[i]->height());
+        info[i].info = {width, height, uint32_t(d.images[i]->channels()),
+                        gpu::LoadedSize(width, height, uint32_t(cached(i)->shift))};
     }
     VkDeviceSize bytes = 0;
     for (auto const& [key, cached] : imageCache) bytes += cached.image.bytes;
     {
         std::lock_guard lock(textureStatsMutex);
         textureStats.imageBytes = bytes;
-        textureStats.uploads += missing.size();
+        textureStats.uploads += loaded;
         textureStats.uploadedBytes += stagedBytes.load();
     }
     if (gpu::GpuVerbose() || prism::load_profile::Enabled()) {
         const std::string summary = std::format(
             "{} images ({} uploaded, {} reduced), {:.0f} MiB of image memory, {:.0f} MiB staged; "
             "{:.2f} s total: prepare {:.2f} s (read {:.2f} s, convert {:.2f} s summed over threads), "
-            "copy and submit {:.2f} s; {} from GPU copies (found in {:.2f} s); {} uploaded early ({} taken, {} left to the scene, {:.2f} s)", d.images.size(), missing.size(),
+            "copy and submit {:.2f} s; {} from GPU copies (found in {:.2f} s); {} uploaded early ({} taken, {} left to the scene, {:.2f} s)", d.images.size(), loaded,
             reduced, double(bytes) / 1048576.0, double(stagedBytes.load()) / 1048576.0, SecondsSince(uploadStart),
             prepareNanoseconds / 1e9, readNanoseconds.load() / 1e9, convertNanoseconds.load() / 1e9,
             submitNanoseconds / 1e9, copiedImages.load(), copiesSeconds, earlyUploadedNow, claimed, earlySkippedNow,

@@ -1190,8 +1190,15 @@ void GpuRenderDevice::TextureView::Loaded(SceneManager const& prepared, bool fro
 {
     pending = false;
     planned = fromCamera;
+    partial = false;
     state = prepared.state;
     scene = &prepared;
+}
+
+void GpuRenderDevice::TextureView::Stopped(SceneManager const& prepared)
+{
+    Loaded(prepared, true);
+    partial = true;
 }
 
 void GpuRenderDevice::SetView(SceneManager const& scene, prism::CameraRayParameters const& camera, unsigned width,
@@ -1200,7 +1207,7 @@ void GpuRenderDevice::SetView(SceneManager const& scene, prism::CameraRayParamet
     PlanCamera view = MakePlanCamera(camera, width, height);
     view.repeatable = repeatable;
     if (m_textureView.camera && *m_textureView.camera == view && m_textureView.state == scene.state &&
-        m_textureView.scene == &scene) return;
+        m_textureView.scene == &scene && !m_textureView.partial) return;
     // What was chosen for this scene and a camera, but does not depend on the
     // camera, as whole textures, serves this one too.
     if (!m_textureView.camera || m_textureView.planned || m_textureView.scene != &scene ||
@@ -1228,12 +1235,20 @@ void GpuRenderDevice::SetRequestView(SceneManager const& scene, PreviewRequest c
 }
 
 void GpuRenderDevice::PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
-                                  unsigned height, bool repeatable)
+                                  unsigned height, bool repeatable, std::function<bool()> stop)
 {
     {
         std::lock_guard lock(m_renderMutex);
         SetView(scene, camera, width, height, repeatable);
+        struct Stop {
+            std::function<bool()>& held;
+            ~Stop() { held = nullptr; }
+        } const scope{m_textureView.stop = std::move(stop)};
+        std::string error;
+        (void)PrepareScene(scene, &error);
     }
+    // The device's own steps: it finds the scene as it was prepared above, and reports
+    // a failure and prepares the CPU device or the light AOV kernel.
     Prepare(scene);
 }
 
@@ -1244,7 +1259,8 @@ bool GpuRenderDevice::ViewPrepared(SceneManager& scene, prism::CameraRayParamete
     // PrepareView does that where a stop can end the wait.
     std::unique_lock lock(m_renderMutex, std::try_to_lock);
     if (!lock) return false;
-    if (m_textureView.pending || m_textureView.scene != &scene || m_textureView.state != scene.state) return false;
+    if (m_textureView.pending || m_textureView.partial || m_textureView.scene != &scene ||
+        m_textureView.state != scene.state) return false;
     // Whole textures serve every view; without a view, as a scene prepared without
     // one, its large images may be halved.
     if (!m_textureView.planned) return m_textureView.camera || !scene.textureStreaming;

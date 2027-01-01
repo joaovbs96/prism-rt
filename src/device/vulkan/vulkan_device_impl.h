@@ -550,6 +550,8 @@ struct VulkanDevice::Impl {
     bool viewPending = false;
     bool viewChosen = false;
     bool viewPlanned = false;
+    bool viewStopped = false;        // viewStop ended the load (TextureView::partial)
+    std::function<bool()> viewStop;  // TextureView::stop
     std::mutex textureStatsMutex;
     TextureStreamingStats textureStats;
     int sceneTextureSizeLimit = 0; // its prism:materials:textureSizeLimit (0: none)
