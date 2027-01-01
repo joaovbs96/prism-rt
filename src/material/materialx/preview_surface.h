@@ -6,6 +6,7 @@
 
 #include <pxr/imaging/hd/materialNetworkInterface.h>
 #include "hdmtlx_document.h"
+#include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec4f.h>
 #include <pxr/base/tf/diagnostic.h>
 #include <pxr/base/tf/token.h>
@@ -281,6 +282,26 @@ inline size_t ApplyPreviewTextureColorSpaces(PXR_NS::HdMaterialNetworkInterface&
 struct TextureWrapModes {
     std::string s, t;
 };
+
+// A UsdUVTexture without texture coordinates reads the point (0, 0) of its image,
+// as the UsdPreviewSurface specification says; the definition of the MaterialX
+// node it becomes would take the mesh's. Returns the textures changed.
+inline size_t ApplyPreviewTextureCoordinates(PXR_NS::HdMaterialNetworkInterface& net)
+{
+    using PXR_NS::TfToken;
+    static const TfToken st("st"), usdType("UsdUVTexture");
+    size_t changed = 0;
+    for (TfToken const& node : net.GetNodeNames()) {
+        if (net.GetNodeType(node) != usdType || !net.GetNodeInputConnection(node, st).empty()) continue;
+        auto data = net.GetNodeParameterData(node, st);
+        if (!data.value.IsEmpty()) continue;
+        data.value = PXR_NS::GfVec2f(0.0f);
+        data.typeName = TfToken("float2");
+        net.SetNodeParameterData(node, st, data);
+        ++changed;
+    }
+    return changed;
+}
 
 // UsdUVTexture's wrap modes as the UsdPreviewSurface specification reads them,
 // written out while the node still has its USD type: the definition of the
