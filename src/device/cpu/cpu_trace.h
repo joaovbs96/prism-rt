@@ -30,6 +30,9 @@ struct SampleMotion {
 struct TraceOverrides {
     int depthLimit = 0;  // 0: the scene's maximum depth
     bool noMnee = false;
+    // Of a preview, whose rays stand for more than one pixel: its textures are
+    // filtered over them all.
+    float2 pixelStep = float2(1.0f, 1.0f);
 };
 
 // One sample of the shared path tracer; seed carries the pixel's random state.
@@ -49,6 +52,7 @@ SampleResult TraceWith(SceneManager& scene, CpuSceneState const& state, CameraPa
     tracer.backend.culling = state.culling;
     tracer.backend.mnee = state.mnee && !overrides.noMnee;
     tracer.backend.depthLimit = overrides.depthLimit;
+    tracer.backend.previewStep = overrides.pixelStep;
     tracer.backend.mneeGlass = state.mneeGlass.get();
 #if PRISM_FEATURE_VOLUMES
     tracer.backend.volumes = state.volumes.get();

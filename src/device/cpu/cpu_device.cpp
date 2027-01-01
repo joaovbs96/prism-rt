@@ -612,6 +612,7 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
     const bool through = request.writeThrough && scene.transparentBackground();
     if (through) *request.backgroundLight = state->lights->backgroundLight * settings.exposureScale;
     TraceOverrides overrides;
+    overrides.pixelStep = float2(float(width) / float(previewWidth), float(height) / float(previewHeight));
     if (request.filtered) {
         // A short path trace (direct light and the first bounces), filtered
         // by the session (FilterPreviewOnHost).
