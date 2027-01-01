@@ -166,6 +166,11 @@ int main()
     setEnv("PRISM_GPU_SIMULATE_ALLOCATION_FAILURE", "2");
     check(!SimulateAllocationFailure() && SimulateAllocationFailure(), "and the count starts again");
     setEnv("PRISM_GPU_SIMULATE_ALLOCATION_FAILURE", nullptr);
+    check(!SimulateAllocationFailure(), "the count starts again");
+    setEnv("PRISM_GPU_SIMULATE_ALLOCATION_FAILURE", "2-3");
+    check(!SimulateAllocationFailure() && SimulateAllocationFailure() && SimulateAllocationFailure() &&
+          !SimulateAllocationFailure() && !SimulateAllocationFailure(), "only the second and the third fail");
+    setEnv("PRISM_GPU_SIMULATE_ALLOCATION_FAILURE", nullptr);
 
     if (failures) {
         std::cerr << failures << " check(s) failed\n";

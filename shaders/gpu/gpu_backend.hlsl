@@ -128,16 +128,6 @@ struct GpuBackend {
     uint blockers;
 #endif
 
-    // The weight of the path's texture lookups from here on (texture
-    // streaming feedback); a no-op without streaming (Metal).
-    void pathWeight(float3 throughput)
-    {
-#if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
-        const float w = saturate(max(throughput.x, max(throughput.y, throughput.z)));
-        g_prism_feedback_weight = uint(w * 256.0f + 0.5f);
-#endif
-    }
-
     GpuHit intersect(PathRay ray) { return gpu_intersect(ray, kMaskAll); }
 #if PRISM_FEATURE_SHADOW_CATCHER
     // `mask` (kMaskOpaque or kMaskNonOpaque) of the instances `blockers` picks.
@@ -820,6 +810,13 @@ struct GpuBackend {
 #endif
 
     int maxDepth() { return int(gpu_frame().settings.x); }
+    // The distance between two camera rays, in pixels of the full image: a preview's
+    // rays stand for more than one, so its textures are filtered over them all.
+    float2 pixelStep()
+    {
+        const uint4 size = gpu_frame().size;
+        return size.z != 0u ? float2(size.xy) / float2(size.zw) : float2(1.0f, 1.0f);
+    }
     int rouletteDepth() { return int(gpu_frame().settings.y); }
     bool environmentMis() { return (gpu_frame().settings.z & kFrameEnvironmentMis) != 0u; }
 #if PRISM_FEATURE_LIGHT_LOBES

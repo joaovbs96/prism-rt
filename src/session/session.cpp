@@ -36,6 +36,7 @@ detail::SceneRenderSettings SceneSettings(RenderSettings const& settings, bool o
     scene.textureFiltering = settings.textureFiltering;
     scene.honorDoubleSided = settings.honorDoubleSided;
     scene.textureStreaming = settings.textureStreaming;
+    scene.textureSizeLimit = settings.textureSizeLimit;
     scene.gpuTextureBudgetMiB = defaults::ClampGpuTextureBudgetMiB(settings.gpuTextureBudgetMiB);
     scene.gpuTexturePrecision = settings.gpuTexturePrecision;
     scene.gpuTextureFilter = settings.gpuTextureFilter;
@@ -58,6 +59,7 @@ void Validate(RenderSettings const& s)
           "render settings: timeLimitSeconds must be a nonnegative number of seconds");
     Check(s.pixelFilter == PixelFilter::BlackmanHarris || s.pixelFilter == PixelFilter::Box,
           "render settings: pixelFilter must be BlackmanHarris or Box");
+    Check(s.textureSizeLimit >= 0, "render settings: textureSizeLimit must be nonnegative");
     Check(s.gpuTextureBudgetMiB >= 0, "render settings: gpuTextureBudgetMiB must be nonnegative");
     Check(defaults::ValidGpuTexturePrecision(s.gpuTexturePrecision), "render settings: gpuTexturePrecision must be 8 or 16");
     Check(std::isfinite(s.exposure), "render settings: exposure must be finite");
@@ -506,7 +508,19 @@ void Session::prepare()
             return aov == Aov::Denoised || output::LightAov(KindOf(aov));
         }))
         (void)m_impl->device->ExpectLightAovs();
-    m_impl->device->Prepare(m_impl->sceneForDevice(options));
+    SceneManager& manager = m_impl->sceneForDevice(options);
+    std::optional<ViewSetup> setup;
+    try {
+        if (!options.uvLayout) setup = Setup(options, m_impl->scene);
+    } catch (prism::Error const&) {
+        // render() reports what is wrong with the view.
+    }
+    if (!setup) return m_impl->device->Prepare(manager);
+    CameraRayParameters rays = setup->rays;
+    motion::ResolveRender(rays, manager, m_impl->device->Info(), true, m_impl->scene.options().timeCodesPerSecond,
+                          &detail::SceneAccess::renderMutex(m_impl->scene));
+    m_impl->device->PrepareView(manager, rays, setup->window.width, setup->window.height,
+                                device::ViewTextures::Repeatable); // as start()'s
 }
 
 RenderResult Session::render(ProgressCallback const& progress) { return m_impl->render(progress); }
@@ -866,7 +880,6 @@ HostedCounters SessionAccess::counters(Session const& session)
     counters.gpuPreviewSamples = engine.gpuPreviewSamples.load();
     counters.gpuPreviewHandovers = engine.gpuPreviewHandovers.load();
     counters.gpuPreviewHandoverSample = engine.gpuPreviewHandoverSample.load();
-    counters.textureStreamingRestarts = engine.textureStreamingRestarts.load();
     counters.devicePreparations = engine.devicePreparations.load();
     counters.devicePreparationsInterrupted = engine.devicePreparationsInterrupted.load();
     counters.profileBufferWrites = engine.profileBufferWrites;

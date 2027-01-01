@@ -1,9 +1,10 @@
-// The texture streaming planner (src/device/gpu/texture_streaming.h):
-// budgeting, priority between requests, levels kept while an image
-// converges, and least-recently-requested eviction. No GPU needed.
+// The sizes of an image's mip levels (src/device/gpu/texture_streaming.h), the
+// texture size limit (texture/texture_size_limit.h) and the texture budget
+// (texture_budget.h). No GPU needed.
 
 #include "device/gpu/texture_budget.h"
 #include "device/gpu/texture_streaming.h"
+#include "texture/texture_size_limit.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -36,23 +37,6 @@ StreamedImage Square(uint32_t size)
     return image;
 }
 
-// One feedback round: image i asked for level finest[i] (kNoRequest: none)
-// with weight counts[i] (1 without counts).
-bool Feed(StreamingPlanner& planner, std::vector<uint32_t> const& finest, std::vector<uint32_t> const& counts = {})
-{
-    std::vector<uint32_t> bins(finest.size() * kFeedbackLevels, 0);
-    for (size_t i = 0; i < finest.size(); ++i)
-        if (finest[i] != kNoRequest) bins[i * kFeedbackLevels + finest[i]] = counts.empty() ? 1u : counts[i];
-    return planner.addFeedback(bins.data(), finest.size());
-}
-
-std::string Levels(std::vector<uint32_t> const& plan)
-{
-    std::string text;
-    for (uint32_t l : plan) text += std::to_string(l) + ' ';
-    return text;
-}
-
 } // namespace
 
 int main()
@@ -65,129 +49,9 @@ int main()
     check(k1.levels == 11 && k1.tailLevel == 3, "1K image levels and tail");
     check(StreamedLevelBytes(k1, 0) == 1024ull * 1024 * 4 && StreamedLevelBytes(k1, 10) == 4, "level bytes");
     check(StreamedBytes(k1, 3) == StreamedBytes(k1, 4) + StreamedLevelBytes(k1, 3), "range bytes");
-
-    // Without requests only tails are planned; a request coarser than the
-    // tail asks for nothing.
-    {
-        StreamingPlanner planner;
-        planner.reset({k1, k1}, uint64_t(1) << 30);
-        check(planner.plan() == std::vector<uint32_t>({3, 3}), "no requests: tails");
-        check(!Feed(planner, {5, kNoRequest}), "a request coarser than the tail is not finer");
-        check(planner.plan() == std::vector<uint32_t>({3, 3}), "coarse request: tails");
-        check(planner.stats(planner.plan()).requested == 0, "coarse requests are not streamed");
-    }
-
-    // Enough budget: every request is planned; levels are planned down to
-    // the request only.
-    {
-        StreamingPlanner planner;
-        planner.reset({k1, k1, Square(64)}, uint64_t(1) << 30);
-        check(Feed(planner, {0, 2, 0}), "finer requests");
-        const auto plan = planner.plan();
-        check(plan == std::vector<uint32_t>({0, 2, 0}), "ample budget plans the requests: " + Levels(plan));
-        const auto stats = planner.stats(plan);
-        check(stats.requested == 2 && stats.belowRequested == 0 && stats.pending == 2, "ample budget stats");
-    }
-
-    // Tight budget: tails first, then levels by request count per byte.
-    // Image 0 is asked for 100 times, image 1 once; the budget holds the
-    // tails, image 0 down to level 1 and image 1 down to level 2.
-    {
-        const uint64_t tails = 2 * StreamedBytes(k1, 3);
-        const uint64_t budget = tails + (StreamedBytes(k1, 1) - StreamedBytes(k1, 3)) +
-            (StreamedBytes(k1, 2) - StreamedBytes(k1, 3)) + 1000;
-        StreamingPlanner planner;
-        planner.reset({k1, k1}, budget);
-        Feed(planner, {0, 0}, {100, 1});
-        const auto plan = planner.plan();
-        check(plan == std::vector<uint32_t>({1, 2}), "priority by count per byte: " + Levels(plan));
-        const auto stats = planner.stats(plan);
-        check(stats.belowRequested == 2 && stats.plannedBytes <= budget, "tight budget stats");
-        // Same feedback, same plan.
-        StreamingPlanner again;
-        again.reset({k1, k1}, budget);
-        Feed(again, {0, 0}, {100, 1});
-        check(again.plan() == plan, "plans are deterministic");
-        // A budget below the tails keeps the tails.
-        StreamingPlanner tiny;
-        tiny.reset({k1, k1}, 1000);
-        Feed(tiny, {0, 0}, {100, 1});
-        check(tiny.plan() == std::vector<uint32_t>({3, 3}), "tails always stay");
-    }
-
-    // Weighted requests: levels asked for by at most `threshold` of an image's
-    // lookup weight are left out; with threshold 0 every lookup counts.
-    {
-        StreamingPlanner planner;
-        planner.reset({k1}, uint64_t(1) << 30, {}, 0.01);
-        std::vector<uint32_t> bins(kFeedbackLevels, 0);
-        bins[0] = 5;     // 0.5% of the weight asks for level 0
-        bins[2] = 995;
-        planner.addFeedback(bins.data(), 1);
-        check(planner.request(0) == 2, "a negligible fine request is left out");
-        bins[0] = 20;    // now 1.5% overall: level 0 is needed
-        bins[2] = 0;
-        check(planner.addFeedback(bins.data(), 1) && planner.request(0) == 0, "a significant fine request counts");
-        StreamingPlanner exact;
-        exact.reset({k1}, uint64_t(1) << 30, {}, 0.0);
-        bins = std::vector<uint32_t>(kFeedbackLevels, 0);
-        bins[1] = 1;
-        bins[4] = 100000;
-        exact.addFeedback(bins.data(), 1);
-        check(exact.request(0) == 1, "threshold 0 keeps the finest request");
-    }
-
-    // Levels resident and requested in this accumulation are never demoted
-    // for a newer request, even a more frequent one.
-    {
-        const uint64_t budget = 2 * StreamedBytes(k1, 3) + (StreamedBytes(k1, 1) - StreamedBytes(k1, 3)) + 1000;
-        StreamingPlanner planner;
-        planner.reset({k1, k1}, budget);
-        Feed(planner, {1, kNoRequest});
-        check(planner.plan() == std::vector<uint32_t>({1, 3}), "first request planned");
-        planner.setResident(0, 1);
-        Feed(planner, {kNoRequest, 0}, {0, 1000});
-        const auto plan = planner.plan();
-        check(plan[0] == 1, "a converging image keeps its levels: " + Levels(plan));
-        check(plan[1] == 3, "the newer request waits for budget: " + Levels(plan));
-        check(planner.stats(plan).belowRequested == 1, "newer request below requested");
-        // Planned from the requests alone, residency does not matter.
-        StreamingPlanner other;
-        other.reset({k1, k1}, budget);
-        Feed(other, {1, kNoRequest});
-        Feed(other, {kNoRequest, 0}, {0, 1000});
-        check(other.plan(true) == planner.plan(true), "request-only plans ignore residency: " +
-                                                          Levels(other.plan(true)) + "/ " + Levels(planner.plan(true)));
-    }
-
-    // A new accumulation: earlier levels stay while the budget allows, and
-    // the least recently requested are evicted first.
-    {
-        const StreamedImage k2 = Square(512); // levels 10, tail 2
-        const uint64_t fineA = StreamedBytes(k2, 0) - StreamedBytes(k2, 2);
-        const uint64_t budget = 3 * StreamedBytes(k2, 2) + 2 * fineA + 1000;
-        StreamingPlanner planner;
-        planner.reset({k2, k2, k2}, budget);
-        Feed(planner, {0, kNoRequest, kNoRequest}); // image 0, round 1
-        Feed(planner, {kNoRequest, 0, kNoRequest}); // image 1, round 2
-        planner.setResident(0, 0);
-        planner.setResident(1, 0);
-        check(planner.plan() == std::vector<uint32_t>({0, 0, 2}), "both resident");
-        planner.beginAccumulation();
-        check(planner.plan() == std::vector<uint32_t>({0, 0, 2}), "a new view keeps what fits");
-        Feed(planner, {kNoRequest, kNoRequest, 0}); // image 2 needs one image's levels
-        const auto plan = planner.plan();
-        check(plan == std::vector<uint32_t>({2, 0, 0}), "least recently requested evicted: " + Levels(plan));
-        // Partial eviction: levels go finest first while coarser ones fit.
-        StreamingPlanner partial;
-        partial.reset({k2, k2}, 2 * StreamedBytes(k2, 2) + 2 * StreamedLevelBytes(k2, 1) + 100);
-        Feed(partial, {0, kNoRequest});
-        partial.setResident(0, 0);
-        partial.beginAccumulation();
-        Feed(partial, {kNoRequest, 1});
-        const auto kept = partial.plan();
-        check(kept[1] == 1 && kept[0] == 1, "eviction keeps the coarser levels that fit: " + Levels(kept));
-    }
+    check(LoadedSize(4096, 1024, 0) == 0 && LoadedSize(4096, 1024, 2) == (1024u | 256u << 16), "the loaded size");
+    check(LoadedSize(4096, 2, 3) == (512u | 1u << 16), "a loaded side is at least 1");
+    check(LoadedSize(65536, 131071, 1) == (32768u | 65535u << 16), "the largest sides");
 
     // Scene buffers share the device-local budget with the textures: they go
     // there only when the remaining texture budget still fits after them.
@@ -203,22 +67,99 @@ int main()
               "the texture budget less what is resident");
     }
 
-    // The device's largest texture side bounds every image, environments too,
-    // on top of the memory budget's halvings.
+    // Loads that run out of memory are made again within less.
     {
-        const std::vector<ImageFootprint> images = {{32768, 16384, 4, 4, true}, {20000, 16, 4, 1, false},
-                                                    {16384, 16384, 4, 1, false}, {8192, 4096, 4, 1, false}};
-        std::vector<int> shift = {0, 0, 0, 2};
-        check(CapImageDimension(images, shift, 16384) == 2, "two images over the largest side are lowered");
-        check(shift == std::vector<int>({1, 1, 0, 2}), "the halvings that fit 16384 px, kept when more");
-        for (size_t i = 0; i < images.size(); ++i)
-            check(std::max(images[i].width, images[i].height) >> shift[i] <= 16384, "every image fits");
+        struct Card {
+            uint64_t free, wants; // bytes it can give, and that the scene's images take whole
+            TextureLoad otherwise = TextureLoad::Done;
+            std::vector<uint64_t> budgets{}, announced{};
+            TextureLoad load(TextureBudgetLimit& limit, void const* scene, uint64_t budget, uint64_t state = 1)
+            {
+                budgets.clear();
+                announced.clear();
+                return limit.run(scene, state, budget, [&](uint64_t within, uint64_t* planned) {
+                    budgets.push_back(within);
+                    *planned = std::min(within, wants);
+                    return *planned > free ? TextureLoad::NoMemory : otherwise;
+                }, [&](uint64_t within) { announced.push_back(within); });
+            }
+        };
+        using Budgets = std::vector<uint64_t>;
+        const int first = 0, second = 0;
+        {
+            TextureBudgetLimit limit;
+            Card card{1000, 5000};
+            check(card.load(limit, &first, 800) == TextureLoad::Done && card.budgets == Budgets({800}) &&
+                  card.announced.empty(), "a load that fits is made once");
+            check(card.load(limit, &first, 1600) == TextureLoad::Done && card.budgets == Budgets({1600, 800}) &&
+                  card.announced == Budgets({800}), "one that does not, again within half the budget");
+            check(card.load(limit, &first, 1600) == TextureLoad::Done && card.budgets == Budgets({800}),
+                  "the smaller budget holds for the scene's next view");
+            card.free = 300;
+            check(card.load(limit, &first, 1600) == TextureLoad::Done && card.budgets == Budgets({800, 400, 200}),
+                  "... and shrinks further");
+            card.free = 1000;
+            check(card.load(limit, &second, 1600) == TextureLoad::Done && card.budgets == Budgets({1600, 800}),
+                  "another scene gets the whole budget");
+            check(card.load(limit, &first, 1600) == TextureLoad::Done && card.budgets == Budgets({200}) &&
+                  card.load(limit, &second, 1600) == TextureLoad::Done && card.budgets == Budgets({800}),
+                  "two scenes in turn keep their smaller budgets");
+            check(card.load(limit, &first, 1600, 2) == TextureLoad::Done && card.budgets == Budgets({1600, 800}),
+                  "an edited scene gets the whole budget again");
+            check(card.load(limit, &second, 1000) == TextureLoad::Done && card.budgets == Budgets({1000}),
+                  "so does another budget");
+        }
+        {
+            TextureBudgetLimit limit;
+            Card card{100, 1000};
+            check(card.load(limit, &first, 8000) == TextureLoad::NoMemory && card.budgets == Budgets({8000, 500, 250, 125}),
+                  "half of what was planned, three times at most");
+            card.free = 1000;
+            check(card.load(limit, &first, 8000) == TextureLoad::Done && card.budgets == Budgets({8000}),
+                  "after a failure the next load starts from the whole budget");
+            card.otherwise = TextureLoad::Failed;
+            check(card.load(limit, &first, 8000) == TextureLoad::Failed && card.budgets == Budgets({8000}),
+                  "only a full memory is tried again");
+            card = {0, 0};
+            check(card.load(limit, &first, 8000) == TextureLoad::Done, "a scene without images");
+        }
+    }
+
+    // The texture size limit: the finest level whose larger side fits.
+    {
+        using prism::FinestLevelWithin;
+        static_assert(FinestLevelWithin(1024, 1024, 0) == 0 && FinestLevelWithin(1024, 1024, -1) == 0);
+        static_assert(FinestLevelWithin(1024, 1024, 1024) == 0 && FinestLevelWithin(1024, 1024, 1023) == 1);
+        static_assert(FinestLevelWithin(1024, 1024, 256) == 2 && FinestLevelWithin(16384, 16384, 8192) == 1);
+        static_assert(FinestLevelWithin(1024, 16, 256) == 2 && FinestLevelWithin(16, 1024, 256) == 2);
+        static_assert(FinestLevelWithin(1023, 7, 255) == 2 && FinestLevelWithin(1025, 1, 512) == 1);
+        static_assert(FinestLevelWithin(300, 200, 256) == 1 && FinestLevelWithin(200, 200, 256) == 0);
+        static_assert(FinestLevelWithin(1024, 1024, 1) == 10 && FinestLevelWithin(1, 1, 1) == 0);
+        check(prism::ThreadTextureSizeLimit() == 0, "no limit outside a render");
+        {
+            const prism::TextureSizeLimitScope outer(256);
+            const prism::TextureSizeLimitScope inner(64);
+            check(prism::ThreadTextureSizeLimit() == 64, "the innermost scope's limit");
+        }
+        check(prism::ThreadTextureSizeLimit() == 0, "the scopes restore the limit");
+    }
+
+    // Uploads before the scene is complete: none until the limit is known, and
+    // none of an image that the limit of the scene to come, or of the last one, lowers.
+    {
+        check(!WholeForEarlyUpload(64, 64, std::nullopt, std::nullopt), "an unknown limit waits for the scene");
+        check(WholeForEarlyUpload(4096, 64, 0, std::nullopt) && WholeForEarlyUpload(4096, 64, std::nullopt, 0),
+              "no limit uploads early");
+        check(WholeForEarlyUpload(1024, 512, 1024, 0) && !WholeForEarlyUpload(2048, 512, 1024, 0),
+              "the front end's limit");
+        check(!WholeForEarlyUpload(2048, 512, 0, 1024) && WholeForEarlyUpload(1024, 512, std::nullopt, 1024),
+              "the last scene's limit");
     }
 
     if (failures) {
-        std::cerr << failures << " texture streaming check(s) failed\n";
+        std::cerr << failures << " texture level check(s) failed\n";
         return 1;
     }
-    std::cout << "texture streaming planner checks passed\n";
+    std::cout << "texture level checks passed\n";
     return 0;
 }

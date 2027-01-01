@@ -36,6 +36,9 @@ struct TextureLookup {
     TextureWrap wrapT = TextureWrap::Default;
     TextureFiltering filtering = TextureFiltering::Filtered;
     bool nearest = false;
+    // The finest mip level the lookup reads: finer ones count as absent
+    // (texture_size_limit.h). Clamped to the texture's levels.
+    int finestLevel = 0;
 };
 
 // The transfer function decoded from the colour channels while preparing,
@@ -285,7 +288,8 @@ public:
     // at 16, a copy stored in 8-bit UNORM with mip levels is widened to a
     // 16-bit UNORM sibling (<key>.u16.gpu, written once beside it): level 0
     // exactly (k/255 = 257k/65535), the levels filtered from it at 16 bits,
-    // so they keep the values the 8-bit levels round to k/255. At 8, and for
+    // so they keep the values the 8-bit levels round to k/255. A copy of sRGB
+    // codes gets a half-float sibling of the decoded colours. At 8, and for
     // other copies, the copy itself.
     std::filesystem::path gpuImage(TextureResource const &resource, int precision, std::string *error) const;
     // Cold preparations write GPU copies only once a GPU device may use
@@ -328,6 +332,9 @@ private:
     // The resource's native sampler (TextureServiceOptions::nativeSampler),
     // opened on first use; null when its file is left to OpenImageIO.
     texture_detail::NativeTexture const *nativeTexture(TextureResource const &resource) const;
+    // The resource's sampler for lookups that start below the finest level
+    // (TextureLookup::finestLevel), over the texture system's tiles.
+    texture_detail::NativeTexture const *limitedTexture(TextureResource const &resource) const;
     std::unique_ptr<Impl> m_impl;
 };
 

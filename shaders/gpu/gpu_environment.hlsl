@@ -26,7 +26,7 @@ float gpu_latlong_s(float3 d)
 // here: anisotropic samplers differ in their probes and in how they blend levels.
 float3 gpu_latlong_filtered(uint image, float2 st, float2 dx, float2 dy)
 {
-    const GpuImage img = gpu_image(image);
+    const GpuImage img = gpu_image_loaded(image);
     const float2 size = float2(float(img.info.x), float(img.info.y));
     const float px = length(dx * size);
     const float py = length(dy * size);
@@ -41,10 +41,6 @@ float3 gpu_latlong_filtered(uint image, float2 st, float2 dx, float2 dy)
         if (stretch < 1.5f) probes = 1;
         else axis = px >= py ? dx : dy;
     }
-#if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
-    if (g_prism_feedback != 0u) gpu_texture_request(image, uint(lod));
-#endif
-    lod = max(0.0f, lod - float(img.info.w));
     const float level = floor(lod);
     float3 sum = float3(0.0f, 0.0f, 0.0f);
     for (int i = 0; i < probes; ++i) {
@@ -125,7 +121,7 @@ float3 gpu_environment_radiance(GpuEnvironment env, float3 world, float angle)
         float u = 1.0f - (lon / (2.0f * kPi));
         float v = lat / kPi;
         if (env.info.y == kImageNone) return 2.0f * gpu_xyz(env.color0);
-        GpuImage img = gpu_image(env.info.y);
+        GpuImage img = gpu_image_loaded(env.info.y);
         float i = abs(u - trunc(u)) * float(img.info.x - 1u);
         float j = abs(v - trunc(v)) * float(img.info.y - 1u);
         return 2.0f * gpu_xyz(gpu_image_bilinear_black(env.info.y, i / float(img.info.x),

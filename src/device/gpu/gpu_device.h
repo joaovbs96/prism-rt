@@ -9,12 +9,14 @@
 #include "buffer_limits.h"
 #include "dispatch_parts.h"
 #include "gpu_scene.h"
+#include "texture_plan.h"
 
 #include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -25,6 +27,8 @@ struct Layer;
 namespace prism::device::gpu {
 
 // Bytes of a render buffer (GpuRenderDevice::DownloadRenderBuffer).
+class ScenePlan;
+
 struct ByteRange {
     size_t offset = 0, bytes = 0;
 };
@@ -38,26 +42,45 @@ public:
     // Picking uses the CPU scene, which is exact and needs no GPU round trip.
     RTCRayHit Intersect(SceneManager& scene, prism::PathRay const& ray) override;
     void Prepare(SceneManager& scene) override;
-    bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
+    void PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                     unsigned height, ViewTextures textures, std::function<bool()> stop = {}) override;
+    bool ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                      unsigned height, ViewTextures textures) override;
 
 protected:
-    // Texture streaming (Vulkan; the defaults stream nothing, as on Metal).
-    // BeginWork precedes the dispatches of each pass, image or preview
-    // (`mode` kMode*, `sample` its first sample index).
-    virtual void BeginWork(uint32_t mode, int sample) { (void)mode; (void)sample; }
-    virtual bool StreamsTextures() const { return false; }
-    // Waits until the feedback recorded so far is processed and what it asks
-    // for is resident; true when residency changed.
-    virtual bool SettleResidency() { return false; }
-    // Feedback from every pixel (settling) or the usual subset.
-    virtual void FullFeedback(bool full) { (void)full; }
-    // The dispatch after the next one continues it: it keeps its texture
-    // levels, and the feedback of both is processed together.
-    virtual void KeepFeedback() {}
-    // The accumulation's next pass keeps residency unchanged from there on,
-    // if it has sample index `sample` (its first sample, or the sample a CPU
-    // preview handed over at); a pass of another index starts a new one.
-    virtual void HoldResidency(int sample) { (void)sample; }
+    // The view whose textures the device holds or is to load. PrepareScene serves
+    // it: for a new scene, and for a prepared one while `pending`, it chooses the
+    // levels (ChooseTextureLevels), loads what is missing and says so (Loaded).
+    // Images and passes set their request's view before they prepare the scene, a
+    // preview only for another scene than the last one: sessions that share a device
+    // then never render with the levels of each other's cameras.
+    struct TextureView {
+        std::optional<PlanCamera> camera; // none: no view was prepared yet
+        bool pending = false;
+        bool planned = false;             // the levels depend on the camera
+        uint64_t state = 0;               // SceneManager::state they were chosen for
+        SceneManager const* scene = nullptr; // ... and that scene (its state may be 0: unnamed)
+        std::shared_ptr<ScenePlan> plan;  // what the views of one scene share (ChooseTextureLevels)
+        // A stop ended the load: every image has a level, some of another view. Previews
+        // use them; an image, a pass or PrepareView loads the rest.
+        bool partial = false;
+        std::function<bool()> stop;       // of the PrepareView that runs (any thread)
+
+        bool StopRequested() const { return stop && stop(); }
+        // The device holds the levels chosen for `prepared` as it is.
+        void Loaded(SceneManager const& prepared, bool fromCamera);
+        // ... some of them, as a stop was requested.
+        void Stopped(SceneManager const& prepared);
+    };
+    TextureView m_textureView; // m_renderMutex held
+    // m_renderMutex held.
+    void SetView(SceneManager const& scene, prism::CameraRayParameters const& camera, unsigned width, unsigned height,
+                 ViewTextures textures);
+    // The views of a device's requests, before it prepares their scene; they take
+    // m_renderMutex.
+    void SetRequestView(SceneManager const& scene, ImageRequest const& request);
+    void SetRequestView(SceneManager const& scene, PassRequest const& request);
+    void SetRequestView(SceneManager const& scene, PreviewRequest const& request);
 
     // The GPU takes no more work (lost, or a submission that timed out): the
     // scene renders on the CPU, or the device that was asked for throws.
@@ -261,12 +284,6 @@ private:
     // placed there (SetInstant); otherwise the scene at its static instant.
     bool ApplyMotion(SceneManager& scene, prism::CameraRayParameters const& camera, int sample, unsigned seed,
                      GpuFrame& frame, std::string* error);
-    // Feedback passes of `frame` over every pixel, then SettleResidency, until
-    // residency is stable (at most a few rounds), held for the pass of
-    // `holdSample`; m_renderMutex held. An `abandoned` settle stops between
-    // rounds and holds nothing; nor does one that fails (false, with the reason).
-    bool SettleWithFrame(SceneManager const& scene, GpuFrame const& frame, uint32_t mode, uint32_t pixels,
-                         std::string* error, int holdSample = 0, std::function<bool()> const& abandoned = {});
     // The parts of the next dispatches of kernel mode `mode` (dispatch_parts.h):
     // sized from what `frame`'s view cost in that mode before (KeepCost), or
     // for the worst when the view, the size or the scene is another.

@@ -296,6 +296,7 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     result->scene->honorDoubleSided = settings.honorDoubleSided;
     result->scene->metersPerUnit = MediaScale(settings);
     result->scene->textureStreaming = settings.textureStreaming;
+    result->scene->textureSizeLimit = settings.EffectiveTextureSizeLimit();
     result->scene->gpuTextureBudgetMiB = settings.gpuTextureBudgetMiB;
     result->scene->gpuTexturePrecision = settings.gpuTexturePrecision;
     result->scene->gpuTextureFilter = settings.gpuTextureFilter;

@@ -219,15 +219,7 @@ std::unique_ptr<NativeTexture> NativeTexture::Open(std::filesystem::path const &
             spec.tile_height != spec0.tile_height || spec.format != OIIO::TypeFloat ||
             !spec.channelformats.empty() || spec.width <= 0 || spec.height <= 0)
             return fail("crop, overscan or uneven levels");
-        Level level;
-        level.width = spec.width;
-        level.height = spec.height;
-        level.tilesX = (spec.width + spec0.tile_width - 1) / spec0.tile_width;
-        const size_t tiles = size_t(level.tilesX) * ((spec.height + spec0.tile_height - 1) / spec0.tile_height);
-        level.tiles.reset(new std::atomic<const float *>[tiles]);
-        for (size_t i = 0; i < tiles; ++i) level.tiles[i].store(nullptr, std::memory_order_relaxed);
-        texture->m_levels.push_back(std::move(level));
-        texture->m_minwh.push_back(std::min(spec.width, spec.height));
+        texture->addLevel(spec.width, spec.height);
     }
     if (texture->m_levels.size() < 1) return fail("no levels");
     texture->m_minwh.push_back(0); // one past the end, as OpenImageIO
@@ -237,8 +229,88 @@ std::unique_ptr<NativeTexture> NativeTexture::Open(std::filesystem::path const &
     return texture;
 }
 
+std::unique_ptr<NativeTexture> NativeTexture::FromCache(OIIO::TextureSystem &system, OIIO::ustring name,
+                                                        int width, int height, int channels)
+{
+    std::unique_ptr<NativeTexture> texture(new NativeTexture());
+    texture->m_cache = &*system.imagecache();
+    texture->m_cached = texture->m_cache->get_image_handle(name);
+    if (!texture->m_cached || width <= 0 || height <= 0 || channels <= 0) return {};
+    texture->m_channels = channels;
+    texture->m_tileWidth = texture->m_tileHeight = kPreparedTileSize;
+    texture->m_fullWidth = width;
+    texture->m_fullHeight = height;
+    texture->m_swrap = texture->m_twrap = kWrapBlack;
+    texture->addLevel(width, height);
+    while (width > 1 || height > 1) {
+        width = std::max(1, width / 2);
+        height = std::max(1, height / 2);
+        texture->addLevel(width, height);
+    }
+    texture->m_minwh.push_back(0); // one past the end, as OpenImageIO
+    return texture;
+}
+
+void NativeTexture::addLevel(int width, int height)
+{
+    Level level;
+    level.width = width;
+    level.height = height;
+    level.tilesX = (width + m_tileWidth - 1) / m_tileWidth;
+    if (!m_cache) {
+        const size_t tiles = size_t(level.tilesX) * ((height + m_tileHeight - 1) / m_tileHeight);
+        level.tiles.reset(new std::atomic<const float *>[tiles]);
+        for (size_t i = 0; i < tiles; ++i) level.tiles[i].store(nullptr, std::memory_order_relaxed);
+    }
+    m_levels.push_back(std::move(level));
+    m_minwh.push_back(std::min(width, height));
+}
+
+// The tiles one lookup reads: the texture's own, or OpenImageIO's, of which it
+// holds the last one until it needs another.
+class NativeTexture::Tiles {
+public:
+    explicit Tiles(NativeTexture const &texture) : m_texture(texture)
+    {
+        if (texture.m_cache) m_thread = texture.m_cache->get_perthread_info();
+    }
+    ~Tiles() { if (m_held) m_texture.m_cache->release_tile(m_held); }
+    Tiles(Tiles const &) = delete;
+    Tiles &operator=(Tiles const &) = delete;
+
+    // The texels of the tile holding (x, y), valid until the next call; null on failure.
+    const float *at(int level, int x, int y, std::string *error)
+    {
+        if (!m_texture.m_cache) return m_texture.tile(level, x, y, error);
+        const int tileX = x / m_texture.m_tileWidth, tileY = y / m_texture.m_tileHeight;
+        if (m_held && level == m_level && tileX == m_x && tileY == m_y) return m_texels;
+        OIIO::ImageCache &cache = *m_texture.m_cache;
+        if (m_held) cache.release_tile(m_held);
+        m_texels = nullptr;
+        m_held = cache.get_tile(m_texture.m_cached, m_thread, 0, level, x, y, 0, 0, m_texture.m_channels);
+        if (m_held) {
+            OIIO::TypeDesc format;
+            const void *texels = cache.tile_pixels(m_held, format);
+            if (format == OIIO::TypeFloat) m_texels = static_cast<const float *>(texels);
+        }
+        if (!m_texels && error) *error = "cannot read a tile of a prepared texture: " + cache.geterror();
+        m_level = level;
+        m_x = tileX;
+        m_y = tileY;
+        return m_texels;
+    }
+
+private:
+    NativeTexture const &m_texture;
+    OIIO::ImageCache::Perthread *m_thread = nullptr;
+    OIIO::ImageCache::Tile *m_held = nullptr;
+    const float *m_texels = nullptr;
+    int m_level = -1, m_x = -1, m_y = -1;
+};
+
 NativeTexture::~NativeTexture()
 {
+    if (m_cache) return; // OpenImageIO's tiles
     for (auto &level : m_levels) {
         const size_t tiles = size_t(level.tilesX) *
             ((level.height + m_tileHeight - 1) / m_tileHeight);
@@ -298,6 +370,9 @@ bool NativeTexture::lookup4(TextureLookup const &query, int nchannels, float *re
     if (swrap == kWrapPeriodic && OIIO::ispow2(m_levels[0].width)) swrap = kWrapPeriodicPow2;
     if (twrap == kWrapPeriodic && OIIO::ispow2(m_levels[0].height)) twrap = kWrapPeriodicPow2;
     const bool closest = query.nearest;
+    // The first level the lookup reads (OpenImageIO's min_mip_level).
+    const int finest = OIIO::clamp(query.finestLevel, 0, int(m_levels.size()) - 1);
+    Tiles tiles(*this);
     // A first channel past the file's reads nothing; keep loads inside the tile.
     const int texelOffset = actualchannels > 0 ? firstchannel : 0;
 
@@ -323,7 +398,7 @@ bool NativeTexture::lookup4(TextureLookup const &query, int nchannels, float *re
                 const bool svalid = WrapTexel(swrap, stex, width);
                 const bool tvalid = WrapTexel(twrap, ttex, height);
                 if (!(svalid & tvalid)) continue;
-                const float *tileData = tile(miplevel, stex, ttex, error);
+                const float *tileData = tiles.at(miplevel, stex, ttex, error);
                 if (!tileData) return false;
                 const size_t offset = size_t(m_channels) *
                     (size_t(ttex % m_tileHeight) * m_tileWidth + size_t(stex % m_tileWidth)) + texelOffset;
@@ -353,7 +428,7 @@ bool NativeTexture::lookup4(TextureLookup const &query, int nchannels, float *re
                 const int ts0 = s0 % m_tileWidth, tt0 = t0 % m_tileHeight;
                 const bool onetile = ts0 != m_tileWidth - 1 && s0 + 1 == s1 && tt0 != m_tileHeight - 1 && t0 + 1 == t1;
                 if (onetile && vs0 && vs1 && vt0 && vt1) {
-                    const float *tileData = tile(miplevel, s0, t0, error);
+                    const float *tileData = tiles.at(miplevel, s0, t0, error);
                     if (!tileData) return false;
                     const float *p = tileData + size_t(m_channels) * (size_t(tt0) * m_tileWidth + ts0) + texelOffset;
                     texel[0][0].load(p);
@@ -370,7 +445,7 @@ bool NativeTexture::lookup4(TextureLookup const &query, int nchannels, float *re
                                 texel[j][k].clear();
                                 continue;
                             }
-                            const float *tileData = tile(miplevel, ss[k], tt[j], error);
+                            const float *tileData = tiles.at(miplevel, ss[k], tt[j], error);
                             if (!tileData) return false;
                             texel[j][k].load(tileData + size_t(m_channels) *
                                 (size_t(tt[j] % m_tileHeight) * m_tileWidth + size_t(ss[k] % m_tileWidth)) + texelOffset);
@@ -386,11 +461,11 @@ bool NativeTexture::lookup4(TextureLookup const &query, int nchannels, float *re
 
     vfloat4 r_sum;
     if (query.filtering == TextureFiltering::Bilinear) {
-        // texture_lookup_nomip: one probe of the finest level.
+        // texture_lookup_nomip: one probe of the finest level read.
         alignas(16) float sval[4] = {query.s, 0.0f, 0.0f, 0.0f};
         alignas(16) float tval[4] = {query.t, 0.0f, 0.0f, 0.0f};
         alignas(16) static const float weight[4] = {1.0f, 0.0f, 0.0f, 0.0f};
-        if (!sample(1, sval, tval, 0, weight, r_sum)) return false;
+        if (!sample(1, sval, tval, finest, weight, r_sum)) return false;
     } else {
         float s = query.s, t = query.t;
         float dsdx = query.dsdx, dtdx = query.dtdx, dsdy = query.dsdy, dtdy = query.dtdy;
@@ -398,11 +473,11 @@ bool NativeTexture::lookup4(TextureLookup const &query, int nchannels, float *re
         float smajor, tmajor, majorlength, minorlength, theta;
         EllipseAxes(dsdx, dtdx, dsdy, dtdy, majorlength, minorlength, theta);
         float aspect = AnisotropicAspect(majorlength, minorlength);
-        // compute_miplevels (no minimum level, not stochastic).
+        // compute_miplevels (not stochastic).
         int miplevel[2] = {-1, -1};
         float levelweight[2] = {0, 0};
         const int nmiplevels = int(m_levels.size());
-        for (int m = 0; m < nmiplevels; ++m) {
+        for (int m = finest; m < nmiplevels; ++m) {
             float filtwidth_ras = minorlength * m_minwh[size_t(m)];
             if (filtwidth_ras <= 1.0f) {
                 miplevel[0] = m - 1;
@@ -418,9 +493,9 @@ bool NativeTexture::lookup4(TextureLookup const &query, int nchannels, float *re
             miplevel[1] = nmiplevels - 1;
             levelweight[0] = 1.0f;
             levelweight[1] = 0.0f;
-        } else if (miplevel[0] < 0) {
-            miplevel[0] = 0;
-            miplevel[1] = 0;
+        } else if (miplevel[0] < finest) {
+            miplevel[0] = finest;
+            miplevel[1] = finest;
             levelweight[0] = 1.0f;
             levelweight[1] = 0.0f;
             int r = std::max(m_fullWidth, m_fullHeight);

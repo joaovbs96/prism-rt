@@ -123,7 +123,7 @@ int main(int argc, char** argv)
             check(((features & kFeatureMediumScattering) != 0u) == c.scattering, what + ": scattering feature");
             check(((features & kFeatureMediumGuiding) != 0u) == (c.scattering && guiding),
                   what + ": guiding feature");
-            check((PredictedKernelFeatures(std::nullopt, code->media, false, false, false, code->mediumScattering) &
+            check((PredictedKernelFeatures(std::nullopt, code->media, false, false, code->mediumScattering) &
                    kMediaBits) == (features & kMediaBits),
                   what + ": the prediction");
         }

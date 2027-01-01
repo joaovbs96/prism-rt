@@ -133,20 +133,34 @@ These settings change the noise and speed, not the converged image, except `maxD
 
 | Setting | Default | Range | CLI flag | Change | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| `prism:materials:textureFiltering` | `filtered` | | `--texture-filtering` | Restart | `filtered`: mipmapped, anisotropic; the opacity of cutouts is always read at full resolution, or at the finest level that the GPU texture budget allows. `bilinear`: everything at full resolution |
+| `prism:materials:textureFiltering` | `filtered` | | `--texture-filtering` | Restart | `filtered`: mipmapped, anisotropic; the opacity of cutouts is always read at full resolution, or at the finest level that the texture size limit and the GPU texture budget allow. `bilinear`: everything at that resolution |
 | `prism:materials:compileMode` | `auto` (`PRISM_MDL_COMPILE_MODE`) | | `--compile-mode` | Materials | How materials share programs. `auto`: smallest, fastest code. `class`: fewest programs, for many variants of one shader. `shared`: one program per shader, without the parts no material uses |
 | `prism:materials:materialxRepairs` | `all` (`PRISM_MATERIALX_REPAIRS`) | | `--materialx-repairs` | Materials | The [MaterialX repairs](materialx_compatibility.md#switching-repairs-off) to apply: `all`, `none`, or a list such as `-thin-walled` |
 | `prism:materials:sssFallback` | false (`PRISM_SSS_FALLBACK`) | | `--sss-fallback` | Materials | Renders subsurface scattering as diffuse |
 | `prism:materials:untaggedColors` | `lin_rec709` (`PRISM_UNTAGGED_COLORS`) | | `--untagged-colors` | Scene | How [colours without a colour space](color_management.md#untagged-colours) are read: `lin_rec709` or `working` |
 | `prism:materials:mediaUnits` | `scene` (`PRISM_MEDIA_UNITS`) | | `--media-units` | Materials | [Units of media](site/media_units.md) lengths: `scene` units, or `auto` for each specification's unit |
 | `prism:materials:metersPerUnit` | 0 | 0 and up | `--meters-per-unit` | Scene | Metres per scene unit, for `auto` media units. 0: the CLI reads the file; a Hydra host must set it, else it is 0.01 |
-| `prism:materials:gpuTextureBudgetMiB` | 0 (`PRISM_GPU_TEXTURE_BUDGET_MIB`) | 0 and up | `--gpu-texture-budget-mib` | Textures | GPU memory for textures, at least 64; 0 is 45% of the device's memory. Textures above it lose resolution |
+| `prism:materials:textureSizeLimit` | 0 (`PRISM_TEXTURE_SIZE_LIMIT`) | 0 and up | `--texture-size-limit` | Textures | The most texels on the larger side of a texture; 0 is no limit. See [Texture size limit](#texture-size-limit) |
+| `prism:materials:viewportTextureSizeLimit` | 0 (`PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT`) | 0 and up | Hydra | Textures | The limit of interactive hosts (Hydra's `enableInteractive`, on by default) in its place; 0 is the same limit. Batch hosts do not use it |
+| `prism:materials:gpuTextureBudgetMiB` | 0 (`PRISM_GPU_TEXTURE_BUDGET_MIB`) | 0 and up | `--gpu-texture-budget-mib` | Textures | GPU memory for textures, at least 64; 0 is 45% of the device's memory. Textures above it load the levels that the camera needs, or lose resolution |
 | `prism:materials:gpuTextureFilter` | `hardware` (`PRISM_GPU_TEXTURE_FILTER`) | | `--gpu-texture-filter` | Textures | `hardware`: the GPU's sampler. `reference`: the CPU's filter, slower, for comparisons |
 | `prism:materials:gpuTexturePrecision` | 8 (`PRISM_GPU_TEXTURE_PRECISION`) | 8 or 16 | `--gpu-texture-precision` | Textures | Bits per channel of 8-bit textures with mip levels: 8 or 16. 16 matches the CPU and uses twice the memory |
-| `prism:materials:textureStreaming` | true (`PRISM_GPU_TEXTURE_STREAMING=0` turns it off) | | `--texture-streaming` | Textures | Vulkan: loads only the mip levels that the image needs |
-| `prism:materials:textureStreamingPrepass` | false (the CLI always does it) | | Hydra | Restart | Loads the streamed textures before the first sample, for repeatable final frames |
+| `prism:materials:textureStreaming` | true (`PRISM_GPU_TEXTURE_STREAMING=0` turns it off) | | `--texture-streaming` | Textures | GPU devices: textures above the budget, and in final images also more than 256 MiB of textures that fit, load only the mip levels that the camera needs. Off: textures that fit are whole, and else the largest are halved until they fit |
+| `prism:materials:textureStreamingPrepass` | false (the CLI always does it) | | Hydra | Restart | Final frames: waits for the GPU instead of showing a preview, and loads textures for the frame's camera alone, so that they are repeatable |
 | `prism:materials:refoldDelay` | 2 | 0 and up | Hydra | None | Seconds after the last edit before edited materials are optimised again; 0 never does it |
 | `prism:materials:resourceRevision` | 0 | | Hydra | Materials | Increase it to reload all material files and domes. To reload one texture, see [Third-party hosts](hydra_internals.md#third-party-hosts) |
+
+### Texture size limit
+
+`prism:materials:textureSizeLimit` keeps a scene with large textures light, on every device. PrismRT leaves out the mip levels of a texture whose larger side is above the limit, and renders from the first level that fits: with a limit of 1024, a texture of 4096 x 2048 texels renders as one of 1024 x 512. The CPU and the GPU leave out the same levels. OpenUSD and Hydra have no setting for this.
+
+- The limit applies to the images that materials read. Each UDIM tile is limited on its own. The opacity of cutouts is limited as well, so fine leaves and holes lose detail with a small limit.
+- Domes, light textures and displacement keep their full size, because they change the light and the shape of the scene. A file that a light and a material share is loaded for each: whole for the light, limited for the material.
+- Materials that ask for the size of a texture still get the size of its file.
+- PrismRT still prepares the whole texture in its cache, so a change of the limit needs no new preparation.
+- The limit does not replace the [GPU texture budget](devices.md#gpu-memory), which can lower the resolution further.
+
+To work with a light scene and render the final frames in full, set `prism:materials:viewportTextureSizeLimit` alone: interactive hosts such as usdview use it, and batch hosts and the command line do not. The two limits are independent: the viewport's limit replaces the other one there, also when it is larger.
 
 `compileMode`, `materialxRepairs`, `sssFallback`, `untaggedColors` and `mediaUnits` apply to the whole process.
 

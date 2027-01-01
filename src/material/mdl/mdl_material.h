@@ -26,6 +26,7 @@
 #include <array>
 #include <format>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -157,6 +158,7 @@ public:
     // PRISM_NESTED_DIELECTRICS): it transmits and is not always thin-walled.
     bool mayEnterInterior() const { return m_transmissive && !(m_uniformThinWalled && *m_uniformThinWalled); }
     bool hasMedium() const override { return m_hasMedium; }
+    bool scatteringMedium() const override { return m_scatteringMedium; }
     bool mayMatchIndex() const override { return m_mayMatchIndex; }
     // What the random walk cannot follow in this material's volume, one line
     // each (reported once per material at load, reportVolumeNotes): the
@@ -385,6 +387,9 @@ public:
                                 const std::string& mx_libraries_path, const std::string& mx_mdl_path,
                                 const std::string& log_label);
     PRISM_INTERNAL_API prism::MaterialOutputs const* outputs() const override;
+    // Found by running the material's code at a few points of the texture space
+    // with a texture runtime that notes the coordinates instead of reading texels.
+    PRISM_INTERNAL_API std::vector<prism::TextureUse> textureUses() const override;
     // Compile seconds of declared output k (tests and measurements).
     PRISM_INTERNAL_API double outputSeconds(size_t k) const;
 private:
@@ -501,6 +506,7 @@ private:
     float m_smoothRefractionIor = 0.0f;
     bool m_diffuseEmission = false;
     bool m_hasMedium = false;
+    bool m_scatteringMedium = false;
     bool m_positionDependentMedium = false;
     bool m_mayMatchIndex = false;
 
@@ -512,6 +518,15 @@ private:
     bool m_foldedParameters = false;
     bool m_valid = false;
     std::atomic<signed char> m_tangentFree{-1};  // -1 unknown, 0 reads the frame, 1 free of it
+    // textureUses' probes of the texture runtime's resources, run once.
+    struct TextureReads {
+        prism::TextureUse::Kind kind = prism::TextureUse::Kind::Unknown;
+        std::vector<std::array<float, 6>> maps; // Mapped
+        bool reached = false; // the material may read it
+    };
+    std::vector<TextureReads> probeTextures() const;
+    mutable std::once_flag m_textureReadsOnce;
+    mutable std::vector<TextureReads> m_textureReads;
     signed char m_documentTangentFree = 0;  // FreeDocument of the loaded document (the document-made materials' answer)
 };
 

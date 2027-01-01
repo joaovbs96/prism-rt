@@ -288,7 +288,8 @@ std::filesystem::path TextureService::gpuImage(TextureResource const &resource, 
     if (path.empty() || precision != 16) return path;
     gpu_texture::Header header{};
     if (!gpu_texture::Read(path, &header, nullptr, error)) return {};
-    if (header.component != gpu_texture::Component::Unorm8 || header.levelCount <= 1) return path;
+    const bool srgb = header.component == gpu_texture::Component::Srgb8;
+    if ((!srgb && header.component != gpu_texture::Component::Unorm8) || header.levelCount <= 1) return path;
     std::string name = Utf8(path.filename());
     name.replace(name.size() - std::string_view(kGpuSuffix).size(), std::string_view::npos, kGpu16Suffix);
     const std::filesystem::path wide = path.parent_path() / name;
@@ -312,13 +313,44 @@ std::filesystem::path TextureService::gpuImage(TextureResource const &resource, 
             return {};
         }
         std::vector<uint16_t> level0(values);
-        for (size_t i = 0; i < values; ++i) level0[i] = uint16_t(payload[first + i] * 257u);
+        const auto component = srgb ? gpu_texture::Component::Float16 : gpu_texture::Component::Unorm16;
+        uint32_t flags = header.flags;
+        float peak = header.peak;
+        if (srgb) {
+            // The decoded colours as half floats: more bits than the codes have
+            // in every level. In chunks, so that no float copy of the whole
+            // image is held; the statistics are those of all its floats.
+            const size_t texels = size_t(header.width) * header.height;
+            constexpr size_t chunk = size_t(1) << 14;
+            std::atomic<bool> quantized{true};
+            std::atomic<float> largest{0.0f};
+            const auto convert = [&](size_t k) {
+                const size_t begin = k * chunk, count = std::min(chunk, texels - begin);
+                std::vector<float> decoded(count * header.channels);
+                gpu_texture::DecodeSrgb8(payload.data() + first + begin * header.channels, count, header.channels,
+                                         decoded.data());
+                gpu_texture::EncodeExact(component, decoded.data(), decoded.size(),
+                                         reinterpret_cast<uint8_t *>(level0.data() + begin * header.channels), header.channels);
+                uint32_t chunkFlags = 0;
+                float chunkPeak = 0.0f;
+                gpu_texture::FloatStatistics(decoded.data(), decoded.size(), &chunkFlags, &chunkPeak);
+                if (!(chunkFlags & gpu_texture::kQuantized8)) quantized.store(false, std::memory_order_relaxed);
+                float seen = largest.load(std::memory_order_relaxed);
+                while (seen < chunkPeak && !largest.compare_exchange_weak(seen, chunkPeak, std::memory_order_relaxed)) {}
+            };
+            tbb::this_task_arena::isolate(
+                [&] { tbb::parallel_for(size_t(0), (texels + chunk - 1) / chunk, convert); });
+            flags = (quantized ? gpu_texture::kQuantized8 : 0u) | (header.flags & gpu_texture::kAlphaWeighted);
+            peak = largest;
+        } else {
+            for (size_t i = 0; i < values; ++i) level0[i] = uint16_t(payload[first + i] * 257u);
+        }
         std::vector<uint8_t>().swap(payload);
-        const gpu_texture::Header wideHeader = gpu_texture::MakeHeader(
-            header.width, header.height, header.channels, gpu_texture::Component::Unorm16, header.flags, header.peak, 0);
+        const gpu_texture::Header wideHeader = gpu_texture::MakeHeader(header.width, header.height, header.channels,
+                                                                       component, flags, peak, 0);
         const std::vector<uint8_t> chain = tbb::this_task_arena::isolate([&] {
             return gpu_texture::BuildMipChain(level0.data(), header.width, header.height, header.channels,
-                                              gpu_texture::Component::Unorm16,
+                                              component,
                                               header.flags & gpu_texture::kAlphaWeighted);
         });
         uint64_t written = 0;

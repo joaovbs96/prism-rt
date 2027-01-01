@@ -312,7 +312,7 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
         if(_case STREQUAL "surfaces")
             set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
         elseif(_case STREQUAL "streaming")
-            set(_scene "${CMAKE_BINARY_DIR}/hydra/streaming/streaming_media.usda")
+            set(_scene "${CMAKE_BINARY_DIR}/hydra/texture_plan/streaming_media.usda")
         elseif(_case STREQUAL "guides")
             set(_extra --denoise aov)
         elseif(_case STREQUAL "caustic")
@@ -327,6 +327,9 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
         foreach(_variant parts whole)
             set(_env "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache")
             set(_fail "magenta error material;cannot render the scene on the GPU")
+            if(_case STREQUAL "streaming")
+                list(APPEND _env "PRISM_GPU_TEXTURE_BUDGET_MIB=64") # the levels of the view
+            endif()
             if(_variant STREQUAL "parts")
                 list(APPEND _env "PRISM_GPU_BATCH_TARGET_MS=0.001" "PRISM_GPU_VERBOSE=1")
                 list(APPEND _fail " [0-9]?[0-9] dispatches")
@@ -346,7 +349,7 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
         set_tests_properties(${_prefix}_${_case}_match PROPERTIES FIXTURES_REQUIRED ${_prefix}_${_case})
     endforeach()
     set_tests_properties(${_prefix}_streaming_parts ${_prefix}_streaming_whole PROPERTIES
-        FIXTURES_REQUIRED prism_streaming_fixture)
+        FIXTURES_REQUIRED prism_texture_plan_fixture)
     if(PRISM_ENABLE_OPENVDB)
         set_tests_properties(${_prefix}_volumes_parts ${_prefix}_volumes_whole PROPERTIES
             FIXTURES_REQUIRED prism_volume_fixture)
@@ -361,7 +364,7 @@ endif()
 
 # Work that is stopped between its parts leaves nothing behind: the image, the
 # passes and the preview after it are bit-identical to undisturbed ones, also
-# with streamed textures and with volumes.
+# with textures loaded for the view and with volumes.
 if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images AND (PRISM_ENABLE_VULKAN OR PRISM_ENABLE_METAL))
     add_executable(prism_gpu_stopped_parts_test tests/unit/devices/gpu_stopped_parts_test.cpp)
     target_link_libraries(prism_gpu_stopped_parts_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
@@ -371,16 +374,13 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images AND (PRISM_ENABLE_VULKAN OR
             add_test(NAME prism_gpu_stopped_parts_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
                 "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
             set(_stopped_parts_tests prism_gpu_stopped_parts_${_device})
-            # The Metal device keeps every texture resident: it has no streaming to stop.
-            if(_device STREQUAL "vulkan")
-                add_test(NAME prism_gpu_stopped_parts_streaming_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
-                    "${CMAKE_BINARY_DIR}/hydra/streaming/streaming_media.usda" streamed)
-                set_tests_properties(prism_gpu_stopped_parts_streaming_${_device} PROPERTIES
-                    FIXTURES_REQUIRED prism_streaming_fixture)
-                list(APPEND _stopped_parts_tests prism_gpu_stopped_parts_streaming_${_device})
-            endif()
+            add_test(NAME prism_gpu_stopped_parts_streaming_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
+                "${CMAKE_BINARY_DIR}/hydra/texture_plan/streaming_media.usda" planned)
+            set_tests_properties(prism_gpu_stopped_parts_streaming_${_device} PROPERTIES
+                FIXTURES_REQUIRED prism_texture_plan_fixture)
+            list(APPEND _stopped_parts_tests prism_gpu_stopped_parts_streaming_${_device})
             set_tests_properties(${_stopped_parts_tests} PROPERTIES
-                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache;PRISM_GPU_STREAMING_THRESHOLD=0"
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache"
                 LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900)
             if(PRISM_ENABLE_OPENVDB)
                 add_test(NAME prism_gpu_stopped_parts_volumes_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}

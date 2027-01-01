@@ -3,7 +3,7 @@
 // The progressive render loop of a session: the device preparation (with the CPU preview that covers a GPU
 // device's preparation), the low-resolution preview, the refinement delay,
 // the full-resolution passes over refinement tiles with adaptive sampling
-// and its publication, the time limit, texture-streaming restarts and the
+// and its publication, the time limit, the restart after a lost device and the
 // denoise interval. It is shared by the Hydra delegate's render
 // thread and the public session. Sessions own it (src/session/session_impl.h): the public
 // prism::Session drives it with host films, and hdPrism's hosted session
@@ -67,8 +67,8 @@ struct PreviewScratch;
 
 class ProgressiveEngine {
 public:
-    explicit ProgressiveEngine(std::shared_ptr<RendererContext> renderer);
-    ~ProgressiveEngine();
+    PRISM_INTERNAL_API explicit ProgressiveEngine(std::shared_ptr<RendererContext> renderer);
+    PRISM_INTERNAL_API ~ProgressiveEngine();
     ProgressiveEngine(ProgressiveEngine const &) = delete;
     ProgressiveEngine &operator=(ProgressiveEngine const &) = delete;
 
@@ -81,7 +81,7 @@ public:
     void DeviceReplaced();
     // Tells the device about the scene when it, its generation or the
     // integrator settings the device copies changed since it last saw them.
-    void NoteScene(device::RenderDevice &device, SceneManager &scene, uint64_t generation);
+    PRISM_INTERNAL_API void NoteScene(device::RenderDevice &device, SceneManager &scene, uint64_t generation);
     // The front end told the device about the scene itself (a session's
     // prepare()): a NoteScene of it leaves the device as it is.
     void NotedScene(SceneManager &scene, uint64_t generation);
@@ -90,7 +90,7 @@ public:
     // Renders the accumulation (resuming one stopped before) until it
     // converges (Finished) or the target asks to stop (Stopped). Calls
     // SetConverged only through the front end (it knows what it displays).
-    Outcome Run(ProgressiveRun const &run, ProgressiveTarget &target);
+    PRISM_INTERNAL_API Outcome Run(ProgressiveRun const &run, ProgressiveTarget &target);
 
     ProgressiveStats Stats() const;
     // Waits for device jobs (device preparation) to finish.
@@ -119,8 +119,6 @@ public:
     std::atomic<uint64_t> gpuPreviewSamples{0};
     std::atomic<uint64_t> gpuPreviewHandovers{0};
     std::atomic<uint64_t> gpuPreviewHandoverSample{0};
-    // Accumulation restarts after texture streaming made textures finer.
-    std::atomic<uint64_t> textureStreamingRestarts{0};
     std::atomic<uint64_t> devicePreparationsInterrupted{0};
     std::atomic<uint64_t> devicePreparations{0};
     // Embree memory of the scene (the GPU preparation preview is skipped
@@ -138,6 +136,11 @@ private:
     PreparationOutcome PrepareOrPreview(std::shared_ptr<device::RenderDevice> const &device,
                                         std::shared_ptr<SceneManager> const &prepared,
                                         ProgressiveSettings const &settings, ProgressiveTarget const &target);
+    // Loads the textures that `view`, whose camera is at rest, needs. Render
+    // thread only; false if a stop was requested first.
+    bool PrepareTextures(std::shared_ptr<device::RenderDevice> const &device,
+                         std::shared_ptr<SceneManager> const &prepared, ProgressiveView const &view,
+                         ProgressiveTarget const &target);
     void BeginGpuPreview();
     void EndGpuPreview(device::RenderDevice const &gpu, device::DevicePreference preference);
     void ResetDenoise(size_t pixels, bool keep);
@@ -157,14 +160,20 @@ private:
     uint64_t m_deviceGeneration = 0;
     // NoteScene's integrator settings; the bool: an opt-in sampling setting
     // is on; the last two: the manifold NEE and caustic pass modes.
-    std::tuple<int, int, int, bool, int, bool, int, int, int, bool, int, int, bool, bool> m_deviceSettings{};
+    std::tuple<int, int, int, bool, int, bool, int, int, int, int, bool, int, int, bool, bool> m_deviceSettings{};
     // Advanced (under m_mutex) whenever the device or its view of the scene
     // changes; m_devicePreparedEpoch records the last epoch fully prepared.
     uint64_t m_deviceSceneEpoch = 1;
     uint64_t m_devicePreparedEpoch = 0;
     std::future<void> m_devicePreparation;
+    // Set: the job loads no more of its view's textures (render thread only).
+    std::shared_ptr<std::atomic<bool>> m_devicePreparationStop;
     // The device m_devicePreparation prepares (under m_mutex).
     std::weak_ptr<device::RenderDevice> m_preparingDevice;
+    // The view a changed scene is prepared for: the last one that rendered at rest,
+    // so an edit while the camera moves loads no textures for a view on its way
+    // (render thread only).
+    std::optional<ProgressiveView> m_preparedView;
     bool m_lightAovs = false; // the last run's passes write the light AOVs
     uint64_t m_devicePreparationEpoch = 0;
     std::chrono::steady_clock::time_point m_devicePreparationStart;

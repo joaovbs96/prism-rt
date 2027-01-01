@@ -2,10 +2,13 @@
 // copies, and the scene's images (uploadImages).
 #include "vulkan_device_impl.h"
 #include "vulkan_memory_heaps.h"
+#include "device/gpu/texture_plan_scene.h"
 
 #include "core/exit_guard.h"
 #include "core/load_profile.h"
 #include "core/utf8_path.h"
+#include "scene/scene_manager.h"
+#include "texture/gpu_prepared.h"
 
 #include <OpenImageIO/imageio.h>
 #include <tbb/parallel_for.h>
@@ -17,6 +20,7 @@
 #include <cstring>
 #include <format>
 #include <iostream>
+#include <optional>
 
 namespace prism::device {
 
@@ -27,16 +31,22 @@ using gpu_texture::FloatToHalf; // IEEE binary16, round to nearest even (MSVC ha
 int StorageBytes(Storage s)
 {
     switch (s) {
-    case Storage::Unorm8: return 1;
+    case Storage::Unorm8: case Storage::Srgb8: return 1;
     case Storage::Unorm16: case Storage::Float16: return 2;
     default: return 4;
     }
 }
 
-// Encodes one texel component as the .tx.exr path always has.
-inline void EncodeTexel(Storage s, float v, uint8_t* texel)
+// Encodes component `c` of a texel as the .tx.exr path always has.
+inline void EncodeTexel(Storage s, float v, int c, uint8_t* texel)
 {
     switch (s) {
+    case Storage::Srgb8:
+        if (c < 3) {
+            *texel = gpu_texture::LinearToSrgb8(v);
+            break;
+        }
+        [[fallthrough]];
     case Storage::Unorm8: *texel = uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); break;
     case Storage::Unorm16: {
         const uint16_t u = uint16_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535.0f));
@@ -58,30 +68,77 @@ OIIO::TypeDesc ComponentType(gpu_texture::Component c)
     case gpu_texture::Component::Unorm8: return OIIO::TypeDesc::UINT8;
     case gpu_texture::Component::Unorm16: return OIIO::TypeDesc::UINT16;
     case gpu_texture::Component::Float16: return OIIO::TypeDesc::HALF;
-    default: return OIIO::TypeDesc::FLOAT;
+    case gpu_texture::Component::Float32: return OIIO::TypeDesc::FLOAT;
+    case gpu_texture::Component::Srgb8: break; // DecodeTexels reads the codes
     }
+    return OIIO::TypeDesc::UNKNOWN;
+}
+
+// `count` texels of a GPU copy as floats: OIIO's conversion, exactly as the
+// .tx.exr holds them, and the decoded colours of sRGB codes.
+void DecodeTexels(gpu_texture::Component component, uint8_t const* in, size_t count, int channels, float* out)
+{
+    if (component == gpu_texture::Component::Srgb8)
+        gpu_texture::DecodeSrgb8(in, count, uint32_t(channels), out);
+    else
+        OIIO::convert_pixel_values(ComponentType(component), in, OIIO::TypeDesc::FLOAT, out, int(count) * channels);
 }
 
 // The storage of an image with a GPU copy. Integer texels keep their
-// precision; half and float texels follow the rule the float .tx.exr path
-// applies (8-bit when every value is k/255, half below 60000, else float);
-// environments keep float. With sixteen (prism:materials:gpuTexturePrecision
-// 16) the k/255 half and float copies with mip levels are stored at 16 bits:
-// their filtered levels keep the values 8 bits would round to k/255. (Copies
-// stored in 8-bit UNORM come at 16 bits from TextureService::gpuImage.)
-Storage ChooseStorage(gpu_texture::Header const& h, bool floatPrecision, bool unorm16Filterable, bool sixteen)
+// precision, sRGB codes in formats that decode them before filtering (half
+// floats without srgbTextures: the device decodes them inexactly); half and
+// float texels follow the rule the float .tx.exr path applies (8-bit when every
+// value is k/255, half below 60000, else float); environments keep float. With
+// sixteen (prism:materials:gpuTexturePrecision 16) the k/255 half and float
+// copies with mip levels are stored at 16 bits: their filtered levels keep the
+// values 8 bits would round to k/255. (Copies stored in 8 bits come at 16 bits
+// from TextureService::gpuImage.) None for a component this device does not
+// know: the image is read from its prepared file.
+std::optional<Storage> ChooseStorage(gpu_texture::Header const& h, bool floatPrecision, bool unorm16Filterable,
+                                     bool srgbTextures, bool sixteen)
 {
-    if (floatPrecision) return Storage::Float32;
     switch (h.component) {
-    case gpu_texture::Component::Unorm8: return Storage::Unorm8;
-    case gpu_texture::Component::Unorm16: return unorm16Filterable ? Storage::Unorm16 : Storage::Float16;
-    default:
+    case gpu_texture::Component::Unorm8: return floatPrecision ? Storage::Float32 : Storage::Unorm8;
+    case gpu_texture::Component::Srgb8:
+        return floatPrecision ? Storage::Float32 : srgbTextures ? Storage::Srgb8 : Storage::Float16;
+    case gpu_texture::Component::Unorm16:
+        return floatPrecision ? Storage::Float32 : unorm16Filterable ? Storage::Unorm16 : Storage::Float16;
+    case gpu_texture::Component::Float16: case gpu_texture::Component::Float32:
+        if (floatPrecision) return Storage::Float32;
         if (h.flags & gpu_texture::kQuantized8) {
             if (sixteen && h.levelCount > 1) return unorm16Filterable ? Storage::Unorm16 : Storage::Float16;
             return Storage::Unorm8;
         }
         return h.peak < 60000.0f ? Storage::Float16 : Storage::Float32;
     }
+    return std::nullopt;
+}
+
+// Stores the float texels of a whole image. The sRGB codes of a reduced image
+// are dithered in linear light like the filtered levels of BuildMipChain: its
+// texels are averages, which the nearest codes would show as bands.
+void EncodeTexels(Storage storage, float const* pixels, int width, int height, int channels, int stored, bool reduced,
+                  uint8_t* out)
+{
+    const int bytes = StorageBytes(storage);
+    const bool dither = reduced && storage == Storage::Srgb8;
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, size_t(width) * height, size_t(1) << 14),
+        [&](tbb::blocked_range<size_t> const& range) {
+            for (size_t p = range.begin(); p != range.end(); ++p) {
+                float const* in = pixels + p * channels;
+                uint8_t* texel = out + p * stored * bytes;
+                const float threshold = dither
+                    ? gpu_texture::DitherThreshold(uint32_t(p % width), uint32_t(p / width), uint32_t(width), uint32_t(height))
+                    : 0.0f;
+                for (int c = 0; c < stored; ++c) {
+                    if (dither && c < channels)
+                        texel[c] = c < 3 ? gpu_texture::LinearToSrgb8Dithered(in[c], threshold)
+                            : uint8_t(gpu_texture::RoundDithered(std::clamp(in[c], 0.0f, 1.0f) * 255.0f, threshold));
+                    else
+                        EncodeTexel(storage, c < channels ? in[c] : 0.0f, c, texel + c * bytes);
+                }
+            }
+        });
 }
 
 // Whole images take their levels from the GPU copy's stored mip chain, the
@@ -101,14 +158,18 @@ bool UsesStoredMips(gpu_texture::Header const& h)
 // Adds the levels of an image whose size is not a power of two to its staged
 // level 0: a blit takes one bilinear sample per texel, which is the average
 // (mip_filter.h) only where the level above has even sizes. Levels weighted by
-// the alpha always need them.
+// the alpha always need them, and so do 8-bit ones: a blit rounds, where the
+// levels of the GPU copies are dithered.
 void StageLevels(PreparedImage& image, Storage storage, int stored, bool alphaWeighted)
 {
     const auto width = uint32_t(image.width), height = uint32_t(image.height);
-    if (image.levels == 1 || (!alphaWeighted && std::has_single_bit(width) && std::has_single_bit(height))) return;
+    const bool blits = !alphaWeighted && StorageBytes(storage) > 1 && std::has_single_bit(width) &&
+        std::has_single_bit(height);
+    if (image.levels == 1 || blits) return;
     const auto component = storage == Storage::Unorm8 ? gpu_texture::Component::Unorm8
         : storage == Storage::Unorm16                 ? gpu_texture::Component::Unorm16
         : storage == Storage::Float16                 ? gpu_texture::Component::Float16
+        : storage == Storage::Srgb8                   ? gpu_texture::Component::Srgb8
                                                       : gpu_texture::Component::Float32;
     const auto header = gpu_texture::MakeHeader(width, height, uint32_t(stored), component, 0, 0.0f, 0);
     const auto chain = gpu_texture::BuildMipChain(image.staging.data.get(), width, height, uint32_t(stored), component,
@@ -122,7 +183,7 @@ void StageLevels(PreparedImage& image, Storage storage, int stored, bool alphaWe
 // its prepared file. Reading whole images through the texture system's
 // shared tile cache is several times slower, and much slower again for
 // concurrent reads that do not fit in the cache.
-bool ReadPreparedImage(prism::TextureResource const& resource, int channels, float* pixels)
+bool ReadPreparedImage(prism::TextureResource const& resource, int channels, float* pixels, bool* srgbCodes)
 {
     auto const& path = resource.preparedPath();
     if (path.empty()) return false;
@@ -136,18 +197,35 @@ bool ReadPreparedImage(prism::TextureResource const& resource, int channels, flo
         spec.x != 0 || spec.y != 0 || spec.depth > 1) return false;
     const bool read = input->read_image(0, 0, 0, channels, OIIO::TypeDesc::FLOAT, pixels);
     if (!read) input->geterror();
+    // Its colours are decoded sRGB codes, as its GPU copy would store them.
+    *srgbCodes = read && channels >= 3 &&
+        spec.get_int_attribute(gpu_texture::kComponentAttribute) == int(gpu_texture::Component::Srgb8);
     return read;
 }
+
+// The component of an image's GPU copy, from the attribute of its .tx.exr:
+// what an upload without the copy stores is known before its texels are read.
+gpu_texture::Component PreparedComponent(prism::TextureResource const& resource)
+{
+    auto const file = OIIO::ImageInput::open(Utf8(resource.preparedPath()));
+    if (!file) OIIO::geterror(); // clear it
+    return gpu_texture::Component(file ? file->spec().get_int_attribute(gpu_texture::kComponentAttribute) : 0);
+}
+
+// The coarsest level a plan may choose: at most this many texels on a side.
+constexpr uint32_t kTailSize = 128;
 
 } // namespace
 
 VkFormat StorageFormat(Storage s, int stored)
 {
-    static const VkFormat formats[4][4] = {
+    static const VkFormat formats[5][4] = {
         {VK_FORMAT_R8_UNORM, VK_FORMAT_R8G8_UNORM, VK_FORMAT_UNDEFINED, VK_FORMAT_R8G8B8A8_UNORM},
         {VK_FORMAT_R16_UNORM, VK_FORMAT_R16G16_UNORM, VK_FORMAT_UNDEFINED, VK_FORMAT_R16G16B16A16_UNORM},
         {VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_UNDEFINED, VK_FORMAT_R16G16B16A16_SFLOAT},
-        {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_UNDEFINED, VK_FORMAT_R32G32B32A32_SFLOAT}};
+        {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_UNDEFINED, VK_FORMAT_R32G32B32A32_SFLOAT},
+        // Srgb8 has three (padded) or four channels.
+        {VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED, VK_FORMAT_R8G8B8A8_SRGB}};
     return formats[int(s)][stored - 1];
 }
 
@@ -155,6 +233,7 @@ bool SameStorage(gpu_texture::Component c, Storage s)
 {
     return (c == gpu_texture::Component::Unorm8 && s == Storage::Unorm8) ||
         (c == gpu_texture::Component::Unorm16 && s == Storage::Unorm16) ||
+        (c == gpu_texture::Component::Srgb8 && s == Storage::Srgb8) ||
         (c == gpu_texture::Component::Float16 && s == Storage::Float16) ||
         (c == gpu_texture::Component::Float32 && s == Storage::Float32);
 }
@@ -181,7 +260,6 @@ void ConvertLevels(gpu_texture::Header const& h, Storage storage, uint32_t first
     const int channels = int(h.channels), stored = channels == 3 ? 4 : channels;
     const int inBytes = int(gpu_texture::ComponentBytes(h.component)), outBytes = StorageBytes(storage);
     const bool same = SameStorage(h.component, storage);
-    const OIIO::TypeDesc type = ComponentType(h.component);
     offsets->clear();
     size_t at = 0;
     for (uint32_t l = first; l < first + count; ++l) {
@@ -202,11 +280,11 @@ void ConvertLevels(gpu_texture::Header const& h, Storage storage, uint32_t first
                         std::memset(texel + channels * outBytes, 0, size_t(stored - channels) * outBytes);
                         continue;
                     }
-                    OIIO::convert_pixel_values(type, in + p * channels * inBytes, OIIO::TypeDesc::FLOAT, values,
-                                               channels);
+                    DecodeTexels(h.component, in + p * channels * inBytes, 1, channels, values);
                     if (dither) {
                         // The filtered levels of k/255 float copies, rounded as BuildMipChain rounds.
-                        const float threshold = gpu_texture::DitherThreshold(uint32_t(p % width), uint32_t(p / width));
+                        const float threshold = gpu_texture::DitherThreshold(
+                            uint32_t(p % width), uint32_t(p / width), h.levels[l].width, h.levels[l].height);
                         for (int c = 0; c < stored; ++c) {
                             const float v = c < channels ? std::clamp(values[c], 0.0f, 1.0f) * top : 0.0f;
                             const float k = gpu_texture::RoundDithered(v, threshold);
@@ -220,7 +298,7 @@ void ConvertLevels(gpu_texture::Header const& h, Storage storage, uint32_t first
                         continue;
                     }
                     for (int c = 0; c < stored; ++c)
-                        EncodeTexel(storage, c < channels ? values[c] : 0.0f, texel + c * outBytes);
+                        EncodeTexel(storage, c < channels ? values[c] : 0.0f, c, texel + c * outBytes);
                 }
             });
         at += texels * stored * outBytes;
@@ -287,9 +365,19 @@ bool VulkanDevice::Impl::earlyUpload(prism::TextureResource const& resource)
         int(h.width) != resource.width() || int(h.height) != resource.height() ||
         int(h.channels) != std::clamp(resource.channels(), 1, 4))
         return false;
+    // An image that the size limit reduces, or may reduce, is uploaded with the scene.
+    {
+        std::optional<int> noted;
+        if (varyingEmitters)
+            if (auto const settings = varyingEmitters->Current().settings) noted = settings->textureSizeLimit;
+        std::lock_guard lock(earlyMutex);
+        if (!gpu::WholeForEarlyUpload(int(h.width), int(h.height), noted, earlyRenderedSizeLimit)) return false;
+    }
     // Scene images other than environments: those keep float storage and are
     // uploaded with the scene.
-    copy.storage = ChooseStorage(h, false, unorm16Filterable, initialTexturePrecision == 16);
+    const auto storage = ChooseStorage(h, false, unorm16Filterable, srgbTextures, initialTexturePrecision == 16);
+    if (!storage) return false;
+    copy.storage = *storage;
     const int channels = int(h.channels);
     const uint64_t estimate = gpu::ImageBytes({int(h.width), int(h.height), channels == 3 ? 4 : channels,
                                                StorageBytes(copy.storage), false}, 0);
@@ -308,7 +396,7 @@ bool VulkanDevice::Impl::earlyUpload(prism::TextureResource const& resource)
         // The copy's own mip chain, as every GPU path uses it.
         std::vector<Image> images;
         std::string reason;
-        const bool ok = createStreamedImages({{&copy, 0}}, earlyPool, earlyFence, &images, nullptr, &reason);
+        const bool ok = createStoredImages({{&copy, 0}}, earlyPool, earlyFence, &images, nullptr, &reason);
         std::lock_guard lock(earlyMutex);
         if (!ok) {
             earlyBytes -= estimate;
@@ -388,6 +476,7 @@ void VulkanDevice::Impl::resumeEarly()
         earlyPaused = false;
         earlySeen.clear();
         earlyFootprints.clear();
+        earlyRenderedSizeLimit = sceneTextureSizeLimit;
         earlyUploaded = earlySkipped = 0;
         earlySeconds = 0.0;
     }
@@ -448,26 +537,20 @@ bool VulkanDevice::Impl::prepareImageFromCopy(GpuCopy const& copy, int shift, Pr
                 }
             });
     } else {
-        // Through float: OIIO's conversion, exactly as the .tx.exr holds it.
+        // Through float, as the .tx.exr holds it.
         std::vector<float> pixels(texels * channels);
-        const OIIO::TypeDesc type = ComponentType(h.component);
-        constexpr size_t chunk = size_t(1) << 18;
-        tbb::parallel_for(size_t(0), (pixels.size() + chunk - 1) / chunk, [&](size_t c) {
-            const size_t begin = c * chunk, count = std::min(chunk, pixels.size() - begin);
-            OIIO::convert_pixel_values(type, payload.data.get() + begin * type.size(), OIIO::TypeDesc::FLOAT,
-                                       pixels.data() + begin, int(count));
+        const size_t texelBytes = size_t(channels) * gpu_texture::ComponentBytes(h.component);
+        constexpr size_t chunk = size_t(1) << 16;
+        tbb::parallel_for(size_t(0), (texels + chunk - 1) / chunk, [&](size_t c) {
+            const size_t begin = c * chunk, count = std::min(chunk, texels - begin);
+            DecodeTexels(h.component, payload.data.get() + begin * texelBytes, count, channels,
+                         pixels.data() + begin * channels);
         });
         Bytes().swap(payload);
         gpu::Downsample(pixels, width, height, channels, shift);
         const size_t reducedTexels = size_t(width) * height;
         out.staging = Bytes(reducedTexels * stored * outBytes);
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, reducedTexels, size_t(1) << 14),
-            [&](tbb::blocked_range<size_t> const& range) {
-                for (size_t p = range.begin(); p != range.end(); ++p)
-                    for (int c = 0; c < stored; ++c)
-                        EncodeTexel(storage, c < channels ? pixels[p * channels + c] : 0.0f,
-                                    out.staging.data.get() + (p * stored + c) * outBytes);
-            });
+        EncodeTexels(storage, pixels.data(), width, height, channels, stored, shift > 0, out.staging.data.get());
     }
     out.format = StorageFormat(storage, stored);
     out.fromCopy = true;
@@ -567,17 +650,35 @@ void VulkanDevice::Impl::destroyImage(Image& image)
     image = {};
 }
 
-bool VulkanDevice::Impl::uploadImages(std::string* error)
+bool VulkanDevice::Impl::uploadImages(SceneManager& scene, bool* changed, std::string* error)
 {
-    GpuSceneData const& d = *data;
-    imageViews.assign(d.images.size(), VK_NULL_HANDLE);
-    if (!checkImageLimit(true, error)) return false;
-    std::vector<GpuImage> info(d.images.size());
-    auto const& service = textures;
-    // Images beyond the memory budget are uploaded at lower resolutions.
     VkPhysicalDeviceMemoryProperties memory;
     vkGetPhysicalDeviceMemoryProperties(physical, &memory);
     const uint64_t deviceLocal = memory.memoryHeaps[vulkan::LargestDeviceLocalHeap(memory)].size;
+    bool again = false;
+    auto load = [&](uint64_t budget, uint64_t* planned) {
+        allocations.setFailed(0);
+        if (loadImages(scene, budget, planned, again, changed, error)) return gpu::TextureLoad::Done;
+        return allocations.failed() && !cancelled.load() && !unusable(nullptr) ? gpu::TextureLoad::NoMemory
+                                                                                : gpu::TextureLoad::Failed;
+    };
+    auto retrying = [&](uint64_t budget) {
+        std::cerr << "PrismRT Vulkan: out of GPU memory for the textures; loading them again within "
+                  << gpu::MemorySize(budget) << '\n';
+        if (error) error->clear();
+        again = true;
+    };
+    return textureLimit.run(&scene, scene.state, gpu::TextureBudget(deviceLocal, sceneTextureBudgetMiB), load,
+                            retrying) == gpu::TextureLoad::Done;
+}
+
+bool VulkanDevice::Impl::loadImages(SceneManager& scene, uint64_t textureBudget, uint64_t* planned, bool again,
+                                    bool* changed, std::string* error)
+{
+    GpuSceneData const& d = *data;
+    if (!checkImageLimit(true, error)) return false;
+    std::vector<GpuImage> info(d.images.size());
+    auto const& service = textures;
     std::vector<bool> isEnvironment(d.images.size(), false);
     for (auto const& environment : d.environments)
         if (environment.info.y < d.images.size()) isEnvironment[environment.info.y] = true;
@@ -608,65 +709,97 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
             copy.valid = !copy.path.empty() && gpu_texture::Read(copy.path, &h, nullptr, &reason) &&
                 int(h.width) == resource.width() && int(h.height) == resource.height() &&
                 int(h.channels) == std::clamp(resource.channels(), 1, 4);
-            if (copy.valid)
-                copy.storage = ChooseStorage(h, isEnvironment[i], unorm16Filterable, sceneTexturePrecision == 16);
-            else if (gpu::GpuVerbose())
+            if (copy.valid) {
+                const auto storage =
+                    ChooseStorage(h, isEnvironment[i], unorm16Filterable, srgbTextures, sceneTexturePrecision == 16);
+                copy.valid = storage.has_value();
+                if (storage) copy.storage = *storage;
+                else reason = "unknown component type";
+            }
+            if (copy.valid) return;
+            if (gpu::GpuVerbose())
                 std::cerr << std::format("PrismRT Vulkan: no GPU copy of {} ({}); decoding its prepared file\n",
                                          Utf8(resource.sourcePath().filename()), reason);
         });
     }
     const double copiesSeconds = SecondsSince(copiesStart);
-    // Streamed images (texture_streaming.h): GPU copies with their whole mip
-    // chain, other than environments. The others are uploaded whole, as
-    // without streaming, and their memory comes off the streaming budget.
-    std::vector<bool> streamed(d.images.size(), false);
-    if (streamScene)
-        for (size_t i = 0; i < d.images.size(); ++i) {
-            gpu_texture::Header const& h = copies[i].header;
-            streamed[i] = copies[i].valid && !isEnvironment[i] &&
-                h.levelCount == gpu_texture::FullChainLevels(h.width, h.height);
-        }
-    std::vector<gpu::ImageFootprint> footprints(d.images.size());
-    std::vector<gpu::ImageFootprint> pinnedFootprints;
-    std::vector<size_t> pinned;
+    // The images on the device already, at the storage this scene asks for.
+    auto cached = [&](size_t i) -> CachedImage* {
+        auto found = imageCache.find(d.images[i].get());
+        if (found == imageCache.end() || found->second.resource.expired() ||
+            found->second.floatPrecision != isEnvironment[i] || found->second.precision != sceneTexturePrecision)
+            return nullptr;
+        return &found->second;
+    };
+    // The finest level each image loads (texture_plan_scene.h): whole images when
+    // all fit, else what the view needs, or halved ones. Environments keep theirs.
+    gpu::DeviceImages stored;
+    stored.pinned = isEnvironment;
+    std::erase_if(preparedComponents, [](auto const& known) { return known.second.first.expired(); });
+    // The bytes of a component of an image without a GPU copy.
+    auto uncopiedBytes = [&](size_t i, int channels) {
+        if (isEnvironment[i]) return 4;
+        auto known = preparedComponents.find(d.images[i].get());
+        if (known == preparedComponents.end())
+            known = preparedComponents.emplace(d.images[i].get(), std::pair{std::weak_ptr(d.images[i]),
+                                                                            PreparedComponent(*d.images[i])}).first;
+        const auto component = known->second.second;
+        const bool codes = component == gpu_texture::Component::Unorm8 ||
+            (component == gpu_texture::Component::Srgb8 && srgbTextures && channels >= 3);
+        return codes && sceneTexturePrecision != 16 ? 1 : 2;
+    };
+    const std::vector<int> finest = gpu::FinestImageLevels(d, sceneTextureSizeLimit);
+    stored.limit.assign(finest.begin(), finest.end());
     for (size_t i = 0; i < d.images.size(); ++i) {
         const int channels = std::clamp(d.images[i]->channels(), 1, 4);
-        // Without a GPU copy the storage is unknown until the texels are
-        // read; estimate the 8-bit case as before.
-        const int componentBytes = copies[i].valid ? StorageBytes(copies[i].storage) : isEnvironment[i] ? 4 : 1;
-        footprints[i] = {d.images[i]->width(), d.images[i]->height(), channels == 3 ? 4 : channels,
-                         componentBytes, bool(isEnvironment[i])};
-        if (!streamed[i]) {
-            pinned.push_back(i);
-            pinnedFootprints.push_back(footprints[i]);
-        }
+        const int componentBytes = copies[i].valid ? StorageBytes(copies[i].storage)
+            : uncopiedBytes(i, channels);
+        const uint32_t width = uint32_t(d.images[i]->width()), height = uint32_t(d.images[i]->height());
+        const uint32_t levels = gpu_texture::FullChainLevels(width, height);
+        stored.stored.push_back({width, height, levels, uint32_t((channels == 3 ? 4 : channels) * componentBytes),
+                                 gpu::TailLevel(width, height, levels, kTailSize)});
+        CachedImage const* held = cached(i);
+        stored.loaded.push_back(held ? uint32_t(held->shift) : gpu::kNoRequest);
     }
-    const uint64_t textureBudget = gpu::TextureBudget(deviceLocal, sceneTextureBudgetMiB);
-    std::vector<int> shift(d.images.size(), 0);
-    uint64_t pinnedBytes = 0;
+    const auto planStart = Clock::now();
+    const gpu::SceneTextureLevels levels =
+        gpu::ChooseTextureLevels(scene, d.images, stored, viewCamera ? &*viewCamera : nullptr, textureBudget,
+                                 &scenePlan);
+    const double planSeconds = SecondsSince(planStart);
+    viewChosen = true;
+    viewPlanned = levels.planned;
+    *planned = levels.bytes;
     {
-        const std::vector<int> pinnedShift = gpu::FitImages(pinnedFootprints, textureBudget);
-        for (size_t k = 0; k < pinned.size(); ++k) {
-            shift[pinned[k]] = pinnedShift[k];
-            pinnedBytes += gpu::ImageBytes(pinnedFootprints[k], pinnedShift[k]);
-        }
+        std::lock_guard lock(textureStatsMutex);
+        textureStats.active = levels.planned;
+        textureStats.budgetBytes = textureBudget;
+        textureStats.residentBytes = levels.bytes;
+        textureStats.images = textureStats.requested = levels.planned ? uint32_t(d.images.size()) : 0u;
+        textureStats.belowRequested = levels.belowNeed;
     }
-    size_t reduced = 0;
-    for (int s : shift) reduced += s > 0 ? 1 : 0;
+    if (levels.planned && (gpu::GpuVerbose() || prism::load_profile::Enabled())) {
+        const std::string summary = std::format(
+            "planned the levels of {} images for the view in {:.3f} s: {:.1f} MiB of a budget of {:.0f} MiB, {} coarser "
+            "than the view needs", d.images.size(), planSeconds, double(levels.bytes) / 1048576.0,
+            double(textureBudget) / 1048576.0, levels.belowNeed);
+        if (gpu::GpuVerbose()) std::cerr << "PrismRT Vulkan: " << summary << '\n';
+        prism::load_profile::Mark("vulkan.texture_plan", summary);
+    }
+    if (changed) {
+        // A prepared scene for another view: nothing to load when every image
+        // is there at its level, unless a load before this one failed after them.
+        *changed = again || levels.finest != stored.loaded;
+        if (!*changed) return true;
+    }
+    imageViews.assign(d.images.size(), VK_NULL_HANDLE);
+    std::vector<int> shift(levels.finest.begin(), levels.finest.end());
+    const size_t reduced = levels.planned ? levels.belowNeed : levels.halved;
     if (reduced && reduced != reportedReducedImages) {
         std::cerr << "PrismRT Vulkan: " << reduced << " of " << d.images.size()
-                  << " images uploaded at reduced resolution to fit GPU memory "
-                     "(prism:materials:gpuTextureBudgetMiB)\n";
+                  << (levels.planned ? " images loaded coarser than the view needs" : " images uploaded at reduced resolution")
+                  << " to fit GPU memory (prism:materials:gpuTextureBudgetMiB)\n";
     }
     reportedReducedImages = reduced;
-    // The streamed images' entries, and their tails (or what an earlier
-    // scene left resident) for those not in the cache.
-    Streaming& s = streaming;
-    std::vector<gpu::StreamedImage> streamImages;
-    std::vector<uint32_t> streamResident;
-    s.sources.clear();
-    std::vector<size_t> streamMissing; // stream source indices
-    const uint32_t tailSize = StreamingTailSize();
     // Images uploaded while the scene loaded: those this scene uses with the
     // storage and full resolution it chose are taken, the others freed (the
     // uploads stop meanwhile and continue for later scenes).
@@ -697,58 +830,35 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
         earlySkippedNow = earlySkipped;
         earlySecondsNow = earlySeconds;
     }
+    for (auto it = imageCache.begin(); it != imageCache.end();) {
+        if (!it->second.resource.expired()) { ++it; continue; }
+        destroyImage(it->second.image);
+        it = imageCache.erase(it);
+    }
+    // Before image i is loaded (nothing in flight uses it).
+    auto release = [&](size_t i) {
+        imageViews[i] = VK_NULL_HANDLE;
+        auto found = imageCache.find(d.images[i].get());
+        if (found == imageCache.end()) return;
+        destroyImage(found->second.image);
+        imageCache.erase(found);
+    };
+    // An image on the device at another level keeps it until its own replacement is
+    // loaded, so that the device can render whenever a stop ends the load.
     std::vector<size_t> missing;
     for (size_t i = 0; i < d.images.size(); ++i) {
         auto const& resource = d.images[i];
-        info[i].info = {uint32_t(std::max(1, resource->width() >> shift[i])),
-                        uint32_t(std::max(1, resource->height() >> shift[i])),
-                        uint32_t(resource->channels()), 0u};
-        auto found = imageCache.find(resource.get());
-        if (streamed[i]) {
-            gpu_texture::Header const& h = copies[i].header;
-            const int stored = h.channels == 3 ? 4 : int(h.channels);
-            gpu::StreamedImage image{h.width, h.height, h.levelCount, uint32_t(stored * StorageBytes(copies[i].storage)),
-                                     gpu::TailLevel(h.width, h.height, h.levelCount, tailSize)};
-            uint32_t resident = image.tailLevel;
-            if (found != imageCache.end() && !found->second.resource.expired() && found->second.streamedLevel >= 0 &&
-                found->second.storage == copies[i].storage) {
-                resident = std::min(uint32_t(found->second.streamedLevel), image.tailLevel);
-                if (resident != uint32_t(found->second.streamedLevel)) {
-                    destroyImage(found->second.image); // coarser than its tail: create the tail again
-                    imageCache.erase(found);
-                    streamMissing.push_back(s.sources.size());
-                } else {
-                    imageViews[i] = found->second.image.view;
-                }
-            } else {
-                if (found != imageCache.end()) {
-                    destroyImage(found->second.image);
-                    imageCache.erase(found);
-                }
-                streamMissing.push_back(s.sources.size());
-            }
-            info[i].info = {h.width, h.height, uint32_t(resource->channels()), resident};
-            s.sources.push_back({i, copies[i], resource.get()});
-            streamImages.push_back(image);
-            streamResident.push_back(resident);
-            continue;
-        }
-        if (found != imageCache.end() && !found->second.resource.expired() && found->second.streamedLevel < 0 &&
-            found->second.floatPrecision == isEnvironment[i] && found->second.shift == shift[i] &&
-            found->second.precision == sceneTexturePrecision) {
-            imageViews[i] = found->second.image.view;
-            continue;
-        }
-        if (found != imageCache.end()) {
-            vkDestroyImageView(device, found->second.image.view, nullptr);
-            vkDestroyImage(device, found->second.image.image, nullptr);
-            freeMemory(found->second.image.memory);
-            imageCache.erase(found);
+        if (CachedImage const* held = cached(i)) {
+            imageViews[i] = held->image.view;
+            if (held->shift == shift[i]) continue;
+        } else {
+            release(i);
         }
         if (shift[i] == 0 && copies[i].valid && !isEnvironment[i]) {
             std::lock_guard lock(earlyMutex);
             auto early = earlyImages.find(Utf8(copies[i].path));
             if (early != earlyImages.end() && early->second.storage == copies[i].storage) {
+                release(i);
                 imageCache[resource.get()] = {resource, early->second.image, false, 0};
                 imageCache[resource.get()].precision = sceneTexturePrecision;
                 imageViews[i] = early->second.image.view;
@@ -768,10 +878,34 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
             (copies[i].valid && UsesStoredMips(copies[i].header) ? storedMissing : rest).push_back(i);
         missing.swap(rest);
     }
+    // Images that get smaller come first, then the others, new ones among them: no
+    // more memory is held meanwhile than before or after.
+    auto takeOthers = [&](std::vector<size_t>& images) {
+        const auto first = std::stable_partition(images.begin(), images.end(), [&](size_t i) {
+            CachedImage const* held = cached(i);
+            return held && held->shift < shift[i];
+        });
+        std::vector<size_t> result(first, images.end());
+        images.erase(first, images.end());
+        return result;
+    };
+    std::vector<size_t> missingLater = takeOthers(missing), storedLater = takeOthers(storedMissing);
+    const size_t loads = missing.size() + missingLater.size() + storedMissing.size() + storedLater.size();
+    size_t loaded = 0;
+    // Before each batch: once a stop is asked for, only images the device does not
+    // hold at all are still loaded.
+    viewStopped = false;
+    auto heedStop = [&](std::vector<size_t>& images, size_t first) {
+        if (!viewStop || !viewStop()) return;
+        const auto kept = std::remove_if(images.begin() + ptrdiff_t(first), images.end(),
+                                         [&](size_t i) { return cached(i) != nullptr; });
+        viewStopped = viewStopped || kept != images.end();
+        images.erase(kept, images.end());
+    };
     // The calling thread's model, also for the image workers.
     prism::Progress* const uploadProgress = prism::Progress::Current();
-    progress::SetTotal(Phase::Upload, missing.size() + storedMissing.size());
-    progress::Detail(Phase::Upload, missing.empty() ? "images (cached)" : "images");
+    progress::SetTotal(Phase::Upload, loads);
+    progress::Detail(Phase::Upload, loads == 0 ? "images (cached)" : "images");
 
     using Prepared = PreparedImage;
     std::atomic<uint64_t> readNanoseconds{0}, convertNanoseconds{0}, stagedBytes{0}, copiedImages{0};
@@ -812,7 +946,8 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
         const int channels = std::clamp(resource->channels(), 1, 4);
         const auto readStart = Clock::now();
         std::vector<float> pixels(size_t(width) * height * channels);
-        if (!ReadPreparedImage(*resource, channels, pixels.data()) &&
+        bool srgbCodes = false;
+        if (!ReadPreparedImage(*resource, channels, pixels.data(), &srgbCodes) &&
             !service->readPixels(*resource, 0, 0, width, height, 0, channels, pixels.data()))
             std::fill(pixels.begin(), pixels.end(), 0.0f);
         const uint64_t readTime = nanosecondsSince(readStart);
@@ -838,9 +973,12 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
             [](Scan a, Scan b) { return Scan{a.quantized && b.quantized, std::max(a.peak, b.peak)}; });
         // As ChooseStorage: k/255 images at 8 bits, or at 16 with
         // prism:materials:gpuTexturePrecision 16 (their blitted levels keep the
-        // values 8 bits round to k/255).
+        // values 8 bits round to k/255); decoded sRGB codes as codes, at 16 as
+        // half floats.
         const bool sixteenBits = scan.quantized && sceneTexturePrecision == 16 && std::max(width, height) > 1;
-        const Storage storage = sixteenBits ? (unorm16Filterable ? Storage::Unorm16 : Storage::Float16)
+        const Storage storage = srgbCodes && !floatPrecision
+            ? (sceneTexturePrecision == 16 || !srgbTextures ? Storage::Float16 : Storage::Srgb8)
+            : sixteenBits ? (unorm16Filterable ? Storage::Unorm16 : Storage::Float16)
             : scan.quantized ? Storage::Unorm8
             : (!floatPrecision && scan.peak < 60000.0f) ? Storage::Float16 : Storage::Float32;
         const int stored = channels == 3 ? 4 : channels;
@@ -848,13 +986,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
         out.format = StorageFormat(storage, stored);
         finish(out, width, height);
         out.staging = Bytes(size_t(width) * height * stored * componentBytes);
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, size_t(width) * height, size_t(1) << 14),
-            [&](tbb::blocked_range<size_t> const& range) {
-                for (size_t p = range.begin(); p != range.end(); ++p)
-                    for (int c = 0; c < stored; ++c)
-                        EncodeTexel(storage, c < channels ? pixels[p * channels + c] : 0.0f,
-                                    out.staging.data.get() + (p * stored + c) * componentBytes);
-            });
+        EncodeTexels(storage, pixels.data(), width, height, channels, stored, shift[i] > 0, out.staging.data.get());
         StageLevels(out, storage, stored, resource->alphaWeighted());
         profileImage(*resource, out, channels, shift[i], readTime, nanosecondsSince(convertStart));
         if (uploadProgress) uploadProgress->Add(Phase::Upload);
@@ -869,149 +1001,115 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
     // memory, and each batch is uploaded with one submission.
     constexpr uint64_t batchBytes = uint64_t(2) << 30;
     uint64_t prepareNanoseconds = 0, submitNanoseconds = 0;
-    for (size_t first = 0; first < missing.size();) {
-        size_t last = first;
-        uint64_t bytes = 0;
-        while (last < missing.size()) {
-            auto const& resource = d.images[missing[last]];
-            // The float texels and the converted copy (at most as large).
-            const uint64_t imageBytes = uint64_t(resource->width()) * uint64_t(resource->height()) *
-                uint64_t(std::clamp(resource->channels(), 1, 4)) * 8;
-            if (last > first && bytes + imageBytes > batchBytes) break;
-            bytes += imageBytes;
-            ++last;
-        }
-        std::vector<Prepared> prepared(last - first);
-        const auto batchStart = Clock::now();
-        tbb::parallel_for(first, last, [&](size_t m) { prepare(missing[m], prepared[m - first]); });
-        prepareNanoseconds += nanosecondsSince(batchStart);
-        const auto submitStart = Clock::now();
-        std::vector<Buffer> staging(prepared.size());
-        std::vector<Image> images(prepared.size());
-        VkCommandBuffer commands = beginCommands();
-        bool recorded = true;
-        for (size_t k = 0; k < prepared.size() && recorded; ++k) {
-            if (!createBuffer(prepared[k].staging.size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &staging[k])) {
-                if (error) *error = "cannot allocate an image staging buffer";
-                recorded = false;
-                break;
+    auto loadDecoded = [&](std::vector<size_t>& missing) {
+        for (size_t first = 0; first < missing.size();) {
+            heedStop(missing, first);
+            if (first == missing.size()) break;
+            size_t last = first;
+            uint64_t bytes = 0;
+            while (last < missing.size()) {
+                auto const& resource = d.images[missing[last]];
+                // The float texels and the converted copy (at most as large).
+                const uint64_t imageBytes = uint64_t(resource->width()) * uint64_t(resource->height()) *
+                    uint64_t(std::clamp(resource->channels(), 1, 4)) * 8;
+                if (last > first && bytes + imageBytes > batchBytes) break;
+                bytes += imageBytes;
+                ++last;
             }
-            std::memcpy(staging[k].mapped, prepared[k].staging.data.get(), prepared[k].staging.size);
-            Bytes().swap(prepared[k].staging);
-            if (!record(commands, prepared[k], staging[k], &images[k])) {
-                if (error) *error = "cannot allocate an image";
-                recorded = false;
+            std::vector<Prepared> prepared(last - first);
+            const auto batchStart = Clock::now();
+            tbb::parallel_for(first, last, [&](size_t m) { prepare(missing[m], prepared[m - first]); });
+            prepareNanoseconds += nanosecondsSince(batchStart);
+            const auto submitStart = Clock::now();
+            std::vector<Buffer> staging(prepared.size());
+            std::vector<Image> images(prepared.size());
+            for (size_t m = first; m < last; ++m) release(missing[m]);
+            VkCommandBuffer commands = beginCommands();
+            bool recorded = true;
+            for (size_t k = 0; k < prepared.size() && recorded; ++k) {
+                if (!createBuffer(prepared[k].staging.size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &staging[k])) {
+                    if (error) *error = "cannot allocate an image staging buffer";
+                    recorded = false;
+                    break;
+                }
+                std::memcpy(staging[k].mapped, prepared[k].staging.data.get(), prepared[k].staging.size);
+                Bytes().swap(prepared[k].staging);
+                if (!record(commands, prepared[k], staging[k], &images[k])) {
+                    if (error) *error = "cannot allocate an image";
+                    recorded = false;
+                }
             }
+            const bool submitted = submit(commands, recorded ? error : nullptr) && recorded;
+            submitNanoseconds += nanosecondsSince(submitStart);
+            for (auto& buffer : staging) destroyBuffer(buffer);
+            if (!submitted) {
+                for (auto& image : images) destroyImage(image);
+                return false;
+            }
+            for (size_t k = 0; k < prepared.size(); ++k) {
+                const size_t i = missing[first + k];
+                imageCache[d.images[i].get()] = {d.images[i], images[k], bool(isEnvironment[i]), shift[i]};
+                imageCache[d.images[i].get()].precision = sceneTexturePrecision;
+                imageViews[i] = images[k].view;
+                ++loaded;
+            }
+            first = last;
         }
-        const bool submitted = submit(commands, recorded ? error : nullptr) && recorded;
-        submitNanoseconds += nanosecondsSince(submitStart);
-        for (auto& buffer : staging) destroyBuffer(buffer);
-        if (!submitted) {
-            for (auto& image : images) destroyImage(image);
-            return false;
+        return true;
+    };
+    auto loadStored = [&](std::vector<size_t>& storedMissing) {
+        for (size_t first = 0; first < storedMissing.size();) {
+            heedStop(storedMissing, first);
+            if (first == storedMissing.size()) break;
+            std::vector<LevelJob> jobs;
+            uint64_t bytes = 0;
+            size_t last = first;
+            while (last < storedMissing.size() && (last == first || bytes < UploadBatchBytes())) {
+                const size_t i = storedMissing[last++];
+                jobs.push_back({&copies[i], uint32_t(shift[i])});
+                bytes += gpu_texture::LevelRangeBytes(copies[i].header, uint32_t(shift[i]),
+                                                      copies[i].header.levelCount - uint32_t(shift[i]));
+            }
+            for (size_t m = first; m < last; ++m) release(storedMissing[m]);
+            std::vector<Image> images;
+            uint64_t staged = 0;
+            if (!createStoredImages(jobs, commandPool, fence, &images, &staged, error)) return false;
+            stagedBytes += staged;
+            copiedImages += images.size();
+            for (size_t k = 0; k < images.size(); ++k) {
+                const size_t i = storedMissing[first + k];
+                CachedImage cached{d.images[i], images[k], bool(isEnvironment[i]), shift[i]};
+                cached.storage = copies[i].storage;
+                cached.precision = sceneTexturePrecision;
+                imageCache[d.images[i].get()] = cached;
+                imageViews[i] = images[k].view;
+                if (uploadProgress) uploadProgress->Add(Phase::Upload);
+                ++loaded;
+            }
+            first = last;
         }
-        for (size_t k = 0; k < prepared.size(); ++k) {
-            const size_t i = missing[first + k];
-            imageCache[d.images[i].get()] = {d.images[i], images[k], bool(isEnvironment[i]), shift[i]};
-            imageCache[d.images[i].get()].precision = sceneTexturePrecision;
-            imageViews[i] = images[k].view;
-        }
-        first = last;
-    }
-    for (size_t first = 0; first < storedMissing.size();) {
-        std::vector<StreamJob> jobs;
-        uint64_t bytes = 0;
-        size_t last = first;
-        while (last < storedMissing.size() && (last == first || bytes < StreamingBatchBytes())) {
-            const size_t i = storedMissing[last++];
-            jobs.push_back({&copies[i], uint32_t(shift[i])});
-            bytes += gpu_texture::LevelRangeBytes(copies[i].header, uint32_t(shift[i]),
-                                                  copies[i].header.levelCount - uint32_t(shift[i]));
-        }
-        std::vector<Image> images;
-        uint64_t staged = 0;
-        if (!createStreamedImages(jobs, commandPool, fence, &images, &staged, error)) return false;
-        stagedBytes += staged;
-        copiedImages += images.size();
-        for (size_t k = 0; k < images.size(); ++k) {
-            const size_t i = storedMissing[first + k];
-            CachedImage cached{d.images[i], images[k], bool(isEnvironment[i]), shift[i]};
-            cached.storage = copies[i].storage;
-            cached.precision = sceneTexturePrecision;
-            imageCache[d.images[i].get()] = cached;
-            imageViews[i] = images[k].view;
-            if (uploadProgress) uploadProgress->Add(Phase::Upload);
-        }
-        first = last;
-    }
-    missing.insert(missing.end(), storedMissing.begin(), storedMissing.end()); // counted in the summary
-    // Streamed images: their tails, in batches.
-    const auto streamStart = Clock::now();
-    uint64_t tailBytes = 0;
-    for (size_t first = 0; first < streamMissing.size();) {
-        std::vector<StreamJob> jobs;
-        uint64_t bytes = 0;
-        size_t last = first;
-        while (last < streamMissing.size() && (last == first || bytes < StreamingBatchBytes())) {
-            const size_t p = streamMissing[last++];
-            jobs.push_back({&s.sources[p].copy, streamResident[p]});
-            bytes += gpu::StreamedBytes(streamImages[p], streamResident[p]);
-        }
-        std::vector<Image> images;
-        uint64_t staged = 0;
-        if (!createStreamedImages(jobs, commandPool, fence, &images, &staged, error)) return false;
-        tailBytes += staged;
-        for (size_t k = 0; k < images.size(); ++k) {
-            StreamSource const& source = s.sources[streamMissing[first + k]];
-            CachedImage cached{d.images[source.image], images[k], false, 0};
-            cached.streamedLevel = int(streamResident[streamMissing[first + k]]);
-            cached.storage = source.copy.storage;
-            cached.precision = sceneTexturePrecision;
-            imageCache[source.resource] = cached;
-            imageViews[source.image] = images[k].view;
-        }
-        first = last;
-    }
-    {
-        std::lock_guard lock(s.mutex);
-        const uint64_t streamBudget = textureBudget > pinnedBytes ? textureBudget - pinnedBytes : 0;
-        s.planner.reset(streamImages, streamBudget, streamResident, StreamingThreshold());
-        s.inFlight.assign(s.sources.size(), gpu::kNoRequest);
-        s.lastPlan.clear();
-        s.lastPending = 0;
-        ++s.accumulation;
-        s.restarts = 0;
-        s.frozen = s.hold = s.restartPending = s.upgraded = s.afterPreview = false;
-        s.reportedBelow = false;
-    }
-    if (!s.sources.empty() && (gpu::GpuVerbose() || prism::load_profile::Enabled())) {
-        uint64_t resident = 0;
-        for (size_t p = 0; p < streamImages.size(); ++p) resident += gpu::StreamedBytes(streamImages[p], streamResident[p]);
-        const std::string summary = std::format(
-            "streaming {} of {} images: {} tails created ({:.1f} MiB read, {:.2f} s), {:.1f} MiB resident, "
-            "budget {:.0f} MiB ({:.0f} MiB of whole images)",
-            s.sources.size(), d.images.size(), streamMissing.size(), double(tailBytes) / 1048576.0,
-            SecondsSince(streamStart), double(resident) / 1048576.0,
-            double(textureBudget > pinnedBytes ? textureBudget - pinnedBytes : 0) / 1048576.0,
-            double(pinnedBytes) / 1048576.0);
-        if (gpu::GpuVerbose()) std::cerr << "PrismRT Vulkan: " << summary << '\n';
-        prism::load_profile::Mark("vulkan.streaming", summary);
-    }
-    for (auto it = imageCache.begin(); it != imageCache.end();) {
-        if (!it->second.resource.expired()) { ++it; continue; }
-        vkDestroyImageView(device, it->second.image.view, nullptr);
-        vkDestroyImage(device, it->second.image.image, nullptr);
-        freeMemory(it->second.image.memory);
-        it = imageCache.erase(it);
+        return true;
+    };
+    if (!loadDecoded(missing) || !loadStored(storedMissing) || !loadDecoded(missingLater) || !loadStored(storedLater))
+        return false;
+    for (size_t i = 0; i < d.images.size(); ++i) {
+        const uint32_t width = uint32_t(d.images[i]->width()), height = uint32_t(d.images[i]->height());
+        info[i].info = {width, height, uint32_t(d.images[i]->channels()),
+                        gpu::LoadedSize(width, height, uint32_t(cached(i)->shift))};
     }
     VkDeviceSize bytes = 0;
     for (auto const& [key, cached] : imageCache) bytes += cached.image.bytes;
-    s.imageBytes = bytes;
+    {
+        std::lock_guard lock(textureStatsMutex);
+        textureStats.imageBytes = bytes;
+        textureStats.uploads += loaded;
+        textureStats.uploadedBytes += stagedBytes.load();
+    }
     if (gpu::GpuVerbose() || prism::load_profile::Enabled()) {
         const std::string summary = std::format(
             "{} images ({} uploaded, {} reduced), {:.0f} MiB of image memory, {:.0f} MiB staged; "
             "{:.2f} s total: prepare {:.2f} s (read {:.2f} s, convert {:.2f} s summed over threads), "
-            "copy and submit {:.2f} s; {} from GPU copies (found in {:.2f} s); {} uploaded early ({} taken, {} left to the scene, {:.2f} s)", d.images.size(), missing.size(),
+            "copy and submit {:.2f} s; {} from GPU copies (found in {:.2f} s); {} uploaded early ({} taken, {} left to the scene, {:.2f} s)", d.images.size(), loaded,
             reduced, double(bytes) / 1048576.0, double(stagedBytes.load()) / 1048576.0, SecondsSince(uploadStart),
             prepareNanoseconds / 1e9, readNanoseconds.load() / 1e9, convertNanoseconds.load() / 1e9,
             submitNanoseconds / 1e9, copiedImages.load(), copiesSeconds, earlyUploadedNow, claimed, earlySkippedNow,

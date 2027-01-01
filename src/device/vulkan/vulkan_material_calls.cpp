@@ -144,17 +144,18 @@ std::string PartDefine(MaterialCallPart part)
     }
 }
 
-// The second light sample's payload words (kFeatureFusedLights).
-std::string FusedLightsDefine(bool fused)
+// What a callable takes from the raygen shader's features: the second light
+// sample's payload words, the reference texture filter, which only scenes that
+// use it carry, and a finest level in its texture lookups, where the device's
+// sampler takes one.
+std::string CallableFeatureDefines(uint32_t kernelFeatures)
 {
-    return fused ? "#define PRISM_FUSED_LIGHTS 1\n" : "";
-}
-
-// Callables carry the reference texture filter only for scenes that use it
-// (kFeatureReferenceTextures), as the raygen shader does.
-std::string ReferenceTexturesDefine(bool reference)
-{
-    return reference ? "" : "#define PRISM_FEATURE_REFERENCE_TEXTURES 0\n";
+    std::string defines;
+    if ((kernelFeatures & gpu::kFeatureFusedLights) != 0u) defines += "#define PRISM_FUSED_LIGHTS 1\n";
+    if ((kernelFeatures & gpu::kFeatureReferenceTextures) == 0u)
+        defines += "#define PRISM_FEATURE_REFERENCE_TEXTURES 0\n";
+    if ((kernelFeatures & gpu::kFeatureMinLevel) == 0u) defines += "#define PRISM_FEATURE_MIN_LEVEL 0\n";
+    return defines;
 }
 
 // A callable builds the state of its own program: it fills the texture
@@ -245,15 +246,14 @@ std::vector<uint32_t> CallableSlots(std::vector<std::string> const& sources)
     return slots;
 }
 
-bool ProgramCallableSource(gpu::MdlProgramCode const& program, MaterialCallPart part, bool fusedLights,
-                           std::string* source, std::string* error, bool referenceTextures)
+bool ProgramCallableSource(gpu::MdlProgramCode const& program, MaterialCallPart part, uint32_t kernelFeatures,
+                           std::string* source, std::string* error)
 {
     if (!gpu::AssembleShader("gpu/vulkan/material_callable.hlsl", {"gpu/vulkan"}, program.code, source, error))
         return false;
     *source = std::format("// MDL program {} {}\n", program.digest.substr(0, 12), PartName(part)) +
         ShaderSaltDefine() + "#define PRISM_MDL_PROGRAM_TABLES 1\n" + PartDefine(part) +
-        FusedLightsDefine(fusedLights) + ReferenceTexturesDefine(referenceTextures) +
-        TextureSpacesDefine(program.textureSpaces) + *source;
+        CallableFeatureDefines(kernelFeatures) + TextureSpacesDefine(program.textureSpaces) + *source;
     if (const char* dir = Utf8Getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
         std::ofstream(Utf8Path(dir) /
                           std::format("program_{}_{}.hlsl", program.digest.substr(0, 12), PartName(part)),
@@ -266,8 +266,6 @@ bool MaterialCallSources(gpu::MdlShaderCode const& code, ReorderMode reorder, st
                          std::string* error, bool trim, std::vector<ProgramForm>* forms,
                          std::vector<uint32_t>* programOf)
 {
-    const bool fusedLights = (code.kernelFeatures & gpu::kFeatureFusedLights) != 0u;
-    const bool referenceTextures = (code.kernelFeatures & gpu::kFeatureReferenceTextures) != 0u;
     sources->assign(1, std::string());
     if (forms) forms->assign(1, ProgramForm::HlslSource);
     if (programOf) programOf->assign(1, ~0u);
@@ -281,8 +279,7 @@ bool MaterialCallSources(gpu::MdlShaderCode const& code, ReorderMode reorder, st
                 sources->emplace_back();
                 if (forms) forms->push_back(code.programs[p]->form);
                 if (programOf) programOf->push_back(p);
-                if (!ProgramCallableSource(*code.programs[p], part, fusedLights, &sources->back(), error,
-                                           referenceTextures))
+                if (!ProgramCallableSource(*code.programs[p], part, code.kernelFeatures, &sources->back(), error))
                     return false;
             }
         return true;
@@ -318,9 +315,8 @@ bool MaterialCallSources(gpu::MdlShaderCode const& code, ReorderMode reorder, st
         if (!gpu::AssembleShader("gpu/vulkan/material_callable.hlsl", {"gpu/vulkan"}, mdl, &assembled, error))
             return false;
         for (MaterialCallPart part : ProgramParts(programBytes)) {
-            sources->push_back(salt + PartDefine(part) + FusedLightsDefine(fusedLights) +
-                               ReferenceTexturesDefine(referenceTextures) + TextureSpacesDefine(code.textureSpaces) +
-                               assembled);
+            sources->push_back(salt + PartDefine(part) + CallableFeatureDefines(code.kernelFeatures) +
+                               TextureSpacesDefine(code.textureSpaces) + assembled);
             if (forms) forms->push_back(ProgramForm::HlslSource);
             if (programOf) programOf->push_back(p);
             if (const char* dir = Utf8Getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)

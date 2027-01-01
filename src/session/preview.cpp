@@ -704,7 +704,8 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
         if (m_devicePreparedEpoch == epoch) return true;
     }
     if (m_devicePreparation.valid()) {
-        // A superseded job still owns the device; it cannot be cancelled.
+        // A superseded job still owns the device; only its textures can be
+        // stopped (PrepareRenderDevice).
         if (m_devicePreparation.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return false;
         try {
@@ -728,7 +729,9 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
     }
     // The job owns the scene (its holder's snapshot), so a published
     // replacement cannot free or edit the scene it is reading.
-    m_devicePreparation = std::async(std::launch::async, [this, device, prepared,
+    m_devicePreparationStop = std::make_shared<std::atomic<bool>>(false);
+    m_devicePreparation = std::async(std::launch::async, [this, device, prepared, view = m_preparedView,
+                                                          stop = m_devicePreparationStop,
                                                           work = exit_guard::Work(exit_guard::Hosted())]() mutable {
         const exit_guard::Work running = std::move(work);
         logging::Bind logBinding(&m_renderer->logger());
@@ -739,7 +742,10 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
         // that covers it.
         if (const char *delay = std::getenv("PRISM_TEST_GPU_PREPARATION_DELAY_MS"); delay && *delay)
             std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(delay)));
-        device->Prepare(*prepared);
+        if (view)
+            device->PrepareView(*prepared, view->rays, view->width, view->height, view->textures,
+                                [stop] { return stop->load(); });
+        else device->Prepare(*prepared);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         std::lock_guard lock(m_mutex);
         m_stats.devicePreparationSeconds = seconds;
@@ -748,7 +754,9 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
 }
 
 // Runs the device's per-scene preparation as a job and waits for it. Render
-// thread only; false if a stop was requested first.
+// thread only; false if a stop was requested first, which also ends the load of
+// the view's textures: the next view then waits for no more than the image, or the
+// batch of images, that is being loaded.
 bool ProgressiveEngine::PrepareRenderDevice(std::shared_ptr<device::RenderDevice> const &device,
                                             std::shared_ptr<SceneManager> const &prepared,
                                             ProgressiveTarget const &target)
@@ -756,10 +764,25 @@ bool ProgressiveEngine::PrepareRenderDevice(std::shared_ptr<device::RenderDevice
     while (!AdvanceDevicePreparation(device, prepared)) {
         if (m_devicePreparation.valid() && !WaitForDeviceJob(m_devicePreparation, target)) {
             ++devicePreparationsInterrupted;
+            m_devicePreparationStop->store(true);
             return false;
         }
     }
     return true;
+}
+
+bool ProgressiveEngine::PrepareTextures(std::shared_ptr<device::RenderDevice> const &device,
+                                        std::shared_ptr<SceneManager> const &prepared, ProgressiveView const &view,
+                                        ProgressiveTarget const &target)
+{
+    if (device->ViewPrepared(*prepared, view.rays, view.width, view.height, view.textures)) return true;
+    load_profile::Scope profile("frame.view_textures");
+    m_preparedView = view;
+    {
+        std::lock_guard lock(m_mutex);
+        ++m_deviceSceneEpoch;
+    }
+    return PrepareRenderDevice(device, prepared, target);
 }
 
 // Like PrepareRenderDevice, but a GPU device that is still preparing after
@@ -773,8 +796,8 @@ ProgressiveEngine::PreparationOutcome ProgressiveEngine::PrepareOrPreview(
     const auto kind = device->Info().kind;
     const int64_t limit = int64_t(settings.gpuPreparationPreviewMaxMiB) << 20;
     const int64_t live = embreeLiveBytes ? embreeLiveBytes->load(std::memory_order_relaxed) : 0;
-    // Offline renders (the texture streaming prepass: prism_hydra_render, a
-    // batch host's RenderSettings) wait for the GPU instead: a preview hands
+    // Offline renders (textureStreamingPrepass: prism_hydra_render, a batch
+    // host's RenderSettings) wait for the GPU instead: a preview hands
     // over at a sample that depends on timing, so its images would differ
     // from run to run.
     const bool eligible = settings.gpuPreparationPreview && !settings.textureStreamingPrepass &&

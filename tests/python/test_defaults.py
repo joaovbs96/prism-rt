@@ -95,6 +95,7 @@ def test_environment_defaults_match_the_option_structures():
     settings = prism.RenderSettings()
     assert settings.texture_streaming == e["texture_streaming"]
     assert settings.gpu_texture_budget_mib == e["gpu_texture_budget_mib"]
+    assert settings.texture_size_limit == e["texture_size_limit"]
     assert settings.gpu_texture_precision == e["gpu_texture_precision"]
     assert prism.SceneOptions().subdivision_level == e["subdivision_level"]
     assert prism.SceneOptions().bvh_quality == e["bvh_quality"]

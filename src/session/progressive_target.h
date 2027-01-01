@@ -130,6 +130,7 @@ struct ProgressiveView {
     CameraRayParameters rays;
     float exposureScale = 1.0f;
     unsigned width = 0, height = 0;
+    device::ViewTextures textures = device::ViewTextures::Interactive; // RenderDevice::PrepareView's
 };
 
 // The tiles a pass finished since the last presentation (the delegate shows

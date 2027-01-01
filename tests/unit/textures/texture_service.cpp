@@ -1,4 +1,5 @@
 #include "texture/gpu_file.h"
+#include "texture/texture.h"
 #include "texture/texture_service.h"
 #include "core/resource_limits.h"
 #include "cache/store.h"
@@ -753,8 +754,8 @@ int main()
             const auto copy = srgbService->gpuImage(*decoded, &error);
             prism::gpu_texture::Header header{};
             require(!copy.empty() && prism::gpu_texture::Read(copy, &header, nullptr, &error) &&
-                        header.component == prism::gpu_texture::Component::Float16,
-                    "the GPU copy of a decoded 8-bit texture is not half floats");
+                        header.component == prism::gpu_texture::Component::Srgb8,
+                    "the GPU copy of a decoded 8-bit texture is not sRGB codes");
         }
 
         // Damaged headers that claim far more pixels than the file holds: the
@@ -816,6 +817,17 @@ int main()
             require(tooLarge(1000000, 1000000) && tooLarge(-1, 32), "an impossible size passes PrismRT's own limit");
             // What fits stays allowed, whatever the channels' type.
             prism::RequireImageFits("large", OIIO::ImageSpec(8192, 4096, 3, OIIO::TypeDesc::UINT8));
+        }
+
+        // A light and a material that read one file have an image each, so the
+        // texture size limit can leave the light's whole on every device
+        // (gpu::FullSizeImages) and lower the material's.
+        {
+            const ImageTexture<Color3> light(source);
+            const auto material = light.service->prepare(source, prism::MdlTexturePrepareOptions(1.0f));
+            require(light.resource && material && light.resource != material &&
+                        light.resource->preparedPath() != material->preparedPath(),
+                    "a light and a material share the image of one file");
         }
 
         for (auto &row : manyResults)

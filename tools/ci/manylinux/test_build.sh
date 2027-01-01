@@ -35,6 +35,8 @@ rm -rf "$wheels"
 
 useradd --create-home --home-dir "$home" "$user" || exit 1
 find "$build" -type d -exec chown "$user:" {} + || exit 1
+# The checkouts belong to another user, whose repositories git reads only when told to (the samples' test does).
+runuser -u "$user" -- env HOME="$home" git config --global --add safe.directory '*' || exit 1
 runuser -u "$user" -- env HOME="$home" PATH="$(dirname "$python"):$PATH" \
     VK_DRIVER_FILES=/nonexistent.json VK_ICD_FILENAMES=/nonexistent.json \
     "$python" -I "$source/tools/run_ci_tests.py" --build-dir "$build" --tier full --jobs "$jobs" --retry-failed \

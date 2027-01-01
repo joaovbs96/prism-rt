@@ -31,7 +31,7 @@ constexpr FeatureName kKernelFeatures[] = {
     {kFeatureTexturedLights, "textured_lights", "PRISM_FEATURE_TEXTURED_LIGHTS"},
     {kFeatureMultipleDomes, "multiple_domes", "PRISM_FEATURE_MULTIPLE_DOMES"},
     {kFeatureMedia, "media", "PRISM_FEATURE_MEDIA"},
-    {kFeatureTextureFeedback, "texture_feedback", "PRISM_FEATURE_TEXTURE_FEEDBACK"},
+    {kFeatureMinLevel, "min_level", "PRISM_FEATURE_MIN_LEVEL"},
     {kFeatureMotion, "motion", "PRISM_FEATURE_MOTION"},
     {kFeatureMediumScattering, "medium_scattering", "PRISM_FEATURE_MEDIUM_SCATTERING"},
     {kFeatureMediumGuiding, "medium_guiding", "PRISM_FEATURE_MEDIUM_GUIDING"},
@@ -57,7 +57,7 @@ constexpr FeatureName kKernelFeatures[] = {
 // (KernelFeatureDefines), so these checks cover it.
 namespace feature_bits {
 constexpr uint32_t kBits[] = {
-    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves, kFeatureVolumes, kFeatureVolumeMaterials, kFeatureCubicCurves, kFeatureNeutralBackdrop, kFeatureShadowCatcher, kFeatureTransparentBackground,
+    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureMinLevel, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves, kFeatureVolumes, kFeatureVolumeMaterials, kFeatureCubicCurves, kFeatureNeutralBackdrop, kFeatureShadowCatcher, kFeatureTransparentBackground,
 };
 constexpr bool Disjoint(uint32_t const* bits, size_t count, uint32_t mask)
 {
@@ -85,7 +85,7 @@ static_assert(Disjoint(kMaterialBits, std::size(kMaterialBits), 0u),
 // The flag bits of GpuFrame::settings.z (shaders/shared/prism_gpu_types.h,
 // shared with the shaders). A flag added there must be listed here.
 constexpr uint32_t kFrameBits[] = {
-    kFrameOrthographic, kFrameEnvironmentMis, kFrameTransparentEscapes, kFrameFiltered, kFrameSeedRng, kFrameLens, kFrameCutouts, kFramePrimaryHits, kFrameLightLinking, kFrameSpatialLights, kFrameTextureFeedback, kFrameLightLobes, kFrameLightAovs, kFrameGuidesOnly, kFrameAllLights, kFrameMediumGuiding, kFramePixelCenters, kFrameBlackmanHarris, kFrameSeparateDome, kFrameRouletteUnclamped, kFrameDomeFolding, kFrameMnee, kFrameReferenceTextures, kFrameCausticPathTracer, kFrameCausticLightTracer, kFrameTransparentBackground,
+    kFrameOrthographic, kFrameEnvironmentMis, kFrameTransparentEscapes, kFrameFiltered, kFrameSeedRng, kFrameLens, kFrameCutouts, kFramePrimaryHits, kFrameLightLinking, kFrameSpatialLights, kFrameLightLobes, kFrameLightAovs, kFrameGuidesOnly, kFrameAllLights, kFrameMediumGuiding, kFramePixelCenters, kFrameBlackmanHarris, kFrameSeparateDome, kFrameRouletteUnclamped, kFrameDomeFolding, kFrameMnee, kFrameReferenceTextures, kFrameCausticPathTracer, kFrameCausticLightTracer, kFrameTransparentBackground,
 };
 static_assert(Disjoint(kFrameBits, std::size(kFrameBits), 0u),
               "GpuFrame settings flag bits must be single bits and pairwise distinct");
@@ -93,7 +93,7 @@ static_assert(Disjoint(kFrameBits, std::size(kFrameBits), 0u),
 
 } // namespace
 
-uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code, bool textureFeedback)
+uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code, bool minLevel)
 {
     // Unknown bits stay set: only the features tested here can be absent.
     uint32_t features = kAllKernelFeatures;
@@ -144,7 +144,7 @@ uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
     absent(kFeatureMatchedBoundary,
            code.media && code.mediumScattering && (delta || (GpuMediumGuidingEnabled() && mayMatchIndex)));
     absent(kFeaturePhaseLobes, code.phaseLobes && code.mediumScattering);
-    absent(kFeatureTextureFeedback, textureFeedback);
+    absent(kFeatureMinLevel, minLevel);
     absent(kFeatureMotion, data.motion);
     absent(kFeatureSamplingOptions, data.samplingOptions);
     // A vertex samples several lights where next-event estimation covers
@@ -175,8 +175,8 @@ uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
 }
 
 uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene, bool media, bool materialCutouts,
-                                 bool images, bool streaming, bool scattering, bool thinWalls, bool emitters,
-                                 bool dispersive, bool mnee)
+                                 bool minLevel, bool scattering, bool thinWalls, bool emitters, bool dispersive,
+                                 bool mnee)
 {
     const prism::SceneOutlook outlook = scene.value_or(prism::SceneOutlook{});
     uint32_t features = kAllKernelFeatures;
@@ -194,7 +194,7 @@ uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene
     absent(kFeatureTexturedLights, outlook.texturedLights);
     absent(kFeatureMultipleDomes, outlook.domes > 1);
     features &= MediaKernelFeatures(media, scattering, KeepMediumGuiding());
-    absent(kFeatureTextureFeedback, streaming && (images || outlook.textures));
+    absent(kFeatureMinLevel, minLevel);
     absent(kFeatureMotion, outlook.motion);
     absent(kFeatureNeutralBackdrop, outlook.neutralBackdrop);
     absent(kFeatureShadowCatcher, outlook.shadowCatchers);
@@ -229,8 +229,8 @@ uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene
     return features;
 }
 
-uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& notes, bool media, bool images,
-                                 bool streaming, bool scattering)
+uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& notes, bool media, bool minLevel,
+                                 bool scattering)
 {
     std::optional<prism::SceneOutlook> scene = notes.scene;
     // Honoured doubleSided culls single-sided geometry: present unless the
@@ -240,13 +240,12 @@ uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& not
         if (!scene) scene = prism::SceneOutlook{};
         scene->culling = true;
     }
-    if (notes.settings && !notes.settings->textureStreaming) streaming = false;
     // As MneeSceneEnabled decides it for the built scene.
     const bool mnee = notes.smoothGlass && !(notes.settings && !notes.settings->mnee) &&
         !(scene && (scene->lightLinking || scene->volumes)) && (notes.connectedEmission || (scene && scene->areaLights));
     // A guess at SceneManager::transparentBackground.
     const bool transparent = notes.settings && notes.settings->hiddenDome && (notes.interiors || notes.thinWalls);
-    return PredictedKernelFeatures(scene, media, notes.cutouts, images, streaming, scattering, notes.thinWalls,
+    return PredictedKernelFeatures(scene, media, notes.cutouts, minLevel, scattering, notes.thinWalls,
                                    notes.emitters || notes.varyingEmitters > 0, notes.dispersive, mnee) |
         (transparent ? uint32_t(kFeatureTransparentBackground) : 0u);
 }
@@ -337,7 +336,7 @@ uint32_t ForcedKernelFeatures()
             if (!known) std::cerr << "PrismRT: unknown kernel feature '" << name << "' in PRISM_GPU_KERNEL_FEATURES\n";
             start = end + 1;
         }
-        return bits;
+        return bits & ~uint32_t(kFeatureMinLevel);
     }();
     return forced;
 }

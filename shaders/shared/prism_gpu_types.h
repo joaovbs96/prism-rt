@@ -140,7 +140,6 @@ static const uint kFrameCutouts = 64u;       // some instances are not opaque
 static const uint kFramePrimaryHits = 128u;  // preview, pass: also store each pixel's center-ray hit
 static const uint kFrameLightLinking = 256u; // instances carry light/shadow-link categories
 static const uint kFrameSpatialLights = 512u; // spatial light selection (SampleSettings::spatialLights)
-static const uint kFrameTextureFeedback = 1024u; // record requested texture levels (Vulkan texture streaming)
 static const uint kFrameLightLobes = 2048u;   // UsdLux diffuse/specular light multipliers (LightTable::lobes)
 static const uint kFrameAllLights = 16384u;   // NEE over every light of small tables (SampleSettings::allLights)
 static const uint kFrameMediumGuiding = 32768u; // light-guided random walks (SampleSettings::mediumGuiding)
@@ -227,7 +226,7 @@ static const uint kSlotLights = 27;        // LightRecord (shaders/integrator/li
 static const uint kSlotLightAlias = 28;    // float4 alias table over the lights and the dome
 static const uint kSlotPrimvarValues = 29;     // float, named primvars per vertex
 static const uint kSlotPrimvarDirectory = 30;  // uint4 per named primvar of a prototype
-static const uint kSlotTextureFeedback = 31;   // uint per image and level (16): weighted requests
+static const uint kSlotMaterialCalls = 31;     // Metal: the material functions' table or call record; unused on Vulkan
 static const uint kSlotCount = 32;
 // Metal shader converter's heap: the images from kSlotImageBase, then the volume buffer.
 // SPIRV-Cross (Metal): the samplers from kSlotImageBase, the volume buffer, the images.
@@ -318,8 +317,8 @@ struct GpuLegacyTexture {
 };
 
 struct GpuImage {
-    uint4 info;      // x: width, y: height, z: source channels, w: finest resident mip level
-                     // (Vulkan texture streaming: the image holds levels w and coarser; else 0)
+    uint4 info;      // x: width, y: height, z: source channels, w: the size of the finest level the
+                     // device holds, width | height << 16 (0: the image's own size)
 };
 
 struct GpuMdlTexture {
@@ -355,9 +354,6 @@ struct GpuFrame {
     uint4 counts;                // x: MDL texture count, y: debug view, z: sample number,
                                  // w: light contribution mask (0: all)
     uint4 lights;                // x: light records, y: analytic lights, z: domes, w: Sobol groups (0: kSobolGroups)
-    uint4 streaming;             // texture feedback (kFrameTextureFeedback): x: image count, y: LOD margin
-                                 // (1/16 levels), z: phase,
-                                 // w: pixel stride (one pixel of each stride x stride block records)
     float4 color;                // xyz: luminance weights of the working space (light selection),
                                  // w: metres per scene unit (SampleSettings::metersPerUnit)
     // Appended (docs/motion_blur.md): the pass's instant of a

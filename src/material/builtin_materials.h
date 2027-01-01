@@ -6,9 +6,11 @@
 #include "core/ray.h"
 #include "texture/texture.h"
 #include "core/internal_export.h"
+#include "material/program/texture_use.h"
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace prism { class MaterialOutputs; }
 
@@ -150,6 +152,8 @@ class Material {
         // MDL volume; SceneManager::metersPerUnit scales it in auto media
         // units).
         virtual bool hasMedium() const { return false; }
+        // With hasMedium: paths may scatter in it.
+        virtual bool scatteringMedium() const { return false; }
         // With hasMedium: the boundary may be index-matched (an interior IOR
         // near 1, or one that is not uniform), so random walks inside may
         // connect to lights through it (PRISM_FEATURE_MATCHED_BOUNDARY).
@@ -187,6 +191,9 @@ class Material {
         // The material's declared outputs (material AOVs, src/material/material_output_values.h);
         // null when it declares none.
         virtual prism::MaterialOutputs const* outputs() const { return nullptr; }
+        // The images the material reads and where (material/program/texture_use.h).
+        // An image it reads without listing it here may be read anywhere.
+        virtual std::vector<prism::TextureUse> textureUses() const { return {}; }
 
         virtual Float3 sample_direction(const RayHit& ray_hit, unsigned int &seed) = 0;
 

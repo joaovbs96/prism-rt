@@ -72,6 +72,7 @@ struct SceneRenderSettings {
     prism::TextureFiltering textureFiltering = prism::TextureFiltering::Filtered;
     bool honorDoubleSided = false;
     bool textureStreaming = true;
+    int textureSizeLimit = 0;
     int gpuTextureBudgetMiB = 0;
     int gpuTexturePrecision = 8;
     prism::GpuTextureFilter gpuTextureFilter = prism::GpuTextureFilter::Hardware;
@@ -144,6 +145,8 @@ struct PRISM_INTERNAL_API SceneAccess {
     // shapes it can plan without them. Replaces an earlier barrier not run yet.
     static void setCommitBarrier(Scene& scene, std::function<void(Scene&)> barrier);
     static void setRenderSettings(Scene& scene, SceneRenderSettings const& settings);
+    // A name for the content of a scene that no scene had yet (SceneManager::state).
+    static uint64_t newState();
     // The metres per scene unit of the file a loader reads (the USD stage's
     // metersPerUnit, 0.01 when unauthored; glTF and OBJ 1), used in auto
     // media units unless SceneOptions::metersPerUnit is positive; the next

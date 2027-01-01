@@ -4353,7 +4353,6 @@ struct PathTracer {
         // They also tell diffuse transmission from a view through the surface.
         if (path.clear) query.lobes = true;
 #endif
-        backend.pathWeight(path.throughput); // texture streaming feedback (GPU)
         // Initialized although the first call always sets it: undefined, Metal
         // (DXIL via the shader converter) kept the last, evaluate-only call's
         // result whenever a second light was evaluated, ending the path.
@@ -4601,8 +4600,9 @@ struct PathTracer {
         }
         PathRay result;
         result.ray = cameraRay(camera, sx, sy, width, height, useLens, lens);
-        const Ray rx = cameraRay(camera, sx + 1.0f, sy, width, height, useLens, lens);
-        const Ray ry = cameraRay(camera, sx, sy + 1.0f, width, height, useLens, lens);
+        const float2 pixelStep = backend.pixelStep();
+        const Ray rx = cameraRay(camera, sx + pixelStep.x, sy, width, height, useLens, lens);
+        const Ray ry = cameraRay(camera, sx, sy + pixelStep.y, width, height, useLens, lens);
         result.footprint = emptyFootprint();
         result.footprint.dOdx = rx.origin - result.ray.origin;
         result.footprint.dOdy = ry.origin - result.ray.origin;

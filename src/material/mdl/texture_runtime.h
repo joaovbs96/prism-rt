@@ -48,6 +48,28 @@ public:
     struct Handler : mi::neuraylib::Texture_handler_deriv_base {
         NativeTextureRuntime const *owner = nullptr;
     };
+    // A 2D lookup the target code makes: the resource index, the coordinates
+    // and their differentials as the code passes them (MDL's, t upwards).
+    struct Lookup {
+        unsigned texture = 0;
+        float s = 0.0f, t = 0.0f;
+        float dsdx = 0.0f, dtdx = 0.0f, dsdy = 0.0f, dtdy = 0.0f;
+        // A single texel, or a part of the image.
+        bool partial = false;
+    };
+    // The runtime's handler, except that 2D lookups are noted in `lookups` and
+    // return `value` without reading the image, and that scene data other than the
+    // texture coordinates is there and differs from its default by an amount that
+    // depends on `value`. It refers to the runtime.
+    struct Recorder : Handler {
+        std::vector<Lookup> lookups;
+        float value = 0.5f;
+        mi::neuraylib::Texture_handler_base* handler()
+        {
+            return reinterpret_cast<mi::neuraylib::Texture_handler_base*>(static_cast<Handler*>(this));
+        }
+    };
+    Recorder recorder() const;
     static std::shared_ptr<NativeTextureRuntime> Create(
         const mi::neuraylib::ITarget_code *code,
         mi::neuraylib::ITransaction *transaction,
@@ -122,6 +144,9 @@ public:
         // The wavelength (micrometres) dispersive materials refract with
         // (prism::SetDispersionWavelength); 0: none, the lookup's default.
         float dispersionWavelength = 0.0f;
+        // The most texels on the larger side of the images lookups read
+        // (prism::SetThreadTextureSizeLimit); 0: no limit.
+        int textureSizeLimit = 0;
         // The outgoing direction (k1) of the vertex being shaded: set with the
         // shading state and before each BSDF call; zero: none, the default.
         float outgoingDirection[3] = {0.0f, 0.0f, 0.0f};
@@ -224,6 +249,7 @@ private:
         std::shared_ptr<const prism::TextureResource> const& source,
         float const cropS[2],float const cropT[2]) const;
     static mi::neuraylib::Texture_handler_deriv_vtable const &Vtable();
+    static mi::neuraylib::Texture_handler_deriv_vtable const &RecordingVtable();
     static std::shared_ptr<const DfData> CopyDfData(
         mi::neuraylib::Df_data_kind kind, mi::Size width, mi::Size height,
         mi::Size depth, const char* pixelType, const float* data,

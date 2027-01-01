@@ -211,6 +211,10 @@ PRISM_USD_INTERNAL_API bool PublishImmutableText(const std::filesystem::path& ca
                                                  const std::string& key, const std::string& text,
                                                  std::filesystem::path* published);
 
+// The image that stands in for a RenderMan texture, which cannot be read
+// (texture_assets.cpp). Empty when none is needed or found.
+std::string ReadableImageSubstitute(const std::string& path);
+
 // A network's textures (texture_assets.cpp). `dropped` is set when one cannot
 // be found or read: its image node then uses its default.
 std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,

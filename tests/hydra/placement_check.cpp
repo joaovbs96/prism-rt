@@ -23,4 +23,10 @@ size_t PlacementCheck::Misplaced(SceneBridge const& bridge)
     return misplaced;
 }
 
+uint64_t PlacementCheck::SceneState(SceneBridge const& bridge)
+{
+    std::lock_guard lock(bridge._impl->mutex);
+    return bridge._impl->snapshot && bridge._impl->snapshot->scene ? bridge._impl->snapshot->scene->state : 0;
+}
+
 } // namespace prism::hydra::test

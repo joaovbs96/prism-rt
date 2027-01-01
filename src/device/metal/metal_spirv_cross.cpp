@@ -244,7 +244,7 @@ bool SpirvBuffersToMsl(std::vector<uint32_t> const& spirv, uint32_t buffers, std
     }
 }
 
-uint32_t MaterialFunctionTableSlot() { return kSlotTextureFeedback; }
+uint32_t MaterialFunctionTableSlot() { return kSlotMaterialCalls; }
 
 std::string MslStruct(std::string const& msl, std::string const& name)
 {

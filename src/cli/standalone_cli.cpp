@@ -543,6 +543,7 @@ int runStandaloneCli(int argc, char** argv) {
         prism::RenderSettings earlySettings;
         earlySettings.honorDoubleSided = o.honorDoubleSided;
         earlySettings.textureStreaming = o.textureStreaming;
+        earlySettings.textureSizeLimit = o.textureSizeLimit;
         earlySettings.nee = o.nee;
         earlySettings.domeCameraVisibility = o.domeCameraVisibility;
         if (!(programReport && *programReport == '1') && !(earlySetting && std::string_view(earlySetting) == "0"))
@@ -758,6 +759,7 @@ int runStandaloneCli(int argc, char** argv) {
         settings.pixelFilter = o.pixelFilter;
         settings.nee = o.nee;
         settings.textureStreaming = o.textureStreaming;
+        settings.textureSizeLimit = o.textureSizeLimit;
         settings.gpuTextureBudgetMiB = o.gpuTextureBudgetMiB;
         settings.gpuTexturePrecision = o.gpuTexturePrecision;
         prism::defaults::ParseGpuTextureFilter(o.gpuTextureFilter, &settings.gpuTextureFilter);

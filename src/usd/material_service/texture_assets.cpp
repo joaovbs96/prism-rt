@@ -6,11 +6,11 @@
 namespace prism::materials {
 using namespace service_detail;
 
-namespace {
+namespace service_detail {
 
 // RenderMan's own texture format (.tex files starting 0xFACE) cannot be
 // read: an image of the same name in another format, next to it or in a
-// sibling directory, stands in for it. Empty when none is needed or found.
+// sibling directory, stands in for it.
 std::string ReadableImageSubstitute(const std::string& path)
 {
     const std::filesystem::path source = Utf8Path(path);
@@ -31,6 +31,10 @@ std::string ReadableImageSubstitute(const std::string& path)
     return {};
 }
 
+} // namespace service_detail
+
+namespace {
+
 // The parameters ResolveTextureAssets materializes: image nodes' file (or
 // filename) and any other asset-valued input, such as triplanarprojection's
 // filex, filey and filez (left as authored, a relative path fails the MDL
@@ -38,6 +42,24 @@ std::string ReadableImageSubstitute(const std::string& path)
 bool IsTextureParameter(TfToken const& name, VtValue const& value)
 {
     return name == TfToken("file") || name == TfToken("filename") || value.IsHolding<SdfAssetPath>();
+}
+
+// UsdUVTexture's wrap modes (ApplyPreviewTextureWrapModes) as the MaterialX image
+// node of its definition takes them: "repeat" is "periodic", and "black" is
+// "constant", which gives the node's default outside [0, 1]: UsdUVTexture's
+// fallback.
+void ConvertWrapModes(HdMaterialNetworkInterface& net, const TfToken& node)
+{
+    for (const TfToken& param : {TfToken("wrapS"), TfToken("wrapT")}) {
+        HdMaterialNetworkInterface::NodeParamData wrap = net.GetNodeParameterData(node, param);
+        const bool token = wrap.value.IsHolding<TfToken>();
+        if (!token && !wrap.value.IsHolding<std::string>()) continue;
+        const std::string mode = token ? wrap.value.UncheckedGet<TfToken>().GetString() : wrap.value.UncheckedGet<std::string>();
+        if (mode != "repeat" && mode != "black") continue;
+        const std::string converted = mode == "black" ? "constant" : "periodic";
+        wrap.value = token ? VtValue(TfToken(converted)) : VtValue(converted);
+        net.SetNodeParameterData(node, param, wrap);
+    }
 }
 
 } // namespace
@@ -63,15 +85,6 @@ std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
         }
         const TfTokenVector params = net.GetAuthoredNodeParameterNames(node);
         for (const TfToken& param : params) {
-            if (param == TfToken("wrapS") || param == TfToken("wrapT")) {
-                HdMaterialNetworkInterface::NodeParamData wrap =
-                    net.GetNodeParameterData(node, param);
-                if (wrap.value.IsHolding<TfToken>() &&
-                    wrap.value.UncheckedGet<TfToken>() == TfToken("repeat")) {
-                    wrap.value = TfToken("periodic");
-                    net.SetNodeParameterData(node, param, wrap);
-                }
-            }
             HdMaterialNetworkInterface::NodeParamData data =
                 net.GetNodeParameterData(node, param);
             if (!IsTextureParameter(param, data.value)) continue;
@@ -192,6 +205,7 @@ std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
             data.typeName = TfToken("asset");
             net.SetNodeParameterData(node, param, data);
         }
+        if (prism::materialx::IsPreviewTextureType(net.GetNodeType(node))) ConvertWrapModes(net, node);
     }
     return dependencyFingerprint;
 }

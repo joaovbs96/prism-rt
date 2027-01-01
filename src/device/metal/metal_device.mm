@@ -87,6 +87,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include "device/gpu/program_set_code.h"
 #include "device/gpu/gpu_scene.h"
 #include "device/gpu/texture_budget.h"
+#include "device/gpu/texture_plan_scene.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/hlsl_fp32_rewrite.h"
 #include "device/gpu/kernel_features.h"
@@ -103,6 +104,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include "core/progress.h"
 #include "core/system_utils.h"
 #include "texture/gpu_file.h"
+#include "texture/gpu_prepared.h"
 #include "texture/texture_service.h"
 
 #include <prism/types.h>
@@ -701,8 +703,9 @@ struct MetalDevice::Impl {
         std::weak_ptr<const prism::TextureResource> resource;
         id<MTLTexture> texture = nil;
         bool floatPrecision = false;
-        int shift = 0;   // resolution halvings (texture budget)
+        uint32_t level = 0;   // the image's finest level the texture holds
         bool sixteen = false; // prism:materials:gpuTexturePrecision 16
+        gpu_texture::Component component = gpu_texture::Component::Unorm8;
     };
     std::unordered_map<const prism::TextureResource*, CachedImage> imageCache;
     // Writes the GPU copies of textures uploaded without one, one texture at
@@ -714,6 +717,10 @@ struct MetalDevice::Impl {
     std::atomic<bool> stopCopyWriter{false};
     size_t reportedReducedImages = 0;
     size_t reportedCappedImages = 0;
+    // The device's view (GpuRenderDevice::m_textureView), which uploadImages serves.
+    TextureView* view = nullptr;
+    mutable std::mutex streamingMutex;
+    TextureStreamingStats streaming; // under streamingMutex
     std::vector<id<MTLAccelerationStructure>> primitiveStructures;
     std::vector<uint32_t> structureOfPrototype; // prototype -> primitiveStructures index
     // Per primitive structure: the prototype key it was built for, and whether
@@ -779,7 +786,14 @@ struct MetalDevice::Impl {
     // `mirrored`: the buffers uploaded last are still bound (the slots of
     // the same bytes keep them).
     void uploadBuffers(bool keepGeometry, bool mirrored);
-    void uploadImages();
+    // Uploads the levels of each image that the scene and the device's view need
+    // (gpu::ChooseTextureLevels), in place of others it holds. `prepared`: for the
+    // scene on the device as it is, whose images stay when nothing changes.
+    bool uploadImages(SceneManager& scene, bool prepared, std::string* error);
+    // One load of them within `budget` bytes; `planned`: the bytes it chose.
+    gpu::TextureLoad loadImages(SceneManager& scene, bool prepared, uint64_t budget, uint64_t* planned,
+                                std::string* error);
+    gpu::TextureBudgetLimit textureLimit;
     // With `motionMode` (a blurring render, motion.overlay set) the deforming
     // prototypes' structures and the instance structure allow refits, and
     // keep what their refits need (motion). `sameInstances`: the instance
@@ -1127,9 +1141,10 @@ void MetalDevice::Impl::uploadBuffers(bool keepGeometry, bool mirrored)
 }
 
 // Uploads (or reuses) one image: values that are exactly k/255 (8-bit
-// data) are stored losslessly in 8 bits, other material images as half
-// floats and the environment as floats. Three channels are padded with a
-// zero alpha, matching lookups of absent channels. With sixteen
+// data) are stored losslessly in 8 bits, colours that are sRGB codes
+// (gpu_texture::Component::Srgb8) as those codes in the sRGB format, other
+// material images as half floats and the environment as floats. Three channels
+// are padded with a zero alpha, matching lookups of absent channels. With sixteen
 // (prism:materials:gpuTexturePrecision 16) the k/255 images that have mip
 // levels are stored in 16-bit UNORM instead: their level 0 stays exact, and
 // the filtered levels keep the filtered values (8 bits would round them to
@@ -1165,6 +1180,8 @@ static MTLPixelFormat PixelFormat(gpu_texture::Component component, int stored)
     switch (component) {
     case gpu_texture::Component::Unorm8:
         return stored == 1 ? MTLPixelFormatR8Unorm : stored == 2 ? MTLPixelFormatRG8Unorm : MTLPixelFormatRGBA8Unorm;
+    case gpu_texture::Component::Srgb8: // three or four channels
+        return MTLPixelFormatRGBA8Unorm_sRGB;
     case gpu_texture::Component::Unorm16:
         return stored == 1 ? MTLPixelFormatR16Unorm : stored == 2 ? MTLPixelFormatRG16Unorm : MTLPixelFormatRGBA16Unorm;
     case gpu_texture::Component::Float16:
@@ -1172,6 +1189,16 @@ static MTLPixelFormat PixelFormat(gpu_texture::Component component, int stored)
     default:
         return stored == 1 ? MTLPixelFormatR32Float : stored == 2 ? MTLPixelFormatRG32Float : MTLPixelFormatRGBA32Float;
     }
+}
+
+// The component of a texture PixelFormat made.
+static gpu_texture::Component ComponentOf(MTLPixelFormat format)
+{
+    for (auto component : {gpu_texture::Component::Unorm8, gpu_texture::Component::Srgb8,
+                           gpu_texture::Component::Unorm16, gpu_texture::Component::Float16})
+        for (int stored : {1, 2, 4})
+            if (PixelFormat(component, stored) == format) return component;
+    return gpu_texture::Component::Float32;
 }
 
 static id<MTLTexture> NewTexture(id<MTLDevice> device, gpu_texture::Component component, int width, int height,
@@ -1195,27 +1222,53 @@ static gpu_texture::Component StorageOf(bool quantized, float peak, bool floatPr
 
 // The storage of a GPU copy's texels, as on Vulkan: integer copies keep
 // their precision (16-bit sources stay 16-bit UNORM, exact, where their
-// float texels would be rounded to half); half and float copies follow the
-// rule above from the k/255 test of their texels (gpu_texture::kQuantized8)
-// and their peak.
+// float texels would be rounded to half, and sRGB codes stay codes); half and
+// float copies follow the rule above from the k/255 test of their texels
+// (gpu_texture::kQuantized8) and their peak.
 static gpu_texture::Component CopyStorage(gpu_texture::Header const& h, bool floatPrecision, bool sixteen)
 {
     const bool mips = h.width > 1 || h.height > 1;
     switch (h.component) {
     case gpu_texture::Component::Unorm8:
     case gpu_texture::Component::Unorm16:
+    case gpu_texture::Component::Srgb8:
         return floatPrecision ? gpu_texture::Component::Float32 : h.component;
     default:
         return StorageOf((h.flags & gpu_texture::kQuantized8) != 0, h.peak, floatPrecision, sixteen, mips);
     }
 }
 
-// Uploads float texels (level 0, reduced by `shift` halvings) in the storage
-// the rule above picks, with gpu_texture::BuildMipChain's levels.
-static id<MTLTexture> UploadPixels(id<MTLDevice> device, std::vector<float>& pixels, int width, int height,
-                                   int channels, bool floatPrecision, int shift, bool sixteen, bool alphaWeighted)
+// Uploads `count` levels from `first` on; `chain`: their texels, level `first` at its start.
+static void UploadLevels(id<MTLTexture> texture, gpu_texture::Header const& h, uint32_t first, uint32_t count,
+                         uint8_t const* chain)
 {
-    gpu::Downsample(pixels, width, height, channels, shift, alphaWeighted);
+    const size_t componentBytes = gpu_texture::ComponentBytes(h.component);
+    const size_t channels = h.channels, stored = channels == 3 ? 4 : channels;
+    std::vector<uint8_t> padded;
+    for (uint32_t l = first; l < first + count; ++l) {
+        gpu_texture::Level const& level = h.levels[l];
+        uint8_t const* texels = chain + (level.offset - h.levels[first].offset);
+        if (stored != channels) {
+            // Three channels padded with a zero fourth.
+            const size_t texelCount = size_t(level.width) * level.height, in = channels * componentBytes,
+                         out = stored * componentBytes;
+            padded.assign(texelCount * out, 0);
+            for (size_t p = 0; p < texelCount; ++p) std::memcpy(padded.data() + p * out, texels + p * in, in);
+            texels = padded.data();
+        }
+        [texture replaceRegion:MTLRegionMake2D(0, 0, level.width, level.height) mipmapLevel:l - first
+                     withBytes:texels bytesPerRow:NSUInteger(level.width) * stored * componentBytes];
+    }
+}
+
+// Uploads float texels (level 0 of the image) in the storage the rule above
+// picks, with gpu_texture::BuildMipChain's levels from `first` on: the levels of
+// a texture that is not loaded whole are those of the whole one. `srgbCodes`:
+// the texels are decoded sRGB codes and are stored as codes again.
+static id<MTLTexture> UploadPixels(id<MTLDevice> device, std::vector<float> const& pixels, int width, int height,
+                                   int channels, bool floatPrecision, uint32_t first, bool sixteen,
+                                   bool alphaWeighted, bool srgbCodes)
+{
     bool quantized = !floatPrecision;
     float peak = 0.0f;
     for (float v : pixels) {
@@ -1226,16 +1279,24 @@ static id<MTLTexture> UploadPixels(id<MTLDevice> device, std::vector<float>& pix
         if (std::isfinite(v)) peak = std::max(peak, std::abs(v));
     }
     const int stored = channels == 3 ? 4 : channels;
-    const int levels = int(gpu_texture::FullChainLevels(uint32_t(width), uint32_t(height)));
-    const gpu_texture::Component component = StorageOf(quantized, peak, floatPrecision, sixteen, levels > 1);
+    const uint32_t levels = gpu_texture::FullChainLevels(uint32_t(width), uint32_t(height));
+    const gpu_texture::Component component = srgbCodes ? gpu_texture::Component::Srgb8
+        : StorageOf(quantized, peak, floatPrecision, sixteen, levels > 1);
     const int componentBytes = int(gpu_texture::ComponentBytes(component));
-    id<MTLTexture> texture = NewTexture(device, component, width, height, stored, levels);
+    const gpu_texture::Header header =
+        gpu_texture::MakeHeader(uint32_t(width), uint32_t(height), uint32_t(stored), component, 0, 0.0f, 0);
+    first = std::min(first, levels - 1);
+    id<MTLTexture> texture = NewTexture(device, component, int(header.levels[first].width),
+                                        int(header.levels[first].height), stored, int(levels - first));
+    if (!texture) return nil;
     std::vector<uint8_t> staging(size_t(width) * height * stored * componentBytes);
     for (size_t p = 0; p < size_t(width) * height; ++p) {
         for (int c = 0; c < stored; ++c) {
             const float v = c < channels ? pixels[p * channels + c] : 0.0f;
             uint8_t* out = staging.data() + (p * stored + c) * componentBytes;
-            if (component == gpu_texture::Component::Unorm8) *out = uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+            if (component == gpu_texture::Component::Srgb8 && c < 3) *out = gpu_texture::LinearToSrgb8(v);
+            else if (component == gpu_texture::Component::Unorm8 || component == gpu_texture::Component::Srgb8)
+                *out = uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
             else if (component == gpu_texture::Component::Unorm16) {
                 const uint16_t u = uint16_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535.0f));
                 std::memcpy(out, &u, 2);
@@ -1244,42 +1305,46 @@ static id<MTLTexture> UploadPixels(id<MTLDevice> device, std::vector<float>& pix
             else std::memcpy(out, &v, 4);
         }
     }
-    if (levels == 1 || BlitMips()) {
-        [texture replaceRegion:MTLRegionMake2D(0, 0, NSUInteger(width), NSUInteger(height)) mipmapLevel:0
-                     withBytes:staging.data() bytesPerRow:NSUInteger(width * stored * componentBytes)];
+    // The blit filters the levels below the texture's first itself.
+    const uint32_t count = BlitMips() ? 1 : levels - first;
+    if (first == 0 && count == 1) {
+        UploadLevels(texture, header, 0, 1, staging.data());
         return texture;
     }
-    const gpu_texture::Header header =
-        gpu_texture::MakeHeader(uint32_t(width), uint32_t(height), uint32_t(stored), component, 0, 0.0f, 0);
     const std::vector<uint8_t> chain =
         gpu_texture::BuildMipChain(staging.data(), uint32_t(width), uint32_t(height), uint32_t(stored), component,
                                    alphaWeighted);
-    for (uint32_t l = 0; l < header.levelCount && l < uint32_t(levels); ++l) {
-        gpu_texture::Level const& level = header.levels[l];
-        [texture replaceRegion:MTLRegionMake2D(0, 0, level.width, level.height) mipmapLevel:l
-                     withBytes:chain.data() + level.offset
-                   bytesPerRow:NSUInteger(level.width) * stored * componentBytes];
-    }
+    UploadLevels(texture, header, first, count, chain.data() + header.levels[first].offset);
     return texture;
 }
 
-// Uploads an image from its GPU copy (gpu_file.h), without decoding the float
-// .tx.exr: the copy's stored mip chain when the image keeps the copy's
-// storage at full resolution (the chain is BuildMipChain's, as UploadPixels
-// builds it), else its level 0 through UploadPixels. Nil when the copy cannot
-// be read.
+// Uploads an image's levels from `first` on from its GPU copy (gpu_file.h),
+// without decoding the float .tx.exr: the copy's stored levels when the image
+// keeps the copy's storage (the chain is BuildMipChain's, as UploadPixels
+// builds it), else through UploadPixels. Nil when the copy cannot be read.
 static id<MTLTexture> UploadCopy(id<MTLDevice> device, std::filesystem::path const& path,
-                                 gpu_texture::Header const& h, bool floatPrecision, int shift, bool sixteen)
+                                 gpu_texture::Header const& h, bool floatPrecision, uint32_t first, bool sixteen)
 {
-    std::unique_ptr<uint8_t[]> payload(new (std::nothrow) uint8_t[size_t(h.payloadBytes)]);
-    std::string reason;
-    if (!payload || !gpu_texture::ReadLevels(path, h, 0, 1, payload.get(), &reason)) return nil;
     const int channels = int(h.channels), stored = channels == 3 ? 4 : channels;
     const gpu_texture::Component component = CopyStorage(h, floatPrecision, sixteen);
     const uint32_t levels = gpu_texture::FullChainLevels(h.width, h.height);
-    if (shift > 0 || component != h.component || h.levelCount != levels || (levels > 1 && BlitMips())) {
-        // Through float, as the .tx.exr holds the texels.
-        std::vector<float> pixels(size_t(h.width) * h.height * channels);
+    first = std::min(first, levels - 1);
+    const bool copied = component == h.component && h.levelCount == levels && (levels == 1 || !BlitMips());
+    const uint32_t begin = copied ? first : 0, count = copied ? levels - first : 1;
+    std::string reason;
+    std::unique_ptr<uint8_t[]> texels(new (std::nothrow) uint8_t[size_t(gpu_texture::LevelRangeBytes(h, begin, count))]);
+    if (!texels || !gpu_texture::ReadLevels(path, h, begin, count, texels.get(), &reason)) return nil;
+    if (copied) {
+        id<MTLTexture> texture = NewTexture(device, component, int(h.levels[first].width), int(h.levels[first].height),
+                                            stored, int(count));
+        if (texture) UploadLevels(texture, h, first, count, texels.get());
+        return texture;
+    }
+    // Through float, as the .tx.exr holds the texels.
+    std::vector<float> pixels(size_t(h.width) * h.height * channels);
+    if (h.component == gpu_texture::Component::Srgb8) {
+        gpu_texture::DecodeSrgb8(texels.get(), size_t(h.width) * h.height, h.channels, pixels.data());
+    } else {
         OIIO::TypeDesc type = OIIO::TypeDesc::FLOAT;
         switch (h.component) {
         case gpu_texture::Component::Unorm8: type = OIIO::TypeDesc::UINT8; break;
@@ -1287,71 +1352,90 @@ static id<MTLTexture> UploadCopy(id<MTLDevice> device, std::filesystem::path con
         case gpu_texture::Component::Float16: type = OIIO::TypeDesc::HALF; break;
         default: break;
         }
-        if (!OIIO::convert_pixel_values(type, payload.get(), OIIO::TypeDesc::FLOAT, pixels.data(), int(pixels.size())))
+        if (!OIIO::convert_pixel_values(type, texels.get(), OIIO::TypeDesc::FLOAT, pixels.data(), int(pixels.size())))
             return nil;
-        payload.reset();
-        return UploadPixels(device, pixels, int(h.width), int(h.height), channels, floatPrecision, shift, sixteen,
-                            h.flags & gpu_texture::kAlphaWeighted);
     }
-    if (levels > 1 &&
-        !gpu_texture::ReadLevels(path, h, 1, levels - 1, payload.get() + h.levels[1].offset, &reason))
-        return nil;
-    const size_t componentBytes = gpu_texture::ComponentBytes(component);
-    id<MTLTexture> texture = NewTexture(device, component, int(h.width), int(h.height), stored, int(levels));
-    std::vector<uint8_t> padded;
-    for (uint32_t l = 0; l < levels; ++l) {
-        gpu_texture::Level const& level = h.levels[l];
-        uint8_t const* texels = payload.get() + level.offset;
-        if (stored != channels) {
-            // Three channels padded with a zero fourth.
-            const size_t count = size_t(level.width) * level.height, in = channels * componentBytes,
-                         out = stored * componentBytes;
-            padded.assign(count * out, 0);
-            for (size_t p = 0; p < count; ++p) std::memcpy(padded.data() + p * out, texels + p * in, in);
-            texels = padded.data();
-        }
-        [texture replaceRegion:MTLRegionMake2D(0, 0, level.width, level.height) mipmapLevel:l
-                     withBytes:texels bytesPerRow:NSUInteger(level.width) * stored * componentBytes];
-    }
-    return texture;
+    texels.reset();
+    return UploadPixels(device, pixels, int(h.width), int(h.height), channels, floatPrecision, first, sixteen,
+                        h.flags & gpu_texture::kAlphaWeighted, component == gpu_texture::Component::Srgb8);
 }
 
-// Uploads one image: from its GPU copy when the cache has one, else from the
-// float .tx.exr. `withoutCopy` is set for a texture whose copy is missing
-// (prepared before a GPU device asked for copies, or evicted): the caller
-// writes it afterwards, off the upload's path.
-static id<MTLTexture> UploadImage(id<MTLDevice> device, prism::TextureService& service,
-                                  prism::TextureResource const& resource, bool floatPrecision, int shift,
-                                  bool sixteen, bool* withoutCopy, bool* fromCopy)
+// Where an image's texels come from and how its texture stores them.
+struct ImageSource {
+    std::filesystem::path copy;     // the GPU copy; empty: the float .tx.exr
+    gpu_texture::Header header{};   // of `copy`
+    bool srgbCodes = false;         // without a copy: the texels are sRGB codes
+    // The texture's; without a copy an estimate, as what the texels need is known
+    // once they are read.
+    gpu_texture::Component component = gpu_texture::Component::Float16;
+    // The cache has no copy (prepared before a GPU device asked for copies, or
+    // evicted): the caller writes it afterwards, off the upload's path.
+    bool missingCopy = false;
+};
+
+static ImageSource FindSource(prism::TextureService& service, prism::TextureResource const& resource,
+                              bool floatPrecision, bool sixteen)
 {
-    int width = resource.width(), height = resource.height();
+    ImageSource source;
     const int channels = std::clamp(resource.channels(), 1, 4);
     std::filesystem::path const& copy = resource.gpuCopyPath();
-    gpu_texture::Header header{};
-    if (CopiesEnabled() && !copy.empty() && gpu_texture::Read(copy, &header, nullptr, nullptr)) {
-        // At 16 bits, the 8-bit copies with mip levels come from their 16-bit
-        // sibling (TextureService::gpuImage writes it once).
-        std::string reason;
-        std::filesystem::path path = copy;
-        if (sixteen) {
-            path = service.gpuImage(resource, 16, &reason);
-            if (path != copy && (path.empty() || !gpu_texture::Read(path, &header, nullptr, &reason))) path.clear();
-        }
-        if (!path.empty() && int(header.width) == width && int(header.height) == height &&
-            int(header.channels) == channels) {
-            if (id<MTLTexture> texture = UploadCopy(device, path, header, floatPrecision, shift, sixteen)) {
-                *fromCopy = true;
-                return texture;
+    if (CopiesEnabled() && !copy.empty()) {
+        if (gpu_texture::Read(copy, &source.header, nullptr, nullptr)) {
+            // At 16 bits, the 8-bit copies with mip levels come from their 16-bit
+            // sibling (TextureService::gpuImage writes it once).
+            std::string reason;
+            source.copy = copy;
+            if (sixteen) {
+                source.copy = service.gpuImage(resource, 16, &reason);
+                if (source.copy != copy &&
+                    (source.copy.empty() || !gpu_texture::Read(source.copy, &source.header, nullptr, &reason)))
+                    source.copy.clear();
             }
+            if (!source.copy.empty() && int(source.header.width) == resource.width() &&
+                int(source.header.height) == resource.height() && int(source.header.channels) == channels) {
+                source.component = CopyStorage(source.header, floatPrecision, sixteen);
+                return source;
+            }
+            source.copy.clear();
+        } else {
+            source.missingCopy = true;
         }
-    } else if (CopiesEnabled() && !copy.empty()) {
-        *withoutCopy = true;
     }
+    // The component the copy has, from the attribute of the .tx.exr: the upload
+    // without the copy then stores the same texels.
+    auto const file = OIIO::ImageInput::open(Utf8(resource.preparedPath()));
+    const auto prepared = gpu_texture::Component(
+        file ? file->spec().get_int_attribute(gpu_texture::kComponentAttribute) : 0);
+    if (!file) OIIO::geterror(); // clear it
+    // At 16 bits, only an image of a single level keeps its codes, as its copy does.
+    const bool codes = !floatPrecision && (!sixteen || (resource.width() == 1 && resource.height() == 1));
+    source.srgbCodes = channels >= 3 && codes && prepared == gpu_texture::Component::Srgb8;
+    if (floatPrecision) source.component = gpu_texture::Component::Float32;
+    else if (source.srgbCodes) source.component = gpu_texture::Component::Srgb8;
+    else if (prepared == gpu_texture::Component::Unorm8)
+        source.component = sixteen ? gpu_texture::Component::Unorm16 : gpu_texture::Component::Unorm8;
+    return source;
+}
+
+// Uploads one image's levels from `first` on.
+static id<MTLTexture> UploadImage(id<MTLDevice> device, prism::TextureService& service,
+                                  prism::TextureResource const& resource, ImageSource const& source,
+                                  bool floatPrecision, uint32_t first, bool sixteen, bool* fromCopy)
+{
+    if (!source.copy.empty())
+        if (id<MTLTexture> texture = UploadCopy(device, source.copy, source.header, floatPrecision, first, sixteen)) {
+            *fromCopy = true;
+            return texture;
+        }
+    const int width = resource.width(), height = resource.height();
+    const int channels = std::clamp(resource.channels(), 1, 4);
     std::vector<float> pixels(size_t(width) * height * channels);
     if (!service.readPixels(resource, 0, 0, width, height, 0, channels, pixels.data()))
         std::fill(pixels.begin(), pixels.end(), 0.0f);
-    return UploadPixels(device, pixels, width, height, channels, floatPrecision, shift, sixteen,
-                        resource.alphaWeighted());
+    // A copy that cannot be read still tells what the texels are.
+    const bool srgbCodes = source.srgbCodes || source.component == gpu_texture::Component::Srgb8;
+    return UploadPixels(device, pixels, width, height, channels, floatPrecision, first, sixteen,
+                        resource.alphaWeighted(), srgbCodes);
 }
 
 void MetalDevice::Impl::writeCopies(std::vector<std::shared_ptr<const prism::TextureResource>> resources,
@@ -1371,103 +1455,190 @@ void MetalDevice::Impl::writeCopies(std::vector<std::shared_ptr<const prism::Tex
     });
 }
 
-void MetalDevice::Impl::uploadImages()
+bool MetalDevice::Impl::uploadImages(SceneManager& scene, bool prepared, std::string* error)
+{
+    const uint64_t budget = gpu::TextureBudget(device.recommendedMaxWorkingSetSize, scene.gpuTextureBudgetMiB);
+    auto load = [&](uint64_t within, uint64_t* planned) { return loadImages(scene, prepared, within, planned, error); };
+    auto retrying = [&](uint64_t within) {
+        std::cerr << "PrismRT Metal: out of GPU memory for the textures; loading them again within "
+                  << gpu::MemorySize(within) << '\n';
+        if (error) error->clear();
+    };
+    return textureLimit.run(&scene, scene.state, budget, load, retrying) == gpu::TextureLoad::Done;
+}
+
+gpu::TextureLoad MetalDevice::Impl::loadImages(SceneManager& scene, bool prepared, uint64_t budget,
+                                               uint64_t* planned, std::string* error)
 {
     GpuSceneData& d = *data;
-    images.assign(d.images.size(), nil);
-    std::vector<GpuImage> info(d.images.size());
-    std::vector<bool> floatPrecision(d.images.size(), false);
+    const size_t count = d.images.size();
+    std::vector<bool> floatPrecision(count, false);
     for (auto const& environment : d.environments)
-        if (environment.info.y != kImageNone && environment.info.y < d.images.size())
-            floatPrecision[environment.info.y] = true;
-    // Images beyond the memory budget are uploaded at lower resolutions.
-    // At 16-bit precision the k/255 images take 2 bytes per component; which
-    // ones are k/255 is known only once read, so every non-float one counts 2.
+        if (environment.info.y != kImageNone && environment.info.y < count) floatPrecision[environment.info.y] = true;
     // The reference texture filter reads the CPU's levels at 16 bits, as on
     // Vulkan: 8-bit storage would round the k/255 images' minified levels it
     // filters (0.5 stored as 127/255 or 128/255).
-    const bool sixteen = boundScene && (boundScene->gpuTextureFilter == prism::GpuTextureFilter::Reference ||
-                                        boundScene->gpuTexturePrecision == 16);
-    std::vector<gpu::ImageFootprint> footprints(d.images.size());
-    for (size_t i = 0; i < d.images.size(); ++i) {
-        const int channels = std::clamp(d.images[i]->channels(), 1, 4);
-        footprints[i] = {d.images[i]->width(), d.images[i]->height(), channels == 3 ? 4 : channels,
-                         floatPrecision[i] ? 4 : sixteen ? 2 : 1, floatPrecision[i]};
+    const bool sixteen =
+        scene.gpuTextureFilter == prism::GpuTextureFilter::Reference || scene.gpuTexturePrecision == 16;
+    auto service = prism::TextureService::Acquire();
+
+    // What is uploaded, and how the other images will be stored.
+    std::vector<CachedImage*> uploaded(count, nullptr);
+    for (size_t i = 0; i < count; ++i) {
+        auto const found = imageCache.find(d.images[i].get());
+        if (found != imageCache.end() && !found->second.resource.expired() && found->second.texture &&
+            found->second.floatPrecision == floatPrecision[i] && found->second.sixteen == sixteen)
+            uploaded[i] = &found->second;
     }
-    std::vector<int> shift = gpu::FitImages(footprints, gpu::TextureBudget(device.recommendedMaxWorkingSetSize, boundScene ? boundScene->gpuTextureBudgetMiB : 0));
-    size_t reduced = 0;
-    for (int s : shift) reduced += s > 0 ? 1 : 0;
+    std::vector<std::optional<ImageSource>> sources(count);
+    tbb::parallel_for(size_t(0), count, [&](size_t i) {
+        if (!uploaded[i]) sources[i] = FindSource(*service, *d.images[i], floatPrecision[i], sixteen);
+    });
+
+    gpu::DeviceImages stored;
+    stored.pinned = floatPrecision;
+    // From the texture size limit. Metal creates no 2D texture with a side over
+    // 16384 px (every Apple GPU with ray tracing): larger images are halved to fit it.
+    const std::vector<int> finest = gpu::FinestImageLevels(d, scene.textureSizeLimit);
+    stored.limit.assign(finest.begin(), finest.end());
+    size_t capped = 0;
+    for (size_t i = 0; i < count; ++i) {
+        stored.stored.push_back(
+            gpu::StoredImage(*d.images[i], uploaded[i] ? uploaded[i]->component : sources[i]->component));
+        stored.loaded.push_back(uploaded[i] ? uploaded[i]->level : gpu::kNoRequest);
+        const uint32_t largest = uint32_t(prism::FinestLevelWithin(d.images[i]->width(), d.images[i]->height(), 16384));
+        capped += largest > stored.limit[i] ? 1 : 0;
+        stored.limit[i] = std::max(stored.limit[i], largest);
+    }
+    if (capped && capped != reportedCappedImages) {
+        std::cerr << "PrismRT Metal: " << capped << " of " << count
+                  << " images uploaded at reduced resolution to fit the largest texture size (16384 px)\n";
+        reportedCappedImages = capped;
+    }
+    const gpu::SceneTextureLevels levels =
+        gpu::ChooseTextureLevels(scene, d.images, stored, view->camera ? &*view->camera : nullptr, budget, &view->plan);
+    *planned = levels.bytes;
+    const size_t reduced = levels.halved + levels.belowNeed;
     if (reduced && reduced != reportedReducedImages) {
-        std::cerr << "PrismRT Metal: " << reduced << " of " << d.images.size()
+        std::cerr << "PrismRT Metal: " << reduced << " of " << count
                   << " images uploaded at reduced resolution to fit GPU memory "
                      "(prism:materials:gpuTextureBudgetMiB)\n";
         reportedReducedImages = reduced;
     }
-    // Metal creates no 2D texture with a side over 16384 px (every Apple GPU
-    // with ray tracing): larger images are halved to fit it.
-    const size_t capped = gpu::CapImageDimension(footprints, shift, 16384);
-    if (capped && capped != reportedCappedImages) {
-        std::cerr << "PrismRT Metal: " << capped << " of " << d.images.size()
-                  << " images uploaded at reduced resolution to fit the largest texture size (16384 px)\n";
-        reportedCappedImages = capped;
-    }
+
     std::vector<size_t> missing;
-    for (size_t i = 0; i < d.images.size(); ++i) {
-        auto const& resource = d.images[i];
-        // w: the finest resident level. Metal uploads each image's whole
-        // chain (no streaming), so its level 0 is resident; the reference
-        // filter reads texels at levels counted from it.
-        info[i].info = {uint32_t(std::max(1, resource->width() >> shift[i])),
-                        uint32_t(std::max(1, resource->height() >> shift[i])),
-                        uint32_t(resource->channels()), 0u};
-        auto found = imageCache.find(resource.get());
-        if (found != imageCache.end() && !found->second.resource.expired() &&
-            found->second.floatPrecision == floatPrecision[i] && found->second.shift == shift[i] &&
-            found->second.sixteen == sixteen)
-            images[i] = found->second.texture;
-        else
-            missing.push_back(i);
-    }
-    // Drop superseded uploads before allocating their replacements.
-    for (size_t i : missing) imageCache.erase(d.images[i].get());
-    auto service = prism::TextureService::Acquire();
-    std::vector<char> withoutCopy(missing.size(), 0), fromCopy(missing.size(), 0);
-    tbb::parallel_for(size_t(0), missing.size(), [&](size_t m) {
-        @autoreleasepool {
-            const size_t i = missing[m];
-            bool without = false, copied = false;
-            images[i] = UploadImage(device, *service, *d.images[i], floatPrecision[i], shift[i], sixteen, &without,
-                                    &copied);
-            withoutCopy[m] = without;
-            fromCopy[m] = copied;
-        }
-    });
-    std::vector<std::shared_ptr<const prism::TextureResource>> uncopied;
-    for (size_t m = 0; m < missing.size(); ++m)
-        if (withoutCopy[m]) uncopied.push_back(d.images[missing[m]]);
-    writeCopies(std::move(uncopied), std::move(service), sixteen);
-    if (!missing.empty() && BlitMips()) {
-        id<MTLCommandBuffer> commands = [queue commandBuffer];
-        id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+    for (size_t i = 0; i < count; ++i)
+        if (!uploaded[i] || uploaded[i]->level != levels.finest[i]) missing.push_back(i);
+    uint64_t uploadedNow = 0;
+    std::atomic<bool> stopped{false}; // an image kept the texture of another view
+    if (!prepared || !missing.empty()) {
+        // Drop images no longer referenced by any live resource.
+        for (auto it = imageCache.begin(); it != imageCache.end();)
+            it = it->second.resource.expired() ? imageCache.erase(it) : std::next(it);
+        // An image keeps its texture until its own replacement is loaded, so that the
+        // device can render whenever a stop ends the load: no command buffer uses the
+        // textures (each was waited for). Those that get smaller come first: no more
+        // memory is held meanwhile than before or after.
+        images.assign(count, nil);
+        std::vector<uint32_t> held = levels.finest;
+        for (size_t i = 0; i < count; ++i)
+            if (uploaded[i]) {
+                images[i] = uploaded[i]->texture;
+                held[i] = uploaded[i]->level;
+            }
+        readResources = nil;
+        const auto growing = std::stable_partition(missing.begin(), missing.end(), [&](size_t i) {
+            return uploaded[i] && uploaded[i]->level < levels.finest[i];
+        });
+        std::vector<char> fromCopy(missing.size(), 0), loaded(missing.size(), 0);
+        std::atomic<bool> full{false};
+        auto load = [&](size_t m) {
+            @autoreleasepool {
+                const size_t i = missing[m];
+                if (full) return;
+                if (uploaded[i]) {
+                    if (stopped || view->StopRequested()) {
+                        stopped = true;
+                        return;
+                    }
+                    uploaded[i]->texture = images[i] = nil;
+                }
+                bool copied = false;
+                if (!sources[i]) sources[i] = FindSource(*service, *d.images[i], floatPrecision[i], sixteen);
+                images[i] = UploadImage(device, *service, *d.images[i], *sources[i], floatPrecision[i],
+                                        levels.finest[i], sixteen, &copied);
+                fromCopy[m] = copied;
+                held[i] = levels.finest[i];
+                loaded[m] = images[i] != nil;
+                if (!images[i]) full = true;
+            }
+        };
+        const size_t shrinking = size_t(growing - missing.begin());
+        tbb::parallel_for(size_t(0), shrinking, load);
+        tbb::parallel_for(shrinking, missing.size(), load);
+        std::optional<size_t> refused;
+        for (size_t m = 0; m < missing.size(); ++m)
+            if (!images[missing[m]]) refused = missing[m];
+        std::vector<size_t> replaced;
+        for (size_t m = 0; m < missing.size(); ++m)
+            if (loaded[m]) replaced.push_back(missing[m]);
+        missing.swap(replaced);
+        std::vector<std::shared_ptr<const prism::TextureResource>> uncopied;
         for (size_t i : missing)
-            if (images[i].mipmapLevelCount > 1) [blit generateMipmapsForTexture:images[i]];
-        [blit endEncoding];
-        [commands commit];
-        [commands waitUntilCompleted];
+            if (sources[i]->missingCopy) uncopied.push_back(d.images[i]);
+        writeCopies(std::move(uncopied), std::move(service), sixteen);
+        if (!missing.empty() && BlitMips()) {
+            id<MTLCommandBuffer> commands = [queue commandBuffer];
+            id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+            for (size_t i : missing)
+                if (images[i].mipmapLevelCount > 1) [blit generateMipmapsForTexture:images[i]];
+            [blit endEncoding];
+            [commands commit];
+            [commands waitUntilCompleted];
+        }
+        for (size_t i : missing) {
+            imageCache[d.images[i].get()] = {d.images[i], images[i], floatPrecision[i], levels.finest[i], sixteen,
+                                             ComponentOf(images[i].pixelFormat)};
+            uploadedNow += images[i].allocatedSize;
+        }
+        if (refused) {
+            if (error)
+                *error = gpu::AllocationError(std::format("texture {} ({}x{}) could not be created", *refused,
+                                                          d.images[*refused]->width(), d.images[*refused]->height()), 0);
+            return gpu::TextureLoad::NoMemory;
+        }
+        std::vector<GpuImage> info(count);
+        for (size_t i = 0; i < count; ++i) {
+            const uint32_t width = stored.stored[i].width, height = stored.stored[i].height;
+            info[i].info = {width, height, uint32_t(d.images[i]->channels()),
+                            gpu::LoadedSize(width, height, held[i])};
+        }
+        setBuffer(kSlotImages, buffer(info.data(), Bytes(info)));
+        if (prepared) writeHeap();
+        if (Verbose()) {
+            size_t bytes = 0;
+            for (id<MTLTexture> t : images) bytes += t.allocatedSize;
+            const size_t copied = size_t(std::count(fromCopy.begin(), fromCopy.end(), 1));
+            std::cerr << std::format("PrismRT Metal: {} images ({} uploaded, {} from GPU copies), {:.0f} MiB{}\n",
+                                     count, missing.size(), copied, bytes / 1048576.0,
+                                     levels.planned ? ", levels for the view" : "");
+        }
     }
-    // Drop images no longer referenced by any live resource.
-    for (auto it = imageCache.begin(); it != imageCache.end();)
-        it = it->second.resource.expired() ? imageCache.erase(it) : std::next(it);
-    for (size_t i : missing)
-        if (images[i]) imageCache[d.images[i].get()] = {d.images[i], images[i], floatPrecision[i], shift[i], sixteen};
-    setBuffer(kSlotImages, buffer(info.data(), Bytes(info)));
-    if (Verbose()) {
-        size_t bytes = 0;
-        for (id<MTLTexture> t : images) bytes += t.allocatedSize;
-        const size_t copied = size_t(std::count(fromCopy.begin(), fromCopy.end(), 1));
-        std::cerr << std::format("PrismRT Metal: {} images ({} uploaded, {} from GPU copies), {:.0f} MiB\n",
-                                 images.size(), missing.size(), copied, bytes / 1048576.0);
+    if (stopped) view->Stopped(scene);
+    else view->Loaded(scene, levels.planned);
+    std::lock_guard lock(streamingMutex);
+    streaming.active = levels.planned;
+    streaming.budgetBytes = budget;
+    streaming.residentBytes = levels.bytes;
+    streaming.imageBytes = 0;
+    for (id<MTLTexture> t : images) streaming.imageBytes += t.allocatedSize;
+    streaming.images = streaming.requested = levels.planned ? uint32_t(count) : 0u;
+    streaming.belowRequested = levels.planned ? levels.belowNeed : 0u;
+    if (levels.planned) {
+        streaming.uploads += missing.size();
+        streaming.uploadedBytes += uploadedNow;
     }
+    return gpu::TextureLoad::Done;
 }
 
 static id<MTLAccelerationStructure> BuildStructure(MetalDevice::Impl& impl,
@@ -1994,7 +2165,7 @@ bool MetalDevice::Impl::buildPipeline(std::string* error, bool keep)
     // The kernel features the scene may use (kernel_features.h): the others are
     // compiled out, so a kernel carries no code of features it cannot reach. An
     // edit that turns one on (a light added, a cutout material) builds it again.
-    const uint32_t features = gpu::SceneKernelFeatures(*data, code, /*textureFeedback=*/false) |
+    const uint32_t features = gpu::SceneKernelFeatures(*data, code, /*minLevel=*/true) |
         gpu::ForcedKernelFeatures();
     // The same generated code and features keep their pipelines (the light AOV
     // variant's too). An edit of material arguments makes new code with the
@@ -2958,7 +3129,8 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
         if (error) *error = DeviceLostError();
         return false;
     }
-    if (boundScene == &scene && !dirty.load() && pipeline) return true;
+    const bool prepared = boundScene == &scene && !dirty.load() && pipeline;
+    if (prepared && !view->pending) return true;
     if (failedScene == &scene && !dirty.load()) {
         if (error) *error = failedError;
         return false;
@@ -2967,7 +3139,11 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     failedShaders = false;
     std::string reason;
     try {
-        if (moveInstances(scene) || prepareScene(scene, &reason)) return true;
+        if (prepared || moveInstances(scene)) {
+            if (!view->pending || uploadImages(scene, /*prepared=*/true, &reason)) return true;
+        } else if (prepareScene(scene, &reason)) {
+            return true;
+        }
     } catch (std::exception const& failure) {
         reason = failure.what();
     }
@@ -3053,15 +3229,7 @@ bool MetalDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     totalBuffersKept += keptBuffers;
     if (!sameGeometry) ++totalGeometryUploads;
     auto const t3 = Clock::now();
-    uploadImages();
-    for (size_t i = 0; i < images.size(); ++i)
-        if (!images[i]) {
-            // Out of memory (uploadImages caps the size): the CPU renders the scene.
-            if (error)
-                *error = gpu::AllocationError(std::format("texture {} ({}x{}) could not be created", i,
-                                                          data->images[i]->width(), data->images[i]->height()), 0);
-            return false;
-        }
+    if (!uploadImages(scene, /*prepared=*/false, error)) return false;
     if (!uploadVolumes(error)) return false;
     auto const t4 = Clock::now();
     if (!buildAccelerationStructures(sameGeometry, error, false, sameInstances)) return false;
@@ -3276,8 +3444,7 @@ bool MetalDevice::Impl::run(GpuFrame const& work, uint32_t threads, double* gpuS
             // every dispatch: this is safe because each waits for its command
             // buffer to complete (below) before the next one writes it.
             if (calls) {
-                // The table takes the texture feedback entry, which Metal
-                // never binds (no texture streaming).
+                // The table takes an entry that has no buffer.
                 if (buffers[metal::MaterialFunctionTableSlot()]) {
                     [encoder endEncoding];
                     if (error) *error = "Metal: the material function table's argument buffer entry is in use";
@@ -3396,6 +3563,7 @@ std::unique_ptr<MetalDevice> MetalDevice::Create(std::unique_ptr<RenderDevice> c
 MetalDevice::MetalDevice(std::unique_ptr<Impl> impl, std::unique_ptr<RenderDevice> cpu)
     : m_impl(std::move(impl)), m_cpu(std::move(cpu))
 {
+    m_impl->view = &m_textureView;
 }
 MetalDevice::~MetalDevice() = default;
 
@@ -3480,6 +3648,7 @@ bool MetalDevice::LostDuringWork(SceneManager& scene, bool lostBefore)
 
 std::vector<float> MetalDevice::RenderImage(SceneManager& scene, ImageRequest const& request)
 {
+    SetRequestView(scene, request);
     if (RendersOnCpu(scene)) return m_cpu->RenderImage(scene, request);
     const bool lostBefore = m_impl->lost.load();
     try {
@@ -3494,6 +3663,7 @@ void MetalDevice::RenderPass(SceneManager& scene, PassRequest const& request)
 {
     m_restartAccumulation.store(false);
     const bool traces = request.traceColor || (request.tracePrimary && request.resolvePrimary);
+    if (request.traceColor) SetRequestView(scene, request);
     if (traces && RendersOnCpu(scene)) return m_cpu->RenderPass(scene, request);
     const bool lostBefore = m_impl->lost.load();
     try {
@@ -3532,6 +3702,7 @@ bool MetalDevice::RenderPreview(SceneManager& scene, PreviewRequest const& reque
         request.card->refused = true;
         return false;
     };
+    SetRequestView(scene, request);
     if (RendersOnCpu(scene)) return onCpu();
     const bool lostBefore = m_impl->lost.load();
     bool rendered = false;
@@ -3567,7 +3738,7 @@ void MetalDevice::PrepareAhead(SceneManager& scene)
     const auto code = m_impl->layoutCode(data.mdlMaterials, /*track=*/false, nullptr);
     if (!code->success) return;
     gpu::ApplyMdlShaderCode(data, *code);
-    const uint32_t features = gpu::SceneKernelFeatures(data, *code, /*textureFeedback=*/false) |
+    const uint32_t features = gpu::SceneKernelFeatures(data, *code, /*minLevel=*/true) |
         gpu::ForcedKernelFeatures();
     std::string error;
     id<MTLComputePipelineState> state = nil;
@@ -3576,13 +3747,13 @@ void MetalDevice::PrepareAhead(SceneManager& scene)
         m_impl->compileLayout(*code, features, true, &state, nullptr, &error);
 }
 
-bool MetalDevice::SettleTextures(SceneManager& scene, PassRequest const& request)
-{
-    if (RendersOnCpu(scene)) return false;
-    return GpuRenderDevice::SettleTextures(scene, request);
-}
-
 void MetalDevice::CancelPreparation() { m_cpu->CancelPreparation(); }
+
+TextureStreamingStats MetalDevice::TextureStreaming() const
+{
+    std::lock_guard lock(m_impl->streamingMutex);
+    return m_impl->streaming;
+}
 
 AccelerationStats MetalDevice::Acceleration() const
 {

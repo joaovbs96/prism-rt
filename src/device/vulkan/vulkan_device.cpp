@@ -95,16 +95,10 @@ std::string PipelineCacheTag(VkPhysicalDeviceProperties const& properties)
 
 } // namespace
 
-// Texture streaming (texture_streaming.h): the device can stream; a scene
-// streams when its textureStreaming setting is on too (off uploads whole
-// textures, reduced to fit the budget). The setting resolves the flag, the
-// render setting and PRISM_GPU_TEXTURE_STREAMING in the front ends.
-bool StreamingEnabled() { return GpuCopiesEnabled(); }
-
-// Before a scene arrives: scenes stream unless the environment default
-// (PRISM_GPU_TEXTURE_STREAMING=0) turns streaming off; a scene that differs
-// only costs a recompile or early uploads.
-bool StreamingExpected() { return StreamingEnabled() && prism::EnvironmentDefaults().textureStreaming; }
+// Before a scene arrives: textures are planned for the view unless the
+// environment default (PRISM_GPU_TEXTURE_STREAMING=0) says otherwise; a scene
+// that differs only costs early uploads.
+bool PlanExpected() { return prism::EnvironmentDefaults().textureStreaming; }
 
 const char* ResultText(VkResult result)
 {
@@ -211,11 +205,6 @@ void VulkanDevice::Impl::detach()
         earlyQueue.clear();
     }
     earlyChanged.notify_all();
-    {
-        std::lock_guard lock(streaming.mutex);
-        streaming.stop = true;
-    }
-    streaming.changed.notify_all();
 }
 
 VulkanDevice::Impl::~Impl()
@@ -241,7 +230,6 @@ VulkanDevice::Impl::~Impl()
     if (earlyWorker.joinable()) earlyWorker.join();
     joinAovSpirv(nullptr);
     kernelWorkers.Join(nullptr);
-    if (streaming.worker.joinable()) streaming.worker.join();
 #if PRISM_HAS_VK_OIDN
     phase("vulkan.destroy.denoiser");
     // A frontend may still hold the denoiser (the delegate's denoise jobs):
@@ -278,13 +266,8 @@ VulkanDevice::Impl::~Impl()
     // Device memory first (images, buffers, structures): a device created
     // meanwhile waits for it (WaitForReleasedMemory), not for the compiles.
     phase("vulkan.destroy.images");
-    for (auto& ready : streaming.ready) destroyImage(ready.image);
-    streaming.ready.clear();
-    for (auto& readback : streaming.readback) destroyBuffer(readback);
     destroyBuffer(costBuffer);
     releaseVolumes();
-    if (streaming.fence) vkDestroyFence(device, streaming.fence, nullptr);
-    if (streaming.pool) vkDestroyCommandPool(device, streaming.pool, nullptr);
     for (auto& [path, early] : earlyImages) destroyImage(early.image);
     earlyImages.clear();
     if (earlyFence) vkDestroyFence(device, earlyFence, nullptr);
@@ -583,10 +566,18 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     features.features.samplerAnisotropy = VK_TRUE;
     features.pNext = &vulkan12;
     {
-        // The preview filter's 64-bit integers
-        // (shaders/gpu/vulkan/preview_filter.hlsl); without them the host filters.
         VkPhysicalDeviceFeatures supported{};
         vkGetPhysicalDeviceFeatures(physical, &supported);
+        // The finest level of a texture lookup; without it the shaders widen the
+        // footprint instead (gpu_image_sample_unbounded). So they do on software
+        // drivers, whose lookups with a finest level show seams where a texture
+        // repeats. PRISM_VULKAN_SAMPLER_MIN_LEVEL=0 or 1 chooses (tests).
+        const char* minLevel = std::getenv("PRISM_VULKAN_SAMPLER_MIN_LEVEL");
+        const bool wanted = minLevel && *minLevel ? std::string_view(minLevel) != "0" : !softwareDevice;
+        samplerMinLevel = supported.shaderResourceMinLod && wanted;
+        features.features.shaderResourceMinLod = samplerMinLevel ? VK_TRUE : VK_FALSE;
+        // The preview filter's 64-bit integers
+        // (shaders/gpu/vulkan/preview_filter.hlsl); without them the host filters.
         if (supported.shaderInt64) {
             features.features.shaderInt64 = VK_TRUE;
         } else {
@@ -809,6 +800,7 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
         speculation->policy = PlannerPolicySetting(rayTracing.pipeline);
         speculation->notes = varyingEmitters;
         speculation->reorderSupported = rayTracing.reorder;
+        speculation->minLevel = samplerMinLevel;
     }
     // The renderer's notes (varying emitters, material traits, the scene's
     // outlook), those made before this device included.
@@ -834,18 +826,14 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
             VK_FORMAT_FEATURE_BLIT_DST_BIT;
         return (properties.optimalTilingFeatures & needed) == needed;
     };
+    const char* srgbFormats = std::getenv("PRISM_VULKAN_SRGB_TEXTURES");
+    srgbTextures = !softwareDevice || (srgbFormats && std::string_view(srgbFormats) == "1");
     unorm16Filterable = filterable(VK_FORMAT_R16_UNORM) && filterable(VK_FORMAT_R16G16_UNORM) &&
         filterable(VK_FORMAT_R16G16B16A16_UNORM);
-    // Texture streaming: its own command pool and fence, and a worker that
-    // waits for the first streaming scene.
-    vkCreateCommandPool(device, &poolInfo, nullptr, &streaming.pool);
-    vkCreateFence(device, &fenceInfo, nullptr, &streaming.fence);
-    if (streaming.pool && streaming.fence) streaming.worker = std::thread([this] { streamLoop(); });
-    // Streamed scenes upload only small mip tails at scene setup, so early
-    // full-resolution uploads would only cost memory: they run when
-    // streaming is disabled.
+    // A scene over the budget loads only the levels its view needs, so early
+    // full-resolution uploads could be wasted: they run when no plan is expected.
     const char* early = std::getenv("PRISM_VULKAN_EARLY_IMAGES");
-    if (GpuCopiesEnabled() && !StreamingExpected() && !(early && std::string_view(early) == "0")) {
+    if (GpuCopiesEnabled() && !PlanExpected() && !(early && std::string_view(early) == "0")) {
         const uint64_t deviceLocal =
             memoryProperties.memoryHeaps[vulkan::LargestDeviceLocalHeap(memoryProperties)].size;
         earlyBudget = gpu::TextureBudget(deviceLocal, initialTextureBudgetMiB);
@@ -1001,13 +989,6 @@ void VulkanDevice::Impl::releaseScene()
         std::lock_guard lock(queueMutex);
         vkDeviceWaitIdle(device);
     }
-    {
-        std::lock_guard lock(streaming.mutex);
-        streaming.active = false;
-        streaming.sources.clear();
-        for (auto& ready : streaming.ready) destroyImage(ready.image);
-        streaming.ready.clear();
-    }
     releaseMotion();
     const size_t triangles = data ? data->triangleCount() : 0;
     const size_t structures = bottomLevel.size() + partLevel.size() + (topLevel.handle ? 1 : 0);
@@ -1035,10 +1016,10 @@ void VulkanDevice::Impl::releaseScene()
         residentPaths.clear();
     }
     // The scene's slots; the render buffers (frame, pixel list, RNG, output,
-    // accumulation, texture feedback) stay for the next scene.
+    // accumulation) stay for the next scene.
     for (int slot = 0; slot < int(kSlotCount); ++slot) {
         if (slot == kSlotAccel || slot == kSlotFrame || slot == kSlotPixels || slot == kSlotRng ||
-            slot == kSlotOutput || slot == kSlotAccumulation || slot == kSlotTextureFeedback)
+            slot == kSlotOutput || slot == kSlotAccumulation)
             continue;
         bufferBytes += buffers[slot].buffer ? buffers[slot].size : 0;
         destroyBuffer(buffers[slot]);
@@ -1065,7 +1046,8 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     // After a GPU timeout or a lost device the scene renders on the CPU
     // (RendersOnCpu), without being converted for a device that runs nothing.
     if (unusable(error)) return false;
-    if (boundScene == &scene && !dirty.load() && pipeline && (!interim || interimAllowed)) return true;
+    const bool current = boundScene == &scene && !dirty.load() && pipeline && (!interim || interimAllowed);
+    if (current && !viewPending) return true;
     if (failedScene == &scene && !dirty.load()) {
         if (error) *error = failedError;
         return false;
@@ -1081,7 +1063,8 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     std::string reason;
     bool prepared = false;
     try {
-        prepared = moveInstances(scene) || prepareScene(scene, &reason);
+        prepared = current ? loadView(scene, &reason)
+            : moveInstances(scene) ? !viewPending || loadView(scene, &reason) : prepareScene(scene, &reason);
     } catch (std::bad_alloc const&) {
         reason = "out of host memory while preparing the scene for the GPU";
     } catch (std::exception const& e) {
@@ -1117,10 +1100,7 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
 
 bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
 {
-    // Streaming stops while the scene's images change (and resumes for a
-    // scene that streams).
-    pauseStreaming();
-    streamScene = StreamingEnabled() && scene.textureStreaming;
+    sceneTextureSizeLimit = scene.textureSizeLimit;
     sceneTextureBudgetMiB = scene.gpuTextureBudgetMiB;
     // The reference texture filter reads the CPU's levels at 16 bits: 8-bit
     // storage would round the k/255 images' minified levels it filters.
@@ -1376,8 +1356,7 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     }
     auto const uploaded = Clock::now();
     beginPhase("vulkan.prepare.images");
-    if (!uploadImages(error) || stop()) return fail();
-    if (!createFeedbackBuffers(streaming.sources.empty() ? 0u : uint32_t(d.images.size()), error)) return fail();
+    if (!uploadImages(scene, nullptr, error) || stop()) return fail();
     auto const imaged = Clock::now();
     beginPhase("vulkan.prepare.acceleration");
     progress::SetTotal(Phase::Upload, 0);
@@ -1404,11 +1383,6 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     if (compile) notePlanOutcome();
     if (!writeDescriptors(error)) return fail();
     buffersMirrored = true;
-    {
-        std::lock_guard lock(streaming.mutex);
-        streaming.active = !streaming.sources.empty();
-    }
-    if (streaming.active) resumeStreaming();
     prism::load_profile::Mark("vulkan.scene",
         std::format("total_s={:.3f} gpu_scene_s={:.3f} mdl_code_s={:.3f} buffers_s={:.3f} images_s={:.3f} "
                     "acceleration_s={:.3f} shader_wait_s={:.3f} images={} geometry_kept={} structures_kept={} "
@@ -1433,6 +1407,20 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     return true;
 }
 
+bool VulkanDevice::Impl::loadView(SceneManager& scene, std::string* error)
+{
+    {
+        std::lock_guard lock(queueMutex);
+        vkDeviceWaitIdle(device);
+    }
+    progress::Scope uploadPhase(Phase::Upload);
+    bool changed = false;
+    // The images it replaces are freed first: the descriptors are written again
+    // before anything renders, and a failure releases the scene.
+    return uploadImages(scene, &changed, error) &&
+        (!changed || (flushUploads(error) && writeDescriptors(error)));
+}
+
 bool VulkanDevice::Impl::moveInstances(SceneManager& scene)
 {
     // The geometry, materials, images and bottom levels stay: the moved
@@ -1450,7 +1438,6 @@ bool VulkanDevice::Impl::moveInstances(SceneManager& scene)
     dirty = false;
     boundScene = &scene;
     boundState = 0;
-    pauseStreaming();
     {
         std::lock_guard lock(queueMutex);
         vkDeviceWaitIdle(device);
@@ -1512,11 +1499,6 @@ bool VulkanDevice::Impl::moveInstances(SceneManager& scene)
         ok = ok && flushUploads(&error);
     }
     ok = ok && buildAccelerationStructures(true, &error) && writeDescriptors(&error);
-    {
-        std::lock_guard lock(streaming.mutex);
-        streaming.active = !streaming.sources.empty();
-    }
-    if (streaming.active) resumeStreaming();
     if (!ok) {
         // prepareScene converts the scene again, its geometry included.
         geometryCurrent = false;
@@ -1704,7 +1686,7 @@ bool VulkanDevice::RendersOnCpu(SceneManager& scene)
 {
     std::lock_guard lock(m_renderMutex);
     std::string error;
-    if (m_impl->ensureScene(scene, &error)) {
+    if (PrepareScene(scene, &error)) {
         if (!m_cpuReason.empty()) progress::Device("vulkan: " + m_impl->name);
         std::lock_guard reasonLock(m_cpuReasonMutex);
         m_cpuReason.clear();
@@ -1755,6 +1737,7 @@ std::vector<float> VulkanDevice::RenderImage(SceneManager& scene, ImageRequest c
 {
     // An image is the same whatever the compile timing (AllowInterimLayout).
     m_impl->interimAllowed.store(false);
+    SetRequestView(scene, request);
     if (RendersOnCpu(scene)) return m_cpu.RenderImage(scene, request);
     const bool lostBefore = m_impl->lost.load();
     try {
@@ -1769,6 +1752,7 @@ void VulkanDevice::RenderPass(SceneManager& scene, PassRequest const& request)
 {
     m_restartAccumulation.store(false);
     const bool traces = request.traceColor || (request.tracePrimary && request.resolvePrimary);
+    if (request.traceColor) SetRequestView(scene, request);
     if (traces && RendersOnCpu(scene)) return m_cpu.RenderPass(scene, request);
     if (request.traceColor) TakeBackgroundKernel();
     const bool lostBefore = m_impl->lost.load();
@@ -1793,6 +1777,7 @@ bool VulkanDevice::KeepsPreviews() const
 
 bool VulkanDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)
 {
+    SetRequestView(scene, request);
     if (request.card && RendersOnCpu(scene)) {
         request.card->reason = "the scene renders on the CPU";
         request.card->refused = true;
@@ -1854,19 +1839,6 @@ void VulkanDevice::CancelPreparation()
     m_cpu.CancelPreparation();
 }
 
-bool VulkanDevice::AccumulationOutdated(SceneManager& scene)
-{
-    std::lock_guard lock(m_renderMutex);
-    if (m_impl->boundScene != &scene || m_impl->dirty.load()) return false;
-    return m_impl->accumulationOutdated();
-}
-
-bool VulkanDevice::SettleTextures(SceneManager& scene, PassRequest const& request)
-{
-    if (RendersOnCpu(scene)) return false;
-    return GpuRenderDevice::SettleTextures(scene, request);
-}
-
 TextureStreamingStats VulkanDevice::TextureStreaming() const { return m_impl->streamingStats(); }
 
 AccelerationStats VulkanDevice::Acceleration() const
@@ -1890,32 +1862,22 @@ prism::material::PlanCounts VulkanDevice::MaterialPlan() const
     std::lock_guard lock(m_impl->planCountsMutex);
     return m_impl->planCounts;
 }
-void VulkanDevice::BeginWork(uint32_t mode, int sample) { m_impl->beginWork(mode, sample); }
-bool VulkanDevice::StreamsTextures() const { return m_impl->streaming.active; }
-bool VulkanDevice::SettleResidency() { return m_impl->settleResidency(); }
-void VulkanDevice::FullFeedback(bool full)
-{
-    std::lock_guard lock(m_impl->streaming.mutex);
-    m_impl->streaming.fullFeedback = full;
-    // A settle plans its view afresh: a hold left by an earlier settle that
-    // a stop ended before its pass does not freeze it.
-    if (full) m_impl->streaming.hold = false;
-}
-void VulkanDevice::KeepFeedback()
-{
-    std::lock_guard lock(m_impl->streaming.mutex);
-    m_impl->streaming.keepFeedback = m_impl->streaming.active;
-}
-void VulkanDevice::HoldResidency(int sample)
-{
-    std::lock_guard lock(m_impl->streaming.mutex);
-    m_impl->streaming.hold = m_impl->streaming.active;
-    m_impl->streaming.holdSample = sample;
-}
-
 bool VulkanDevice::Unusable() const { return m_impl->unusable(nullptr); }
 
-bool VulkanDevice::PrepareScene(SceneManager& scene, std::string* error) { return m_impl->ensureScene(scene, error); }
+bool VulkanDevice::PrepareScene(SceneManager& scene, std::string* error)
+{
+    m_impl->viewCamera = m_textureView.camera;
+    m_impl->viewPending = m_textureView.pending;
+    m_impl->viewChosen = m_impl->viewStopped = false;
+    m_impl->viewStop = m_textureView.stop;
+    const bool prepared = m_impl->ensureScene(scene, error);
+    m_impl->viewStop = nullptr;
+    if (!prepared) return false;
+    // Not after a move of instances alone: the view is then prepared again at rest.
+    if (m_impl->viewStopped) m_textureView.Stopped(scene);
+    else if (m_impl->viewChosen) m_textureView.Loaded(scene, m_impl->viewPlanned);
+    return true;
+}
 bool VulkanDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer, double time,
                               std::string* error)
 {

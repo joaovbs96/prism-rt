@@ -77,6 +77,9 @@ struct EnvironmentSettings {
     // PRISM_PREVIEW_HOLD_MS, 0-2000; -1 when unset (prism:preview:holdMs).
     int previewHoldMs = -1;
     int denoiseMemoryBudgetMiB = kDenoiseMemoryBudgetMiB;  // PRISM_DENOISE_MEMORY_BUDGET_MIB; 0: no limit
+    int textureSizeLimit = kTextureSizeLimit;            // PRISM_TEXTURE_SIZE_LIMIT, in texels; 0: no limit
+    // PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT (the Hydra delegate's interactive hosts); 0: textureSizeLimit's.
+    int viewportTextureSizeLimit = 0;
 };
 
 // Hardware threads a CPU pass leaves free at most (prism:device:cpuReservedThreads).
@@ -150,10 +153,11 @@ inline const char* PixelFilterName(PixelFilter filter)
 inline constexpr int kMaxSubdivisionLevel = 6;
 // The smallest explicit GPU texture budget.
 inline constexpr int kMinGpuTextureBudgetMiB = 64;
-// Bits per component of the GPU images whose texels are all k/255 and that
-// have mip levels (prism:materials:gpuTexturePrecision): 8 stores them in 8-bit
-// UNORM, which rounds their filtered levels to k/255; 16 keeps those levels
-// exact to 1/65535 at twice the memory.
+// Bits per component of the GPU images that have mip levels and whose texels
+// are all k/255 or 8-bit sRGB codes (prism:materials:gpuTexturePrecision): 8
+// stores them in 8 bits (UNORM or the sRGB format), which rounds their filtered
+// levels to a code; 16 takes twice the memory: k/255 images in 16-bit UNORM,
+// whose levels are exact to 1/65535, and the decoded sRGB codes as half floats.
 inline bool ValidGpuTexturePrecision(long long bits) { return bits == 8 || bits == 16; }
 
 inline int ClampSubdivisionLevel(int level) { return std::clamp(level, 0, kMaxSubdivisionLevel); }
@@ -166,6 +170,9 @@ inline int ClampGpuTextureBudgetMiB(long long mib)
 {
     return mib <= 0 ? 0 : int(std::clamp(mib, (long long)kMinGpuTextureBudgetMiB, (long long)INT_MAX));
 }
+
+// The larger side of a texture in texels; 0 is no limit.
+inline int ClampTextureSizeLimit(long long texels) { return int(std::clamp(texels, 0ll, (long long)INT_MAX)); }
 
 // The built-in defaults with the environment variables applied, read once.
 inline EnvironmentSettings const& FromEnvironment()
@@ -248,6 +255,16 @@ inline EnvironmentSettings const& FromEnvironment()
             else std::fprintf(stderr, "PrismRT: PRISM_DENOISE_MEMORY_BUDGET_MIB must be 0 (no limit) or a number of MiB; using %d\n",
                               kDenoiseMemoryBudgetMiB);
         }
+        const auto textureSizeLimit = [&](const char* name, int* limit) {
+            const char* v = text(name);
+            if (!v) return;
+            char* end = nullptr;
+            const long long texels = std::strtoll(v, &end, 10);
+            if (end != v && !*end && texels >= 0) *limit = ClampTextureSizeLimit(texels);
+            else std::fprintf(stderr, "PrismRT: %s must be 0 (no limit) or a number of texels; using %d\n", name, *limit);
+        };
+        textureSizeLimit("PRISM_TEXTURE_SIZE_LIMIT", &result.textureSizeLimit);
+        textureSizeLimit("PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT", &result.viewportTextureSizeLimit);
         if (const char* v = text("PRISM_PREVIEW_HOLD_MS")) result.previewHoldMs = int(std::clamp(std::atoll(v), 0ll, 2000ll));
         return result;
     }();

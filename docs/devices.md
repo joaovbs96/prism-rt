@@ -79,7 +79,7 @@ Set `PRISM_GPU_STRICT=1` to make any of these, and any fallback from a GPU devic
 | --- | --- | --- | --- |
 | Motion blur | Each sample has its own time | All pixels of a pass share one time | All pixels of a pass share one time |
 | Denoiser | Open Image Denoise on the CPU | vk_oidn (Open Image Denoise's network on Vulkan, see [Denoising](denoising.md#devices)), else the CPU | Open Image Denoise on the GPU, else the CPU |
-| Texture streaming | No | Yes | No |
+| Texture levels chosen from the camera above the memory budget | No | Yes | Yes |
 | Volumes (a build with OpenVDB) | Yes | Yes | Yes |
 | Texture filter | PrismRT's own (`PRISM_TEXTURE_SAMPLER=oiio`: OpenImageIO's; both give the same values) | The GPU's sampler | The GPU's sampler |
 
@@ -91,7 +91,7 @@ To match the CPU's texture filtering more closely, use these options. Both cost 
 | Option | Effect |
 | --- | --- |
 | `--gpu-texture-filter reference` | Runs the CPU's filter on the GPU |
-| `--gpu-texture-precision 16` | Stores the mip levels of 8-bit textures with 16 bits |
+| `--gpu-texture-precision 16` | Stores 8-bit textures, or at least their mip levels, with 16 bits per channel; sRGB colour maps take twice the memory |
 
 ## Shader compilation
 
@@ -107,7 +107,8 @@ A source build compiles every built-in GPU shader variant with DXC (the `prism_s
 
 ## GPU memory
 
-- **Textures** use at most 45% of the device's memory. Above that they lose resolution, and PrismRT prints how many did. Change the limit with `--gpu-texture-budget-mib`. Foliage and other cutouts in view need more of this memory, because their opacity is read at full resolution also from far away. Above the limit the opacity loses resolution too.
+- **Textures** use at most 45% of the device's memory. When they do not fit whole, PrismRT loads of each texture the mip levels that the camera needs: textures seen only from far away take little memory. Final images (the command line, `render()` of the C++ and Python APIs, and Hydra renders with `prism:materials:textureStreamingPrepass`) load only these levels also when more than 256 MiB of textures would fit. A new camera loads what it needs once it rests. If those levels do not fit either, textures lose resolution, and PrismRT prints how many did; `--texture-streaming false` halves the largest textures instead of asking the camera. Change the limit with `--gpu-texture-budget-mib`. Foliage and other cutouts in view need more of this memory, because their opacity is read at full resolution also from far away. Above the limit the opacity loses resolution too. Vulkan devices without the feature `shaderResourceMinLod`, and software drivers, use slightly blurrier texture lookups at grazing angles.
+- **Smaller textures.** `--texture-size-limit` sets the most texels on a side of a texture. It gives the same picture on the CPU and the GPU, unlike the budget, which depends on the memory. See [Texture size limit](hydra_settings.md#texture-size-limit).
 - **Image size.** An image that is too large for the device stops with an error before the render. Render it in parts with `--data-window`, or use `--device cpu`.
 - **Textures and allocations.** On Vulkan, a scene can bind as many textures (each UDIM tile counts as one) as the driver's descriptor limits allow, and use as many GPU memory allocations as the driver allows (often 4096; each texture and each mesh's acceleration structure takes one). A scene over either limit renders on the CPU, or fails with `--device vulkan`, with the counts in the message, before its shaders compile. `PRISM_GPU_VERBOSE=1` prints both limits.
 
@@ -186,7 +187,7 @@ Update the driver. For very long passes, raise `PRISM_GPU_TIMEOUT_SECONDS`. `--d
 
 ### A large scene fails with "out of device memory" or "device lost"
 
-Before it builds the acceleration structures, the Vulkan and Metal devices check that they fit in the free GPU memory (on Metal: the recommended working set less what PrismRT already holds on the GPU), and stop with "out of device memory" and the sizes when they do not. Any other failed GPU allocation for the scene or its render gives the same error and names the allocation. With the automatic device, a scene that does not fit renders on the CPU; with `--device vulkan` or `--device metal` the render fails (`OutOfMemory` in the C++ SDK, `OutOfMemoryError` in Python). Some drivers page GPU memory out instead of refusing it, and the GPU can then stop: a lost device (on Windows, Event Viewer > Windows Logs > System may show a Display or nvlddmkm event). PrismRT then prints the likely causes once and does not use the device again in that process. With the automatic device, the render in progress starts again from its first sample on the CPU (the image is the CPU device's, the GPU's samples are discarded), and later scenes render on the CPU; Hydra hosts show `cpu (Vulkan fallback: GPU device lost)` (or `Metal fallback`) in `prismDevice`. With `--device vulkan` or `--device metal` the render fails, and with `PRISM_GPU_STRICT=1` the process ends with exit code 3. On Metal a command buffer stopped by the GPU watchdog, refused access to the GPU or a removed GPU counts as a lost device. To keep the GPU, lower the texture budget (`--gpu-texture-budget-mib`), close other programs that use the GPU, or render with `--device cpu`.
+Before it builds the acceleration structures, the Vulkan and Metal devices check that they fit in the free GPU memory (on Metal: the recommended working set less what PrismRT already holds on the GPU), and stop with "out of device memory" and the sizes when they do not. Textures that the GPU has no room for are loaded again at lower resolutions, within half of what was tried and at most three times, with a message; only then do they fail the scene. Any other failed GPU allocation for the scene or its render gives the same error and names the allocation. With the automatic device, a scene that does not fit renders on the CPU; with `--device vulkan` or `--device metal` the render fails (`OutOfMemory` in the C++ SDK, `OutOfMemoryError` in Python). Some drivers page GPU memory out instead of refusing it, and the GPU can then stop: a lost device (on Windows, Event Viewer > Windows Logs > System may show a Display or nvlddmkm event). PrismRT then prints the likely causes once and does not use the device again in that process. With the automatic device, the render in progress starts again from its first sample on the CPU (the image is the CPU device's, the GPU's samples are discarded), and later scenes render on the CPU; Hydra hosts show `cpu (Vulkan fallback: GPU device lost)` (or `Metal fallback`) in `prismDevice`. With `--device vulkan` or `--device metal` the render fails, and with `PRISM_GPU_STRICT=1` the process ends with exit code 3. On Metal a command buffer stopped by the GPU watchdog, refused access to the GPU or a removed GPU counts as a lost device. To keep the GPU, lower the texture budget (`--gpu-texture-budget-mib`), close other programs that use the GPU, or render with `--device cpu`.
 
 ### Reporting a GPU problem
 

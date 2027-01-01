@@ -33,7 +33,7 @@ namespace prism::gpu_texture {
 namespace {
 
 constexpr char kMagic[8] = {'P', 'R', 'I', 'S', 'M', 'G', 'T', '1'};
-constexpr uint32_t kVersion = 6;
+constexpr uint32_t kVersion = 7;
 constexpr size_t kDigestBlock = size_t(1) << 20;
 
 constexpr uint64_t P1 = 0x9E3779B185EBCA87ull, P2 = 0xC2B2AE3D27D4EB4Full, P3 = 0x165667B19E3779F9ull;
@@ -234,7 +234,8 @@ bool ValidLayout(Header const &h, std::string *error)
     if (h.version != kVersion || h.headerBytes != sizeof(Header)) return fail("GPU texture file version");
     if (h.width == 0 || h.height == 0 || h.channels < 1 || h.channels > 4) return fail("GPU texture size");
     if (h.component != Component::Unorm8 && h.component != Component::Unorm16 &&
-        h.component != Component::Float16 && h.component != Component::Float32)
+        h.component != Component::Float16 && h.component != Component::Float32 &&
+        (h.component != Component::Srgb8 || h.channels < 3))
         return fail("GPU texture component");
     if (h.levelCount < 1 || h.levelCount > kMaxLevels || h.levelCount > FullChainLevels(h.width, h.height))
         return fail("GPU texture levels");

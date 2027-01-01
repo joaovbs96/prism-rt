@@ -83,7 +83,9 @@ The caustic pass and MNEE work on clear or tinted glass without dispersion.
 
 ## GPU memory
 
-PrismRT reduces the texture resolution when the textures exceed the GPU budget, and prints a message. If the GPU has free memory, raise `--gpu-texture-budget-mib`. On Vulkan, keep `--texture-streaming` on for scenes with many large textures. See [GPU memory](devices.md#gpu-memory).
+When the textures exceed the GPU budget, and in final images also when they are large, PrismRT loads only the mip levels that the camera needs. If these do not fit either, it reduces the texture resolution and prints a message. If the GPU has free memory, raise `--gpu-texture-budget-mib`. Keep `--texture-streaming` on for scenes with many large textures. See [GPU memory](devices.md#gpu-memory).
+
+To use less memory on every device, set `--texture-size-limit`, for example to 2048: larger textures then render from a smaller mip level. In usdview and other viewports, `prism:materials:viewportTextureSizeLimit` (`PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT`) sets a limit for the viewport alone, and the final frames keep the full textures. See [Texture size limit](hydra_settings.md#texture-size-limit).
 
 ## usdview
 

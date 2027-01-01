@@ -386,6 +386,13 @@ target_link_libraries(prism_progressive_preview_stop_test PRIVATE prism)
 add_test(NAME prism_progressive_preview_stop_test COMMAND prism_progressive_preview_stop_test)
 set_tests_properties(prism_progressive_preview_stop_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 
+add_executable(prism_preview_footprint_test tests/unit/devices/preview_footprint_test.cpp)
+target_include_directories(prism_preview_footprint_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(prism_preview_footprint_test PRIVATE prism)
+add_test(NAME prism_preview_footprint_test COMMAND prism_preview_footprint_test
+    "${CMAKE_BINARY_DIR}/preview_footprint.ppm")
+set_tests_properties(prism_preview_footprint_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
 add_executable(prism_ray_footprint_test tests/unit/camera/ray_footprint.cpp)
 target_link_libraries(prism_ray_footprint_test PRIVATE PrismRT::core)
 add_test(NAME prism_ray_footprint_test COMMAND prism_ray_footprint_test)
@@ -567,6 +574,15 @@ add_custom_target(prism_clean_test_caches
 add_executable(prism_texture_streaming_test tests/unit/textures/texture_streaming.cpp)
 target_link_libraries(prism_texture_streaming_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_streaming_test COMMAND prism_texture_streaming_test)
+add_executable(prism_texture_footprint_test tests/unit/textures/texture_footprint.cpp)
+target_link_libraries(prism_texture_footprint_test PRIVATE PrismRT::core)
+add_test(NAME prism_texture_footprint_test COMMAND prism_texture_footprint_test)
+add_executable(prism_texture_plan_test tests/unit/textures/texture_plan.cpp)
+target_link_libraries(prism_texture_plan_test PRIVATE PrismRT::core)
+add_test(NAME prism_texture_plan_test COMMAND prism_texture_plan_test)
+add_executable(prism_scene_texture_levels_test tests/unit/textures/scene_texture_levels.cpp)
+target_link_libraries(prism_scene_texture_levels_test PRIVATE PrismRT::core)
+add_test(NAME prism_scene_texture_levels_test COMMAND prism_scene_texture_levels_test)
 add_executable(prism_gpu_buffer_limits_test tests/unit/devices/gpu_buffer_limits.cpp)
 target_link_libraries(prism_gpu_buffer_limits_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_buffer_limits_test COMMAND prism_gpu_buffer_limits_test)
@@ -1369,6 +1385,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_height_gradient_test COMMAND prism_height_gradient_test)
     set_tests_properties(prism_height_gradient_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # Where materials read their images, for the GPU devices' texture plan.
+    add_executable(prism_texture_uses_test tests/unit/materials/texture_uses.cpp)
+    target_link_libraries(prism_texture_uses_test PRIVATE prism)
+    add_test(NAME prism_texture_uses_test COMMAND prism_texture_uses_test)
+    set_tests_properties(prism_texture_uses_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
     # Opaque surfaces keep their base colour (the Cornell box's walls), per channel.
     add_executable(prism_material_albedo_test tests/unit/materials/material_albedo.cpp)
     target_link_libraries(prism_material_albedo_test PRIVATE prism)
@@ -1470,6 +1492,13 @@ if(PRISM_ENABLE_VULKAN)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_memory_exhaustion.cmake)
     set_tests_properties(prism_cli_gpu_memory_exhaustion_vulkan PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    add_test(NAME prism_cli_gpu_texture_memory_vulkan
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DDEVICE=vulkan
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/obj/textured.obj
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_texture_memory_vulkan.exr
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_texture_memory.cmake)
+    set_tests_properties(prism_cli_gpu_texture_memory_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
     if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         add_test(NAME prism_hydra_gpu_memory_motion_vulkan
             COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
@@ -1482,11 +1511,10 @@ if(PRISM_ENABLE_VULKAN)
         add_test(NAME prism_hydra_gpu_submission_failure_vulkan
             COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render> -DDEVICE=vulkan
                 -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
-                -DPRISMRT=$<TARGET_FILE:PrismRT> -DSTREAMING=${CMAKE_BINARY_DIR}/hydra/streaming/streaming.usda
                 -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_submission_failure_vulkan
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_submission_failure.cmake)
         set_tests_properties(prism_hydra_gpu_submission_failure_vulkan PROPERTIES
-            ENVIRONMENT "${_prism_test_environment}" LABELS gpu FIXTURES_REQUIRED prism_streaming_fixture TIMEOUT 600)
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
     endif()
     add_test(NAME prism_cli_gpu_size_limit_vulkan
         COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
@@ -1591,6 +1619,13 @@ if(PRISM_ENABLE_METAL)
             -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_memory_exhaustion_metal.exr
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_memory_exhaustion.cmake)
     set_tests_properties(prism_cli_gpu_memory_exhaustion_metal PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    add_test(NAME prism_cli_gpu_texture_memory_metal
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DDEVICE=metal
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/obj/textured.obj
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_texture_memory_metal.exr
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_texture_memory.cmake)
+    set_tests_properties(prism_cli_gpu_texture_memory_metal PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
     if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         add_test(NAME prism_hydra_gpu_memory_motion_metal

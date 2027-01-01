@@ -97,6 +97,10 @@ inline constexpr double kDefaultCurveWidth = 1.0;
 // prism:geometry:curveAcceleration; compact, balanced, fast; curve_acceleration.h).
 inline constexpr const char* kCurveAcceleration = "balanced";
 
+// The most texels on a texture's larger side (PRISM_TEXTURE_SIZE_LIMIT,
+// prism:materials:textureSizeLimit; 0: no limit).
+inline constexpr int kTextureSizeLimit = 0;
+
 // GPU textures: the budget in MiB (0: automatic, PRISM_GPU_TEXTURE_BUDGET_MIB)
 // and the bits per component of 8-bit mip-mapped images (8 or 16,
 // PRISM_GPU_TEXTURE_PRECISION).

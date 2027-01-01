@@ -79,6 +79,18 @@ struct RenderSettings {
     double defaultCurveWidth = prism::defaults::FromEnvironment().defaultCurveWidth;
     // How finely cubic curves are divided (prism:geometry:curveAcceleration).
     prism::CurveAcceleration curveAcceleration = prism::defaults::FromEnvironment().curveAcceleration;
+    // The most texels on the larger side of a material's textures, 0: no limit
+    // (prism:materials:textureSizeLimit, default PRISM_TEXTURE_SIZE_LIMIT), and
+    // the limit of interactive hosts (enableInteractive) in its place
+    // (prism:materials:viewportTextureSizeLimit, default
+    // PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT; 0: the same limit).
+    int textureSizeLimit = prism::defaults::FromEnvironment().textureSizeLimit;
+    int viewportTextureSizeLimit = prism::defaults::FromEnvironment().viewportTextureSizeLimit;
+    // The limit of this host's renders.
+    int EffectiveTextureSizeLimit() const
+    {
+        return enableInteractive && viewportTextureSizeLimit > 0 ? viewportTextureSizeLimit : textureSizeLimit;
+    }
     // GPU texture budget in MiB, 0: 45% of device memory
     // (prism:materials:gpuTextureBudgetMiB, default PRISM_GPU_TEXTURE_BUDGET_MIB).
     int gpuTextureBudgetMiB = prism::defaults::FromEnvironment().gpuTextureBudgetMiB;
@@ -206,10 +218,11 @@ struct RenderSettings {
     int hiddenGeometryBudgetMiB = 0;
     prism::TextureFiltering textureFiltering =
         prism::TextureFiltering::Filtered;
-    // GPU texture streaming (Vulkan): load the mip levels shading asks for
-    // (prism:materials:textureStreaming), and settle them before an accumulation
-    // starts so all of its samples see the same levels
-    // (prism:materials:textureStreamingPrepass; offline renders).
+    // GPU textures that do not fit the budget whole load the mip levels the
+    // camera needs (prism:materials:textureStreaming). Offline renders
+    // (prism:materials:textureStreamingPrepass) wait for the GPU and its
+    // textures, load what they need of large ones that fit too, and show no
+    // preview.
     bool textureStreaming = prism::defaults::FromEnvironment().textureStreaming;
     bool textureStreamingPrepass = false;
     enum class EnvironmentSampling { Mis, Bsdf } environmentSampling =

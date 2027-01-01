@@ -80,6 +80,8 @@ void SceneAccess::setCommitBarrier(Scene& scene, std::function<void(Scene&)> bar
     };
 }
 
+uint64_t SceneAccess::newState() { return Scene::Impl::NewState(); }
+
 void SceneAccess::setRenderSettings(Scene& scene, SceneRenderSettings const& settings)
 {
     SceneRenderSettings& held = scene.m_impl->renderSettings;
@@ -110,6 +112,7 @@ void SceneAccess::setRenderSettings(Scene& scene, SceneRenderSettings const& set
         manager.textureFiltering = settings.textureFiltering;
         manager.honorDoubleSided = settings.honorDoubleSided;
         manager.textureStreaming = settings.textureStreaming;
+        manager.textureSizeLimit = settings.textureSizeLimit;
         manager.gpuTextureBudgetMiB = settings.gpuTextureBudgetMiB;
         manager.gpuTexturePrecision = settings.gpuTexturePrecision;
         manager.gpuTextureFilter = settings.gpuTextureFilter;

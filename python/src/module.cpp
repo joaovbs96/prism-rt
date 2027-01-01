@@ -147,6 +147,7 @@ void BindModule(nb::module_& m)
             d["displacement_max_faces"] = defaults::kDisplacementMaxFaces;
             d["default_curve_width"] = defaults::kDefaultCurveWidth;
             d["curve_acceleration"] = defaults::kCurveAcceleration;
+            d["texture_size_limit"] = defaults::kTextureSizeLimit;
             d["gpu_texture_budget_mib"] = defaults::kGpuTextureBudgetMiB;
             d["gpu_texture_precision"] = defaults::kGpuTexturePrecision;
             d["gpu_texture_filter"] = defaults::kGpuTextureFilter;
@@ -184,6 +185,7 @@ void BindModule(nb::module_& m)
             d["caustic_pass"] = nb::cast(e.causticPass);
             d["pixel_centers"] = e.pixelCenters;
             d["pixel_filter"] = nb::cast(e.pixelFilter);
+            d["texture_size_limit"] = e.textureSizeLimit;
             d["gpu_texture_budget_mib"] = e.gpuTextureBudgetMiB;
             d["gpu_texture_precision"] = e.gpuTexturePrecision;
             d["gpu_texture_filter"] = nb::cast(e.gpuTextureFilter);

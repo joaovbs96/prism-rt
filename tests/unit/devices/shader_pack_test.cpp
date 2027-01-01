@@ -351,14 +351,14 @@ void CheckPackagedDxc(fs::path const& scratch)
 
 #ifdef PRISM_HAS_VULKAN
 // The raygen source a device predicts for a scene (PredictRaygen), or its light AOV variant; `more`: kernel
-// features known only once the materials have compiled; `images`: some material samples an image.
+// features known only once the materials have compiled.
 std::string PredictedSource(prism::SceneOutlook const& scene, prism::MaterialTraits const& material, uint32_t programs,
-                            bool reorders, bool lightAovs, uint32_t more = 0u, bool images = true)
+                            bool reorders, bool lightAovs, uint32_t more = 0u)
 {
     prism::VaryingEmitterSignal notes;
     notes.NoteScene(scene);
     notes.NoteMaterial(material);
-    const auto p = prism::device::PredictRaygen(notes.Current(), programs, false, false, images, reorders);
+    const auto p = prism::device::PredictRaygen(notes.Current(), programs, false, false, /*minLevel=*/true, reorders);
     std::string source, error;
     check(prism::device::vulkan::RaygenSource(p.reorder, p.programs, p.varyingEmitters, &source, &error, lightAovs,
                                               p.nestedDielectrics, p.kernelFeatures | more),
@@ -448,7 +448,7 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
         for (auto const& [reorders, programs] : {std::pair(false, 2u), std::pair(true, 2u), std::pair(true, 20u)})
             for (auto const& [textures, lightAovs] : {std::pair(true, false), std::pair(true, true), std::pair(false, false)}) {
                 hair.textures = textures;
-                check(keys.contains(HlslPackKey(PredictedSource(hair, opaque, programs, reorders, lightAovs, 0u, textures),
+                check(keys.contains(HlslPackKey(PredictedSource(hair, opaque, programs, reorders, lightAovs),
                                                 HlslTarget::Spirv, library)),
                       std::format("the list has the shader of hair of {} programs, {} domes, {} lights, textures {}, "
                                   "light AOVs {}, reordering {}",
@@ -463,11 +463,11 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
     plainSmoke.volumes = true;
     for (auto const& [reorders, programs] : {std::pair(false, 2u), std::pair(true, 2u), std::pair(true, 20u)}) {
         std::vector<std::pair<std::string, std::string>> scenes{
-            {"without textures", PredictedSource(plain, opaque, programs, reorders, false, 0u, false)},
+            {"without textures", PredictedSource(plain, opaque, programs, reorders, false)},
             {"with light AOVs", PredictedSource(dome, opaque, programs, reorders, true)}};
         if (prism::volume::Supported())
             scenes.push_back({"with a volume, lights and a dome, without textures",
-                              PredictedSource(plainSmoke, opaque, programs, reorders, false, 0u, false)});
+                              PredictedSource(plainSmoke, opaque, programs, reorders, false)});
         for (auto const& [name, source] : scenes)
             check(keys.contains(HlslPackKey(source, HlslTarget::Spirv, library)),
                   std::format("the list has the shader of a scene {}, {} programs, reordering {}", name, programs,

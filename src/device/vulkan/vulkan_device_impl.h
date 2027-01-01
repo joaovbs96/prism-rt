@@ -3,7 +3,7 @@
 // and pipelines (vulkan_program_pipeline.cpp), the speculation while
 // materials compile (vulkan_speculation.cpp), textures, texture streaming,
 // buffers, acceleration structures and dispatch (vulkan_textures.cpp,
-// vulkan_streaming.cpp, vulkan_buffers.cpp, ...).
+// vulkan_stored_images.cpp, vulkan_buffers.cpp, ...).
 #pragma once
 
 #include "device/keyed_workers.h"
@@ -27,6 +27,7 @@
 #include "device/gpu/resource_limits.h"
 #include "device/gpu/texture_budget.h"
 #include "device/gpu/texture_streaming.h"
+#include "device/gpu/texture_plan_scene.h"
 #include "core/progress.h"
 #include "texture/texture_service.h"
 #include "texture/gpu_file.h"
@@ -47,6 +48,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -72,7 +74,7 @@ constexpr uint32_t kImageBinding = kSlotImageBase + 3;
 constexpr uint32_t kReservedAllocations = 256;
 
 // How an image's texels are stored on the GPU.
-enum class Storage { Unorm8, Unorm16, Float16, Float32 };
+enum class Storage { Unorm8, Unorm16, Float16, Float32, Srgb8 };
 
 // An uninitialized byte buffer (a std::vector would clear it first).
 struct Bytes {
@@ -148,20 +150,15 @@ struct AccelerationStructure {
     VkDeviceAddress address = 0;
 };
 
-// Texture streaming settings (vulkan_streaming.cpp).
-uint32_t StreamingTailSize();
-uint32_t StreamingFeedbackStride();
-uint32_t StreamingLodMargin();
-double StreamingThreshold();
-uint64_t StreamingBatchBytes();
+// Staging per batch of stored mip levels (vulkan_stored_images.cpp).
+uint64_t UploadBatchBytes();
 
 // Defined in vulkan_acceleration.cpp and vulkan_device.cpp.
 bool SplitCutouts();
 const char* ResultText(VkResult result);
-// The device can stream textures, and scenes are expected to (the environment
+// Scenes are expected to plan their textures for the view (the environment
 // default) before one arrives (vulkan_device.cpp).
-bool StreamingEnabled();
-bool StreamingExpected();
+bool PlanExpected();
 
 // The compute kernel's base size (AssembleVulkanKernel, vulkan_device.h), and
 // the planner's view of the device and settings (vulkan_program_pipeline.cpp).
@@ -268,13 +265,14 @@ struct VulkanDevice::Impl {
         std::weak_ptr<const prism::TextureResource> resource;
         Image image;
         bool floatPrecision = false;
-        int shift = 0;   // resolution halvings (texture budget)
-        // Streamed: the image holds levels streamedLevel and coarser (-1: whole).
-        int streamedLevel = -1;
+        int shift = 0;   // its finest level (texture plan or budget)
         Storage storage = Storage::Float32;
         int precision = 8; // the prism:materials:gpuTexturePrecision it was uploaded at
     };
     std::unordered_map<const prism::TextureResource*, CachedImage> imageCache;
+    // The components of the images that have no GPU copy, read once from their files.
+    std::unordered_map<const prism::TextureResource*,
+                       std::pair<std::weak_ptr<const prism::TextureResource>, gpu_texture::Component>> preparedComponents;
     size_t reportedReducedImages = 0;
     std::vector<AccelerationStructure> bottomLevel;
     // Per bottom-level structure: the prototype key it was built for, and
@@ -333,6 +331,7 @@ struct VulkanDevice::Impl {
     uint32_t imageCapacity = 0;
     uint32_t imageLimit = 0; // imageCapacity, or a lower PRISM_VULKAN_MAX_IMAGES
     bool imagesUpdateAfterBind = false;
+    bool samplerMinLevel = false; // texture lookups take a finest level (kFeatureMinLevel)
     uint32_t poolImages = 0;
     bool createDescriptorPool(uint32_t images);
     // Fails, with the counts, when the scene has more images than the image
@@ -471,7 +470,6 @@ struct VulkanDevice::Impl {
         VkCommandBuffer commands = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         uint32_t query = 0;
-        int readback = -1; // texture feedback readback (-1: none)
         int64_t submitted = 0; // frame_timeline::Now(), with a card clock
         bool done = false, ok = true;
         double seconds = 0.0;
@@ -516,6 +514,8 @@ struct VulkanDevice::Impl {
     int initialTextureBudgetMiB = 0;
     // DeviceOptions::initialTexturePrecision: the GPU texture precision of the early uploads.
     int initialTexturePrecision = 8;
+    // The texture size limit of the last scene's images; none before the first.
+    std::optional<int> earlyRenderedSizeLimit;
     // The renderer's texture service (DeviceResources::textures): early
     // uploads observe it, scenes' images are read through it.
     std::shared_ptr<prism::TextureService> textures;
@@ -530,6 +530,10 @@ struct VulkanDevice::Impl {
     VkCommandPool earlyPool = VK_NULL_HANDLE;
     VkFence earlyFence = VK_NULL_HANDLE;
     bool unorm16Filterable = false;
+    // Colours stored as sRGB codes keep the sRGB formats. Software drivers
+    // approximate the decoding curve, so they get the decoded values as half
+    // floats; PRISM_VULKAN_SRGB_TEXTURES=1 gives them the formats too (tests).
+    bool srgbTextures = true;
     int textureObserver = 0;
     void earlyPrepared(std::shared_ptr<const prism::TextureResource> const& resource);
     void earlyLoop();
@@ -538,63 +542,19 @@ struct VulkanDevice::Impl {
     void pauseEarly();
     void resumeEarly();
 
-    // Texture streaming (texture_streaming.h). Each streamed image holds a
-    // contiguous range of its mip levels, [finest, coarsest]: its VkImage is
-    // allocated at the finest resident level's size, and sampling with
-    // normalized coordinates clamps the level of detail to it by itself.
-    // Changing the range creates a new image from the GPU copy's levels on
-    // the streaming thread (its own command pool and fence; submissions
-    // share the queue under queueMutex), and the render thread swaps the
-    // descriptor and the GpuImage record before a dispatch, when no
-    // submission of it is pending (dispatches wait for their fence), so no
-    // descriptor is updated while in use. Feedback: every dispatch records
-    // the finest level each image is asked for in a device buffer, copies it
-    // to a free host buffer of a small ring and resets it in the same
-    // submission; the streaming thread reads the copies (a dispatch without
-    // a free buffer leaves the feedback to accumulate).
-    struct StreamSource {
-        size_t image = 0; // index in the scene's images
-        GpuCopy copy;
-        const prism::TextureResource* resource = nullptr;
-    };
-    struct StreamReady {
-        size_t index = 0; // planner index
-        Image image;
-        uint32_t finest = 0;
-    };
-    struct Streaming {
-        bool active = false; // the bound scene streams (render thread)
-        std::mutex mutex;
-        std::condition_variable changed;
-        gpu::StreamingPlanner planner;
-        std::vector<StreamSource> sources;
-        std::vector<uint32_t> inFlight; // target being created (kNoRequest: none)
-        std::vector<StreamReady> ready;
-        std::vector<uint32_t> lastPlan;
-        uint32_t lastPending = 0;
-        static constexpr int kReadbacks = 3;
-        Buffer readback[kReadbacks];
-        int readbackState[kReadbacks] = {}; // 0 free, 1 copy submitted, 2 filled
-        uint64_t readbackAccumulation[kReadbacks] = {};
-        uint32_t feedbackImages = 0;
-        uint64_t accumulation = 0;
-        uint64_t phase = 0;
-        bool replan = false, busy = false, paused = true, stop = false;
-        bool hold = false, frozen = false, restartPending = false, upgraded = false, settleChanged = false;
-        int holdSample = 0; // the pass a hold applies to (its sample index)
-        bool fullFeedback = false, keepFeedback = false, afterPreview = false, resetFeedback = false;
-        bool continues = false; // the next dispatch continues the last one, which kept its feedback
-        uint32_t restarts = 0;
-        int sample = 0; // of the current pass
-        uint64_t roundsSinceFiner = 0;
-        std::thread worker;
-        VkCommandPool pool = VK_NULL_HANDLE;
-        VkFence fence = VK_NULL_HANDLE;
-        // Statistics.
-        std::atomic<uint64_t> uploads{0}, uploadedBytes{0}, feedbackRounds{0}, restartsTotal{0}, imageBytes{0};
-        bool reportedBelow = false;
-    } streaming;
-    bool streamScene = false; // the scene being prepared asks for streaming
+    // The view whose textures uploadImages loads (GpuRenderDevice::TextureView):
+    // its camera (none: no view yet), that a prepared scene is to serve it, that
+    // the levels were chosen for it, and from its camera. Render thread.
+    std::optional<gpu::PlanCamera> viewCamera;
+    std::shared_ptr<gpu::ScenePlan> scenePlan; // what the views of one scene share
+    bool viewPending = false;
+    bool viewChosen = false;
+    bool viewPlanned = false;
+    bool viewStopped = false;        // viewStop ended the load (TextureView::partial)
+    std::function<bool()> viewStop;  // TextureView::stop
+    std::mutex textureStatsMutex;
+    TextureStreamingStats textureStats;
+    int sceneTextureSizeLimit = 0; // its prism:materials:textureSizeLimit (0: none)
     int sceneTextureBudgetMiB = 0; // its prism:materials:gpuTextureBudgetMiB (0: automatic)
     int sceneTexturePrecision = 8; // its prism:materials:gpuTexturePrecision (8 or 16)
     bool memoryBudget = false; // VK_EXT_memory_budget
@@ -628,23 +588,14 @@ struct VulkanDevice::Impl {
     bool endCostProfile(unsigned width, unsigned height, std::string* error);
     // Device-local memory this process uses (VK_EXT_memory_budget; 0 without it).
     uint64_t deviceLocalUsage() const;
-    void streamLoop();
     // Reads, converts and uploads levels [finest, ...) of each job into new
     // images (one submission on `pool`, waited with `fence`); false on failure.
-    struct StreamJob {
+    struct LevelJob {
         GpuCopy const* copy = nullptr;
         uint32_t finest = 0;
     };
-    bool createStreamedImages(std::vector<StreamJob> const& jobs, VkCommandPool pool, VkFence fence,
-                              std::vector<Image>* images, uint64_t* bytes, std::string* error);
-    void pauseStreaming();
-    void resumeStreaming();
-    // Swaps in finished images (render thread, between submissions).
-    void applyStreaming(bool newAccumulation);
-    bool createFeedbackBuffers(uint32_t images, std::string* error);
-    void beginWork(uint32_t mode, int sample);
-    bool accumulationOutdated();
-    bool settleResidency();
+    bool createStoredImages(std::vector<LevelJob> const& jobs, VkCommandPool pool, VkFence fence,
+                            std::vector<Image>* images, uint64_t* bytes, std::string* error);
     TextureStreamingStats streamingStats();
 
     ~Impl();
@@ -706,7 +657,16 @@ struct VulkanDevice::Impl {
     bool prepareLightAovs(std::string* error);
     bool buildCallablePipeline(std::shared_ptr<const gpu::MdlShaderCode> const& code, std::string const& reason,
                                std::string* error);
-    bool uploadImages(std::string* error);
+    // The scene's images, at the levels chosen for viewCamera. `changed` (a
+    // prepared scene for another view): receives whether any had to be loaded.
+    bool uploadImages(SceneManager& scene, bool* changed, std::string* error);
+    // One load of them within `textureBudget` bytes; `planned`: the bytes it chose;
+    // `again`: after one that failed.
+    bool loadImages(SceneManager& scene, uint64_t textureBudget, uint64_t* planned, bool again, bool* changed,
+                    std::string* error);
+    gpu::TextureBudgetLimit textureLimit;
+    // Loads what viewCamera needs of the prepared scene's images.
+    bool loadView(SceneManager& scene, std::string* error);
     // Sets the size and mip levels of `out` (format set).
     void finishImage(PreparedImage& out, int width, int height) const;
     // The texels of `copy`, reduced `shift` times, in its storage.

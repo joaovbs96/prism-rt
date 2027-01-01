@@ -371,6 +371,7 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
     run.view.exposureScale = setup.exposureScale;
     run.view.width = setup.window.width;
     run.view.height = setup.window.height;
+    run.view.textures = device::ViewTextures::Repeatable;
     run.generation = revision.revision;
     run.diagnosticsLabel = "session";
 

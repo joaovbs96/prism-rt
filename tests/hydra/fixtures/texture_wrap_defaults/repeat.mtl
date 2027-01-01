@@ -1,0 +1,5 @@
+newmtl Repeat
+Kd 0 0 0
+Ks 0 0 0
+Ke 1 1 1
+map_Ke plain.png

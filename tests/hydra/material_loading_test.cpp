@@ -25,6 +25,7 @@
 #include <thread>
 #include <iostream>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -769,6 +770,20 @@ int main(int argc, char** argv)
     if (!multiAEval.valid||!multiBEval.valid||evalDistance(multiAEval,multiBEval)<1e-4f) {
         std::cerr << "two-image template bindings did not preserve distinct resources\n";
         return 17;
+    }
+    // The program also holds the images of the material it was compiled for; each
+    // material names its own two alone as the ones it reads.
+    const auto imagesRead=[](MDLMaterial const& material) {
+        std::set<std::string> read;
+        for (prism::TextureUse const& use : material.textureUses()) read.insert(use.image->sourcePath().string());
+        return read;
+    };
+    const auto readByA=imagesRead(*multiAMdl), readByB=imagesRead(*multiBMdl);
+    if (readByA.size()!=2||readByB.size()!=2||
+        std::any_of(readByA.begin(),readByA.end(),[&](std::string const& path) { return readByB.contains(path); })) {
+        std::cerr << "materials of a shared program do not name their own images as read: "
+                  << readByA.size() << " and " << readByB.size() << "\n";
+        return 58;
     }
     // A structural false-default makes this a fresh full conversion while
     // preserving the same shader meaning. Compare the template-bound variant

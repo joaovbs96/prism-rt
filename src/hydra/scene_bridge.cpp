@@ -469,6 +469,8 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.displacementMaxFaces == settings.displacementMaxFaces &&
             current.defaultCurveWidth == settings.defaultCurveWidth &&
             current.curveAcceleration == settings.curveAcceleration &&
+            current.textureSizeLimit == settings.textureSizeLimit &&
+            current.viewportTextureSizeLimit == settings.viewportTextureSizeLimit &&
             current.gpuTextureBudgetMiB == settings.gpuTextureBudgetMiB &&
             current.gpuTexturePrecision == settings.gpuTexturePrecision &&
             current.gpuTextureFilter == settings.gpuTextureFilter &&
@@ -590,6 +592,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             MediaScale(current) != MediaScale(settings) ||
             current.textureFiltering != settings.textureFiltering ||
             current.textureStreaming != settings.textureStreaming ||
+            current.EffectiveTextureSizeLimit() != settings.EffectiveTextureSizeLimit() ||
             current.gpuTextureBudgetMiB != settings.gpuTextureBudgetMiB ||
             current.gpuTexturePrecision != settings.gpuTexturePrecision ||
             current.gpuTextureFilter != settings.gpuTextureFilter ||

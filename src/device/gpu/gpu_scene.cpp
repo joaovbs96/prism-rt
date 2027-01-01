@@ -13,6 +13,7 @@
 #include "material/program/program_producers.h"
 #include "scene/scene_manager.h"
 #include "scene/volume_grid.h"
+#include "texture/texture_size_limit.h"
 
 #include <atomic>
 #include <bit>
@@ -886,6 +887,31 @@ std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data
     // Measured where the glass stands.
     if (data.transparentBackground) data.backgroundLight = BuildLightTable(scene).backgroundLight;
     return moves;
+}
+
+std::vector<bool> FullSizeImages(GpuSceneData const& data)
+{
+    std::vector<bool> full(data.images.size(), false);
+    auto keep = [&](uint32_t image) {
+        if (image < full.size()) full[image] = true;
+    };
+    for (auto const& environment : data.environments) keep(environment.info.y);
+    for (auto const& light : data.lights)
+        if ((light.info.y & kLightTextured) != 0u) keep(light.info.z);
+    for (auto const& texture : data.legacyTextures)
+        if (texture.info.x != kTextureValue) keep(texture.info.y);
+    return full;
+}
+
+std::vector<int> FinestImageLevels(GpuSceneData const& data, int textureSizeLimit)
+{
+    std::vector<int> finest(data.images.size(), 0);
+    if (textureSizeLimit <= 0) return finest;
+    const std::vector<bool> full = FullSizeImages(data);
+    for (size_t i = 0; i < finest.size(); ++i)
+        if (!full[i])
+            finest[i] = prism::FinestLevelWithin(data.images[i]->width(), data.images[i]->height(), textureSizeLimit);
+    return finest;
 }
 
 void ApplyLightTable(LightTable const& lights, GpuLights target,

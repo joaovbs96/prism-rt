@@ -10,6 +10,7 @@
 #include "core/internal_export.h"
 #include "adaptive_sampling.h"
 #include "denoiser.h"
+#include "view_textures.h"
 #include "camera/camera_rays.h"
 #include "core/math_types.h"
 #include "core/ray.h"
@@ -191,6 +192,7 @@ struct PassRequest {
     const uint8_t* activePixels = nullptr;
     // Trace one color sample per pixel; false traces only primary hits.
     bool traceColor = true;
+    ViewTextures textures = ViewTextures::Interactive; // as PrepareView's
     // Resolve pixel-center primary hits (deterministic geometric outputs).
     bool tracePrimary = false;
     // Persistent per-pixel RNG states; initialized by the device on sample 0.
@@ -277,22 +279,19 @@ struct PreviewFilterRequest {
     bool wait = true;
 };
 
-// Texture streaming state of a device that streams textures (Vulkan; see
-// src/device/gpu/texture_streaming.h). All zero otherwise.
+// The textures of a GPU device whose levels depend on the camera (see
+// src/device/gpu/texture_plan.h). All zero on the CPU device.
 struct TextureStreamingStats {
-    bool active = false;          // the current scene streams
-    uint64_t budgetBytes = 0;     // for streamed images
-    uint64_t residentBytes = 0;   // their resident levels (estimate)
+    bool active = false;          // the levels were chosen from the camera
+    uint64_t budgetBytes = 0;     // for the images
+    uint64_t residentBytes = 0;   // their loaded levels (estimate)
     uint64_t imageBytes = 0;      // device memory of every image (allocated)
     uint64_t deviceBytes = 0;     // device-local memory the process uses (0: unknown)
-    uint32_t images = 0;          // streamed images
-    uint32_t requested = 0;       // requested finer than their tail
-    uint32_t pending = 0;         // planned finer than resident
-    uint32_t belowRequested = 0;  // kept coarser than requested (budget)
-    uint64_t uploads = 0;         // images (re)created by streaming
+    uint32_t images = 0;          // whose levels were chosen from the camera
+    uint32_t requested = 0;       // the same images
+    uint32_t belowRequested = 0;  // loaded coarser than the view needs (budget)
+    uint64_t uploads = 0;         // images loaded for a view
     uint64_t uploadedBytes = 0;
-    uint64_t feedbackRounds = 0;
-    uint64_t restarts = 0;        // accumulation restarts asked for
 };
 
 // A GPU device's bottom-level (primitive) acceleration structures over its
@@ -324,13 +323,6 @@ public:
     virtual ~RenderDevice() = default;
     virtual DeviceInfo Info() const = 0;
 
-    // Texture streaming. Progressive frontends ask at each pass boundary
-    // after the first pass of an accumulation: true means the samples so far
-    // used textures coarser than the device holds now, and the frontend
-    // should start the accumulation again (its next pass is sample 0). A
-    // device asks for a bounded number of restarts per accumulation, once
-    // the residency its feedback asked for is in place.
-    virtual bool AccumulationOutdated(SceneManager& scene) { (void)scene; return false; }
     // After a RenderPass: true (once) when the device stopped using its GPU
     // during that pass (a lost device, a timeout, a scene or shutter instant it
     // could not prepare) and renders on the CPU device from now on, or throws
@@ -339,16 +331,6 @@ public:
     // them and starts the accumulation again at sample 0. A pass that fails on
     // a GPU still in use throws instead.
     virtual bool TakeAccumulationRestart() { return false; }
-    // Renders a few passes of `request` (camera, size, seed and shading; no
-    // outputs) that only collect texture feedback, loads what they ask for,
-    // and returns once residency is stable; the next accumulation then keeps
-    // it unchanged, so all of its samples see the same textures (offline
-    // rendering). False when the device does not stream textures.
-    virtual bool SettleTextures(SceneManager& scene, PassRequest const& request)
-    {
-        (void)scene; (void)request;
-        return false;
-    }
     virtual TextureStreamingStats TextureStreaming() const { return {}; }
     // Zero on devices without acceleration structures of their own.
     virtual AccelerationStats Acceleration() const { return {}; }
@@ -365,6 +347,30 @@ public:
     // thread it can stop waiting for. Not concurrent with rendering calls;
     // SceneChanged may be called while it runs.
     virtual void Prepare(SceneManager& scene) { (void)scene; }
+    // Prepare for the pictures of a camera at rest, of `width` x `height` pixels:
+    // a device that cannot hold every texture whole, or need not for a Final view,
+    // also loads the levels this view needs (texture_plan.h). They stay, whatever the camera does, until
+    // the next call: a moving camera's previews read what is loaded. RenderImage
+    // prepares its own view, a Final one.
+    // `stop`, asked before each image or batch of images, from any thread: true ends
+    // the load of a scene whose images are there at other levels; ViewPrepared then
+    // stays false.
+    virtual void PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                             unsigned height, ViewTextures textures = ViewTextures::Interactive,
+                             std::function<bool()> stop = {})
+    {
+        (void)camera; (void)width; (void)height; (void)textures; (void)stop;
+        Prepare(scene);
+    }
+    // Whether the device holds what this view of the prepared scene needs, so
+    // that PrepareView would load nothing. Never waits: false while the device
+    // is in use.
+    virtual bool ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                              unsigned height, ViewTextures textures = ViewTextures::Interactive)
+    {
+        (void)scene; (void)camera; (void)width; (void)height; (void)textures;
+        return true;
+    }
     // Compiles what `scene`'s programs need ahead of its SceneChanged, while
     // another scene renders (any thread; `scene` is not edited meanwhile).
     // Optional: without it the next Prepare compiles.

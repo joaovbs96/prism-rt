@@ -161,7 +161,6 @@ bool GpuRenderDevice::TraceCausticRound(GpuFrame const& frame, uint32_t sample, 
         const size_t blocks = sizes.Next((size_t(paths - first) + PartSizes::kBlock - 1) / PartSizes::kBlock);
         f.work.x = uint32_t(std::min<size_t>(paths - first, blocks * PartSizes::kBlock));
         f.work.y = first;
-        if (first + f.work.x < paths) KeepFeedback();
         if (!DispatchPart(f, f.work.x, sizes, gpuSeconds, error)) return false;
     }
     sizes.End();
@@ -291,6 +290,8 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     // Denoising needs the albedo and normal guides of the light AOVs.
     const bool lightAovs = request.lightAovs != nullptr || request.denoised != nullptr;
     if (lightAovs) ExpectLightAovs();
+    // Another session may have prepared its view since SetRequestView.
+    SetView(scene, request.camera, request.width, request.height, ViewTextures::Final);
     // A failed render throws: returning the zeroed image would save a black
     // picture and report success.
     if (!PrepareScene(scene, &error))
@@ -352,20 +353,12 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     const bool blurs = request.camera.motion.active;
     if (!ApplyMotion(scene, request.camera, 0, request.seed, frame, &error))
         ThrowRenderFailure(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " + error, error);
-    // Streamed textures settle first, so every sample sees the same levels.
-    if (StreamsTextures()) {
-        if (!SettleWithFrame(scene, frame, kModeImage, count, &error))
-            ThrowRenderFailure(std::string(LogPrefix()) + "cannot settle the streamed textures: " + error + "." +
-                                   FailureHint(error), error);
-        sync(ClearRenderBuffer(kSlotAccumulation, accumulationBytes, &error), "clear");
-    }
     if (lightAovs) frame.settings.z |= kFrameLightAovs;
     if (guidesOnly) frame.settings.z |= kFrameGuidesOnly;
-    BeginCostProfile(count); // after settling: the samples' cost only
-    BeginWork(kModeImage, 0);
+    BeginCostProfile(count);
     double gpuSeconds = 0.0;
-    // The time limit counts from here: scene preparation and texture
-    // settling are excluded, as on the CPU device.
+    // The time limit counts from here: scene preparation is excluded, as on
+    // the CPU device.
     const auto start = std::chrono::steady_clock::now();
     if (request.timeLimitReached) *request.timeLimitReached = false;
     ImageProgress* const progress = request.progress;
@@ -596,7 +589,7 @@ PartSizes GpuRenderDevice::NewParts(SceneManager const& scene, GpuFrame const& f
     view.settings.z &= ~uint32_t(kFrameSeedRng | kFrameLightAovs | kFrameGuidesOnly);
     view.settings.w = 0;
     view.counts.z = 0;
-    view.work = view.streaming = view.dispatch = {};
+    view.work = view.dispatch = {};
     view.motion = {frame.motion.x, 0.0f, 0.0f, 0.0f};
     view.clamps.z = view.clamps.w = 0.0f;
     ViewCost& known = m_viewCosts[mode];
@@ -661,7 +654,6 @@ bool GpuRenderDevice::DispatchParts(GpuFrame frame, uint32_t const* list, size_t
         }
         frame.work.x = uint32_t(size * size_t(replicas));
         if (replicas > 1 || (!list && !whole)) frame.work.y = uint32_t(size);
-        if (first + taken < blocks) KeepFeedback();
         if (!DispatchPart(frame, size * paths, sizes, gpuSeconds, error)) return false;
         if (replicas > 1) addReplicas(whole ? list : replicated.data(), size);
     }
@@ -682,6 +674,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
     auto paused = [&] { return request.paused && request.paused(); };
     const StopRequest stopRequest(*this, abandoned);
     if (request.traceColor && request.lightAovs) ExpectLightAovs();
+    if (request.traceColor) SetView(scene, request.camera, width, height, request.textures);
     const bool prepared = request.traceColor && PrepareScene(scene, &error);
     if (request.traceColor && !prepared) {
         // The scene renders on the CPU from now on: this pass is no sample.
@@ -772,7 +765,6 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
             m_restartAccumulation.store(true);
             return;
         }
-        if (traceColor) BeginWork(kModePass, request.sample);
         if (caustic) {
             if (passSize > 0) {
                 // A sample index may be split between passes over different
@@ -1054,6 +1046,7 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
         return true;
     }
     if (request.writeLightAovs) ExpectLightAovs();
+    if (m_textureView.scene != &scene) SetView(scene, request.camera, request.width, request.height, ViewTextures::Interactive);
     if (!PrepareScene(scene, &error)) {
         std::cerr << LogPrefix() << error << '\n';
         return false;
@@ -1125,7 +1118,6 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
         std::cerr << LogPrefix() << error << '\n';
         return false;
     }
-    BeginWork(kModePreview, 0);
     // Hosts move the camera about as often as a preview takes: one that has
     // begun is shown, unless it is slow.
     m_stopRequested = StopAfter(0.1, std::move(m_stopRequested));
@@ -1186,103 +1178,97 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     return true;
 }
 
-bool GpuRenderDevice::SettleWithFrame(SceneManager const& scene, GpuFrame const& frame, uint32_t mode, uint32_t pixels,
-                                      std::string* error, int holdSample, std::function<bool()> const& abandoned)
-{
-    // The rounds trace the first samples of the accumulation that follows,
-    // in its mode (its seeds and random numbers), so the feedback covers the
-    // paths it will trace; their results are discarded.
-    std::vector<uint32_t> list(pixels);
-    for (uint32_t p = 0; p < pixels; ++p) list[p] = p;
-    std::memcpy(RenderBuffer(kSlotPixels, size_t(pixels) * 4), list.data(), size_t(pixels) * 4);
-    RenderBuffer(kSlotRng, size_t(pixels) * 4);
-    const size_t throughBytes = Data().transparentBackground ? 16 : 0;
-    RenderBuffer(kSlotAccumulation, size_t(pixels) * (32 + throughBytes));
-    if (mode == kModePass) RenderBuffer(kSlotOutput, size_t(pixels) * (16 + throughBytes));
-    FullFeedback(true);
-    BeginWork(mode, 0);
-    PartSizes parts = NewParts(scene, frame, mode);
-    const auto start = std::chrono::steady_clock::now();
-    int rounds = 0;
-    // Each round's levels can change what later lookups ask for (paths
-    // through sharper textures); a few rounds settle it.
-    // Rounds stop once one changes nothing: requests leave out levels only
-    // negligible paths ask for (PRISM_GPU_STREAMING_THRESHOLD), so they
-    // settle; the cap bounds the time.
-    static const int maxRounds = [] {
-        const char* value = std::getenv("PRISM_GPU_STREAMING_SETTLE_ROUNDS");
-        return value && *value ? std::max(1, std::atoi(value)) : 8;
-    }();
-    bool stopped = false;
-    for (; rounds < maxRounds; ++rounds) {
-        // A host stop (a camera move during an interactive settle) ends it.
-        if (abandoned && abandoned()) {
-            stopped = true;
-            break;
-        }
-        GpuFrame f = frame;
-        f.work = {pixels, 0, mode, 0};
-        f.counts.z = uint32_t(rounds);
-        if (rounds == 0) f.settings.z |= kFrameSeedRng;
-        if (!DispatchParts(f, list.data(), pixels, 1, parts, nullptr, error)) {
-            stopped = m_dispatchStopped;
-            if (stopped) break;
-            FullFeedback(false);
-            return false;
-        }
-        KeepCost(mode, parts);
-        // PRISM_GPU_STREAMING_SETTLE_MIN_ROUNDS (diagnostics): rounds even without changes.
-        static const int minRounds = [] {
-            const char* value = std::getenv("PRISM_GPU_STREAMING_SETTLE_MIN_ROUNDS");
-            return value && *value ? std::atoi(value) : 0;
-        }();
-        if (!SettleResidency() && rounds + 1 >= minRounds) break;
-    }
-    FullFeedback(false);
-    if (stopped) return true;
-    HoldResidency(holdSample);
-    if (GpuVerbose())
-        std::cerr << LogPrefix() << std::format("textures settled in {} feedback round{}, {:.2f} s\n",
-                                                std::min(rounds + 1, maxRounds), rounds ? "s" : "",
-                                                std::chrono::duration<double>(std::chrono::steady_clock::now() -
-                                                                              start).count());
-    return true;
-}
-
-bool GpuRenderDevice::SettleTextures(SceneManager& scene, PassRequest const& request)
-{
-    std::lock_guard lock(m_renderMutex);
-    const StopRequest stopRequest(*this, request.abandoned);
-    std::string error;
-    if (!PrepareScene(scene, &error) || !StreamsTextures()) return false;
-    GpuFrame frame = BaseFrame(request.camera, request.width, request.height);
-    frame.shading = {request.shading.sampleClamp, request.shading.exposureScale,
-                     request.shading.nee.probabilityMin, float(request.shading.nee.fromDepth)};
-    frame.clamps = {request.shading.directClamp, request.shading.indirectClamp, 0.0f, 0.0f};
-    if (request.shading.nee.spatialLights) frame.settings.z |= kFrameSpatialLights;
-    if (request.shading.nee.allLights) frame.settings.z |= kFrameAllLights;
-    if (GpuMediumGuiding(request.shading.nee.mediumGuiding)) frame.settings.z |= kFrameMediumGuiding;
-    if (request.shading.nee.separateDome) frame.settings.z |= kFrameSeparateDome;
-    if (request.shading.nee.domeFolding) frame.settings.z |= kFrameDomeFolding;
-    if (request.shading.nee.rouletteMode == 1) frame.settings.z |= kFrameRouletteUnclamped;
-    if (request.shading.nee.sobolGroups > 4) frame.lights.w = uint32_t(request.shading.nee.sobolGroups);
-    if (request.shading.transparentEscapes) frame.settings.z |= kFrameTransparentEscapes;
-    if (request.shading.pixelCenters) frame.settings.z |= kFramePixelCenters;
-    if (request.shading.pixelFilter == prism::PixelFilter::BlackmanHarris) frame.settings.z |= kFrameBlackmanHarris;
-    frame.settings.w = request.seed;
-    if (!ApplyMotion(scene, request.camera, request.sample, request.seed, frame, &error)) return false;
-    if (!SettleWithFrame(scene, frame, kModePass, request.width * request.height, &error, request.sample,
-                         request.abandoned))
-        FailPass(request, std::string(LogPrefix()) + "cannot settle the streamed textures: " + error);
-    return true;
-}
-
 void GpuRenderDevice::Prepare(SceneManager& scene)
 {
     std::lock_guard lock(m_renderMutex);
     std::string error;
     // Failures are reported again, once, by the render call that needs the scene.
     (void)PrepareScene(scene, &error);
+}
+
+void GpuRenderDevice::TextureView::Loaded(SceneManager const& prepared, bool fromCamera)
+{
+    pending = false;
+    planned = fromCamera;
+    partial = false;
+    state = prepared.state;
+    scene = &prepared;
+}
+
+void GpuRenderDevice::TextureView::Stopped(SceneManager const& prepared)
+{
+    Loaded(prepared, true);
+    partial = true;
+}
+
+void GpuRenderDevice::SetView(SceneManager const& scene, prism::CameraRayParameters const& camera, unsigned width,
+                              unsigned height, ViewTextures textures)
+{
+    PlanCamera view = MakePlanCamera(camera, width, height);
+    view.textures = textures;
+    if (m_textureView.camera && *m_textureView.camera == view && m_textureView.state == scene.state &&
+        m_textureView.scene == &scene && !m_textureView.partial) return;
+    // What was chosen for this scene and a camera, but does not depend on the
+    // camera, as whole textures, serves this one too, unless it is a final image,
+    // which may need less.
+    if (!m_textureView.camera || m_textureView.planned || textures == ViewTextures::Final || m_textureView.scene != &scene ||
+        m_textureView.state != scene.state) m_textureView.pending = true;
+    m_textureView.camera = std::move(view);
+    m_textureView.scene = &scene;
+}
+
+void GpuRenderDevice::SetRequestView(SceneManager const& scene, ImageRequest const& request)
+{
+    std::lock_guard lock(m_renderMutex);
+    SetView(scene, request.camera, request.width, request.height, ViewTextures::Final);
+}
+
+void GpuRenderDevice::SetRequestView(SceneManager const& scene, PassRequest const& request)
+{
+    std::lock_guard lock(m_renderMutex);
+    SetView(scene, request.camera, request.width, request.height, request.textures);
+}
+
+void GpuRenderDevice::SetRequestView(SceneManager const& scene, PreviewRequest const& request)
+{
+    std::lock_guard lock(m_renderMutex);
+    if (m_textureView.scene != &scene) SetView(scene, request.camera, request.width, request.height, ViewTextures::Interactive);
+}
+
+void GpuRenderDevice::PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                                  unsigned height, ViewTextures textures, std::function<bool()> stop)
+{
+    {
+        std::lock_guard lock(m_renderMutex);
+        SetView(scene, camera, width, height, textures);
+        struct Stop {
+            std::function<bool()>& held;
+            ~Stop() { held = nullptr; }
+        } const scope{m_textureView.stop = std::move(stop)};
+        std::string error;
+        (void)PrepareScene(scene, &error);
+    }
+    // The device's own steps: it finds the scene as it was prepared above, and reports
+    // a failure and prepares the CPU device or the light AOV kernel.
+    Prepare(scene);
+}
+
+bool GpuRenderDevice::ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                                   unsigned height, ViewTextures textures)
+{
+    // A device that renders for another session is not waited for: the caller's
+    // PrepareView does that where a stop can end the wait.
+    std::unique_lock lock(m_renderMutex, std::try_to_lock);
+    if (!lock) return false;
+    if (m_textureView.pending || m_textureView.partial || m_textureView.scene != &scene ||
+        m_textureView.state != scene.state) return false;
+    // Whole textures serve every view; without a view, as a scene prepared without
+    // one, its large images may be halved.
+    if (!m_textureView.planned && textures != ViewTextures::Final)
+        return m_textureView.camera || !scene.textureStreaming;
+    PlanCamera view = MakePlanCamera(camera, width, height);
+    view.textures = textures;
+    return m_textureView.camera && *m_textureView.camera == view;
 }
 
 RTCRayHit GpuRenderDevice::Intersect(SceneManager& scene, prism::PathRay const& ray)

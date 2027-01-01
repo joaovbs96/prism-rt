@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include "integrator/texture_footprint.h"
+#include "shared/texture_levels.h"
+
 GpuFrame gpu_frame() { return frameBuffer()[0]; }
 float3 gpu_position(uint v)
 {
@@ -228,67 +231,62 @@ void gpu_accumulate_aovs(uint base, uint pixel, uint count, LightAovSample a, bo
 }
 #endif
 
-#ifdef PRISM_TEXTURE_STREAMING
-// Texture feedback of this thread's lookups (kFrameTextureFeedback; a
-// subset of pixels): each lookup adds the path's weight to the histogram
-// bin of the level it asks for, so the host can leave out levels only paths
-// of negligible contribution ask for. The weight is the path throughput's
-// largest component, clamped to 1, in 1/256 (gpu_backend: pathWeight). The
-// callables get both from their caller (kMaterialCallFeedback).
-static uint g_prism_feedback = 0u;
-static uint g_prism_feedback_weight = 256u;
-static const uint kFeedbackLevels = 16u; // histogram bins per image
-
-void gpu_texture_request(uint image, uint level)
+// The image's record with the size of the finest level the device holds, level 0
+// of its texture. What takes normalized coordinates uses this size; the image's
+// own is for materials that ask for it, and for their texel coordinates.
+GpuImage gpu_image_loaded(uint image)
 {
-#if PRISM_FEATURE_TEXTURE_FEEDBACK
-    if (g_prism_feedback == 0u || g_prism_feedback_weight == 0u) return;
-    RWStructuredBuffer<uint> b = textureFeedbackBuffer();
-    InterlockedAdd(b[image * kFeedbackLevels + min(level, kFeedbackLevels - 1u)], g_prism_feedback_weight);
-#endif
+    GpuImage img = gpu_image(image);
+    if (img.info.w != 0u) {
+        img.info.x = img.info.w & 0xffffu;
+        img.info.y = img.info.w >> 16u;
+    }
+    return img;
 }
 
-// The finest level a 16x anisotropic trilinear lookup with these gradients
-// (in normalized coordinates) reads: Vulkan's LOD rule, lambda =
-// log2(major / N) with N = min(ceil(major / minor), 16) and the axes in
-// level-0 texels, half a level finer for implementations' approximations.
-void gpu_texture_feedback(uint image, float2 dx, float2 dy)
-{
-    const GpuImage img = gpu_image(image);
-    const float2 size = float2(float(img.info.x), float(img.info.y));
-    const float a = length(dx * size);
-    const float b = length(dy * size);
-    const float major = max(a, b);
-    const float minor = min(a, b);
-    const float n = minor > 0.0f ? min(ceil(major / minor), 16.0f) : 16.0f;
-    const float lambda = log2(major / n) - float(gpu_frame().streaming.y) / 16.0f; // margin, 1/16 levels
-    const uint level = lambda >= 15.0f ? 15u : (lambda >= 1.0f ? uint(lambda) : 0u);
-    gpu_texture_request(image, level);
-}
-#endif
-
-// Top row first, in level-0 texels (read from the finest resident level).
+// Top row first, in texels of the finest level the device holds.
 float4 gpu_image_texel(uint image, int x, int y)
 {
-#ifdef PRISM_TEXTURE_STREAMING
-    const uint level = gpu_image(image).info.w;
-    gpu_texture_request(image, 0u);
-    return imageTexture(image).Load(int3(x >> level, y >> level, 0));
-#else
     return imageTexture(image).Load(int3(x, y, 0));
-#endif
 }
+
+// The finest level a lookup may read, in levels of the image's texture
+// (texture_footprint.h). It depends on the footprint alone, so finer levels that
+// happen to be loaded do not change a lookup. (Where a side does not halve evenly,
+// the loaded texture is not exactly 2^n smaller, and the level differs by a trifle.)
+float gpu_image_min_level(uint image, float2 dx, float2 dy)
+{
+    const GpuImage img = gpu_image_loaded(image);
+    const float2 size = float2(float(img.info.x), float(img.info.y));
+    return textureMinLevel(dx * size, dy * size);
+}
+
+#if !PRISM_FEATURE_MIN_LEVEL
+// The lookup of gpu_image_sample on a device whose sampler takes no bound:
+// `minLevel` is the finest level it should read, `sampler` the sampler's index.
+float4 gpu_image_sample_unbounded(uint image, uint sampler, float2 st, float2 dx, float2 dy, float minLevel)
+{
+    const GpuImage img = gpu_image_loaded(image);
+    const float2 size = float2(float(img.info.x), float(img.info.y));
+    const TextureProbes lookup = textureProbes(dx * size, dy * size, minLevel);
+    if (lookup.probes == 0.0f) return imageTexture(image).SampleGrad(imageSampler(sampler), st, dx, dy);
+    if (lookup.probes < 2.0f) return imageTexture(image).SampleLevel(imageSampler(sampler), st, lookup.level);
+    return imageTexture(image).SampleGrad(imageSampler(sampler), st, lookup.x / size, lookup.y / size);
+}
+#endif
 
 // Mipmapped anisotropic lookup; image coordinates start at the top-left.
 // Samplers are indexed wrapS * 3 + wrapT (0 clamp, 1 repeat, 2 mirror).
-// A streamed image holds only its resident levels, so the lookup's level
-// of detail is clamped to them without a clamp operand.
+// An image that is not loaded whole holds only its coarser levels, so the
+// hardware reads none finer than those.
 float4 gpu_image_sample(uint image, float2 st, float2 dx, float2 dy, uint wrapS, uint wrapT)
 {
-#if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
-    if (g_prism_feedback != 0u) gpu_texture_feedback(image, dx, dy);
+    const float minLevel = gpu_image_min_level(image, dx, dy);
+#if PRISM_FEATURE_MIN_LEVEL
+    return imageTexture(image).SampleGrad(imageSampler(wrapS * 3u + wrapT), st, dx, dy, int2(0, 0), minLevel);
+#else
+    return gpu_image_sample_unbounded(image, wrapS * 3u + wrapT, st, dx, dy, minLevel);
 #endif
-    return imageTexture(image).SampleGrad(imageSampler(wrapS * 3u + wrapT), st, dx, dy);
 }
 
 #if PRISM_FEATURE_REFERENCE_TEXTURES
@@ -424,7 +422,7 @@ int gpu_texel_wrap(int x, int size, uint mode)
     return clamp(x, 0, size - 1);
 }
 
-// A bilinear probe of `level` (absolute), as OpenImageIO's sample_bilinear
+// A bilinear probe of `level` (of the image's texture), as OpenImageIO's sample_bilinear
 // reads it: texel centres at (i + 0.5) / size.
 float4 gpu_image_bilinear(uint image, GpuImage img, uint level, float2 st, uint wrapS, uint wrapT)
 {
@@ -440,7 +438,7 @@ float4 gpu_image_bilinear(uint image, GpuImage img, uint level, float2 st, uint 
     const int x1 = gpu_texel_wrap(int(fx) + 1, w, wrapS);
     const int y0 = gpu_texel_wrap(int(fy), h, wrapT);
     const int y1 = gpu_texel_wrap(int(fy) + 1, h, wrapT);
-    const int mip = int(level) - int(img.info.w);
+    const int mip = int(level);
     const float4 t00 = imageTexture(image).Load(int3(x0, y0, mip));
     const float4 t01 = imageTexture(image).Load(int3(x1, y0, mip));
     const float4 t10 = imageTexture(image).Load(int3(x0, y1, mip));
@@ -477,21 +475,15 @@ float4 gpu_image_probes(uint image, GpuImage img, uint level, float2 st, Texture
 }
 
 // The reference filter (kFrameReferenceTextures): OpenImageIO's anisotropic
-// lookup in software, on the same MIP levels. A streamed image's levels
-// finer than its resident ones read the finest resident level.
+// lookup in software, on the same MIP levels, of those the device holds.
 float4 gpu_image_reference(uint image, float2 st, float2 dx, float2 dy, uint wrapS, uint wrapT)
 {
-    const GpuImage img = gpu_image(image);
+    const GpuImage img = gpu_image_loaded(image);
     TextureEllipse e = gpu_texture_ellipse(dx, dy);
     uint level0;
     uint level1;
     float blend;
     gpu_texture_levels(img, e, level0, level1, blend);
-#if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
-    if (g_prism_feedback != 0u) gpu_texture_request(image, blend < 1.0f ? level0 : level1);
-#endif
-    level0 = max(level0, img.info.w);
-    level1 = max(level1, img.info.w);
     float4 result = (float4)0.0f;
     if (blend < 1.0f) result += (1.0f - blend) * gpu_image_probes(image, img, level0, st, e, wrapS, wrapT);
     if (blend > 0.0f) result += blend * gpu_image_probes(image, img, level1, st, e, wrapS, wrapT);

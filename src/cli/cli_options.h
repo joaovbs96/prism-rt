@@ -88,6 +88,8 @@ struct Options {
     int adaptiveMinSamples = prism::defaults::kAdaptiveMinSamples;
     double timeLimit = prism::defaults::kTimeLimitSeconds;
     bool textureStreaming = prism::defaults::FromEnvironment().textureStreaming;
+    // The most texels on a texture's larger side, 0: no limit (default PRISM_TEXTURE_SIZE_LIMIT).
+    int textureSizeLimit = prism::defaults::FromEnvironment().textureSizeLimit;
     // Defaults from PRISM_GPU_TEXTURE_BUDGET_MIB, PRISM_GPU_TEXTURE_PRECISION and PRISM_SSS_FALLBACK.
     int gpuTextureBudgetMiB = prism::defaults::FromEnvironment().gpuTextureBudgetMiB;
     int gpuTexturePrecision = prism::defaults::FromEnvironment().gpuTexturePrecision;
