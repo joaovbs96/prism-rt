@@ -57,11 +57,51 @@ using prism::materialx::IsPreviewSurfaceNetwork;
 using prism::materialx::RewritePreviewSurfaceNetwork;
 using prism::materialx::SurfaceTerminalName;
 
-// UsdPreviewSurface's sourceColorSpace "auto" for a UsdUVTexture file (an
-// SdfAssetPath or a path): an 8-bit image with three or four channels, read
-// from its header (the first tile of a UDIM family). A file that cannot be
-// opened counts as 8-bit colour only for JPEG.
-bool EightBitColorImage(const VtValue& value)
+// What the header of a UsdUVTexture file (an SdfAssetPath or a path) decides.
+struct PreviewTextureHeader {
+    // UsdPreviewSurface's sourceColorSpace "auto" is sRGB: an 8-bit image with
+    // three or four channels (the first tile of a UDIM family). A file that
+    // cannot be opened counts as 8-bit colour only for JPEG.
+    bool eightBitColor = false;
+    // Nothing where the file is not an image that can be read.
+    std::optional<prism::materialx::TextureWrapModes> wrapModes;
+};
+
+// The wrap modes an image names for itself: the attributes wrapS and wrapT, which
+// the UsdPreviewSurface specification names, else OpenImageIO's "wrapmodes" (one
+// mode, or one for each direction: "black,periodic"), which .tx files and
+// OpenEXR textures hold.
+prism::materialx::TextureWrapModes FileWrapModes(const OIIO::ImageSpec& spec)
+{
+    auto word = [](std::string mode) -> std::string {
+        mode = TfStringToLower(TfStringTrim(mode));
+        if (mode.starts_with("periodic")) return "repeat";
+        return mode == "black" || mode == "clamp" || mode == "repeat" || mode == "mirror" ? mode : std::string();
+    };
+    const std::string both = spec.get_string_attribute("wrapmodes");
+    const size_t comma = both.find(',');
+    prism::materialx::TextureWrapModes modes{word(spec.get_string_attribute("wrapS")),
+                                             word(spec.get_string_attribute("wrapT"))};
+    if (modes.s.empty()) modes.s = word(both.substr(0, comma));
+    if (modes.t.empty()) modes.t = word(comma == std::string::npos ? both : both.substr(comma + 1));
+    return modes;
+}
+
+// Whether a file that OpenImageIO does not open is published as an image all the
+// same: KTX2 is decoded, and another image stands in for a RenderMan texture.
+bool PublishedAsImage(const std::string& path, std::string_view bytes)
+{
+    char start[16] = {};
+    if (bytes.empty()) {
+        std::ifstream file(Utf8Path(path), std::ios::binary);
+        file.read(start, sizeof(start));
+        bytes = {start, static_cast<size_t>(file.gcount())};
+    }
+    return (prism::ktx2::Supported() && prism::ktx2::IsKtx2(bytes.data(), bytes.size())) ||
+        !ReadableImageSubstitute(path).empty();
+}
+
+PreviewTextureHeader ReadPreviewTextureHeader(const VtValue& value)
 {
     std::string authored, path;
     if (value.IsHolding<SdfAssetPath>()) {
@@ -70,7 +110,7 @@ bool EightBitColorImage(const VtValue& value)
     } else if (value.IsHolding<std::string>()) {
         authored = value.UncheckedGet<std::string>();
     }
-    if (authored.empty() && path.empty()) return false;
+    if (authored.empty() && path.empty()) return {};
     ArResolver& resolver = ArGetResolver();
     auto udim = [](std::string text) {
         if (const size_t at = text.find("<UDIM>"); at != std::string::npos) text.replace(at, 6, "1001");
@@ -99,14 +139,18 @@ bool EightBitColorImage(const VtValue& value)
         // Raw pixels a resolver serves from memory, or a format OpenImageIO has
         // no reader for: what Hio's `auto` decides, as Storm reads them.
         if (!path.empty() && !std::filesystem::is_regular_file(Utf8Path(path), error))
-            if (const auto srgb = prism::materialx::HioAutoColorSpaceIsSrgb(path)) return *srgb;
+            if (const auto srgb = prism::materialx::HioAutoColorSpaceIsSrgb(path))
+                return {*srgb, prism::materialx::TextureWrapModes{}};
         std::string extension = Utf8(Utf8Path(authored).extension());
         std::transform(extension.begin(), extension.end(), extension.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return extension == ".jpg" || extension == ".jpeg";
+        PreviewTextureHeader header{extension == ".jpg" || extension == ".jpeg", {}};
+        if (!path.empty() && PublishedAsImage(path, {bytes.first.get(), bytes.first ? bytes.second : 0}))
+            header.wrapModes.emplace();
+        return header;
     }
     const OIIO::ImageSpec& spec = input->spec();
-    return spec.format == OIIO::TypeDesc::UINT8 && (spec.nchannels == 3 || spec.nchannels == 4);
+    return {spec.format == OIIO::TypeDesc::UINT8 && (spec.nchannels == 3 || spec.nchannels == 4), FileWrapModes(spec)};
 }
 
 // A URI ("memtex:/name", "https://..."): a scheme of two or more characters
@@ -381,13 +425,25 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     // network, and every cache key built from it, carries it.
     prism::usd::ApplyMtlxDocumentColorSpace(netInterface,
         prism::usd::MtlxDocumentColorSpace(primDataSource));
+    // The headers read so far, as a file's colour space and wrap modes may both ask.
+    std::vector<std::pair<VtValue, PreviewTextureHeader>> headers;
+    auto header = [&headers](const VtValue& file) {
+        for (const auto& [known, read] : headers)
+            if (known == file) return read;
+        // Isolated like ArResourceReader's reads: this may open the file through the resolver.
+        auto read = tbb::this_task_arena::isolate([&] { return ReadPreviewTextureHeader(file); });
+        headers.emplace_back(file, read);
+        return read;
+    };
     // UsdUVTexture files take their sourceColorSpace, or the untagged
     // reading of the policy, resolved from the file for "auto": also before
     // capture, so templates never share a program across decodes.
     prism::materialx::ApplyPreviewTextureColorSpaces(netInterface,
         prism::color::UntaggedColorSpace(prism::color::UntaggedColorInput::PreviewTexture, materials.untaggedColors),
-        // Isolated like ArResourceReader's reads: this may open the file through the resolver.
-        [](const VtValue& file) { return tbb::this_task_arena::isolate([&] { return EightBitColorImage(file); }); });
+        [&](const VtValue& file) { return header(file).eightBitColor; });
+    // Their wrap modes, before capture for the same reason.
+    prism::materialx::ApplyPreviewTextureWrapModes(netInterface,
+        [&](const VtValue& file) { return header(file).wrapModes; });
     result.network = CaptureNetwork(netInterface, contextName, materialPath);
     const bool backSurface = RequestsBackSurface(primDataSource);
     if (backSurface) {

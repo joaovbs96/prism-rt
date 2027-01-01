@@ -6,15 +6,19 @@
 
 #include <pxr/imaging/hd/materialNetworkInterface.h>
 #include "hdmtlx_document.h"
+#include <pxr/base/gf/vec4f.h>
 #include <pxr/base/tf/diagnostic.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/base/tf/stringUtils.h>
+#include <pxr/usd/sdf/assetPath.h>
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 
 #include <MaterialXCore/Document.h>
 #include <MaterialXCore/Node.h>
@@ -256,20 +260,74 @@ inline size_t ApplyPreviewTextureColorSpaces(PXR_NS::HdMaterialNetworkInterface&
     return tagged;
 }
 
-// UsdUVTexture's wrap mode "repeat" is MaterialX's "periodic" (the Hydra
-// delegate converts it while it resolves textures).
-inline void RewritePreviewSurfaceWrapModes(PXR_NS::HdMaterialNetworkInterface& net)
+// The wrap modes a texture file names for itself, in UsdUVTexture's words (black,
+// clamp, repeat or mirror); empty where it names none.
+struct TextureWrapModes {
+    std::string s, t;
+};
+
+// UsdUVTexture's wrap modes as the UsdPreviewSurface specification reads them,
+// written out while the node still has its USD type: the definition of the
+// MaterialX node it becomes has another default (periodic).
+// - A mode that is not authored is "useMetadata", which is the mode the file names
+//   for itself (`fileModes`), else "black". A node that is an ND_UsdUVTexture in
+//   the source (a MaterialX document) keeps the default of its definition; only
+//   an authored "useMetadata", which MaterialX does not know, is resolved there.
+// - Of UDIM tiles, which take their place in the texture coordinates, no file is
+//   asked. Their "black" is "clamp" within each tile: where there is no tile, the
+//   texture is black already.
+// - "black" has an alpha of 0, before the scale and bias. The node has no such
+//   mode: it gives its fallback there, which becomes 0. The authored fallback
+//   stays where `fileModes` has no value: the file is not an image that can be
+//   read, and the node gives its fallback everywhere.
+// Returns the modes changed.
+inline size_t ApplyPreviewTextureWrapModes(PXR_NS::HdMaterialNetworkInterface& net,
+                                           std::function<std::optional<TextureWrapModes>(PXR_NS::VtValue const&)> const& fileModes)
 {
-    for (const PXR_NS::TfToken& node : net.GetNodeNames())
-        for (const PXR_NS::TfToken& param : net.GetAuthoredNodeParameterNames(node)) {
-            if (param != PXR_NS::TfToken("wrapS") && param != PXR_NS::TfToken("wrapT")) continue;
-            auto wrap = net.GetNodeParameterData(node, param);
-            if (wrap.value.IsHolding<PXR_NS::TfToken>() &&
-                wrap.value.UncheckedGet<PXR_NS::TfToken>() == PXR_NS::TfToken("repeat")) {
-                wrap.value = PXR_NS::TfToken("periodic");
-                net.SetNodeParameterData(node, param, wrap);
+    using PXR_NS::TfToken;
+    static const TfToken file("file"), fallback("fallback"), usdType("UsdUVTexture");
+    size_t changed = 0;
+    for (TfToken const& node : net.GetNodeNames()) {
+        const TfToken type = net.GetNodeType(node);
+        if (!IsPreviewTextureType(type)) continue;
+        const PXR_NS::VtValue image = net.GetNodeParameterData(node, file).value;
+        const std::string path = image.IsHolding<PXR_NS::SdfAssetPath>()
+            ? image.UncheckedGet<PXR_NS::SdfAssetPath>().GetAssetPath()
+            : image.IsHolding<std::string>() ? image.UncheckedGet<std::string>() : std::string();
+        const bool tiles = path.find("<UDIM>") != std::string::npos;
+        std::optional<TextureWrapModes> own;
+        bool asked = tiles || path.empty() || !fileModes, black = false;
+        auto ask = [&] { if (!std::exchange(asked, true)) own = fileModes(image); };
+        for (const auto& [name, ownMode] : {std::pair(TfToken("wrapS"), &TextureWrapModes::s),
+                                            std::pair(TfToken("wrapT"), &TextureWrapModes::t)}) {
+            if (!net.GetNodeInputConnection(node, name).empty()) continue;
+            auto data = net.GetNodeParameterData(node, name);
+            std::string authored;
+            if (data.value.IsHolding<TfToken>()) authored = data.value.UncheckedGet<TfToken>().GetString();
+            else if (data.value.IsHolding<std::string>()) authored = data.value.UncheckedGet<std::string>();
+            std::string mode = authored;
+            if (mode.empty() && type == usdType) mode = "useMetadata";
+            if (mode == "useMetadata") {
+                ask();
+                mode = !own || ((*own).*ownMode).empty() ? "black" : (*own).*ownMode;
             }
+            if (tiles && mode == "black") mode = "clamp";
+            black = black || mode == "black";
+            if (mode == authored) continue;
+            data.value = TfToken(mode);
+            data.typeName = TfToken("token");
+            net.SetNodeParameterData(node, name, data);
+            ++changed;
         }
+        if (black) ask();
+        if (!black || !own) continue;
+        if (!net.GetNodeInputConnection(node, fallback).empty()) net.DeleteNodeInputConnection(node, fallback);
+        PXR_NS::HdMaterialNetworkInterface::NodeParamData zero;
+        zero.value = PXR_NS::GfVec4f(0.0f);
+        zero.typeName = TfToken("float4");
+        net.SetNodeParameterData(node, fallback, zero);
+    }
+    return changed;
 }
 
 inline void FixPreviewSurfaceNormalOutput(const MaterialX::DocumentPtr& doc)

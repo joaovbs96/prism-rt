@@ -6,11 +6,11 @@
 namespace prism::materials {
 using namespace service_detail;
 
-namespace {
+namespace service_detail {
 
 // RenderMan's own texture format (.tex files starting 0xFACE) cannot be
 // read: an image of the same name in another format, next to it or in a
-// sibling directory, stands in for it. Empty when none is needed or found.
+// sibling directory, stands in for it.
 std::string ReadableImageSubstitute(const std::string& path)
 {
     const std::filesystem::path source = Utf8Path(path);
@@ -31,6 +31,10 @@ std::string ReadableImageSubstitute(const std::string& path)
     return {};
 }
 
+} // namespace service_detail
+
+namespace {
+
 // The parameters ResolveTextureAssets materializes: image nodes' file (or
 // filename) and any other asset-valued input, such as triplanarprojection's
 // filex, filey and filez (left as authored, a relative path fails the MDL
@@ -40,44 +44,22 @@ bool IsTextureParameter(TfToken const& name, VtValue const& value)
     return name == TfToken("file") || name == TfToken("filename") || value.IsHolding<SdfAssetPath>();
 }
 
-// What became of a node's texture file.
-enum class TextureFile { None, Image, Tiles, Dropped };
-
-// UsdUVTexture's wrap modes as the MaterialX image node of its definition takes
-// them:
-// - "repeat" is "periodic".
-// - "black" is "constant", which gives the node's default outside [0, 1]: black
-//   with an alpha of 0, before the scale and bias. UsdUVTexture's fallback is
-//   that default, and stays where the file is missing. UDIM tiles are read
-//   outside [0, 1]: they clamp within each tile, and no tile gives the same black.
-// - "useMetadata" is left out, as if it were not authored.
-void ConvertWrapModes(HdMaterialNetworkInterface& net, const TfToken& node, TextureFile file)
+// UsdUVTexture's wrap modes (ApplyPreviewTextureWrapModes) as the MaterialX image
+// node of its definition takes them: "repeat" is "periodic", and "black" is
+// "constant", which gives the node's default outside [0, 1]: UsdUVTexture's
+// fallback.
+void ConvertWrapModes(HdMaterialNetworkInterface& net, const TfToken& node)
 {
-    static const TfToken fallback("fallback");
-    bool black = false;
     for (const TfToken& param : {TfToken("wrapS"), TfToken("wrapT")}) {
         HdMaterialNetworkInterface::NodeParamData wrap = net.GetNodeParameterData(node, param);
         const bool token = wrap.value.IsHolding<TfToken>();
         if (!token && !wrap.value.IsHolding<std::string>()) continue;
-        std::string mode = token ? wrap.value.UncheckedGet<TfToken>().GetString() : wrap.value.UncheckedGet<std::string>();
-        if (mode == "useMetadata") {
-            net.DeleteNodeParameter(node, param);
-            continue;
-        }
-        if (mode == "repeat") mode = "periodic";
-        else if (mode == "black") {
-            mode = file == TextureFile::Tiles ? "clamp" : "constant";
-            black = true;
-        } else continue;
-        wrap.value = token ? VtValue(TfToken(mode)) : VtValue(mode);
+        const std::string mode = token ? wrap.value.UncheckedGet<TfToken>().GetString() : wrap.value.UncheckedGet<std::string>();
+        if (mode != "repeat" && mode != "black") continue;
+        const std::string converted = mode == "black" ? "constant" : "periodic";
+        wrap.value = token ? VtValue(TfToken(converted)) : VtValue(converted);
         net.SetNodeParameterData(node, param, wrap);
     }
-    if (!black || file != TextureFile::Image) return;
-    if (!net.GetNodeInputConnection(node, fallback).empty()) net.DeleteNodeInputConnection(node, fallback);
-    HdMaterialNetworkInterface::NodeParamData zero;
-    zero.value = GfVec4f(0.0f);
-    zero.typeName = TfToken("color4f");
-    net.SetNodeParameterData(node, fallback, zero);
 }
 
 } // namespace
@@ -102,7 +84,6 @@ std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
                 net.DeleteNodeParameter(node, input);
         }
         const TfTokenVector params = net.GetAuthoredNodeParameterNames(node);
-        TextureFile textureFile = TextureFile::None;
         for (const TfToken& param : params) {
             HdMaterialNetworkInterface::NodeParamData data =
                 net.GetNodeParameterData(node, param);
@@ -122,7 +103,6 @@ std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
             if (extension.empty()) extension = ".bin";
             if (authored.find("<UDIM>") != std::string::npos ||
                 preResolved.find("<UDIM>") != std::string::npos) {
-                textureFile = TextureFile::Tiles;
                 bool udimFailed = false;
                 try {
                     auto family = prism::materialx::PrepareMaterialUdimResource(
@@ -160,7 +140,6 @@ std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
                     if (!udimFailed)
                         prism::logging::ReportProblem(authored, "no UDIM tiles found; the texture is skipped", true);
                     *dropped = true;
-                    textureFile = TextureFile::Dropped;
                     data.value = std::string();
                     data.typeName = TfToken("asset");
                     net.SetNodeParameterData(node, param, data);
@@ -176,7 +155,6 @@ std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
             // the reported problem.
             auto dropTexture = [&] {
                 *dropped = true;
-                textureFile = TextureFile::Dropped;
                 data.value = std::string();
                 data.typeName = TfToken("asset");
                 net.SetNodeParameterData(node, param, data);
@@ -226,9 +204,8 @@ std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
             prism::logging::Current().aliasFile(published, authored);
             data.typeName = TfToken("asset");
             net.SetNodeParameterData(node, param, data);
-            textureFile = TextureFile::Image;
         }
-        if (prism::materialx::IsPreviewTextureType(net.GetNodeType(node))) ConvertWrapModes(net, node, textureFile);
+        if (prism::materialx::IsPreviewTextureType(net.GetNodeType(node))) ConvertWrapModes(net, node);
     }
     return dependencyFingerprint;
 }

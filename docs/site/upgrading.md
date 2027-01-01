@@ -95,6 +95,7 @@ The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared 
 | Skinned meshes with authored normals are lit differently on the command line, in C++ and in Python | Fix: the normals now follow the skeleton | No switch |
 | Metallic materials differ by noise at a fixed sample count | MaterialX 1.39.6 layers its conductors instead of mixing them | A source build against MaterialX 1.39.5 |
 | `gltf_pbr` with IOR 1 and no `specular` input has no white grazing reflection. A double-sided emissive USD mesh with `gltf_pbr` also emits from its back | Fixes, to match the glTF loader | No switch ([details](../materialx_compatibility.md#gltf_pbr-at-ior-1)) |
+| A USD texture that does not say how it continues past its edge is black and clear there, instead of repeating | Fix: `UsdUVTexture` now follows the UsdPreviewSurface specification | Author `"repeat"` ([below](#textures-without-a-wrap-mode)) |
 | Some textured GPU renders differ slightly | GPU mip levels now keep their mean | No switch |
 | Leaves and other cutouts look different from far away | Fixes: their opacity is no longer filtered, and texels that the cutout removes have no part in the colour | No switch |
 | Models coloured from a palette texture change colour, where the corners of a face share one texture coordinate or lie along a line in the texture. So do meshes without texture coordinates that have a textured material | Fix: the face shows the texture at that point, or at (0, 0) without coordinates, instead of the texture's average | No switch |
@@ -111,6 +112,23 @@ The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared 
 Do not expect bit-identical images between versions ([Versioning](versioning.md#not-stable)).
 
 If you compare renders with stored reference images of 1.0, render with the `box` filter or store new references.
+
+### Textures without a wrap mode
+
+A `UsdUVTexture` whose `wrapS` or `wrapT` is not authored, or is `useMetadata`, now takes the mode that its image file names. Most files name none; the texture is then black, with an alpha of 0, wherever the texture coordinates lie outside 0 to 1. A tiled floor, for example, shows its image once.
+
+To repeat the image as in 1.0, author both modes on the texture:
+
+```usda
+def Shader "Texture" {
+    uniform token info:id = "UsdUVTexture"
+    asset inputs:file = @tiles.png@
+    token inputs:wrapS = "repeat"
+    token inputs:wrapT = "repeat"
+}
+```
+
+If you cannot change the file, author them in a stronger layer. Textures with coordinates from 0 to 1 look the same. MaterialX documents, glTF and OBJ files do not change: their images repeat by default.
 
 ## Colour space names
 

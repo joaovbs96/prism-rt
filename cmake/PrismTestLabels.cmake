@@ -48,7 +48,7 @@ set(_prism_gpu_test_patterns
     "^prism_textured_emitters?(_glass|_two_images)?_metal_(kernel|callables)_reference_(render|parity)$"
     "^prism_texture_mips_(vulkan_render|vulkan_parity)$"
     "^prism_texture_filtering_(primvar_)?(usd|gltf|raw)_(vulkan|metal)(_8|_16)?_(render|parity|copy|clean)$"
-    "^prism_texture_wrap_modes_(hardware|reference)_(vulkan|metal)_[a-z_]+$"
+    "^prism_texture_wrap_(modes|defaults)_(hardware|reference)_(vulkan|metal)_[a-z_]+$"
     "^prism_metal_texture_copies_[a-z_]+$"
     "^prism_vulkan_texture_copies_[a-z0-9]+$"
     "^prism_metal_shader_path_[a-z_]+$"

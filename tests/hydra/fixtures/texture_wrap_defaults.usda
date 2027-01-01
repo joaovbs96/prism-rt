@@ -1,0 +1,340 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """What an image does outside its edges where the material does not say, on planes in
+two rows of four, whose texture coordinates go half an image past each side. The texture is
+the emission, and its alpha the opacity: where it is clear, the dome shows."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 40
+        float verticalAperture = 20
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        color3f inputs:color = (0.1, 0.2, 0.6)
+    }
+
+    # The OpenEXR file names "mirror,black": it mirrors to the sides, and is clear above and below.
+    def Mesh "FileModes" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(-2, 0, 0), (-1, 0, 0), (-1, 1, 0), (-2, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(-0.5, -0.5), (1.5, -0.5), (1.5, 1.5), (-0.5, 1.5)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/FileModesMaterial>
+    }
+
+    def Material "FileModesMaterial"
+    {
+        token outputs:surface.connect = </World/FileModesMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/FileModesMaterial/Texture.outputs:rgb>
+            float inputs:ior = 1
+            float inputs:opacity.connect = </World/FileModesMaterial/Texture.outputs:a>
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @texture_wrap_defaults/mirror_black.exr@
+            token inputs:sourceColorSpace = "raw"
+            float2 inputs:st.connect = </World/FileModesMaterial/Reader.outputs:result>
+            float outputs:a
+            float3 outputs:rgb
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+
+    # The PNG file has wrapS "repeat" and wrapT "clamp".
+    def Mesh "FileWords" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(-1, 0, 0), (0, 0, 0), (0, 1, 0), (-1, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(-0.5, -0.5), (1.5, -0.5), (1.5, 1.5), (-0.5, 1.5)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/FileWordsMaterial>
+    }
+
+    def Material "FileWordsMaterial"
+    {
+        token outputs:surface.connect = </World/FileWordsMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/FileWordsMaterial/Texture.outputs:rgb>
+            float inputs:ior = 1
+            float inputs:opacity.connect = </World/FileWordsMaterial/Texture.outputs:a>
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @texture_wrap_defaults/repeat_clamp.png@
+            token inputs:sourceColorSpace = "raw"
+            token inputs:wrapS = "useMetadata"
+            token inputs:wrapT = "useMetadata"
+            float2 inputs:st.connect = </World/FileWordsMaterial/Reader.outputs:result>
+            float outputs:a
+            float3 outputs:rgb
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+
+    # An authored mode wins over the file; the other direction keeps the mode of the file.
+    def Mesh "OneAuthored" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(-0.5, -0.5), (1.5, -0.5), (1.5, 1.5), (-0.5, 1.5)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/OneAuthoredMaterial>
+    }
+
+    def Material "OneAuthoredMaterial"
+    {
+        token outputs:surface.connect = </World/OneAuthoredMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/OneAuthoredMaterial/Texture.outputs:rgb>
+            float inputs:ior = 1
+            float inputs:opacity.connect = </World/OneAuthoredMaterial/Texture.outputs:a>
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @texture_wrap_defaults/mirror_black.exr@
+            token inputs:sourceColorSpace = "raw"
+            token inputs:wrapT = "repeat"
+            float2 inputs:st.connect = </World/OneAuthoredMaterial/Reader.outputs:result>
+            float outputs:a
+            float3 outputs:rgb
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+
+    # Two UDIM tiles side by side, clear outside them.
+    def Mesh "Tiles" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(1, 0, 0), (2, 0, 0), (2, 1, 0), (1, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(-0.5, -0.5), (2.5, -0.5), (2.5, 1.5), (-0.5, 1.5)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/TilesMaterial>
+    }
+
+    def Material "TilesMaterial"
+    {
+        token outputs:surface.connect = </World/TilesMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/TilesMaterial/Texture.outputs:rgb>
+            float inputs:ior = 1
+            float inputs:opacity.connect = </World/TilesMaterial/Texture.outputs:a>
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @texture_wrap_modes.<UDIM>.ppm@
+            token inputs:sourceColorSpace = "raw"
+            float2 inputs:st.connect = </World/TilesMaterial/Reader.outputs:result>
+            float outputs:a
+            float3 outputs:rgb
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+
+    # A node of MaterialX's own type keeps the default of its definition: the image repeats.
+    def Mesh "Definition" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(-2, -1, 0), (-1, -1, 0), (-1, 0, 0), (-2, 0, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(-0.5, -0.5), (1.5, -0.5), (1.5, 1.5), (-0.5, 1.5)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/DefinitionMaterial>
+    }
+
+    def Material "DefinitionMaterial"
+    {
+        token outputs:surface.connect = </World/DefinitionMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/DefinitionMaterial/Texture.outputs:rgb>
+            float inputs:ior = 1
+            float inputs:opacity.connect = </World/DefinitionMaterial/Texture.outputs:a>
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "ND_UsdUVTexture_23"
+            asset inputs:file = @texture_wrap_modes.ppm@
+            token inputs:sourceColorSpace = "raw"
+            float2 inputs:st.connect = </World/DefinitionMaterial/Reader.outputs:result>
+            float outputs:a
+            float3 outputs:rgb
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+
+    # So does a UsdUVTexture of a MaterialX document.
+    def Mesh "Document" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(-1, -1, 0), (0, -1, 0), (0, 0, 0), (-1, 0, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(-0.5, -0.5), (1.5, -0.5), (1.5, 1.5), (-0.5, 1.5)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/DocumentMaterial>
+    }
+
+    def "DocumentMaterial" (
+        prepend references = @texture_wrap_defaults.mtlx@</MaterialX/Materials/Texture>
+    )
+    {
+    }
+
+    # So does an image node.
+    def Mesh "DocumentImage" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(0, -1, 0), (1, -1, 0), (1, 0, 0), (0, 0, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(-0.5, -0.5), (1.5, -0.5), (1.5, 1.5), (-0.5, 1.5)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/DocumentImageMaterial>
+    }
+
+    def "DocumentImageMaterial" (
+        prepend references = @texture_wrap_defaults.mtlx@</MaterialX/Materials/Image>
+    )
+    {
+    }
+
+    # MaterialX does not know "useMetadata": it is read as in USD, here from a file without a mode.
+    def Mesh "DefinitionMetadata" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(1, -1, 0), (2, -1, 0), (2, 0, 0), (1, 0, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(-0.5, -0.5), (1.5, -0.5), (1.5, 1.5), (-0.5, 1.5)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/DefinitionMetadataMaterial>
+    }
+
+    def Material "DefinitionMetadataMaterial"
+    {
+        token outputs:surface.connect = </World/DefinitionMetadataMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/DefinitionMetadataMaterial/Texture.outputs:rgb>
+            float inputs:ior = 1
+            float inputs:opacity.connect = </World/DefinitionMetadataMaterial/Texture.outputs:a>
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "ND_UsdUVTexture_23"
+            asset inputs:file = @texture_wrap_modes.ppm@
+            token inputs:sourceColorSpace = "raw"
+            token inputs:wrapS = "useMetadata"
+            token inputs:wrapT = "useMetadata"
+            float2 inputs:st.connect = </World/DefinitionMetadataMaterial/Reader.outputs:result>
+            float outputs:a
+            float3 outputs:rgb
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+}
