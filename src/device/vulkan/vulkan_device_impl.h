@@ -658,6 +658,11 @@ struct VulkanDevice::Impl {
     // The scene's images, at the levels chosen for viewCamera. `changed` (a
     // prepared scene for another view): receives whether any had to be loaded.
     bool uploadImages(SceneManager& scene, bool* changed, std::string* error);
+    // One load of them within `textureBudget` bytes; `planned`: the bytes it chose;
+    // `again`: after one that failed.
+    bool loadImages(SceneManager& scene, uint64_t textureBudget, uint64_t* planned, bool again, bool* changed,
+                    std::string* error);
+    gpu::TextureBudgetLimit textureLimit;
     // Loads what viewCamera needs of the prepared scene's images.
     bool loadView(SceneManager& scene, std::string* error);
     // Sets the size and mip levels of `out` (format set).

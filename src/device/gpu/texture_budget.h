@@ -86,6 +86,56 @@ inline std::vector<int> FitImages(std::vector<ImageFootprint> const& images, uin
     return shift;
 }
 
+// How a load of a scene's images ended.
+enum class TextureLoad { Done, NoMemory, Failed };
+
+// Loads of a scene's images within a budget that the device may not be able to
+// give: other programs use the card too, and the budget is a share of its size. A
+// load that ran out of memory is made again within half of what it planned, so
+// that the scene stays on the device with coarser textures. The smaller budget
+// holds for the later views of the scene, also when the device renders others in
+// between, until an edit (`state`, SceneManager::state) or another budget: memory
+// may be free again then.
+class TextureBudgetLimit {
+public:
+    static constexpr int kRetries = 3;
+
+    // `load(budget, planned)`: loads within `budget` bytes, says in `*planned` how
+    // many it chose and returns a TextureLoad. `retrying(budget)`: before each
+    // further load.
+    template <class Load, class Retrying>
+    TextureLoad run(void const* scene, uint64_t state, uint64_t budget, Load&& load, Retrying&& retrying)
+    {
+        Limit limit{scene, state, budget, budget};
+        const auto known = std::find_if(m_limits.begin(), m_limits.end(), [&](Limit const& l) { return l.scene == scene; });
+        if (known != m_limits.end()) {
+            if (known->state == state && known->asked == budget) limit = *known;
+            m_limits.erase(known);
+        }
+        for (int retry = 0;; ++retry) {
+            uint64_t planned = 0;
+            const TextureLoad result = load(limit.bytes, &planned);
+            if (result == TextureLoad::NoMemory && retry < kRetries && planned > 1) {
+                limit.bytes = std::min(limit.bytes, planned) / 2;
+                retrying(limit.bytes);
+                continue;
+            }
+            // After a failure the next load starts from the whole budget.
+            if (result == TextureLoad::Done && limit.bytes < budget) m_limits.push_back(limit);
+            if (m_limits.size() > kScenes) m_limits.erase(m_limits.begin());
+            return result;
+        }
+    }
+
+private:
+    struct Limit {
+        void const* scene;
+        uint64_t state, asked, bytes;
+    };
+    static constexpr size_t kScenes = 8;
+    std::vector<Limit> m_limits; // the smaller budgets, the scene loaded last at the end
+};
+
 // Whether an image may be uploaded whole before its scene is complete: only
 // when the texture size limit that will apply is known and leaves it whole, so
 // that no image is uploaded twice. `noted`: the front end's limit for the scene

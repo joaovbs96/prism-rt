@@ -1492,6 +1492,13 @@ if(PRISM_ENABLE_VULKAN)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_memory_exhaustion.cmake)
     set_tests_properties(prism_cli_gpu_memory_exhaustion_vulkan PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    add_test(NAME prism_cli_gpu_texture_memory_vulkan
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DDEVICE=vulkan
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/obj/textured.obj
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_texture_memory_vulkan.exr
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_texture_memory.cmake)
+    set_tests_properties(prism_cli_gpu_texture_memory_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
     if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         add_test(NAME prism_hydra_gpu_memory_motion_vulkan
             COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
@@ -1612,6 +1619,13 @@ if(PRISM_ENABLE_METAL)
             -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_memory_exhaustion_metal.exr
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_memory_exhaustion.cmake)
     set_tests_properties(prism_cli_gpu_memory_exhaustion_metal PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    add_test(NAME prism_cli_gpu_texture_memory_metal
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DDEVICE=metal
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/obj/textured.obj
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_texture_memory_metal.exr
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_texture_memory.cmake)
+    set_tests_properties(prism_cli_gpu_texture_memory_metal PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
     if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         add_test(NAME prism_hydra_gpu_memory_motion_metal
