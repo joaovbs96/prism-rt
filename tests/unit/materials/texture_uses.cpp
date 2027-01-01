@@ -135,6 +135,14 @@ int main()
         }
         require(one && eight, "an image read at two scales");
 
+        // An image that is not read outside [0, 1] is not known by its coordinates:
+        // the plan of a view then keeps it whole.
+        const std::string constant = R"(<input name="uaddressmode" type="string" value="constant"/>)"
+                                     R"(<input name="vaddressmode" type="string" value="constant"/>)";
+        for (const char* tiling : {"1, 1", "40, 40"})
+            require(All(h.Uses(Document(Scaled("Tiled", tiling) + kImage + constant + At("Tiled") + kEnd)),
+                        [](Kind k) { return k != Kind::Mapped; }), "an image that is not read outside [0, 1]");
+
         // Coordinates from the position, and from another image.
         const std::string position = R"(
   <position name="P" type="vector3" />

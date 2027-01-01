@@ -4428,6 +4428,56 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     endforeach()
 endif()
 
+# The wrap modes of UsdUVTexture, both loaders and each GPU device with both texture
+# filters: "black" is clear outside the image (the dome shows, at a luminance of
+# 0.2076), alone, beside other modes and around UDIM tiles; the scale and the bias
+# apply there too; the fallback stays for a missing file; and "useMetadata" is as no
+# wrap mode at all.
+if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+    set(_prism_wrap_modes_args SCENE tests/hydra/fixtures/texture_wrap_modes.usda WIDTH 128 HEIGHT 64 NO_DOME)
+    prism_add_parity_fixture(NAME texture_wrap_modes ${_prism_wrap_modes_args})
+    set(_prism_wrap_modes_images "cli|texture_wrap_modes|cli" "hydra|texture_wrap_modes|hydra")
+    set(_prism_wrap_modes_devices "")
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_wrap_modes_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_wrap_modes_devices metal)
+    endif()
+    foreach(_device IN LISTS _prism_wrap_modes_devices)
+        foreach(_filter hardware reference)
+            prism_add_parity_fixture(NAME texture_wrap_modes_${_filter}_${_device} ${_prism_wrap_modes_args}
+                TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device} CLI_ARGS --gpu-texture-filter ${_filter})
+            list(APPEND _prism_wrap_modes_images
+                "${_filter}_${_device}|texture_wrap_modes_${_filter}_${_device}|cli")
+        endforeach()
+    endforeach()
+    foreach(_image IN LISTS _prism_wrap_modes_images)
+        string(REPLACE "|" ";" _parts "${_image}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _fixture)
+        list(GET _parts 2 _loader)
+        foreach(_case "black:2,2,6,30:0.2076" "black_image:10,10,14,14:0.7782"
+                      "black_repeat:42,2,46,6:0.4416" "black_repeat_beside:34,2,38,30:0.2076"
+                      "clamp_black:66,10,70,14:0.7782" "clamp_black_above:74,2,92,6:0.2076"
+                      "scale_bias:98,2,102,30:0.1860"
+                      "use_metadata:2,34,6,38:0.2999" "unset:34,34,38,38:0.2999"
+                      "fallback:66,34,94,62:0.5001"
+                      "tile:114,42,120,54:0.2749" "tiles_beside:124,34,127,62:0.2076")
+            string(REPLACE ":" ";" _parts "${_case}")
+            list(GET _parts 0 _region)
+            list(GET _parts 1 _crop)
+            string(REPLACE "," ";" _crop "${_crop}")
+            list(GET _parts 2 _mean)
+            add_test(NAME prism_texture_wrap_modes_${_name}_${_region}
+                COMMAND prism_compare_images "${prism_parity_${_fixture}_dir}/${_loader}/image.exr"
+                    --expect-mean ${_mean} --mean-tolerance 0.004 --max-deviation 0.004 --crop ${_crop})
+            set_tests_properties(prism_texture_wrap_modes_${_name}_${_region} PROPERTIES
+                FIXTURES_REQUIRED prism_parity_${_fixture})
+        endforeach()
+    endforeach()
+endif()
+
 # Texture filtering of sRGB images: one-texel black and white stripes seen 16
 # texels to a pixel average to 0.5 linear only when the texels are decoded
 # before the mips and bilinear taps average them (0.214 otherwise), and stay
