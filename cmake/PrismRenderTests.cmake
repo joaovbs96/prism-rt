@@ -4559,6 +4559,36 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 FIXTURES_REQUIRED prism_texture_wrap_defaults_${_scene})
         endforeach()
     endforeach()
+    # The edges of images that are clear outside [0, 1], on planes that end with
+    # them: as clamped images, not blended with the opposite edge, and not clear where
+    # the coordinates are a few rounding steps past it.
+    set(_prism_wrap_borders "texture_wrap_border||cpu")
+    foreach(_device IN LISTS _prism_wrap_modes_devices)
+        list(APPEND _prism_wrap_borders "texture_wrap_border_${_device}|TOLERANCE 0.05 MEAN_TOLERANCE 0.01|${_device}")
+    endforeach()
+    foreach(_border IN LISTS _prism_wrap_borders)
+        string(REPLACE "|" ";" _parts "${_border}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _tolerance)
+        list(GET _parts 2 _device)
+        separate_arguments(_tolerance)
+        foreach(_scene texture_wrap_border texture_wrap_border_clamp)
+            string(REPLACE texture_wrap_border ${_scene} _fixture "${_name}")
+            prism_add_parity_fixture(NAME ${_fixture} SCENE tests/hydra/fixtures/${_scene}.usda WIDTH 128 HEIGHT 32
+                NO_DOME CLI_DEVICE ${_device} ${_tolerance})
+        endforeach()
+        string(REPLACE texture_wrap_border texture_wrap_border_clamp _fixture "${_name}")
+        if(_device STREQUAL "cpu")
+            set(_compare --exact)
+        else()
+            set(_compare --tolerance 0.002 --mean-tolerance 0.002)
+        endif()
+        add_test(NAME prism_${_name}_clamped
+            COMMAND prism_compare_images "${prism_parity_${_name}_dir}/cli/image.exr"
+                "${prism_parity_${_fixture}_dir}/cli/image.exr" ${_compare})
+        set_tests_properties(prism_${_name}_clamped PROPERTIES
+            FIXTURES_REQUIRED "prism_parity_${_name};prism_parity_${_fixture}")
+    endforeach()
 endif()
 
 # Texture filtering of sRGB images: one-texel black and white stripes seen 16

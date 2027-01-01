@@ -1,0 +1,27 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = "texture_wrap_border.usda with clamped images."
+    subLayers = [@texture_wrap_border.usda@]
+)
+
+over "World"
+{
+    over "Usd"
+    {
+        over "Texture"
+        {
+            token inputs:wrapS = "clamp"
+            token inputs:wrapT = "clamp"
+        }
+    }
+
+    over "MaterialX"
+    {
+        over "Texture"
+        {
+            string inputs:uaddressmode = "clamp"
+            string inputs:vaddressmode = "clamp"
+        }
+    }
+}
