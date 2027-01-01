@@ -38,12 +38,14 @@ void check(bool condition, std::string const& message)
 // Every GPU sample is 1 and every sample of the CPU device it falls back to 2.
 class FakeGpu : public gpu::GpuRenderDevice {
 public:
+    using GpuRenderDevice::SetView;
     int failAt = 0;        // the call that fails (1 the first of the render; 0: none)
     int calls = 0;
     bool losesGpu = false; // that failure loses the GPU
     int prepareFailsAt = 0, prepares = 0;
     bool plansTextures = false; // the textures depend on the view
     bool texturesFit = false;   // ... unless all fit whole
+    SceneManager const* fitting = nullptr; // ... or those of this scene do
     int loads = 0, passesAtLoad = 0;
     std::vector<float> loadedAt; // the camera's x of each load
     std::function<void()> atFailure, atPrepare, atInfo, atLoad;
@@ -76,13 +78,14 @@ protected:
     bool PrepareScene(SceneManager& scene, std::string* error) override
     {
         if (atPrepare) atPrepare();
-        if (plansTextures && (m_textureView.pending || m_textureView.state != scene.state)) {
+        if (plansTextures && (m_textureView.pending || m_textureView.state != scene.state || bound != &scene)) {
             ++loads;
             passesAtLoad = calls / 8;
             loadedAt.push_back(m_textureView.camera ? m_textureView.camera->positions[0].x() : -1.0f);
             if (atLoad) atLoad();
-            m_textureView.Loaded(scene.state, m_textureView.camera.has_value() && !texturesFit);
+            m_textureView.Loaded(scene, m_textureView.camera.has_value() && !texturesFit && fitting != &scene);
         }
+        bound = &scene;
         if (++prepares != prepareFailsAt) return true;
         *error = "fake preparation failure";
         m_onCpu = true;
@@ -150,6 +153,7 @@ private:
     }
 
     gpu::GpuSceneData m_data;
+    SceneManager const* bound = nullptr; // the scene prepared last
     std::map<int, std::vector<uint8_t>> m_views, m_memory;
     bool m_lost = false, m_onCpu = false;
 };
@@ -324,8 +328,66 @@ void sceneOfView(prism::Scene& scene, prism::Scene& other)
     check(fake.ViewPrepared(first, camera, 8, 8, false), "a prepared view");
     check(!fake.ViewPrepared(first, camera, 8, 8, true), "... whose levels may depend on earlier views");
     check(!fake.ViewPrepared(second, camera, 8, 8, false), "the same view of another scene");
+    FakeGpu whole;
+    whole.plansTextures = whole.texturesFit = true;
+    whole.PrepareView(first, camera, 8, 8, false);
+    whole.SetView(second, camera, 8, 8, false);
+    check(!whole.ViewPrepared(second, camera, 8, 8, false), "a scene set after one of whole textures, not loaded yet");
     first.state = states[0];
     second.state = states[1];
+}
+
+// Two sessions share a device, one with a scene whose textures all fit: what is
+// ready for one is not for the other, and a pass or a preview renders with the levels
+// of its own camera whatever the other session prepared last.
+void sharedDevice(prism::Scene& scene, prism::Scene& other)
+{
+    SceneManager& planned = prism::detail::SceneAccess::committed(scene);
+    SceneManager& whole = prism::detail::SceneAccess::committed(other);
+    FakeGpu fake;
+    fake.plansTextures = true;
+    fake.fitting = &whole;
+    auto at = [](double x) {
+        prism::CameraRayParameters camera;
+        camera.cameraToWorld[3][0] = x;
+        return camera;
+    };
+    auto prepare = [&](SceneManager& manager, double x) { fake.PrepareView(manager, at(x), 8, 8, false); };
+    auto pass = [&](SceneManager& manager, double x) {
+        PassRequest request;
+        request.camera = at(x);
+        request.width = request.height = 8;
+        std::vector<uint32_t> states(64);
+        std::vector<Color3> colors(64);
+        std::vector<float> coverage(64);
+        request.rngStates = states.data();
+        request.colors = colors.data();
+        request.coverage = coverage.data();
+        fake.GpuRenderDevice::RenderPass(manager, request);
+    };
+    prepare(planned, 1.0);
+    prepare(whole, 2.0);
+    check(fake.ViewPrepared(whole, at(3.0), 8, 8, false), "whole textures of the scene prepared last");
+    check(!fake.ViewPrepared(planned, at(1.0), 8, 8, false), "a scene prepared before another session's");
+    fake.loadedAt.clear();
+    pass(planned, 1.0);
+    check(fake.loadedAt == std::vector<float>{1.0f}, "a pass after another session's scene");
+    pass(planned, 1.0);
+    check(fake.loadedAt.size() == 1, "the next pass loads nothing");
+    fake.PrepareView(planned, at(4.0), 8, 8, false); // the other session shows the same scene
+    pass(planned, 1.0);
+    check(fake.loadedAt == std::vector<float>{1.0f, 4.0f, 1.0f}, "a pass after another session's view of its scene");
+    prepare(whole, 2.0);
+    fake.loadedAt.clear();
+    PreviewRequest preview;
+    preview.camera = at(5.0);
+    preview.width = preview.height = preview.previewWidth = preview.previewHeight = 8;
+    preview.writePixel = [](unsigned, unsigned, Color3 const&, float, RayHit const*) {};
+    fake.GpuRenderDevice::RenderPreview(planned, preview);
+    check(fake.loadedAt == std::vector<float>{5.0f}, "a preview after another session's scene");
+    preview.camera = at(6.0);
+    fake.GpuRenderDevice::RenderPreview(planned, preview);
+    check(fake.loadedAt.size() == 1, "a moving camera's previews read what is loaded");
 }
 
 // A new camera makes the device load nothing while all textures fit, nor choose again.
@@ -454,6 +516,7 @@ int main()
         prism::Scene other = renderer.createScene();
         other.commit();
         sceneOfView(scene, other);
+        sharedDevice(scene, other);
         previewHandover(scene);
     } catch (std::exception const& error) {
         std::cerr << "FAILED: unexpected exception: " << error.what() << '\n';

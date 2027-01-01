@@ -50,30 +50,30 @@ public:
 protected:
     // The view whose textures the device holds or is to load. PrepareScene serves
     // it: for a new scene, and for a prepared one while `pending`, it chooses the
-    // levels (ChooseTextureLevels), loads what is missing and says so (Loaded). A
-    // device's RenderImage sets the request's view before it prepares the scene.
+    // levels (ChooseTextureLevels), loads what is missing and says so (Loaded).
+    // Images and passes set their request's view before they prepare the scene, a
+    // preview only for another scene than the last one: sessions that share a device
+    // then never render with the levels of each other's cameras.
     struct TextureView {
         std::optional<PlanCamera> camera; // none: no view was prepared yet
         bool pending = false;
         bool planned = false;             // the levels depend on the camera
         uint64_t state = 0;               // SceneManager::state they were chosen for
-        SceneManager const* scene = nullptr; // the view's (its state may be 0: unnamed)
+        SceneManager const* scene = nullptr; // ... and that scene (its state may be 0: unnamed)
         std::shared_ptr<ScenePlan> plan;  // what the views of one scene share (ChooseTextureLevels)
 
-        // The device holds the levels chosen for the scene at `sceneState`.
-        void Loaded(uint64_t sceneState, bool fromCamera)
-        {
-            pending = false;
-            planned = fromCamera;
-            state = sceneState;
-        }
+        // The device holds the levels chosen for `prepared` as it is.
+        PRISM_INTERNAL_API void Loaded(SceneManager const& prepared, bool fromCamera);
     };
     TextureView m_textureView; // m_renderMutex held
     // m_renderMutex held. `repeatable`: PlanCamera's.
     void SetView(SceneManager const& scene, prism::CameraRayParameters const& camera, unsigned width, unsigned height,
                  bool repeatable);
-    // SetView for a request; takes m_renderMutex.
+    // The views of a device's requests, before it prepares their scene; they take
+    // m_renderMutex.
     void SetRequestView(SceneManager const& scene, ImageRequest const& request);
+    void SetRequestView(SceneManager const& scene, PassRequest const& request);
+    void SetRequestView(SceneManager const& scene, PreviewRequest const& request);
 
     // The GPU takes no more work (lost, or a submission that timed out): the
     // scene renders on the CPU, or the device that was asked for throws.

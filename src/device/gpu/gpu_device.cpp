@@ -674,6 +674,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
     auto paused = [&] { return request.paused && request.paused(); };
     const StopRequest stopRequest(*this, abandoned);
     if (request.traceColor && request.lightAovs) ExpectLightAovs();
+    if (request.traceColor) SetView(scene, request.camera, width, height, request.repeatable);
     const bool prepared = request.traceColor && PrepareScene(scene, &error);
     if (request.traceColor && !prepared) {
         // The scene renders on the CPU from now on: this pass is no sample.
@@ -1045,6 +1046,7 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
         return true;
     }
     if (request.writeLightAovs) ExpectLightAovs();
+    if (m_textureView.scene != &scene) SetView(scene, request.camera, request.width, request.height, false);
     if (!PrepareScene(scene, &error)) {
         std::cerr << LogPrefix() << error << '\n';
         return false;
@@ -1184,6 +1186,14 @@ void GpuRenderDevice::Prepare(SceneManager& scene)
     (void)PrepareScene(scene, &error);
 }
 
+void GpuRenderDevice::TextureView::Loaded(SceneManager const& prepared, bool fromCamera)
+{
+    pending = false;
+    planned = fromCamera;
+    state = prepared.state;
+    scene = &prepared;
+}
+
 void GpuRenderDevice::SetView(SceneManager const& scene, prism::CameraRayParameters const& camera, unsigned width,
                               unsigned height, bool repeatable)
 {
@@ -1191,9 +1201,10 @@ void GpuRenderDevice::SetView(SceneManager const& scene, prism::CameraRayParamet
     view.repeatable = repeatable;
     if (m_textureView.camera && *m_textureView.camera == view && m_textureView.state == scene.state &&
         m_textureView.scene == &scene) return;
-    // What was chosen for a camera, but does not depend on it, as whole textures,
-    // serves this one too. An edit prepares the scene again.
-    if (!m_textureView.camera || m_textureView.planned) m_textureView.pending = true;
+    // What was chosen for this scene and a camera, but does not depend on the
+    // camera, as whole textures, serves this one too.
+    if (!m_textureView.camera || m_textureView.planned || m_textureView.scene != &scene ||
+        m_textureView.state != scene.state) m_textureView.pending = true;
     m_textureView.camera = std::move(view);
     m_textureView.scene = &scene;
 }
@@ -1202,6 +1213,18 @@ void GpuRenderDevice::SetRequestView(SceneManager const& scene, ImageRequest con
 {
     std::lock_guard lock(m_renderMutex);
     SetView(scene, request.camera, request.width, request.height, true);
+}
+
+void GpuRenderDevice::SetRequestView(SceneManager const& scene, PassRequest const& request)
+{
+    std::lock_guard lock(m_renderMutex);
+    SetView(scene, request.camera, request.width, request.height, request.repeatable);
+}
+
+void GpuRenderDevice::SetRequestView(SceneManager const& scene, PreviewRequest const& request)
+{
+    std::lock_guard lock(m_renderMutex);
+    if (m_textureView.scene != &scene) SetView(scene, request.camera, request.width, request.height, false);
 }
 
 void GpuRenderDevice::PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
@@ -1221,13 +1244,13 @@ bool GpuRenderDevice::ViewPrepared(SceneManager& scene, prism::CameraRayParamete
     // PrepareView does that where a stop can end the wait.
     std::unique_lock lock(m_renderMutex, std::try_to_lock);
     if (!lock) return false;
+    if (m_textureView.pending || m_textureView.scene != &scene || m_textureView.state != scene.state) return false;
     // Whole textures serve every view; without a view, as a scene prepared without
     // one, its large images may be halved.
-    if (!m_textureView.planned && (m_textureView.camera || !scene.textureStreaming)) return true;
+    if (!m_textureView.planned) return m_textureView.camera || !scene.textureStreaming;
     PlanCamera view = MakePlanCamera(camera, width, height);
     view.repeatable = repeatable;
-    return m_textureView.camera && !m_textureView.pending && m_textureView.state == scene.state &&
-        m_textureView.scene == &scene && *m_textureView.camera == view;
+    return m_textureView.camera && *m_textureView.camera == view;
 }
 
 RTCRayHit GpuRenderDevice::Intersect(SceneManager& scene, prism::PathRay const& ray)

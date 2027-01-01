@@ -914,6 +914,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         passRequest.tiles = deviceTiles;
         passRequest.activePixels = adaptive.Enabled() ? m_adaptiveActive.Mask() : nullptr;
         passRequest.traceColor = hasColor;
+        passRequest.repeatable = run.view.repeatable;
         passRequest.tracePrimary = sample == 0 && !primaryPlanes.empty();
         passRequest.rngStates = rngStates.data();
         passRequest.colors = passColors.data();
