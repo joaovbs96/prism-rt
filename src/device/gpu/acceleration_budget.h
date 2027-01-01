@@ -76,14 +76,22 @@ inline std::string AllocationError(std::string const& step, uint64_t bytes)
 
 // Test hook: with PRISM_GPU_SIMULATE_ALLOCATION_FAILURE=<n>, the n-th
 // allocation of GPU memory (1 the first) and every later one fail: true for
-// those, which are then not made. The count starts again when it is unset.
+// those, which are then not made. <n>-<m>: only the n-th to the m-th, as on a
+// device that has memory again once some is freed. The count starts again when
+// it is unset.
 inline bool SimulateAllocationFailure()
 {
     static std::atomic<unsigned long long> allocations{0};
     const char* hook = std::getenv("PRISM_GPU_SIMULATE_ALLOCATION_FAILURE");
-    const unsigned long long first = hook ? std::strtoull(hook, nullptr, 10) : 0;
-    if (!first) allocations = 0;
-    return first && ++allocations >= first;
+    char* end = nullptr;
+    const unsigned long long first = hook ? std::strtoull(hook, &end, 10) : 0;
+    if (!first) {
+        allocations = 0;
+        return false;
+    }
+    const unsigned long long last = *end == '-' ? std::strtoull(end + 1, nullptr, 10) : ~0ull;
+    const unsigned long long allocation = ++allocations;
+    return allocation >= first && allocation <= last;
 }
 
 // Test hook: with PRISM_GPU_SIMULATE_SUBMISSION_FAILURE=<n>, the n-th

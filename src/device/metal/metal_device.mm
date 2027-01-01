@@ -790,6 +790,10 @@ struct MetalDevice::Impl {
     // (gpu::ChooseTextureLevels), in place of others it holds. `prepared`: for the
     // scene on the device as it is, whose images stay when nothing changes.
     bool uploadImages(SceneManager& scene, bool prepared, std::string* error);
+    // One load of them within `budget` bytes; `planned`: the bytes it chose.
+    gpu::TextureLoad loadImages(SceneManager& scene, bool prepared, uint64_t budget, uint64_t* planned,
+                                std::string* error);
+    gpu::TextureBudgetLimit textureLimit;
     // With `motionMode` (a blurring render, motion.overlay set) the deforming
     // prototypes' structures and the instance structure allow refits, and
     // keep what their refits need (motion). `sameInstances`: the instance
@@ -1453,6 +1457,19 @@ void MetalDevice::Impl::writeCopies(std::vector<std::shared_ptr<const prism::Tex
 
 bool MetalDevice::Impl::uploadImages(SceneManager& scene, bool prepared, std::string* error)
 {
+    const uint64_t budget = gpu::TextureBudget(device.recommendedMaxWorkingSetSize, scene.gpuTextureBudgetMiB);
+    auto load = [&](uint64_t within, uint64_t* planned) { return loadImages(scene, prepared, within, planned, error); };
+    auto retrying = [&](uint64_t within) {
+        std::cerr << "PrismRT Metal: out of GPU memory for the textures; loading them again within "
+                  << gpu::MemorySize(within) << '\n';
+        if (error) error->clear();
+    };
+    return textureLimit.run(&scene, scene.state, budget, load, retrying) == gpu::TextureLoad::Done;
+}
+
+gpu::TextureLoad MetalDevice::Impl::loadImages(SceneManager& scene, bool prepared, uint64_t budget,
+                                               uint64_t* planned, std::string* error)
+{
     GpuSceneData& d = *data;
     const size_t count = d.images.size();
     std::vector<bool> floatPrecision(count, false);
@@ -1466,10 +1483,10 @@ bool MetalDevice::Impl::uploadImages(SceneManager& scene, bool prepared, std::st
     auto service = prism::TextureService::Acquire();
 
     // What is uploaded, and how the other images will be stored.
-    std::vector<CachedImage const*> uploaded(count, nullptr);
+    std::vector<CachedImage*> uploaded(count, nullptr);
     for (size_t i = 0; i < count; ++i) {
         auto const found = imageCache.find(d.images[i].get());
-        if (found != imageCache.end() && !found->second.resource.expired() &&
+        if (found != imageCache.end() && !found->second.resource.expired() && found->second.texture &&
             found->second.floatPrecision == floatPrecision[i] && found->second.sixteen == sixteen)
             uploaded[i] = &found->second;
     }
@@ -1498,9 +1515,9 @@ bool MetalDevice::Impl::uploadImages(SceneManager& scene, bool prepared, std::st
                   << " images uploaded at reduced resolution to fit the largest texture size (16384 px)\n";
         reportedCappedImages = capped;
     }
-    const uint64_t budget = gpu::TextureBudget(device.recommendedMaxWorkingSetSize, scene.gpuTextureBudgetMiB);
     const gpu::SceneTextureLevels levels =
         gpu::ChooseTextureLevels(scene, d.images, stored, view->camera ? &*view->camera : nullptr, budget, &view->plan);
+    *planned = levels.bytes;
     const size_t reduced = levels.halved + levels.belowNeed;
     if (reduced && reduced != reportedReducedImages) {
         std::cerr << "PrismRT Metal: " << reduced << " of " << count
@@ -1514,32 +1531,50 @@ bool MetalDevice::Impl::uploadImages(SceneManager& scene, bool prepared, std::st
         if (!uploaded[i] || uploaded[i]->level != levels.finest[i]) missing.push_back(i);
     uint64_t uploadedNow = 0;
     if (!prepared || !missing.empty()) {
-        // Drop superseded uploads before allocating their replacements: no command
-        // buffer uses them (each was waited for).
+        // Drop images no longer referenced by any live resource.
+        for (auto it = imageCache.begin(); it != imageCache.end();)
+            it = it->second.resource.expired() ? imageCache.erase(it) : std::next(it);
+        // An image keeps its texture until its own replacement is loaded: no command
+        // buffer uses the textures (each was waited for). Those that get smaller come
+        // first: no more memory is held meanwhile than before or after.
         images.assign(count, nil);
+        std::vector<uint32_t> held = levels.finest;
         for (size_t i = 0; i < count; ++i)
-            if (uploaded[i] && uploaded[i]->level == levels.finest[i]) images[i] = uploaded[i]->texture;
+            if (uploaded[i]) {
+                images[i] = uploaded[i]->texture;
+                held[i] = uploaded[i]->level;
+            }
         readResources = nil;
-        for (size_t i : missing) imageCache.erase(d.images[i].get());
-        std::vector<char> fromCopy(missing.size(), 0);
-        tbb::parallel_for(size_t(0), missing.size(), [&](size_t m) {
+        const auto growing = std::stable_partition(missing.begin(), missing.end(), [&](size_t i) {
+            return uploaded[i] && uploaded[i]->level < levels.finest[i];
+        });
+        std::vector<char> fromCopy(missing.size(), 0), loaded(missing.size(), 0);
+        std::atomic<bool> full{false};
+        auto load = [&](size_t m) {
             @autoreleasepool {
                 const size_t i = missing[m];
+                if (full) return;
+                if (uploaded[i]) uploaded[i]->texture = images[i] = nil;
                 bool copied = false;
                 if (!sources[i]) sources[i] = FindSource(*service, *d.images[i], floatPrecision[i], sixteen);
                 images[i] = UploadImage(device, *service, *d.images[i], *sources[i], floatPrecision[i],
                                         levels.finest[i], sixteen, &copied);
                 fromCopy[m] = copied;
+                held[i] = levels.finest[i];
+                loaded[m] = images[i] != nil;
+                if (!images[i]) full = true;
             }
-        });
-        for (size_t i : missing)
-            if (!images[i]) {
-                // Out of memory: the CPU renders the scene.
-                if (error)
-                    *error = gpu::AllocationError(std::format("texture {} ({}x{}) could not be created", i,
-                                                              d.images[i]->width(), d.images[i]->height()), 0);
-                return false;
-            }
+        };
+        const size_t shrinking = size_t(growing - missing.begin());
+        tbb::parallel_for(size_t(0), shrinking, load);
+        tbb::parallel_for(shrinking, missing.size(), load);
+        std::optional<size_t> refused;
+        for (size_t m = 0; m < missing.size(); ++m)
+            if (!images[missing[m]]) refused = missing[m];
+        std::vector<size_t> replaced;
+        for (size_t m = 0; m < missing.size(); ++m)
+            if (loaded[m]) replaced.push_back(missing[m]);
+        missing.swap(replaced);
         std::vector<std::shared_ptr<const prism::TextureResource>> uncopied;
         for (size_t i : missing)
             if (sources[i]->missingCopy) uncopied.push_back(d.images[i]);
@@ -1553,19 +1588,22 @@ bool MetalDevice::Impl::uploadImages(SceneManager& scene, bool prepared, std::st
             [commands commit];
             [commands waitUntilCompleted];
         }
-        // Drop images no longer referenced by any live resource.
-        for (auto it = imageCache.begin(); it != imageCache.end();)
-            it = it->second.resource.expired() ? imageCache.erase(it) : std::next(it);
         for (size_t i : missing) {
             imageCache[d.images[i].get()] = {d.images[i], images[i], floatPrecision[i], levels.finest[i], sixteen,
                                              ComponentOf(images[i].pixelFormat)};
             uploadedNow += images[i].allocatedSize;
         }
+        if (refused) {
+            if (error)
+                *error = gpu::AllocationError(std::format("texture {} ({}x{}) could not be created", *refused,
+                                                          d.images[*refused]->width(), d.images[*refused]->height()), 0);
+            return gpu::TextureLoad::NoMemory;
+        }
         std::vector<GpuImage> info(count);
         for (size_t i = 0; i < count; ++i) {
             const uint32_t width = stored.stored[i].width, height = stored.stored[i].height;
             info[i].info = {width, height, uint32_t(d.images[i]->channels()),
-                            gpu::LoadedSize(width, height, levels.finest[i])};
+                            gpu::LoadedSize(width, height, held[i])};
         }
         setBuffer(kSlotImages, buffer(info.data(), Bytes(info)));
         if (prepared) writeHeap();
@@ -1591,7 +1629,7 @@ bool MetalDevice::Impl::uploadImages(SceneManager& scene, bool prepared, std::st
         streaming.uploads += missing.size();
         streaming.uploadedBytes += uploadedNow;
     }
-    return true;
+    return gpu::TextureLoad::Done;
 }
 
 static id<MTLAccelerationStructure> BuildStructure(MetalDevice::Impl& impl,

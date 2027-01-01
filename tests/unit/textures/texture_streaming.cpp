@@ -67,6 +67,64 @@ int main()
               "the texture budget less what is resident");
     }
 
+    // Loads that run out of memory are made again within less.
+    {
+        struct Card {
+            uint64_t free, wants; // bytes it can give, and that the scene's images take whole
+            TextureLoad otherwise = TextureLoad::Done;
+            std::vector<uint64_t> budgets{}, announced{};
+            TextureLoad load(TextureBudgetLimit& limit, void const* scene, uint64_t budget, uint64_t state = 1)
+            {
+                budgets.clear();
+                announced.clear();
+                return limit.run(scene, state, budget, [&](uint64_t within, uint64_t* planned) {
+                    budgets.push_back(within);
+                    *planned = std::min(within, wants);
+                    return *planned > free ? TextureLoad::NoMemory : otherwise;
+                }, [&](uint64_t within) { announced.push_back(within); });
+            }
+        };
+        using Budgets = std::vector<uint64_t>;
+        const int first = 0, second = 0;
+        {
+            TextureBudgetLimit limit;
+            Card card{1000, 5000};
+            check(card.load(limit, &first, 800) == TextureLoad::Done && card.budgets == Budgets({800}) &&
+                  card.announced.empty(), "a load that fits is made once");
+            check(card.load(limit, &first, 1600) == TextureLoad::Done && card.budgets == Budgets({1600, 800}) &&
+                  card.announced == Budgets({800}), "one that does not, again within half the budget");
+            check(card.load(limit, &first, 1600) == TextureLoad::Done && card.budgets == Budgets({800}),
+                  "the smaller budget holds for the scene's next view");
+            card.free = 300;
+            check(card.load(limit, &first, 1600) == TextureLoad::Done && card.budgets == Budgets({800, 400, 200}),
+                  "... and shrinks further");
+            card.free = 1000;
+            check(card.load(limit, &second, 1600) == TextureLoad::Done && card.budgets == Budgets({1600, 800}),
+                  "another scene gets the whole budget");
+            check(card.load(limit, &first, 1600) == TextureLoad::Done && card.budgets == Budgets({200}) &&
+                  card.load(limit, &second, 1600) == TextureLoad::Done && card.budgets == Budgets({800}),
+                  "two scenes in turn keep their smaller budgets");
+            check(card.load(limit, &first, 1600, 2) == TextureLoad::Done && card.budgets == Budgets({1600, 800}),
+                  "an edited scene gets the whole budget again");
+            check(card.load(limit, &second, 1000) == TextureLoad::Done && card.budgets == Budgets({1000}),
+                  "so does another budget");
+        }
+        {
+            TextureBudgetLimit limit;
+            Card card{100, 1000};
+            check(card.load(limit, &first, 8000) == TextureLoad::NoMemory && card.budgets == Budgets({8000, 500, 250, 125}),
+                  "half of what was planned, three times at most");
+            card.free = 1000;
+            check(card.load(limit, &first, 8000) == TextureLoad::Done && card.budgets == Budgets({8000}),
+                  "after a failure the next load starts from the whole budget");
+            card.otherwise = TextureLoad::Failed;
+            check(card.load(limit, &first, 8000) == TextureLoad::Failed && card.budgets == Budgets({8000}),
+                  "only a full memory is tried again");
+            card = {0, 0};
+            check(card.load(limit, &first, 8000) == TextureLoad::Done, "a scene without images");
+        }
+    }
+
     // The texture size limit: the finest level whose larger side fits.
     {
         using prism::FinestLevelWithin;

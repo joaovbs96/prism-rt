@@ -7,6 +7,7 @@
 #include "core/exit_guard.h"
 #include "core/load_profile.h"
 #include "core/utf8_path.h"
+#include "scene/scene_manager.h"
 #include "texture/gpu_prepared.h"
 
 #include <OpenImageIO/imageio.h>
@@ -651,14 +652,33 @@ void VulkanDevice::Impl::destroyImage(Image& image)
 
 bool VulkanDevice::Impl::uploadImages(SceneManager& scene, bool* changed, std::string* error)
 {
+    VkPhysicalDeviceMemoryProperties memory;
+    vkGetPhysicalDeviceMemoryProperties(physical, &memory);
+    const uint64_t deviceLocal = memory.memoryHeaps[vulkan::LargestDeviceLocalHeap(memory)].size;
+    bool again = false;
+    auto load = [&](uint64_t budget, uint64_t* planned) {
+        allocations.setFailed(0);
+        if (loadImages(scene, budget, planned, again, changed, error)) return gpu::TextureLoad::Done;
+        return allocations.failed() && !cancelled.load() && !unusable(nullptr) ? gpu::TextureLoad::NoMemory
+                                                                                : gpu::TextureLoad::Failed;
+    };
+    auto retrying = [&](uint64_t budget) {
+        std::cerr << "PrismRT Vulkan: out of GPU memory for the textures; loading them again within "
+                  << gpu::MemorySize(budget) << '\n';
+        if (error) error->clear();
+        again = true;
+    };
+    return textureLimit.run(&scene, scene.state, gpu::TextureBudget(deviceLocal, sceneTextureBudgetMiB), load,
+                            retrying) == gpu::TextureLoad::Done;
+}
+
+bool VulkanDevice::Impl::loadImages(SceneManager& scene, uint64_t textureBudget, uint64_t* planned, bool again,
+                                    bool* changed, std::string* error)
+{
     GpuSceneData const& d = *data;
     if (!checkImageLimit(true, error)) return false;
     std::vector<GpuImage> info(d.images.size());
     auto const& service = textures;
-    // Images beyond the memory budget are uploaded at lower resolutions.
-    VkPhysicalDeviceMemoryProperties memory;
-    vkGetPhysicalDeviceMemoryProperties(physical, &memory);
-    const uint64_t deviceLocal = memory.memoryHeaps[vulkan::LargestDeviceLocalHeap(memory)].size;
     std::vector<bool> isEnvironment(d.images.size(), false);
     for (auto const& environment : d.environments)
         if (environment.info.y < d.images.size()) isEnvironment[environment.info.y] = true;
@@ -713,7 +733,6 @@ bool VulkanDevice::Impl::uploadImages(SceneManager& scene, bool* changed, std::s
     };
     // The finest level each image loads (texture_plan_scene.h): whole images when
     // all fit, else what the view needs, or halved ones. Environments keep theirs.
-    const uint64_t textureBudget = gpu::TextureBudget(deviceLocal, sceneTextureBudgetMiB);
     gpu::DeviceImages stored;
     stored.pinned = isEnvironment;
     std::erase_if(preparedComponents, [](auto const& known) { return known.second.first.expired(); });
@@ -749,6 +768,7 @@ bool VulkanDevice::Impl::uploadImages(SceneManager& scene, bool* changed, std::s
     const double planSeconds = SecondsSince(planStart);
     viewChosen = true;
     viewPlanned = levels.planned;
+    *planned = levels.bytes;
     {
         std::lock_guard lock(textureStatsMutex);
         textureStats.active = levels.planned;
@@ -767,8 +787,8 @@ bool VulkanDevice::Impl::uploadImages(SceneManager& scene, bool* changed, std::s
     }
     if (changed) {
         // A prepared scene for another view: nothing to load when every image
-        // is there at its level.
-        *changed = levels.finest != stored.loaded;
+        // is there at its level, unless a load before this one failed after them.
+        *changed = again || levels.finest != stored.loaded;
         if (!*changed) return true;
     }
     imageViews.assign(d.images.size(), VK_NULL_HANDLE);
