@@ -1,4 +1,5 @@
 #include "mdl_generator.h"
+#include "clear_images.h"
 #include "cutout_textures.h"
 #include "document_file.h"
 #include "loader.h"
@@ -437,7 +438,9 @@ public:
 
 GeneratedMDL generateCached(MaterialX::DocumentPtr doc, const std::string& material_name, bool useCache) {
     std::vector<MaterialX::InputPtr> colors;
-    const auto structural=doc ? ColorTemplateKey(doc,colors) : std::string{};
+    auto structural=doc ? ColorTemplateKey(doc,colors) : std::string{};
+    // The generator adds functions to these modules only (clear_images.h).
+    if(!structural.empty() && prism::materialx::HasClearImages(doc)) structural+="\nclear-images-2";
     if(structural.empty() || m_libraryDigest.empty() ||
        doc->getDataLibrary()!=m_stdlib || HasExternalImplementationSources(doc) ||
        !useCache) return generate(doc,material_name);
@@ -617,6 +620,8 @@ GeneratedMDL generate(MaterialX::DocumentPtr doc, const std::string& material_na
             const MaterialX::ShaderStage& pixelStage = shader->getStage(MaterialX::Stage::PIXEL);
             result.mdl_source  = pixelStage.getSourceCode();
             materialx_repairs::DefineSpecularAlbedo(result.mdl_source);
+            if (prism::materialx::HasClearImages(output->getDocument()))
+                prism::materialx::ClampClearImages(result.mdl_source);
             result.module_name = "::materialx::" + name;
             extract_textures(shader, result);
             if (!declare_srgb_textures(output->getDocument(), result))
@@ -665,6 +670,8 @@ GeneratedMDL generate(MaterialX::DocumentPtr doc, const std::string& material_na
             const MaterialX::ShaderStage& pixelStage = shader->getStage(MaterialX::Stage::PIXEL);
             result.mdl_source  = pixelStage.getSourceCode();
             materialx_repairs::DefineSpecularAlbedo(result.mdl_source);
+            if (prism::materialx::HasClearImages(node->getDocument()))
+                prism::materialx::ClampClearImages(result.mdl_source);
             result.module_name = "::materialx::" + name;
             extract_textures(shader, result);
             if (!declare_srgb_textures(node->getDocument(), result))
