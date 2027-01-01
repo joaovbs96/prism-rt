@@ -141,8 +141,25 @@ int main()
                                      R"(<input name="vaddressmode" type="string" value="constant"/>)";
         uses = h.Uses(Document(Scaled("Tiled", "1, 1") + kImage + constant + At("Tiled") + kEnd));
         require(uses.size() == 1 && Maps(uses[0], 1.0f, 1.0f), "an image that is not read outside [0, 1]");
+        uses = h.Uses(Document(Scaled("Tiled", "2, 2") + kImage + constant + At("Tiled") + kEnd));
+        require(uses.size() == 1 && Maps(uses[0], 2.0f, 2.0f), "an image that is read in a quarter of it");
         require(All(h.Uses(Document(Scaled("Tiled", "40, 40") + kImage + constant + At("Tiled") + kEnd)),
                     [](Kind k) { return k != Kind::Mapped; }), "an image that no probe reads");
+        // The same image again, larger and beside the texture coordinates' first
+        // square: its map counts, or the image is unknown.
+        const std::string beside = R"(
+  <multiply name="Half" type="vector2"><input name="in1" type="vector2" nodename="Uv"/>
+    <input name="in2" type="vector2" value="0.5, 0.5"/></multiply>
+  <add name="Beside" type="vector2"><input name="in1" type="vector2" nodename="Half"/>
+    <input name="in2" type="vector2" value="-1, 0"/></add>
+  <image name="Large" type="float"><input name="file" type="filename" value="checker.ppm"/>)" + constant + At("Beside") + kEnd;
+        for (std::string const& mode : {constant, std::string()}) {
+            uses = h.Uses(Document(beside + kImage + mode + kEnd,
+                                   "<input name=\"specular_roughness\" type=\"float\" nodename=\"Large\"/>"));
+            bool half = false;
+            for (auto const& use : uses) half = half || Maps(use, 0.5f, 0.5f) || use.kind != Kind::Mapped;
+            require(half, "an image read again where most probes find nothing");
+        }
 
         // Coordinates from the position, and from another image.
         const std::string position = R"(

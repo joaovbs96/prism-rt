@@ -26,6 +26,7 @@
 #include <array>
 #include <format>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -517,6 +518,15 @@ private:
     bool m_foldedParameters = false;
     bool m_valid = false;
     std::atomic<signed char> m_tangentFree{-1};  // -1 unknown, 0 reads the frame, 1 free of it
+    // textureUses' probes of the texture runtime's resources, run once.
+    struct TextureReads {
+        prism::TextureUse::Kind kind = prism::TextureUse::Kind::Unknown;
+        std::vector<std::array<float, 6>> maps; // Mapped
+        bool reached = false; // the material may read it
+    };
+    std::vector<TextureReads> probeTextures() const;
+    mutable std::once_flag m_textureReadsOnce;
+    mutable std::vector<TextureReads> m_textureReads;
     signed char m_documentTangentFree = 0;  // FreeDocument of the loaded document (the document-made materials' answer)
 };
 
