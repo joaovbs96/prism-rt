@@ -67,8 +67,8 @@ struct PreviewScratch;
 
 class ProgressiveEngine {
 public:
-    explicit ProgressiveEngine(std::shared_ptr<RendererContext> renderer);
-    ~ProgressiveEngine();
+    PRISM_INTERNAL_API explicit ProgressiveEngine(std::shared_ptr<RendererContext> renderer);
+    PRISM_INTERNAL_API ~ProgressiveEngine();
     ProgressiveEngine(ProgressiveEngine const &) = delete;
     ProgressiveEngine &operator=(ProgressiveEngine const &) = delete;
 
@@ -81,7 +81,7 @@ public:
     void DeviceReplaced();
     // Tells the device about the scene when it, its generation or the
     // integrator settings the device copies changed since it last saw them.
-    void NoteScene(device::RenderDevice &device, SceneManager &scene, uint64_t generation);
+    PRISM_INTERNAL_API void NoteScene(device::RenderDevice &device, SceneManager &scene, uint64_t generation);
     // The front end told the device about the scene itself (a session's
     // prepare()): a NoteScene of it leaves the device as it is.
     void NotedScene(SceneManager &scene, uint64_t generation);
@@ -90,7 +90,7 @@ public:
     // Renders the accumulation (resuming one stopped before) until it
     // converges (Finished) or the target asks to stop (Stopped). Calls
     // SetConverged only through the front end (it knows what it displays).
-    Outcome Run(ProgressiveRun const &run, ProgressiveTarget &target);
+    PRISM_INTERNAL_API Outcome Run(ProgressiveRun const &run, ProgressiveTarget &target);
 
     ProgressiveStats Stats() const;
     // Waits for device jobs (device preparation) to finish.

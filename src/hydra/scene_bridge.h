@@ -221,7 +221,8 @@ struct RenderSettings {
     // GPU textures that do not fit the budget whole load the mip levels the
     // camera needs (prism:materials:textureStreaming). Offline renders
     // (prism:materials:textureStreamingPrepass) wait for the GPU and its
-    // textures and show no preview.
+    // textures, load what they need of large ones that fit too, and show no
+    // preview.
     bool textureStreaming = prism::defaults::FromEnvironment().textureStreaming;
     bool textureStreamingPrepass = false;
     enum class EnvironmentSampling { Mis, Bsdf } environmentSampling =

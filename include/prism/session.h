@@ -128,9 +128,10 @@ struct RenderSettings {
         settings.causticPass = EnvironmentDefaults().causticPass;
         return settings;
     }();
-    // GPU devices: textures that do not fit the budget load the mip levels that
-    // the camera needs; false halves the largest ones until they fit. Default:
-    // true unless PRISM_GPU_TEXTURE_STREAMING=0.
+    // GPU devices: textures that do not fit the budget, and in render() also more
+    // than 256 MiB of textures that fit, load the mip levels that the camera needs;
+    // false loads textures that fit whole and halves the largest ones until they fit.
+    // Default: true unless PRISM_GPU_TEXTURE_STREAMING=0.
     bool textureStreaming = EnvironmentDefaults().textureStreaming;
     // GPU texture budget in MiB (0: 45% of device memory).
     int gpuTextureBudgetMiB = EnvironmentDefaults().gpuTextureBudgetMiB;
@@ -460,7 +461,8 @@ public:
     void setDenoise(std::optional<DenoiseSettings> const& denoise, bool denoisedColor = false);
 
     // Device setup for the scene's committed revision (kernel compilation,
-    // upload, light tables). Optional: render() does it.
+    // upload, light tables). Optional: render() does it. Textures that fit are
+    // loaded whole, as start() shows them; render() keeps what its view needs.
     void prepare();
 
     // Renders the scene's last committed revision to completion. Blocking;

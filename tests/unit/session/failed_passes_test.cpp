@@ -8,6 +8,8 @@
 #include "renderer/renderer_context.h"
 #include "scene/scene_internal.h"
 #include "scene/scene_manager.h"
+#include "session/progressive_engine.h"
+#include "session/progressive_target.h"
 #include "session/session_internal.h"
 
 #include <prism/renderer.h>
@@ -46,7 +48,7 @@ public:
     bool losesGpu = false; // that failure loses the GPU
     int prepareFailsAt = 0, prepares = 0;
     bool plansTextures = false; // the textures depend on the view
-    bool texturesFit = false;   // ... unless all fit whole
+    bool texturesFit = false;   // ... unless all fit whole, and it is no final image's
     SceneManager const* fitting = nullptr; // ... or those of this scene do
     int loads = 0, passesAtLoad = 0;
     std::vector<float> loadedAt; // the camera's x of each load
@@ -96,7 +98,11 @@ protected:
             if (m_textureView.StopRequested()) {
                 ++stoppedLoads;
                 m_textureView.Stopped(scene);
-            } else m_textureView.Loaded(scene, m_textureView.camera.has_value() && !texturesFit && fitting != &scene);
+            } else {
+                auto const& camera = m_textureView.camera;
+                m_textureView.Loaded(scene, camera && (!texturesFit || camera->textures == ViewTextures::Final) &&
+                                                fitting != &scene);
+            }
         }
         bound = &scene;
         if (++prepares != prepareFailsAt) return true;
@@ -472,13 +478,82 @@ void fittingTextures(prism::Scene& scene)
     for (int i = 0; i < 2; ++i) fake.PrepareView(manager, {}, 8, 8, ViewTextures::Final);
     check(fake.loads == 3 && fake.ViewPrepared(manager, {}, 8, 8, ViewTextures::Final),
           "a final image chooses once: " + std::to_string(fake.loads));
-    fake.texturesFit = false; // its levels are of its view
     prism::CameraRayParameters moved;
     moved.cameraToWorld[3][0] = 1.0;
     fake.PrepareView(manager, moved, 8, 8, ViewTextures::Final);
-    fake.texturesFit = true;
     fake.PrepareView(manager, moved, 8, 8, kInteractive);
     check(fake.loads == 5, "a viewport after a final image loads the rest: " + std::to_string(fake.loads));
+}
+
+// prepare() loads what start() shows; a viewport whose textures fit reads them whole.
+void preparedSession(prism::Scene& scene)
+{
+    auto device = std::make_unique<FakeGpu>();
+    FakeGpu& fake = *device;
+    fake.plansTextures = fake.texturesFit = true;
+    prism::Session session = createSession(scene, device);
+    session.prepare();
+    session.start();
+    check(finish(session).empty() && fake.loads == 1, "loads of prepare() and start(): " + std::to_string(fake.loads));
+}
+
+// A front end's outputs that nobody looks at.
+struct NoTarget final : prism::session::ProgressiveTarget {
+    using Frame = prism::session::Frame;
+    bool StopRequested() const override { return false; }
+    bool PauseRequested() const override { return false; }
+    Frame CurrentFrame(bool, std::shared_ptr<RenderDevice> const&) override { return {}; }
+    void FramePublished(Frame const&) override {}
+    int RefinementDelay(std::chrono::steady_clock::time_point&) override { return 0; }
+    void WarnUnsupported(size_t) override {}
+    void BeginFrame(size_t, bool) override {}
+    void WriteFloat(size_t, unsigned, unsigned, const float*, size_t, bool) override {}
+    void WriteInt(size_t, unsigned, unsigned, const int*, size_t) override {}
+    void KeepAccumulated(size_t, unsigned, unsigned) override {}
+    void Publish(size_t, Frame const&) override {}
+    void SetConverged(size_t, bool) override {}
+    uint64_t PublishedBytes(size_t) const override { return 0; }
+    void PublishPreviewFloat(size_t, unsigned, unsigned, std::vector<float> const&, size_t, Frame const&, bool) override {}
+    void PublishPreviewInt(size_t, unsigned, unsigned, std::vector<int> const&, size_t, Frame const&) override {}
+    void PublishDenoised(size_t, std::vector<float> const&, unsigned, unsigned, Frame const&) override {}
+    void PresentDenoisedColor(std::vector<float> const&, unsigned, unsigned, Frame const&) override {}
+    void ResolvePrimary(size_t, prism::output::AovKind, RayHit const&, float*, int*) const override {}
+};
+
+// The frames of a front end's offline render whose scene and camera both change load
+// the textures of their own view, once each.
+void offlineFrames(prism::Scene& scene)
+{
+    namespace session = prism::session;
+    SceneManager& manager = prism::detail::SceneAccess::committed(scene);
+    auto device = std::make_shared<FakeGpu>();
+    device->plansTextures = true;
+    NoTarget target;
+    session::ProgressiveRun run;
+    run.device = device;
+    run.scene = std::shared_ptr<SceneManager>(&manager, [](SceneManager*) {});
+    run.outputs = {{prism::output::AovKind::Color, true}};
+    run.settings.samples = 1;
+    run.settings.adaptiveThreshold = 0.0f;
+    run.settings.previewEnabled = false;
+    run.settings.gpuPreparationPreview = false;
+    run.settings.textureStreamingPrepass = true;
+    run.view.width = run.view.height = 8;
+    run.view.textures = ViewTextures::Final;
+    const uint64_t state = manager.state;
+    session::ProgressiveEngine engine(prism::detail::SceneAccess::context(scene).shared_from_this());
+    for (int frame = 1; frame <= 3; ++frame) {
+        manager.state = state + frame;
+        run.generation = frame;
+        run.view.rays.cameraToWorld[3][0] = frame;
+        engine.samples = 0;
+        engine.NoteScene(*device, manager, run.generation);
+        check(engine.Run(run, target) == session::ProgressiveEngine::Outcome::Finished, "an offline frame");
+    }
+    manager.state = state;
+    std::string loads;
+    for (float x : device->loadedAt) loads += " " + std::to_string(int(x));
+    check(loads == " 1 2 3", "offline frames load once each, for their own view:" + loads);
 }
 
 // Textures that fit whole serve every view. An edit after which they no longer
@@ -605,6 +680,8 @@ int main()
         failedViewTextures(scene);
         editedTextures(scene);
         fittingTextures(scene);
+        preparedSession(scene);
+        offlineFrames(scene);
         prism::Scene other = renderer.createScene();
         other.commit();
         sceneOfView(scene, other);
