@@ -1530,13 +1530,15 @@ gpu::TextureLoad MetalDevice::Impl::loadImages(SceneManager& scene, bool prepare
     for (size_t i = 0; i < count; ++i)
         if (!uploaded[i] || uploaded[i]->level != levels.finest[i]) missing.push_back(i);
     uint64_t uploadedNow = 0;
+    std::atomic<bool> stopped{false}; // an image kept the texture of another view
     if (!prepared || !missing.empty()) {
         // Drop images no longer referenced by any live resource.
         for (auto it = imageCache.begin(); it != imageCache.end();)
             it = it->second.resource.expired() ? imageCache.erase(it) : std::next(it);
-        // An image keeps its texture until its own replacement is loaded: no command
-        // buffer uses the textures (each was waited for). Those that get smaller come
-        // first: no more memory is held meanwhile than before or after.
+        // An image keeps its texture until its own replacement is loaded, so that the
+        // device can render whenever a stop ends the load: no command buffer uses the
+        // textures (each was waited for). Those that get smaller come first: no more
+        // memory is held meanwhile than before or after.
         images.assign(count, nil);
         std::vector<uint32_t> held = levels.finest;
         for (size_t i = 0; i < count; ++i)
@@ -1554,7 +1556,13 @@ gpu::TextureLoad MetalDevice::Impl::loadImages(SceneManager& scene, bool prepare
             @autoreleasepool {
                 const size_t i = missing[m];
                 if (full) return;
-                if (uploaded[i]) uploaded[i]->texture = images[i] = nil;
+                if (uploaded[i]) {
+                    if (stopped || view->StopRequested()) {
+                        stopped = true;
+                        return;
+                    }
+                    uploaded[i]->texture = images[i] = nil;
+                }
                 bool copied = false;
                 if (!sources[i]) sources[i] = FindSource(*service, *d.images[i], floatPrecision[i], sixteen);
                 images[i] = UploadImage(device, *service, *d.images[i], *sources[i], floatPrecision[i],
@@ -1616,7 +1624,8 @@ gpu::TextureLoad MetalDevice::Impl::loadImages(SceneManager& scene, bool prepare
                                      levels.planned ? ", levels for the view" : "");
         }
     }
-    view->Loaded(scene, levels.planned);
+    if (stopped) view->Stopped(scene);
+    else view->Loaded(scene, levels.planned);
     std::lock_guard lock(streamingMutex);
     streaming.active = levels.planned;
     streaming.budgetBytes = budget;

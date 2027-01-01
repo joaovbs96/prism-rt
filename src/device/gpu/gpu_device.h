@@ -43,7 +43,7 @@ public:
     RTCRayHit Intersect(SceneManager& scene, prism::PathRay const& ray) override;
     void Prepare(SceneManager& scene) override;
     void PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
-                     unsigned height, bool repeatable) override;
+                     unsigned height, bool repeatable, std::function<bool()> stop = {}) override;
     bool ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
                       unsigned height, bool repeatable) override;
 
@@ -61,9 +61,16 @@ protected:
         uint64_t state = 0;               // SceneManager::state they were chosen for
         SceneManager const* scene = nullptr; // ... and that scene (its state may be 0: unnamed)
         std::shared_ptr<ScenePlan> plan;  // what the views of one scene share (ChooseTextureLevels)
+        // A stop ended the load: every image has a level, some of another view. Previews
+        // use them; an image, a pass or PrepareView loads the rest.
+        bool partial = false;
+        std::function<bool()> stop;       // of the PrepareView that runs (any thread)
 
+        bool StopRequested() const { return stop && stop(); }
         // The device holds the levels chosen for `prepared` as it is.
         void Loaded(SceneManager const& prepared, bool fromCamera);
+        // ... some of them, as a stop was requested.
+        void Stopped(SceneManager const& prepared);
     };
     TextureView m_textureView; // m_renderMutex held
     // m_renderMutex held. `repeatable`: PlanCamera's.

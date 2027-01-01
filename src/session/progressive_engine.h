@@ -166,6 +166,8 @@ private:
     uint64_t m_deviceSceneEpoch = 1;
     uint64_t m_devicePreparedEpoch = 0;
     std::future<void> m_devicePreparation;
+    // Set: the job loads no more of its view's textures (render thread only).
+    std::shared_ptr<std::atomic<bool>> m_devicePreparationStop;
     // The device m_devicePreparation prepares (under m_mutex).
     std::weak_ptr<device::RenderDevice> m_preparingDevice;
     // The view a changed scene is prepared for: the last one that rendered at rest,

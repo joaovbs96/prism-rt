@@ -49,6 +49,14 @@ public:
     int loads = 0, passesAtLoad = 0;
     std::vector<float> loadedAt; // the camera's x of each load
     std::function<void()> atFailure, atPrepare, atInfo, atLoad;
+    int stoppedLoads = 0;
+    int ownPrepares = 0; // as the devices' Prepare, which does more than the shared one
+    void Prepare(SceneManager& scene) override
+    {
+        GpuRenderDevice::Prepare(scene);
+        ++ownPrepares;
+    }
+    bool stopAsked() const { return m_textureView.StopRequested(); } // while it loads
 
     FakeGpu()
     {
@@ -83,7 +91,10 @@ protected:
             passesAtLoad = calls / 8;
             loadedAt.push_back(m_textureView.camera ? m_textureView.camera->positions[0].x() : -1.0f);
             if (atLoad) atLoad();
-            m_textureView.Loaded(scene, m_textureView.camera.has_value() && !texturesFit && fitting != &scene);
+            if (m_textureView.StopRequested()) {
+                ++stoppedLoads;
+                m_textureView.Stopped(scene);
+            } else m_textureView.Loaded(scene, m_textureView.camera.has_value() && !texturesFit && fitting != &scene);
         }
         bound = &scene;
         if (++prepares != prepareFailsAt) return true;
@@ -282,8 +293,9 @@ void viewTextures(prism::Scene& scene)
     check(!release && session.status().state == prism::SessionState::Paused, "a stop during the load");
     release = true;
     session.resume();
-    check(finish(session).empty() && value(session) == 1.0f && fake.loads == 3,
-          "the view renders after the stop: " + std::to_string(fake.loads));
+    check(finish(session).empty() && value(session) == 1.0f && fake.loads == 4 && fake.stoppedLoads == 1 &&
+              fake.loadedAt.back() == 2.0f,
+          "the stop ends the load, and the view renders after the rest of it: " + std::to_string(fake.loads));
 
     // Whether the device is ready for a view is not waited for while it loads.
     fake.atLoad = [&] {
@@ -292,7 +304,7 @@ void viewTextures(prism::Scene& scene)
         }).join();
     };
     moveCamera(3.0);
-    check(finish(session).empty() && fake.loads == 4, "a view asked for during a load");
+    check(finish(session).empty() && fake.loads == 5 && fake.stoppedLoads == 1, "a view asked for during a load");
     fake.atLoad = nullptr;
 }
 
@@ -390,6 +402,46 @@ void sharedDevice(prism::Scene& scene, prism::Scene& other)
     check(fake.loadedAt.size() == 1, "a moving camera's previews read what is loaded");
 }
 
+// A load that a stop ended leaves textures of two views: previews use them, and
+// whatever needs the view's loads the rest.
+void stoppedView(prism::Scene& scene)
+{
+    SceneManager& manager = prism::detail::SceneAccess::committed(scene);
+    FakeGpu fake;
+    fake.plansTextures = true;
+    const prism::CameraRayParameters camera;
+    auto stopped = [&] { fake.PrepareView(manager, camera, 8, 8, false, [] { return true; }); };
+    stopped();
+    check(fake.stoppedLoads == 1 && !fake.ViewPrepared(manager, camera, 8, 8, false), "a stopped view is not prepared");
+    check(!fake.stopAsked(), "a stop ends with its call");
+    check(fake.ownPrepares == 1, "preparing a view takes the device's own steps");
+    PreviewRequest preview;
+    preview.camera = camera;
+    preview.width = preview.height = preview.previewWidth = preview.previewHeight = 8;
+    preview.writePixel = [](unsigned, unsigned, Color3 const&, float, RayHit const*) {};
+    fake.GpuRenderDevice::RenderPreview(manager, preview);
+    check(fake.loads == 1, "a preview loads nothing after a stop");
+    fake.PrepareView(manager, camera, 8, 8, false);
+    check(fake.loads == 2 && fake.ViewPrepared(manager, camera, 8, 8, false), "the same view loads the rest");
+    fake.PrepareView(manager, camera, 8, 8, false);
+    check(fake.loads == 2, "... once");
+    prism::CameraRayParameters moved;
+    moved.cameraToWorld[3][0] = 1.0;
+    fake.PrepareView(manager, moved, 8, 8, false, [] { return true; });
+    PassRequest request;
+    request.camera = moved;
+    request.width = request.height = 8;
+    std::vector<uint32_t> states(64);
+    std::vector<Color3> colors(64);
+    std::vector<float> coverage(64);
+    request.rngStates = states.data();
+    request.colors = colors.data();
+    request.coverage = coverage.data();
+    fake.GpuRenderDevice::RenderPass(manager, request);
+    check(fake.loads == 4 && fake.stoppedLoads == 2 && fake.ViewPrepared(manager, moved, 8, 8, false),
+          "a pass loads the rest of its view: " + std::to_string(fake.loads));
+}
+
 // A new camera makes the device load nothing while all textures fit, nor choose again.
 void fittingTextures(prism::Scene& scene)
 {
@@ -483,6 +535,31 @@ void previewHandover(prism::Scene const& scene)
           std::to_string(asked) + ", early " + std::to_string(countedEarly) + ")");
 }
 
+// A session that ends does not wait for the rest of a load, also when a preview
+// covers it, so that no wait of the render has asked for the stop.
+void endedSession(prism::Scene const& scene)
+{
+    SetEnvironment("PRISM_GPU_PREPARATION_PREVIEW_DELAY_MS", "0");
+    std::atomic<bool> loading{false}, asked{false};
+    auto device = std::make_unique<FakeGpu>();
+    FakeGpu& fake = *device;
+    fake.plansTextures = true;
+    fake.atLoad = [&] {
+        loading = true;
+        for (int i = 0; i < 4000 && !asked; ++i) {
+            asked = fake.stopAsked();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    };
+    {
+        prism::Session session = createSession(scene, device, true);
+        session.start();
+        for (int i = 0; i < 6000 && !loading; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        check(loading && !asked, "the session loads the textures");
+    }
+    check(asked, "the end of a session stops the load");
+}
+
 } // namespace
 
 int main()
@@ -516,8 +593,10 @@ int main()
         prism::Scene other = renderer.createScene();
         other.commit();
         sceneOfView(scene, other);
+        stoppedView(scene);
         sharedDevice(scene, other);
         previewHandover(scene);
+        endedSession(scene);
     } catch (std::exception const& error) {
         std::cerr << "FAILED: unexpected exception: " << error.what() << '\n';
         return 1;

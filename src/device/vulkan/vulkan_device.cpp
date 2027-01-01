@@ -1868,10 +1868,14 @@ bool VulkanDevice::PrepareScene(SceneManager& scene, std::string* error)
 {
     m_impl->viewCamera = m_textureView.camera;
     m_impl->viewPending = m_textureView.pending;
-    m_impl->viewChosen = false;
-    if (!m_impl->ensureScene(scene, error)) return false;
+    m_impl->viewChosen = m_impl->viewStopped = false;
+    m_impl->viewStop = m_textureView.stop;
+    const bool prepared = m_impl->ensureScene(scene, error);
+    m_impl->viewStop = nullptr;
+    if (!prepared) return false;
     // Not after a move of instances alone: the view is then prepared again at rest.
-    if (m_impl->viewChosen) m_textureView.Loaded(scene, m_impl->viewPlanned);
+    if (m_impl->viewStopped) m_textureView.Stopped(scene);
+    else if (m_impl->viewChosen) m_textureView.Loaded(scene, m_impl->viewPlanned);
     return true;
 }
 bool VulkanDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer, double time,

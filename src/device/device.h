@@ -352,10 +352,13 @@ public:
     // the next call: a moving camera's previews read what is loaded. RenderImage
     // prepares its own view. `repeatable`: the levels do not depend on the views
     // before this one, as a final image wants; else finer ones loaded already stay.
+    // `stop`, asked before each image or batch of images, from any thread: true ends
+    // the load of a scene whose images are there at other levels; ViewPrepared then
+    // stays false.
     virtual void PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
-                             unsigned height, bool repeatable = false)
+                             unsigned height, bool repeatable = false, std::function<bool()> stop = {})
     {
-        (void)camera; (void)width; (void)height; (void)repeatable;
+        (void)camera; (void)width; (void)height; (void)repeatable; (void)stop;
         Prepare(scene);
     }
     // Whether the device holds what this view of the prepared scene needs, so
