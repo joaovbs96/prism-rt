@@ -190,6 +190,7 @@ void BindRenderSettings(nb::module_& m)
     PRISM_RESOLVED_FIELD("honor_double_sided", honorDoubleSided);
     PRISM_RESOLVED_FIELD("texture_filtering", textureFiltering);
     PRISM_RESOLVED_FIELD("texture_streaming", textureStreaming);
+    PRISM_RESOLVED_FIELD("texture_size_limit", textureSizeLimit);
     PRISM_RESOLVED_FIELD("gpu_texture_budget_mib", gpuTextureBudgetMiB);
     PRISM_RESOLVED_FIELD("gpu_texture_precision", gpuTexturePrecision);
     PRISM_RESOLVED_FIELD("gpu_texture_filter", gpuTextureFilter);

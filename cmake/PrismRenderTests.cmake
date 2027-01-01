@@ -4317,6 +4317,108 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     endforeach()
 endif()
 
+# The texture size limit (prism:materials:textureSizeLimit, --texture-size-limit;
+# tests/hydra/fixtures/texture_size_limit.usda): both loaders with a limit of 4
+# texels, which differs from the render without one except where the camera sees
+# the light's texture. The viewport's own limit
+# (prism:materials:viewportTextureSizeLimit) gives an interactive Hydra host the
+# picture the command line has with that limit, and a batch host ignores it. A
+# limit that a host sets or takes away between two renders gives the picture of
+# one that was there from the start. texture_size_limit_images.usda: each UDIM
+# tile on its own, and one file read by a light and by a material. On the GPU
+# devices with the CPU's filter: each device leaves out the same levels.
+if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+    set(_prism_size_limit_view WIDTH 96 HEIGHT 48 SPP 64)
+    set(_prism_size_limit_scene SCENE tests/hydra/fixtures/texture_size_limit.usda)
+    set(_prism_size_limit_images SCENE tests/hydra/fixtures/texture_size_limit_images.usda)
+    prism_add_parity_fixture(NAME texture_size_limit ${_prism_size_limit_scene} ${_prism_size_limit_view}
+        ARGS --texture-size-limit 4)
+    prism_add_parity_fixture(NAME texture_size_limit_none ${_prism_size_limit_scene} ${_prism_size_limit_view})
+    prism_add_parity_fixture(NAME texture_size_limit_viewport ${_prism_size_limit_scene} ${_prism_size_limit_view}
+        CLI_ARGS --texture-size-limit 4
+        HYDRA_ARGS --texture-size-limit 64 --viewport-texture-size-limit 4)
+    prism_add_parity_fixture(NAME texture_size_limit_batch ${_prism_size_limit_scene} ${_prism_size_limit_view}
+        CLI_ARGS --texture-size-limit 4
+        HYDRA_ARGS --enable-interactive false --texture-size-limit 4 --viewport-texture-size-limit 64)
+    prism_add_parity_fixture(NAME texture_size_limit_set_live ${_prism_size_limit_scene} ${_prism_size_limit_view}
+        CLI_ARGS --texture-size-limit 4
+        HYDRA_ARGS --change-texture-size-limit 4)
+    prism_add_parity_fixture(NAME texture_size_limit_unset_live ${_prism_size_limit_scene} ${_prism_size_limit_view}
+        HYDRA_ARGS --texture-size-limit 4 --change-texture-size-limit 0)
+    prism_add_parity_fixture(NAME texture_size_limit_images ${_prism_size_limit_images} ${_prism_size_limit_view}
+        ARGS --texture-size-limit 4)
+    prism_add_parity_fixture(NAME texture_size_limit_images_none ${_prism_size_limit_images} ${_prism_size_limit_view})
+    # The parts that a limit changes (differs) and leaves alone (same), as
+    # fixture:part:what:crop.
+    set(_prism_size_limit_parts
+        "texture_size_limit:light:same:52 4 92 22" "texture_size_limit:panel:differs:4 4 44 44"
+        "texture_size_limit:cutout:differs:52 26 92 44"
+        "texture_size_limit_images:tile_1001:differs:4 4 44 22" "texture_size_limit_images:tile_1002:same:4 26 44 44"
+        "texture_size_limit_images:material:differs:52 4 92 22" "texture_size_limit_images:light:same:52 26 92 44")
+    foreach(_loader cli hydra)
+        foreach(_part IN LISTS _prism_size_limit_parts)
+            string(REPLACE ":" ";" _part "${_part}")
+            list(GET _part 0 _fixture)
+            list(GET _part 1 _name)
+            list(GET _part 2 _what)
+            list(GET _part 3 _crop)
+            separate_arguments(_crop)
+            set(_expected --exact)
+            if(_what STREQUAL "differs")
+                set(_expected --tolerance 0.1 --mean-tolerance 1 --expect-difference)
+            endif()
+            add_test(NAME prism_${_fixture}_${_loader}_${_name}
+                COMMAND prism_compare_images "${prism_parity_${_fixture}_none_dir}/${_loader}/image.exr"
+                    "${prism_parity_${_fixture}_dir}/${_loader}/image.exr" ${_expected} --crop ${_crop})
+            set_tests_properties(prism_${_fixture}_${_loader}_${_name} PROPERTIES
+                FIXTURES_REQUIRED "prism_parity_${_fixture};prism_parity_${_fixture}_none")
+        endforeach()
+    endforeach()
+    # --expect-difference fails without a difference, and without an image.
+    set(_prism_size_limit_image "${prism_parity_texture_size_limit_dir}/cli/image.exr")
+    add_test(NAME prism_compare_images_expects_difference_same
+        COMMAND prism_compare_images "${_prism_size_limit_image}" "${_prism_size_limit_image}" --expect-difference)
+    add_test(NAME prism_compare_images_expects_difference_missing
+        COMMAND prism_compare_images "${_prism_size_limit_image}" "${prism_parity_texture_size_limit_dir}/missing.exr"
+            --expect-difference)
+    set_tests_properties(prism_compare_images_expects_difference_same PROPERTIES
+        FIXTURES_REQUIRED prism_parity_texture_size_limit PASS_REGULAR_EXPRESSION "The images are the same")
+    set_tests_properties(prism_compare_images_expects_difference_missing PROPERTIES
+        FIXTURES_REQUIRED prism_parity_texture_size_limit WILL_FAIL TRUE)
+    foreach(_device vulkan metal)
+        string(TOUPPER "PRISM_ENABLE_${_device}" _enabled)
+        if(NOT ${_enabled})
+            continue()
+        endif()
+        set(_streaming true)
+        if(_device STREQUAL "vulkan")
+            list(APPEND _streaming false)
+        endif()
+        foreach(_streams IN LISTS _streaming)
+            set(_whole "")
+            if(NOT _streams)
+                set(_whole _whole)
+            endif()
+            set(_reference --gpu-texture-filter reference --texture-streaming ${_streams})
+            prism_add_parity_fixture(NAME texture_size_limit${_whole}_${_device} ${_prism_size_limit_scene}
+                ${_prism_size_limit_view} ARGS --texture-size-limit 4
+                CLI_ARGS ${_reference} CLI_DEVICE ${_device} TOLERANCE 0.02)
+            prism_add_parity_fixture(NAME texture_size_limit_images${_whole}_${_device} ${_prism_size_limit_images}
+                ${_prism_size_limit_view} ARGS --texture-size-limit 4
+                CLI_ARGS ${_reference} CLI_DEVICE ${_device} TOLERANCE 0.02)
+        endforeach()
+        # Set and unset between two renders, the GPU device in the Hydra host.
+        prism_add_parity_fixture(NAME texture_size_limit_set_live_${_device} ${_prism_size_limit_scene}
+            ${_prism_size_limit_view} CLI_ARGS --texture-size-limit 4
+            HYDRA_ARGS --gpu-texture-filter reference --change-texture-size-limit 4
+            HYDRA_DEVICE ${_device} TOLERANCE 0.02)
+        prism_add_parity_fixture(NAME texture_size_limit_unset_live_${_device} ${_prism_size_limit_scene}
+            ${_prism_size_limit_view}
+            HYDRA_ARGS --gpu-texture-filter reference --texture-size-limit 4 --change-texture-size-limit 0
+            HYDRA_DEVICE ${_device} TOLERANCE 0.02)
+    endforeach()
+endif()
+
 # Texture filtering of sRGB images: one-texel black and white stripes seen 16
 # texels to a pixel average to 0.5 linear only when the texels are decoded
 # before the mips and bilinear taps average them (0.214 otherwise), and stay

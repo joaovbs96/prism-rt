@@ -153,6 +153,9 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
         Invalid(std::string(key::denoiseMemoryBudgetMiB) + " must be nonnegative (0: no limit)");
     number(key::timeLimitSeconds, &out.timeLimitSeconds);
     boolean(key::textureStreaming, &out.textureStreaming);
+    integer(key::textureSizeLimit, &out.textureSizeLimit);
+    if (out.textureSizeLimit && *out.textureSizeLimit < 0)
+        Invalid(std::string(key::textureSizeLimit) + " must be nonnegative (0: no limit)");
     integer(key::gpuTextureBudgetMiB, &out.gpuTextureBudgetMiB);
     integer(key::gpuTexturePrecision, &out.gpuTexturePrecision);
     if (out.gpuTexturePrecision && !prism::defaults::ValidGpuTexturePrecision(*out.gpuTexturePrecision))
@@ -400,6 +403,7 @@ void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const
     if (honorDoubleSided) settings.honorDoubleSided = *honorDoubleSided;
     if (textureFiltering) settings.textureFiltering = *textureFiltering;
     if (textureStreaming) settings.textureStreaming = *textureStreaming;
+    if (textureSizeLimit) settings.textureSizeLimit = *textureSizeLimit;
     if (gpuTextureBudgetMiB) settings.gpuTextureBudgetMiB = *gpuTextureBudgetMiB;
     if (gpuTexturePrecision) settings.gpuTexturePrecision = *gpuTexturePrecision;
     if (gpuTextureFilter) settings.gpuTextureFilter = *gpuTextureFilter;

@@ -429,6 +429,14 @@
     "textureFiltering": "bilinear"
    }
   },
+  "prism:materials:textureSizeLimit": {
+   "type": "int",
+   "default": 0,
+   "probe": "3",
+   "cli_effects": {
+    "textureSizeLimit": 3
+   }
+  },
   "prism:materials:textureStreaming": {
    "type": "bool",
    "default": true,
@@ -450,6 +458,12 @@
    "cli_effects": {
     "untaggedColors": "working"
    }
+  },
+  "prism:materials:viewportTextureSizeLimit": {
+   "type": "int",
+   "default": 0,
+   "probe": null,
+   "cli_effects": {}
   },
   "prism:paths:causticPass": {
    "type": "string",

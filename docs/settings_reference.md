@@ -59,6 +59,8 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Untagged colours | `--untagged-colors` | `prism:materials:untaggedColors` | `MaterialOptions::untaggedColors` | `MaterialOptions.untagged_colors` |  |
 | Material compile mode | `--compile-mode` | `prism:materials:compileMode` | `MaterialOptions::compileMode` | `MaterialOptions.compile_mode` |  |
 | Quiet time before edited materials fold | none | `prism:materials:refoldDelay` | none | none | CLI flag: a live-edit timing of the Hydra viewport; C++ field: a live-edit timing of the Hydra viewport; Python: a live-edit timing of the Hydra viewport |
+| Texture size limit | `--texture-size-limit` | `prism:materials:textureSizeLimit` | `RenderSettings::textureSizeLimit` | `RenderSettings.texture_size_limit` |  |
+| Texture size limit in the viewport | none | `prism:materials:viewportTextureSizeLimit` | none | none | CLI flag: a final render has no viewport; C++ field: a session has its own RenderSettings: a program with a viewport sets textureSizeLimit there; Python: a session has its own RenderSettings: a program with a viewport sets texture_size_limit there |
 | GPU texture budget | `--gpu-texture-budget-mib` | `prism:materials:gpuTextureBudgetMiB` | `RenderSettings::gpuTextureBudgetMiB` | `RenderSettings.gpu_texture_budget_mib` |  |
 | GPU texture precision | `--gpu-texture-precision` | `prism:materials:gpuTexturePrecision` | `RenderSettings::gpuTexturePrecision` | `RenderSettings.gpu_texture_precision` |  |
 | GPU texture filter | `--gpu-texture-filter` | `prism:materials:gpuTextureFilter` | `RenderSettings::gpuTextureFilter` | `RenderSettings.gpu_texture_filter` |  |

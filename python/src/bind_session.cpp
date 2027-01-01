@@ -82,6 +82,8 @@ void BindSessionSettings(nb::module_& m)
         .rw("nee", &RenderSettings::nee, "Settings of the light sampling (NeeSettings).")
         .rw("texture_streaming", &RenderSettings::textureStreaming,
             "GPU devices load only the mip levels that shading asks for; False: whole textures.")
+        .rw("texture_size_limit", &RenderSettings::textureSizeLimit,
+            "The most texels on the larger side of a material's textures, on every device; 0: no limit.")
         .rw("gpu_texture_budget_mib", &RenderSettings::gpuTextureBudgetMiB,
             "GPU texture budget in MiB; 0: 45% of the device memory.")
         .rw("gpu_texture_precision", &RenderSettings::gpuTexturePrecision,

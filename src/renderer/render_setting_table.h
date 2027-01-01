@@ -91,6 +91,8 @@ inline constexpr char refoldDelay[] = "prism:materials:refoldDelay";
 inline constexpr char gpuTextureBudgetMiB[] = "prism:materials:gpuTextureBudgetMiB";
 inline constexpr char gpuTexturePrecision[] = "prism:materials:gpuTexturePrecision";
 inline constexpr char gpuTextureFilter[] = "prism:materials:gpuTextureFilter";
+inline constexpr char textureSizeLimit[] = "prism:materials:textureSizeLimit";
+inline constexpr char viewportTextureSizeLimit[] = "prism:materials:viewportTextureSizeLimit";
 inline constexpr char textureStreaming[] = "prism:materials:textureStreaming";
 inline constexpr char textureStreamingPrepass[] = "prism:materials:textureStreamingPrepass";
 inline constexpr char mediaUnits[] = "prism:materials:mediaUnits";
@@ -231,6 +233,8 @@ inline constexpr Entry kTable[] = {
     {3, key::untaggedColors, "Untagged colours (lin_rec709, working)", List::full, "lin_rec709,working"},
     {3, key::compileMode, "Material compile mode (auto, class, shared)", List::full, "auto,class,shared"},
     {3, key::refoldDelay, "Quiet time before edited materials fold again (s, 0 never)"},
+    {3, key::textureSizeLimit, "Texture size limit (texels, 0 none)"},
+    {3, key::viewportTextureSizeLimit, "Texture size limit in the viewport (texels, 0 as the texture size limit)"},
     {3, key::gpuTextureBudgetMiB, "GPU texture budget (MiB, 0 automatic)"},
     {3, key::gpuTexturePrecision, "GPU texture precision (8, 16 bits)"},
     {3, key::gpuTextureFilter, "GPU texture filter (hardware, reference)", List::full, "hardware,reference"},
@@ -340,6 +344,8 @@ inline constexpr Range kRanges[] = {
     {key::backdropAzimuth, kNoBound, kNoBound, -180, 180, 1},
 
     {key::refoldDelay, 0},
+    {key::textureSizeLimit, 0, kIntMax, 0, 8192},
+    {key::viewportTextureSizeLimit, 0, kIntMax, 0, 8192},
     {key::gpuTextureBudgetMiB, 0, kIntMax},
     {key::gpuTexturePrecision, 8, 16, kNoBound, kNoBound, 8},
     {key::metersPerUnit, 0},

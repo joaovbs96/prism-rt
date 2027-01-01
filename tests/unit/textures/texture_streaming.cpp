@@ -1,8 +1,10 @@
-// The sizes of an image's mip levels (src/device/gpu/texture_streaming.h) and
-// the texture budget (texture_budget.h). No GPU needed.
+// The sizes of an image's mip levels (src/device/gpu/texture_streaming.h), the
+// texture size limit (texture/texture_size_limit.h) and the texture budget
+// (texture_budget.h). No GPU needed.
 
 #include "device/gpu/texture_budget.h"
 #include "device/gpu/texture_streaming.h"
+#include "texture/texture_size_limit.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -65,16 +67,35 @@ int main()
               "the texture budget less what is resident");
     }
 
-    // The device's largest texture side bounds every image, environments too,
-    // on top of the memory budget's halvings.
+    // The texture size limit: the finest level whose larger side fits.
     {
-        const std::vector<ImageFootprint> images = {{32768, 16384, 4, 4, true}, {20000, 16, 4, 1, false},
-                                                    {16384, 16384, 4, 1, false}, {8192, 4096, 4, 1, false}};
-        std::vector<int> shift = {0, 0, 0, 2};
-        check(CapImageDimension(images, shift, 16384) == 2, "two images over the largest side are lowered");
-        check(shift == std::vector<int>({1, 1, 0, 2}), "the halvings that fit 16384 px, kept when more");
-        for (size_t i = 0; i < images.size(); ++i)
-            check(std::max(images[i].width, images[i].height) >> shift[i] <= 16384, "every image fits");
+        using prism::FinestLevelWithin;
+        static_assert(FinestLevelWithin(1024, 1024, 0) == 0 && FinestLevelWithin(1024, 1024, -1) == 0);
+        static_assert(FinestLevelWithin(1024, 1024, 1024) == 0 && FinestLevelWithin(1024, 1024, 1023) == 1);
+        static_assert(FinestLevelWithin(1024, 1024, 256) == 2 && FinestLevelWithin(16384, 16384, 8192) == 1);
+        static_assert(FinestLevelWithin(1024, 16, 256) == 2 && FinestLevelWithin(16, 1024, 256) == 2);
+        static_assert(FinestLevelWithin(1023, 7, 255) == 2 && FinestLevelWithin(1025, 1, 512) == 1);
+        static_assert(FinestLevelWithin(300, 200, 256) == 1 && FinestLevelWithin(200, 200, 256) == 0);
+        static_assert(FinestLevelWithin(1024, 1024, 1) == 10 && FinestLevelWithin(1, 1, 1) == 0);
+        check(prism::ThreadTextureSizeLimit() == 0, "no limit outside a render");
+        {
+            const prism::TextureSizeLimitScope outer(256);
+            const prism::TextureSizeLimitScope inner(64);
+            check(prism::ThreadTextureSizeLimit() == 64, "the innermost scope's limit");
+        }
+        check(prism::ThreadTextureSizeLimit() == 0, "the scopes restore the limit");
+    }
+
+    // Uploads before the scene is complete: none until the limit is known, and
+    // none of an image that the limit of the scene to come, or of the last one, lowers.
+    {
+        check(!WholeForEarlyUpload(64, 64, std::nullopt, std::nullopt), "an unknown limit waits for the scene");
+        check(WholeForEarlyUpload(4096, 64, 0, std::nullopt) && WholeForEarlyUpload(4096, 64, std::nullopt, 0),
+              "no limit uploads early");
+        check(WholeForEarlyUpload(1024, 512, 1024, 0) && !WholeForEarlyUpload(2048, 512, 1024, 0),
+              "the front end's limit");
+        check(!WholeForEarlyUpload(2048, 512, 0, 1024) && WholeForEarlyUpload(1024, 512, std::nullopt, 1024),
+              "the last scene's limit");
     }
 
     if (failures) {

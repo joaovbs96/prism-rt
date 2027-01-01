@@ -144,6 +144,9 @@ public:
         // The wavelength (micrometres) dispersive materials refract with
         // (prism::SetDispersionWavelength); 0: none, the lookup's default.
         float dispersionWavelength = 0.0f;
+        // The most texels on the larger side of the images lookups read
+        // (prism::SetThreadTextureSizeLimit); 0: no limit.
+        int textureSizeLimit = 0;
         // The outgoing direction (k1) of the vertex being shaded: set with the
         // shading state and before each BSDF call; zero: none, the default.
         float outgoingDirection[3] = {0.0f, 0.0f, 0.0f};

@@ -5,6 +5,7 @@
 #include <prism/session.h>
 
 #include "renderer/renderer_context.h"
+#include "scene/varying_emitter_signal.h"
 #include "session/prepared_device.h"
 
 #include <chrono>
@@ -89,6 +90,11 @@ int main()
         prepared.prepare(context, DevicePreference::Cpu, {});
         check(!prepared.take(DevicePreference::Vulkan), "another preference replaces the prepared device");
         prepared.prepare(context, DevicePreference::Vulkan, {}); // never taken
+        prism::RenderSettings limited;
+        limited.textureSizeLimit = 512;
+        prepared.prepare(context, DevicePreference::Cpu, limited);
+        const auto noted = context->varyingEmitters()->Current().settings;
+        check(noted && noted->textureSizeLimit == 512, "the device learns the texture size limit before the scene loads");
     }
 
     prism::Renderer renderer(options);

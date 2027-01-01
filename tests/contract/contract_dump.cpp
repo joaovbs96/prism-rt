@@ -124,6 +124,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["adaptiveMinSamples"] = std::to_string(o.adaptiveMinSamples);
     d["timeLimitSeconds"] = Number(o.timeLimit);
     d["textureStreaming"] = Bool(o.textureStreaming);
+    d["textureSizeLimit"] = std::to_string(o.textureSizeLimit);
     d["gpuTextureBudgetMiB"] = std::to_string(o.gpuTextureBudgetMiB);
     d["gpuTexturePrecision"] = std::to_string(o.gpuTexturePrecision);
     d["gpuTextureFilter"] = Quote(o.gpuTextureFilter);

@@ -56,6 +56,7 @@ EnvironmentDefaultValues const& EnvironmentDefaults()
         result.defaultCurveWidth = environment.defaultCurveWidth;
         result.curveAcceleration = environment.curveAcceleration;
         result.denoiseMemoryBudgetMiB = environment.denoiseMemoryBudgetMiB;
+        result.textureSizeLimit = environment.textureSizeLimit;
         return result;
     }();
     return values;
@@ -74,6 +75,7 @@ RenderSettings RenderSettings::BuiltIn()
     settings.gpuTexturePrecision = defaults::kGpuTexturePrecision;
     settings.gpuTextureFilter = GpuTextureFilter::Hardware;
     settings.textureStreaming = defaults::kTextureStreaming;
+    settings.textureSizeLimit = defaults::kTextureSizeLimit;
     return settings;
 }
 

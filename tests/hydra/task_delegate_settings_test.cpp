@@ -554,7 +554,8 @@ int RunAuthoredSettingsTests()
                 prism::settings::key::sessionCacheGB, prism::settings::key::cacheMinFreeGB,
                 prism::settings::key::cacheMaxAgeDays, prism::settings::key::shaderCacheMaxAgeDays,
                 prism::settings::key::cacheRecentUseHours, prism::settings::key::cpuReservedThreads,
-                prism::settings::key::denoiseMemoryBudgetMiB};
+                prism::settings::key::denoiseMemoryBudgetMiB, prism::settings::key::textureSizeLimit,
+                prism::settings::key::viewportTextureSizeLimit};
             WarningCatcher refusals;
             for (prism::settings::Range const &range : prism::settings::kRanges) {
                 const std::string name = range.key;
@@ -1096,6 +1097,100 @@ int RunDenoiseMemorySettingTests()
     return 0;
 }
 
+// prism:materials:textureSizeLimit and viewportTextureSizeLimit: the environment variable replaces
+// the built-in default (no limit), an authored value takes precedence over the variable and the
+// host's over both; an interactive host renders with the viewport's limit where one is set. Run
+// with the variables unset and set (CTest).
+int RunTextureSizeLimitSettingTests()
+{
+    try {
+        const TfToken limit(prism::settings::key::textureSizeLimit);
+        const TfToken viewport(prism::settings::key::viewportTextureSizeLimit);
+        auto fromEnvironment = [](char const *name) {
+            const char *variable = std::getenv(name);
+            return variable ? std::atoi(variable) : 0;
+        };
+        const std::pair<TfToken, int> defaults[] = {
+            {limit, fromEnvironment("PRISM_TEXTURE_SIZE_LIMIT")},
+            {viewport, fromEnvironment("PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT")}};
+        for (auto const &[key, value] : defaults) {
+            const std::string name = key.GetString();
+            auto current = [&key = key](PrismTaskDelegate const &delegate) {
+                return delegate.GetRenderSetting(key).UncheckedGet<int>();
+            };
+            // The prim's value, then the host's.
+            auto authored = TfCreateRefPtr(new CountingSceneIndex());
+            authored->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+            HdRenderSettingsSchema::Builder builder;
+            builder.SetNamespacedSettings(HdRetainedContainerDataSource::New(
+                       key, HdRetainedTypedSampledDataSource<int>::New(2048)))
+                .SetActive(HdRetainedTypedSampledDataSource<bool>::New(true));
+            authored->Add(SdfPath("/Settings"), HdPrimTypeTokens->renderSettings,
+                          HdRetainedContainerDataSource::New(HdRenderSettingsSchema::GetSchemaToken(), builder.Build()));
+            PrismTaskDelegate delegate;
+            Require(current(delegate) == value, name + " does not start from the default");
+            delegate.SetTerminalSceneIndex(AsPlugin(authored));
+            delegate.Update();
+            Require(current(delegate) == 2048, "The authored " + name + " does not replace the default");
+            delegate.SetRenderSetting(key, VtValue(300));
+            Require(current(delegate) == 300, "The host's " + name + " does not replace the authored one");
+            delegate.SetRenderSetting(key, VtValue(-1));
+            Require(current(delegate) == 300, "A negative " + name + " replaced the previous one");
+            delegate.SetRenderSetting(key, VtValue(0));
+            Require(current(delegate) == 0, name + " cannot be turned off");
+        }
+
+        // The limit a host's renders have.
+        prism::hydra::RenderSettings settings;
+        auto effective = [&settings](int all, int inViewport, bool interactive) {
+            settings.textureSizeLimit = all;
+            settings.viewportTextureSizeLimit = inViewport;
+            settings.enableInteractive = interactive;
+            return settings.EffectiveTextureSizeLimit();
+        };
+        Require(effective(0, 0, true) == 0 && effective(0, 0, false) == 0, "No limits limit");
+        Require(effective(2048, 0, true) == 2048 && effective(2048, 0, false) == 2048,
+                "The viewport does not take the limit of all renders");
+        Require(effective(2048, 512, true) == 512 && effective(2048, 512, false) == 2048,
+                "The viewport's limit is not the interactive host's alone");
+        Require(effective(0, 512, true) == 512 && effective(0, 512, false) == 0,
+                "A batch host takes the viewport's limit");
+        Require(effective(512, 2048, true) == 2048, "The viewport's limit cannot be the larger one");
+
+        // The CLI: the flag, then the prim's value, then the variable, then the built-in default. The
+        // viewport's limit is not the command line's.
+        auto commandLine = [&](std::vector<std::string> flags, bool prim) {
+            std::vector<std::string> storage{"PrismRT", "--scene", "scene.usda", "--camera", "/Camera"};
+            storage.insert(storage.end(), flags.begin(), flags.end());
+            std::vector<char *> argv;
+            for (auto &argument : storage) argv.push_back(argument.data());
+            cli::Options options = cli::parse(int(argv.size()), argv.data());
+            VtDictionary values;
+            values[viewport.GetString()] = VtValue(64);
+            if (prim) values[limit.GetString()] = VtValue(2048);
+            cli::applyRenderSettings(values, options);
+            cli::validate(options);
+            return options.textureSizeLimit;
+        };
+        const std::string flag = "--texture-size-limit";
+        Require(commandLine({}, false) == defaults[0].second, "The CLI's texture size limit does not start from the default");
+        Require(commandLine({}, true) == 2048, "The CLI does not take the authored texture size limit");
+        Require(commandLine({flag, "300"}, true) == 300, "The flag does not replace the authored texture size limit");
+        Require(commandLine({flag, "0"}, true) == 0, "The flag cannot turn the texture size limit off");
+        bool refused = false;
+        try {
+            commandLine({flag, "-1"}, false);
+        } catch (std::exception const &) {
+            refused = true;
+        }
+        Require(refused, "The CLI takes a negative texture size limit");
+    } catch (std::exception const &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
+
 // One set of defaults (include/prism/defaults.h) for every front end: the
 // CLI's options, the Hydra delegate's settings and their descriptors, and the
 // C++ API's structs (Python's are the same structs; tests/python/test_defaults.py).
@@ -1221,6 +1316,19 @@ int RunDefaultsDriftTests()
              std::string(prism::CausticPassModeName(environment.causticPass)), "caustic pass descriptor (PRISM_CAUSTIC_PASS)");
         for (int value : {cli.gpuTextureBudgetMiB, hydra.gpuTextureBudgetMiB, api.gpuTextureBudgetMiB})
             same(value, environment.gpuTextureBudgetMiB, "GPU texture budget");
+        for (int value : {cli.textureSizeLimit, hydra.textureSizeLimit, api.textureSizeLimit,
+                          prism::EnvironmentDefaults().textureSizeLimit,
+                          descriptor(key::textureSizeLimit).UncheckedGet<int>()})
+            same(value, environment.textureSizeLimit, "texture size limit (PRISM_TEXTURE_SIZE_LIMIT)");
+        for (int value : {hydra.viewportTextureSizeLimit, descriptor(key::viewportTextureSizeLimit).UncheckedGet<int>()})
+            same(value, environment.viewportTextureSizeLimit,
+                 "viewport texture size limit (PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT)");
+        for (auto const &[name, value] : {std::pair("PRISM_TEXTURE_SIZE_LIMIT", environment.textureSizeLimit),
+                                          std::pair("PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT",
+                                                    environment.viewportTextureSizeLimit)}) {
+            const char *set = std::getenv(name);
+            same(value, set ? std::atoi(set) : 0, std::string(name) + " is read");
+        }
         for (int value : {cli.denoiseSettings.memoryBudgetMiB, hydra.denoiseSettings.memoryBudgetMiB,
                           prism::DenoiseSettings{}.memoryBudgetMiB,
                           descriptor(key::denoiseMemoryBudgetMiB).UncheckedGet<int>()})

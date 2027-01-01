@@ -48,6 +48,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -510,6 +511,8 @@ struct VulkanDevice::Impl {
     int initialTextureBudgetMiB = 0;
     // DeviceOptions::initialTexturePrecision: the GPU texture precision of the early uploads.
     int initialTexturePrecision = 8;
+    // The texture size limit of the last scene's images; none before the first.
+    std::optional<int> earlyRenderedSizeLimit;
     // The renderer's texture service (DeviceResources::textures): early
     // uploads observe it, scenes' images are read through it.
     std::shared_ptr<prism::TextureService> textures;
@@ -547,6 +550,7 @@ struct VulkanDevice::Impl {
     bool viewPlanned = false;
     std::mutex textureStatsMutex;
     TextureStreamingStats textureStats;
+    int sceneTextureSizeLimit = 0; // its prism:materials:textureSizeLimit (0: none)
     int sceneTextureBudgetMiB = 0; // its prism:materials:gpuTextureBudgetMiB (0: automatic)
     int sceneTexturePrecision = 8; // its prism:materials:gpuTexturePrecision (8 or 16)
     bool memoryBudget = false; // VK_EXT_memory_budget

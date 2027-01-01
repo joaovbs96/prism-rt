@@ -219,8 +219,8 @@ float4 prism_mdl_texel_2d(int tex, int2 coord, int2 uvTile)
     uint x = uint(coord.x);
     uint y = img.info.y - 1u - uint(coord.y);
     if (img.info.w != 0u) {
-        x = x * (img.info.w & 0xffffu) / img.info.x;
-        y = y * (img.info.w >> 16u) / img.info.y;
+        x = loadedTexel(x, img.info.w & 0xffffu, img.info.x);
+        y = loadedTexel(y, img.info.w >> 16u, img.info.y);
     }
     return prism_expand_channels(gpu_image_texel(image, int(x), int(y)), img.info.z);
 }

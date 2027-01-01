@@ -7,6 +7,8 @@
 #include "core/df_table_filter.h"
 #include "core/exit_guard.h"
 #include "core/utf8_path.h"
+#include "shared/texture_levels.h"
+#include "texture/texture_size_limit.h"
 
 #include <cstdlib>
 #include <string_view>
@@ -328,6 +330,9 @@ mi::neuraylib::Texture_handler_deriv_vtable const &NativeTextureRuntime::Vtable(
             q.wrapS=Wrap(wu); q.wrapT=Wrap(wv);
             q.filtering=(dsdx==0 && dsdy==0 && dtdx==0 && dtdy==0)
                 ? prism::TextureFiltering::Bilinear : prism::TextureFiltering::Filtered;
+            // By the whole image's size, also for a crop of it, as on the GPU.
+            q.finestLevel=prism::FinestLevelWithin(found->second->width(),found->second->height(),
+                                                   Thread().textureSizeLimit);
             if (!self->m_service->lookup(*resource,q,4,out)) {
                 out[0]=out[2]=out[3]=1.0f; out[1]=0.0f;
                 // A host's exit drops textures still being written: not a failure to report.
@@ -389,10 +394,19 @@ mi::neuraylib::Texture_handler_deriv_vtable const &NativeTextureRuntime::Vtable(
             if(found==self->m_textures[index].tiles.end()) return;
             if(coord[0]<0 || coord[1]<0 || coord[0]>=found->second->width() ||
                coord[1]>=found->second->height()) return;
+            const int width=found->second->width(),height=found->second->height();
             prism::TextureLookup q;
-            q.s=(coord[0]+0.5f)/found->second->width();
-            q.t=1.0f-(coord[1]+0.5f)/found->second->height();
+            q.s=(coord[0]+0.5f)/width;
+            q.t=1.0f-(coord[1]+0.5f)/height;
             q.nearest=true; q.filtering=prism::TextureFiltering::Bilinear;
+            q.finestLevel=prism::FinestLevelWithin(width,height,Thread().textureSizeLimit);
+            if(q.finestLevel>0) {
+                // The centre of the texel the GPU reads (gpu_image_texel).
+                const int loadedWidth=std::max(1,width>>q.finestLevel);
+                const int loadedHeight=std::max(1,height>>q.finestLevel);
+                q.s=(loadedTexel(unsigned(coord[0]),unsigned(loadedWidth),unsigned(width))+0.5f)/loadedWidth;
+                q.t=(loadedTexel(unsigned(height-1-coord[1]),unsigned(loadedHeight),unsigned(height))+0.5f)/loadedHeight;
+            }
             if(self->m_service->lookup(*found->second,q,4,out))
                 ExpandChannels(found->second->channels(),out);
         };
@@ -615,6 +629,9 @@ NativeTextureRuntime::ThreadShading& NativeTextureRuntime::Thread()
     return shading;
 }
 } // namespace mdl
+
+void prism::SetThreadTextureSizeLimit(int limit) { mdl::NativeTextureRuntime::Thread().textureSizeLimit = limit; }
+int prism::ThreadTextureSizeLimit() { return mdl::NativeTextureRuntime::Thread().textureSizeLimit; }
 
 void prism::SetDispersionWavelength(float micrometres)
 {

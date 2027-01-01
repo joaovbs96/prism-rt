@@ -72,6 +72,7 @@ struct SceneRenderSettings {
     prism::TextureFiltering textureFiltering = prism::TextureFiltering::Filtered;
     bool honorDoubleSided = false;
     bool textureStreaming = true;
+    int textureSizeLimit = 0;
     int gpuTextureBudgetMiB = 0;
     int gpuTexturePrecision = 8;
     prism::GpuTextureFilter gpuTextureFilter = prism::GpuTextureFilter::Hardware;

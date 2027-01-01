@@ -1480,17 +1480,18 @@ bool MetalDevice::Impl::uploadImages(SceneManager& scene, bool prepared, std::st
 
     gpu::DeviceImages stored;
     stored.pinned = floatPrecision;
-    // Metal creates no 2D texture with a side over 16384 px (every Apple GPU
-    // with ray tracing): larger images are halved to fit it.
-    stored.limit.assign(count, 0);
+    // From the texture size limit. Metal creates no 2D texture with a side over
+    // 16384 px (every Apple GPU with ray tracing): larger images are halved to fit it.
+    const std::vector<int> finest = gpu::FinestImageLevels(d, scene.textureSizeLimit);
+    stored.limit.assign(finest.begin(), finest.end());
     size_t capped = 0;
     for (size_t i = 0; i < count; ++i) {
         stored.stored.push_back(
             gpu::StoredImage(*d.images[i], uploaded[i] ? uploaded[i]->component : sources[i]->component));
         stored.loaded.push_back(uploaded[i] ? uploaded[i]->level : gpu::kNoRequest);
-        while ((std::max(stored.stored[i].width, stored.stored[i].height) >> stored.limit[i]) > 16384)
-            ++stored.limit[i];
-        capped += stored.limit[i] > 0 ? 1 : 0;
+        const uint32_t largest = uint32_t(prism::FinestLevelWithin(d.images[i]->width(), d.images[i]->height(), 16384));
+        capped += largest > stored.limit[i] ? 1 : 0;
+        stored.limit[i] = std::max(stored.limit[i], largest);
     }
     if (capped && capped != reportedCappedImages) {
         std::cerr << "PrismRT Metal: " << capped << " of " << count

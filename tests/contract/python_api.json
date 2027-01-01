@@ -4276,6 +4276,12 @@
    "readonly": false,
    "type": "prismrt._prism.TextureFiltering"
   },
+  "prismrt.RenderSettings.texture_size_limit": {
+   "default": 0,
+   "kind": "property",
+   "readonly": false,
+   "type": "int"
+  },
   "prismrt.RenderSettings.texture_streaming": {
    "default": true,
    "kind": "property",
@@ -6834,6 +6840,7 @@
      "open": 0.0
     },
     "texture_filtering": "TextureFiltering.Filtered",
+    "texture_size_limit": 0,
     "texture_streaming": true,
     "time_limit_seconds": 0.0
    },
@@ -10003,6 +10010,11 @@
    "kind": "property",
    "readonly": true,
    "type": "prismrt._prism.TextureFiltering | None"
+  },
+  "prismrt.usd.ResolvedRenderSettings.texture_size_limit": {
+   "kind": "property",
+   "readonly": true,
+   "type": "int | None"
   },
   "prismrt.usd.ResolvedRenderSettings.texture_streaming": {
    "kind": "property",

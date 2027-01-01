@@ -174,6 +174,9 @@ struct ResolvedRenderSettings {
     std::optional<double> defaultCurveWidth;             // prism:geometry:defaultCurveWidth
     std::optional<CurveAcceleration> curveAcceleration;  // prism:geometry:curveAcceleration
 
+    // Session: RenderSettings.
+    std::optional<int> textureSizeLimit;                 // prism:materials:textureSizeLimit
+
     // Writes the set fields into the options. RendererOptions: colour
     // (renderingColorSpace when authored), materials and cacheEnabled.
     // SceneOptions: subdivision, displacement, tangents, BVH quality and

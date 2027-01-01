@@ -6,6 +6,9 @@
 // A table of OpenImageIO's results on x86-64 for fixed lookups
 // (native_sampler_lookups.txt) pins the filter itself: when OpenImageIO's
 // lookup changes, both samplers still agree but the table no longer does.
+// Lookups that start below the finest level (TextureLookup::finestLevel, the
+// texture size limit) are compared bit for bit with a texture system that has
+// OpenImageIO's own limit, max_mip_res.
 //
 // prism_native_sampler_test <fixtures dir> <lookup table> [--compare | --write]
 // --compare: compare the table with any OpenImageIO version. After an update,
@@ -15,10 +18,12 @@
 // On x86-64 with a version the table was not checked with, the test ends as
 // skipped (77) after its other checks.
 #include "texture/texture_service.h"
+#include "texture/texture_size_limit.h"
 #include "core/resource_limits.h"
 
 #include <OpenImageIO/imagebuf.h>
 #include <OpenImageIO/imagebufalgo.h>
+#include <OpenImageIO/texture.h>
 
 #include <chrono>
 #include <cmath>
@@ -155,6 +160,71 @@ struct Texture {
     std::shared_ptr<const prism::TextureResource> oiio, native;
 };
 
+OIIO::TextureOpt::Wrap OiioWrap(prism::TextureWrap wrap)
+{
+    switch (wrap) {
+    case prism::TextureWrap::Black:
+    case prism::TextureWrap::Shadow: return OIIO::TextureOpt::WrapBlack;
+    case prism::TextureWrap::Clamp: return OIIO::TextureOpt::WrapClamp;
+    case prism::TextureWrap::Periodic: return OIIO::TextureOpt::WrapPeriodic;
+    case prism::TextureWrap::Mirror: return OIIO::TextureOpt::WrapMirror;
+    default: return OIIO::TextureOpt::WrapDefault;
+    }
+}
+
+// The service's lookups with a size limit, with either sampler, against a
+// texture system limited as a whole.
+size_t CompareLimited(prism::TextureService const &oiio, prism::TextureService const &native,
+                      std::vector<Texture> const &textures)
+{
+    size_t lookups = 0;
+    Random random{777};
+    for (int limit : {1, 40, 64}) {
+#ifdef OIIO_TEXTURESYSTEM_CREATE_SHARED
+        auto system = OIIO::TextureSystem::create(false);
+#else
+        std::shared_ptr<OIIO::TextureSystem> system(OIIO::TextureSystem::create(false),
+                                                    [](OIIO::TextureSystem *s) { OIIO::TextureSystem::destroy(s); });
+#endif
+        require(system->attribute("max_mip_res", limit), "OpenImageIO has no max_mip_res");
+        for (auto const &texture : textures) {
+            const int finest = prism::FinestLevelWithin(texture.oiio->width(), texture.oiio->height(), limit);
+            const OIIO::ustring name(texture.oiio->preparedPath().string());
+            for (int i = 0; i < 4000; ++i) {
+                prism::TextureLookup q = RandomQuery(random);
+                q.finestLevel = finest;
+                const int count = 1 + int(random.next() * 4.0f);
+                OIIO::TextureOpt options;
+                options.swrap = OiioWrap(q.wrapS);
+                options.twrap = OiioWrap(q.wrapT);
+                options.firstchannel = q.firstChannel;
+                options.mipmode = q.filtering == prism::TextureFiltering::Bilinear ? OIIO::TextureOpt::MipModeNoMIP
+                                                                                  : OIIO::TextureOpt::MipModeAniso;
+                options.anisotropic = prism::kMaxTextureAnisotropy;
+                options.interpmode = q.nearest ? OIIO::TextureOpt::InterpClosest : OIIO::TextureOpt::InterpBilinear;
+                float expected[4] = {}, a[4] = {}, b[4] = {};
+                require(system->texture(name, options, q.s, q.t, q.dsdx, q.dtdx, q.dsdy, q.dtdy, count, expected),
+                        "OpenImageIO cannot read " + texture.name + ": " + system->geterror());
+                require(oiio.lookup(*texture.oiio, q, count, a) && native.lookup(*texture.native, q, count, b),
+                        "limited lookup failed on " + texture.name + ": " + prism::TextureService::lastError());
+                for (float const *got : {a, b})
+                    if (std::memcmp(expected, got, sizeof expected) != 0) {
+                        std::ostringstream message;
+                        message.precision(9);
+                        message << texture.name << " limited to " << limit << " texels (level " << finest << "), lookup "
+                                << i << (got == a ? "" : " with the native sampler") << ": got";
+                        for (int c = 0; c < count; ++c) message << " " << got[c];
+                        message << ", OpenImageIO";
+                        for (int c = 0; c < count; ++c) message << " " << expected[c];
+                        throw std::runtime_error(message.str());
+                    }
+                ++lookups;
+            }
+        }
+    }
+    return lookups;
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -221,6 +291,8 @@ int main(int argc, char **argv)
         require(stats.nativeTextures == textures.size() && stats.nativeFallbacks == 0,
                 "a texture was left to OpenImageIO");
 
+        const size_t limited = CompareLimited(*oiio, *native, textures);
+
         // The pinned table: fixed lookups of the noise texture and the first
         // synthetic one, as OpenImageIO 3.1 computes them.
         Random fixed{2024};
@@ -283,7 +355,7 @@ int main(int argc, char **argv)
         native.reset();
         std::error_code ignored;
         std::filesystem::remove_all(root, ignored);
-        std::cout << "native sampler: " << lookups << " lookups bit-identical to OpenImageIO; "
+        std::cout << "native sampler: " << lookups + limited << " lookups bit-identical to OpenImageIO, " << limited << " of them limited in size; "
                   << lines.size() << " pinned lookups "
                   << (write ? "written" : compare ? "match" : "not compared") << '\n';
         return kTableTarget && !write && !compare ? 77 : 0;

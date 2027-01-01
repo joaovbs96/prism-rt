@@ -911,6 +911,11 @@ public:
     // GPU devices that stream textures (Vulkan) load the mip levels shading
     // asks for instead of whole textures (prism:materials:textureStreaming).
     bool textureStreaming = true;
+    // The most texels on the larger side of a material's textures
+    // (prism:materials:textureSizeLimit, texture/texture_size_limit.h); 0: no
+    // limit. Every device leaves the finer mip levels out. The dome, light
+    // textures and displacement are not limited.
+    int textureSizeLimit = 0;
     // GPU texture budget in MiB (prism:materials:gpuTextureBudgetMiB); 0 is 45% of the
     // device's memory. Textures beyond it upload at reduced resolution. The
     // front ends set it (their default is PRISM_GPU_TEXTURE_BUDGET_MIB).

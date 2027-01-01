@@ -827,7 +827,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             capturedSettings = prism::SettingsOutlook{_impl->settings.honorDoubleSided,
                                                       _impl->settings.textureStreaming,
                                                       _impl->settings.mnee != prism::MneeMode::Off,
-                                                      !_impl->settings.domeLightCameraVisibility};
+                                                      !_impl->settings.domeLightCameraVisibility,
+                                                      _impl->settings.EffectiveTextureSizeLimit()};
             HdSceneIndexBaseRefPtr retained = _impl->captureScene;
             TfTokenVector tags = _impl->renderTags;
             RenderSettings jobSettings = _impl->settings;
@@ -1432,6 +1433,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                             result.snapshot->scene->metersPerUnit = MediaScale(jobSettings);
                             result.snapshot->scene->textureStreaming =
                                 jobSettings.textureStreaming;
+                            result.snapshot->scene->textureSizeLimit =
+                                jobSettings.EffectiveTextureSizeLimit();
                             result.snapshot->scene->gpuTextureBudgetMiB =
                                 jobSettings.gpuTextureBudgetMiB;
                             result.snapshot->scene->gpuTexturePrecision =
@@ -1506,6 +1509,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         _impl->snapshot->scene->metersPerUnit = MediaScale(_impl->settings);
         _impl->snapshot->scene->textureStreaming =
             _impl->settings.textureStreaming;
+        _impl->snapshot->scene->textureSizeLimit =
+            _impl->settings.EffectiveTextureSizeLimit();
         _impl->snapshot->scene->gpuTextureBudgetMiB =
             _impl->settings.gpuTextureBudgetMiB;
         _impl->snapshot->scene->gpuTexturePrecision =

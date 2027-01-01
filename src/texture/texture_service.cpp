@@ -593,7 +593,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
         // box-filtered mips, 64x64 tiles), written by texture_writer instead; see
         // texture_writer.h. A lookup with the default wrap mode uses the file's.
         OIIO::ImageSpec textureSpec = decoded.normalizedSpec;
-        textureSpec.tile_width = textureSpec.tile_height = 64;
+        textureSpec.tile_width = textureSpec.tile_height = texture_detail::kPreparedTileSize;
         textureSpec.tile_depth = 1;
         textureSpec.attribute("compression", texture_writer::PreparedCompression(m_impl->options.compression));
         textureSpec.attribute("planarconfig", "contig");
@@ -937,6 +937,11 @@ bool TextureService::lookup(TextureResource const &resource, TextureLookup const
             return false;
         }
     }
+    if (query.finestLevel > 0) {
+        // OpenImageIO's own option for this, max_mip_res, is for a whole texture system.
+        if (auto const *limited = limitedTexture(resource))
+            return limited->lookup(query, channelCount, result, &lookupError());
+    }
     if (resource.m_impl->system->texture(handle,
             resource.m_impl->system->get_perthread_info(), options, query.s, query.t,
             query.dsdx, query.dtdx, query.dsdy, query.dtdy, channelCount, result))
@@ -964,6 +969,17 @@ texture_detail::NativeTexture const *TextureService::nativeTexture(TextureResour
                                       "name=" + Utf8(impl->prepared.filename()) + " why=" + why);
     });
     return impl->native.get();
+}
+
+texture_detail::NativeTexture const *TextureService::limitedTexture(TextureResource const &resource) const
+{
+    TextureResource::Impl *impl = resource.m_impl.get();
+    while (impl->base) impl = impl->base->m_impl.get();
+    std::call_once(impl->limitedOnce, [&] {
+        impl->limited = texture_detail::NativeTexture::FromCache(*impl->system, OIIO::ustring(Utf8(impl->prepared)),
+                                                                 impl->width, impl->height, impl->channels);
+    });
+    return impl->limited.get();
 }
 
 OIIO::TextureSystem::TextureHandle *TextureService::readyHandle(TextureResource const &resource) const
