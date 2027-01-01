@@ -272,9 +272,9 @@ int main()
         const PlanCamera plan = MakePlanCamera(camera, 1000, 1000);
         check(plan.pixelAngle == 0.0f && Near(plan.pixelWidth, 0.002f, 1e-3f), "an orthographic pixel");
         input.instances = {At(0, 0, -1.0f)};
-        const uint32_t near = level(plan);
+        const uint32_t nearby = level(plan);
         input.instances = {At(0, 0, -500.0f)};
-        check(near == 3 && level(plan) == 3, "an orthographic level does not depend on the distance");
+        check(nearby == 3 && level(plan) == 3, "an orthographic level does not depend on the distance");
     }
 
     // An image limited to half its size: the same texels, a level less to drop.
@@ -394,10 +394,10 @@ int main()
 
     // UDIM tiles: each by the triangles inside it.
     {
-        Quad near(1.0f), far(1.0f);
-        for (Float2& uv : far.uvs) uv = Float2(uv.u() + 1.0f, uv.v());
+        Quad nearby(1.0f), distant(1.0f);
+        for (Float2& uv : distant.uvs) uv = Float2(uv.u() + 1.0f, uv.v());
         TexturePlanInput tiles;
-        tiles.geometries = {near.geometry(), far.geometry()};
+        tiles.geometries = {nearby.geometry(), distant.geometry()};
         tiles.instances = {At(0, 0, -1.1f, 0, 0), At(0, 0, -8.8f, 0, 1)};
         tiles.images = {Square(4096), Square(4096), Square(4096)};
         const std::array<float, 6> same{1, 0, 0, 0, 1, 0};

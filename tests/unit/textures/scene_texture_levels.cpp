@@ -79,11 +79,11 @@ int main()
     }
     RTCDevice embree = rtcNewDevice(nullptr);
     {
-        Textured near(images[0]), far(images[1]);
+        Textured nearby(images[0]), distant(images[1]);
         SceneManager scene(embree, prism::color::ColorManagement::Create({}));
         Mesh first, second;
-        AddSquare(first, 0, -2.2f, &near); // 4.5 texels of 4096 per pixel: level 2
-        AddSquare(second, 5, -8.8f, &far); // at least 18: level 4
+        AddSquare(first, 0, -2.2f, &nearby); // 4.5 texels of 4096 per pixel: level 2
+        AddSquare(second, 5, -8.8f, &distant); // at least 18: level 4
         scene.attachMesh(&first);
         scene.attachMesh(&second);
         scene.commitScene();
@@ -223,7 +223,7 @@ int main()
         // An image four times as wide as high on a surface of that shape: the
         // reference filter counts the texels of the smaller side.
         Mesh banner;
-        AddSquare(banner, 0, -8.8f, &near, 4.0f);
+        AddSquare(banner, 0, -8.8f, &nearby, 4.0f);
         scene.attachMesh(&banner);
         scene.commitScene();
         show(first, false);
@@ -262,7 +262,7 @@ int main()
         // the second gives up a level.
         {
             Mesh square;
-            AddSquare(square, 0, 0, &far);
+            AddSquare(square, 0, 0, &distant);
             RTCScene prototype = rtcNewScene(embree);
             square.setupEmbree(embree, prototype);
             rtcCommitScene(prototype);
@@ -286,13 +286,13 @@ int main()
             Mesh squares;
             AddSquare(squares, 0, -2.2f, nullptr);
             AddSquare(squares, 5, -8.8f, nullptr);
-            squares.material_override = &near;
+            squares.material_override = &nearby;
             SceneManager placed(embree, prism::color::ColorManagement::Create({}));
             placed.attachMesh(&squares);
             placed.commitScene();
             const int id = (*placed.placements().begin()).first;
             check(levelsOf(placed), {2, 0}, "a mesh's own material");
-            placed.bind(id, {&far, TriangleMaterials(std::vector<Material*>{&near, &near})});
+            placed.bind(id, {&distant, TriangleMaterials(std::vector<Material*>{&nearby, &nearby})});
             check(levelsOf(placed), {2, 4}, "materials bound to triangles");
 
             auto motion = std::make_shared<prism::motion::Inputs>();
@@ -312,7 +312,7 @@ int main()
             check(levelsOf(placed), {0, 1}, "a mesh without texture coordinates");
         }
 
-        far.scatters = true; // paths may cross its square, 2.8 wide
+        distant.scatters = true; // paths may cross its square, 2.8 wide
         check(levels(&camera, whole - 1), {0, 3}, "distances shorten by the size of a medium");
     }
     rtcReleaseDevice(embree);

@@ -646,7 +646,7 @@ std::vector<ImageNeed> PlanSurfaces::needs(PlanCamera const& camera, Negligible 
     struct Range {
         size_t instance = 0, begin = 0, end = 0;
     };
-    tbb::enumerable_thread_specific<std::vector<Range>> near;
+    tbb::enumerable_thread_specific<std::vector<Range>> nearby;
     tbb::parallel_for(tbb::blocked_range<size_t>(0, m_data->instances.size(), 64), [&](tbb::blocked_range<size_t> const& some) {
         std::vector<Need>& needs = perThread.local();
         for (size_t i = some.begin(); i != some.end(); ++i) {
@@ -656,11 +656,11 @@ std::vector<ImageNeed> PlanSurfaces::needs(PlanCamera const& camera, Negligible 
             if (!exact && measure.cluster(shown.all, Measure::Placed(instance), needs)) continue;
             if (shown.clusters.empty()) measure.primitives(instance, shown.all.begin, shown.all.end, needs);
             for (size_t begin = 0; begin < shown.clusters.size(); begin += kRange)
-                near.local().push_back({i, begin, std::min(shown.clusters.size(), begin + kRange)});
+                nearby.local().push_back({i, begin, std::min(shown.clusters.size(), begin + kRange)});
         }
     });
     std::vector<Range> ranges;
-    for (std::vector<Range> const& some : near) ranges.insert(ranges.end(), some.begin(), some.end());
+    for (std::vector<Range> const& some : nearby) ranges.insert(ranges.end(), some.begin(), some.end());
     tbb::parallel_for(tbb::blocked_range<size_t>(0, ranges.size(), 1), [&](tbb::blocked_range<size_t> const& some) {
         std::vector<Need>& needs = perThread.local();
         for (size_t r = some.begin(); r != some.end(); ++r) {
