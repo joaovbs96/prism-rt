@@ -287,6 +287,9 @@ int main()
             squares.type = RTC_GEOMETRY_TYPE_TRIANGLE;
             placed.place(id, &squares, false);
             check(levelsOf(placed), {2, 4}, "... only those");
+
+            squares.texcoords.clear(); // every lookup reads one point of the image, unfiltered
+            check(levelsOf(placed), {0, 1}, "a mesh without texture coordinates");
         }
 
         distant.scatters = true; // paths may cross its square, 2.8 wide

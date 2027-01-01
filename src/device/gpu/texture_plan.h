@@ -84,7 +84,7 @@ struct PlanSphere {
 struct PlanGeometry {
     Float3 const* positions = nullptr;
     size_t vertices = 0;
-    Float2 const* texcoords = nullptr; // per vertex; null: none
+    Float2 const* texcoords = nullptr; // per vertex; null: none, read as 0
     unsigned const* indices = nullptr; // three per triangle
     size_t triangles = 0;
     std::vector<PlanSphere> spheres;
