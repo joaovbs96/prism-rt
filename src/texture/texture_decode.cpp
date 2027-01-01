@@ -11,35 +11,15 @@ using namespace texture_detail;
 
 namespace {
 
-// The sRGB EOTF (IEC 61966-2-1) of the 256 values an 8-bit source decodes
-// to (code k as k * (1/255.f), as OIIO converts it), correctly rounded:
-// libm's powf is not correctly rounded on every platform, so prepared 8-bit
-// textures would differ in the last place between platforms. The power is
-// taken in double precision, whose error is far below half a float ulp.
-std::array<float, 256> const &Srgb8ToLinear()
-{
-    static const std::array<float, 256> table = [] {
-        std::array<float, 256> values{};
-        for (int k = 0; k < 256; ++k) {
-            const float a = static_cast<float>(k) * (1.0f / 255.0f);
-            values[size_t(k)] = a <= 0.04045f
-                ? a / 12.92f
-                : static_cast<float>(std::pow(static_cast<double>((a + 0.055f) / 1.055f),
-                                              static_cast<double>(2.4f)));
-        }
-        return values;
-    }();
-    return table;
-}
-
-// The sRGB EOTF, odd-extended below zero; 8-bit values come from the table.
+// The sRGB EOTF, odd-extended below zero; the values of 8-bit sources
+// (code k as k * (1/255.f), as OIIO converts it) are those of their codes.
 float SrgbToLinear(float v)
 {
     const float a = std::abs(v);
     if (a <= 1.0f) {
         const int code = static_cast<int>(a * 255.0f + 0.5f);
         if (static_cast<float>(code) * (1.0f / 255.0f) == a) {
-            const float linear = Srgb8ToLinear()[size_t(code)];
+            const float linear = gpu_texture::Srgb8ToLinear(uint8_t(code));
             return v < 0.0f ? -linear : linear;
         }
     }
@@ -314,9 +294,17 @@ try {
     // The GPU copy: unchanged 8- and 16-bit integer and half texels keep
     // their storage. 16-bit texels that are all multiples of 257 hold 8-bit
     // values (k * 257 / 65535 == k / 255), which 8 bits store exactly.
-    if (identity && keepNative && decodeType == OIIO::TypeDesc::UINT16) {
+    // 8-bit colours decoded from sRGB and changed in no other way keep their
+    // codes too, which the devices' sRGB formats decode; an alpha must be the
+    // fourth channel, the one those formats leave linear.
+    const bool srgbCodes = srgb && keepNative && !conversion && !unassociateAlpha && options.gamma == 1.0f &&
+        options.exposure == 0.0f && options.firstChannel == 0 && outChannels == spec.nchannels &&
+        (outChannels == 3 || outChannels == 4) && (outputAlpha < 0 || outputAlpha == 3) && originX == 0 &&
+        originY == 0 && spec.width == displayWidth && spec.height == displayHeight;
+    bool eightBit = keepNative && decodeType == OIIO::TypeDesc::UINT8;
+    if ((identity || srgbCodes) && keepNative && decodeType == OIIO::TypeDesc::UINT16) {
         auto const *words = reinterpret_cast<uint16_t const *>(native.data());
-        const bool eightBit = tbb::parallel_reduce(
+        eightBit = tbb::parallel_reduce(
             tbb::blocked_range<size_t>(0, values, size_t(1) << 16), true,
             [&](tbb::blocked_range<size_t> const &range, bool all) {
                 for (size_t i = range.begin(); all && i != range.end(); ++i) all = words[i] % 257 == 0;
@@ -327,30 +315,32 @@ try {
             std::vector<uint8_t> bytes(values);
             tbb::parallel_for(size_t(0), values, [&](size_t i) { bytes[i] = uint8_t(words[i] / 257); });
             native = std::move(bytes);
-            result.component = gpu_texture::Component::Unorm8;
-        } else {
-            result.component = gpu_texture::Component::Unorm16;
         }
+    }
+    if (eightBit && (identity || srgbCodes)) {
+        result.component = identity ? gpu_texture::Component::Unorm8 : gpu_texture::Component::Srgb8;
         result.gpuNative = std::move(native);
-    } else if (identity && keepNative && decodeType == OIIO::TypeDesc::UINT8) {
-        result.component = gpu_texture::Component::Unorm8;
+    } else if (identity && keepNative && decodeType == OIIO::TypeDesc::UINT16) {
+        result.component = gpu_texture::Component::Unorm16;
         result.gpuNative = std::move(native);
     } else if (identity && keepNative && decodeType == OIIO::TypeDesc::HALF) {
         result.component = gpu_texture::Component::Float16;
         result.gpuNative = std::move(native);
     } else if (srgb && keepNative && !conversion) {
-        // Decoded sRGB texels need more than 8 bits near black (the first
-        // 8-bit step is 0.0003); half floats keep their precision at half the
-        // size of float. LevelZeroFromPrepared encodes the .tx.exr's floats
+        // Other decoded sRGB texels (16-bit sources, one or two channels,
+        // whose 8-bit sRGB formats not every device has or which would decode
+        // the alpha) need more than 8 linear bits near black (the first 8-bit
+        // step is 0.0003); half floats keep their precision at half the size
+        // of float. LevelZeroFromPrepared encodes the .tx.exr's floats
         // the same way, so both GPU copies agree.
         result.component = gpu_texture::Component::Float16;
         result.gpuNative.resize(result.pixels.size() * 2);
-        constexpr size_t chunk = size_t(1) << 18;
+        const size_t chunk = (size_t(1) << 16) * size_t(outChannels); // whole texels
         const size_t count = result.pixels.size();
         tbb::parallel_for(size_t(0), (count + chunk - 1) / chunk, [&](size_t c) {
             const size_t begin = c * chunk, n = std::min(chunk, count - begin);
             gpu_texture::EncodeExact(gpu_texture::Component::Float16, result.pixels.data() + begin, n,
-                                     result.gpuNative.data() + begin * 2);
+                                     result.gpuNative.data() + begin * 2, uint32_t(outChannels));
         });
     }
     if (result.component == gpu_texture::Component::Float16 || result.component == gpu_texture::Component::Float32)

@@ -753,8 +753,8 @@ int main()
             const auto copy = srgbService->gpuImage(*decoded, &error);
             prism::gpu_texture::Header header{};
             require(!copy.empty() && prism::gpu_texture::Read(copy, &header, nullptr, &error) &&
-                        header.component == prism::gpu_texture::Component::Float16,
-                    "the GPU copy of a decoded 8-bit texture is not half floats");
+                        header.component == prism::gpu_texture::Component::Srgb8,
+                    "the GPU copy of a decoded 8-bit texture is not sRGB codes");
         }
 
         // Damaged headers that claim far more pixels than the file holds: the

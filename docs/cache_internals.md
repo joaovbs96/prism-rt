@@ -140,7 +140,7 @@ Every writer calls `cache::BeginListedWrite`, which returns `Persistent`, `Sessi
 
 ## GPU texture copies
 
-A `<key>.gpu` file holds the mip chain of a texture at the precision of its source, ready for upload (`src/texture/gpu_file.h`).
+A `<key>.gpu` file holds the mip chain of a texture at the precision of its source, ready for upload (`src/texture/gpu_file.h`). sRGB colour maps with 8 bits per channel keep their codes, which the GPU decodes before it filters.
 
 - The payload is compressed with zstd in frames of 256 KiB, so a range of mip levels can be read alone.
 - A damaged file or an old version is written again.

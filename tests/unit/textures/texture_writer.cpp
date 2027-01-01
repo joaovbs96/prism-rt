@@ -251,7 +251,7 @@ int main()
         check(prism::gpu_texture::Read(path, &read, &payload, &error) && payload == texels &&
                   read.width == 97 && read.height == 33 && read.channels == 3,
               "GPU copy round trip: " + error);
-        check(read.version == 6 && read.frameCount == 1 && read.fileBytes == std::filesystem::file_size(path) &&
+        check(read.version == 7 && read.frameCount == 1 && read.fileBytes == std::filesystem::file_size(path) &&
                   read.fileBytes < sizeof(prism::gpu_texture::Header) + texels.size(),
               "GPU copy is compressed in frames");
         {
@@ -264,6 +264,24 @@ int main()
         check(!prism::gpu_texture::Read(path, &read, &payload, &error), "damaged GPU copy was accepted");
         std::filesystem::resize_file(path, read.fileBytes - 3);
         check(!prism::gpu_texture::Read(path, &read, nullptr, &error), "truncated GPU copy was accepted");
+    }
+
+    // sRGB codes have three or four channels: the devices' sRGB formats decode
+    // the first three, and an alpha is the fourth.
+    for (uint32_t channels : {1u, 2u, 3u, 4u}) {
+        const uint32_t w = 5, h = 4;
+        std::vector<uint8_t> texels(size_t(w) * h * channels, 77);
+        const auto component = prism::gpu_texture::Component::Srgb8;
+        const auto payload = prism::gpu_texture::BuildMipChain(texels.data(), w, h, channels, component);
+        const auto path = dir / ("srgb" + std::to_string(channels) + ".gpu");
+        std::string error;
+        prism::gpu_texture::Header read{};
+        const bool accepted =
+            prism::gpu_texture::Write(path, prism::gpu_texture::MakeHeader(w, h, channels, component, 0, 0.0f, 0),
+                                      payload.data(), &error) &&
+            prism::gpu_texture::Read(path, &read, nullptr, &error);
+        check(accepted == (channels >= 3) && (accepted || error == "GPU texture component"),
+              "sRGB codes of " + std::to_string(channels) + " channels: " + error);
     }
 
     // Compressed frames: a level spans several, ranges decode exactly, a
@@ -351,23 +369,23 @@ int main()
         for (int k = 0; k < 256; ++k) bytes[size_t(k)] = uint8_t(k);
         std::vector<uint8_t> back(256);
         prism::gpu_texture::EncodeExact(Component::Unorm8, through(OIIO::TypeDesc::UINT8, bytes.data(), 256).data(),
-                                        256, back.data());
+                                        256, back.data(), 1);
         check(back == bytes, "8-bit texels convert back exactly");
         std::vector<uint16_t> words257(256);
         for (int k = 0; k < 256; ++k) words257[size_t(k)] = uint16_t(k * 257);
         prism::gpu_texture::EncodeExact(Component::Unorm8,
                                         through(OIIO::TypeDesc::UINT16, words257.data(), 256).data(), 256,
-                                        back.data());
+                                        back.data(), 1);
         check(back == bytes, "8-bit texels stored in 16 bits convert back exactly");
         std::vector<uint16_t> words(65536), wordsBack(65536);
         for (int k = 0; k < 65536; ++k) words[size_t(k)] = uint16_t(k);
         prism::gpu_texture::EncodeExact(Component::Unorm16,
                                         through(OIIO::TypeDesc::UINT16, words.data(), 65536).data(), 65536,
-                                        reinterpret_cast<uint8_t *>(wordsBack.data()));
+                                        reinterpret_cast<uint8_t *>(wordsBack.data()), 1);
         check(wordsBack == words, "16-bit texels convert back exactly");
         const auto halfFloats = through(OIIO::TypeDesc::HALF, words.data(), 65536);
         prism::gpu_texture::EncodeExact(Component::Float16, halfFloats.data(), 65536,
-                                        reinterpret_cast<uint8_t *>(wordsBack.data()));
+                                        reinterpret_cast<uint8_t *>(wordsBack.data()), 1);
         size_t halfMismatches = 0;
         for (size_t k = 0; k < 65536; ++k)
             if (!std::isnan(halfFloats[k]) && wordsBack[k] != words[k]) ++halfMismatches;
@@ -387,8 +405,8 @@ int main()
                   header.levels[2].width == 1 && payload.size() == header.payloadBytes,
               "mip chain level table");
         // Level 1 texel 0: columns 0 and 1 of rows 0..2, whose average is row 1's (even steps);
-        // 84.5, rounded with the dither threshold of texel (0, 0), 1/32: up.
-        check(payload[header.levels[1].offset] == uint8_t((texels[6] + texels[7]) / 2 + 1),
+        // 84.5, rounded to the nearest step as in every level this small, a tie to the even one.
+        check(payload[header.levels[1].offset] == 84,
               "mip chain filter: " + std::to_string(payload[header.levels[1].offset]));
         const auto path = dir / "mips.gpu";
         std::string error;

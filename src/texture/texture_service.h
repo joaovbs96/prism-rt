@@ -285,7 +285,8 @@ public:
     // at 16, a copy stored in 8-bit UNORM with mip levels is widened to a
     // 16-bit UNORM sibling (<key>.u16.gpu, written once beside it): level 0
     // exactly (k/255 = 257k/65535), the levels filtered from it at 16 bits,
-    // so they keep the values the 8-bit levels round to k/255. At 8, and for
+    // so they keep the values the 8-bit levels round to k/255. A copy of sRGB
+    // codes gets a half-float sibling of the decoded colours. At 8, and for
     // other copies, the copy itself.
     std::filesystem::path gpuImage(TextureResource const &resource, int precision, std::string *error) const;
     // Cold preparations write GPU copies only once a GPU device may use

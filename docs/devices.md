@@ -91,7 +91,7 @@ To match the CPU's texture filtering more closely, use these options. Both cost 
 | Option | Effect |
 | --- | --- |
 | `--gpu-texture-filter reference` | Runs the CPU's filter on the GPU |
-| `--gpu-texture-precision 16` | Stores the mip levels of 8-bit textures with 16 bits |
+| `--gpu-texture-precision 16` | Stores 8-bit textures, or at least their mip levels, with 16 bits per channel; sRGB colour maps take twice the memory |
 
 ## Shader compilation
 

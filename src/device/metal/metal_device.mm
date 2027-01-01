@@ -103,6 +103,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include "core/progress.h"
 #include "core/system_utils.h"
 #include "texture/gpu_file.h"
+#include "texture/gpu_prepared.h"
 #include "texture/texture_service.h"
 
 #include <prism/types.h>
@@ -1127,9 +1128,10 @@ void MetalDevice::Impl::uploadBuffers(bool keepGeometry, bool mirrored)
 }
 
 // Uploads (or reuses) one image: values that are exactly k/255 (8-bit
-// data) are stored losslessly in 8 bits, other material images as half
-// floats and the environment as floats. Three channels are padded with a
-// zero alpha, matching lookups of absent channels. With sixteen
+// data) are stored losslessly in 8 bits, colours that are sRGB codes
+// (gpu_texture::Component::Srgb8) as those codes in the sRGB format, other
+// material images as half floats and the environment as floats. Three channels
+// are padded with a zero alpha, matching lookups of absent channels. With sixteen
 // (prism:materials:gpuTexturePrecision 16) the k/255 images that have mip
 // levels are stored in 16-bit UNORM instead: their level 0 stays exact, and
 // the filtered levels keep the filtered values (8 bits would round them to
@@ -1165,6 +1167,8 @@ static MTLPixelFormat PixelFormat(gpu_texture::Component component, int stored)
     switch (component) {
     case gpu_texture::Component::Unorm8:
         return stored == 1 ? MTLPixelFormatR8Unorm : stored == 2 ? MTLPixelFormatRG8Unorm : MTLPixelFormatRGBA8Unorm;
+    case gpu_texture::Component::Srgb8: // three or four channels
+        return MTLPixelFormatRGBA8Unorm_sRGB;
     case gpu_texture::Component::Unorm16:
         return stored == 1 ? MTLPixelFormatR16Unorm : stored == 2 ? MTLPixelFormatRG16Unorm : MTLPixelFormatRGBA16Unorm;
     case gpu_texture::Component::Float16:
@@ -1195,15 +1199,16 @@ static gpu_texture::Component StorageOf(bool quantized, float peak, bool floatPr
 
 // The storage of a GPU copy's texels, as on Vulkan: integer copies keep
 // their precision (16-bit sources stay 16-bit UNORM, exact, where their
-// float texels would be rounded to half); half and float copies follow the
-// rule above from the k/255 test of their texels (gpu_texture::kQuantized8)
-// and their peak.
+// float texels would be rounded to half, and sRGB codes stay codes); half and
+// float copies follow the rule above from the k/255 test of their texels
+// (gpu_texture::kQuantized8) and their peak.
 static gpu_texture::Component CopyStorage(gpu_texture::Header const& h, bool floatPrecision, bool sixteen)
 {
     const bool mips = h.width > 1 || h.height > 1;
     switch (h.component) {
     case gpu_texture::Component::Unorm8:
     case gpu_texture::Component::Unorm16:
+    case gpu_texture::Component::Srgb8:
         return floatPrecision ? gpu_texture::Component::Float32 : h.component;
     default:
         return StorageOf((h.flags & gpu_texture::kQuantized8) != 0, h.peak, floatPrecision, sixteen, mips);
@@ -1211,9 +1216,12 @@ static gpu_texture::Component CopyStorage(gpu_texture::Header const& h, bool flo
 }
 
 // Uploads float texels (level 0, reduced by `shift` halvings) in the storage
-// the rule above picks, with gpu_texture::BuildMipChain's levels.
+// the rule above picks, with gpu_texture::BuildMipChain's levels. `srgbCodes`:
+// the texels are decoded sRGB codes and are stored as codes again; reduced
+// ones lie between codes and are dithered, as the copy's level of that size.
 static id<MTLTexture> UploadPixels(id<MTLDevice> device, std::vector<float>& pixels, int width, int height,
-                                   int channels, bool floatPrecision, int shift, bool sixteen, bool alphaWeighted)
+                                   int channels, bool floatPrecision, int shift, bool sixteen, bool alphaWeighted,
+                                   bool srgbCodes)
 {
     gpu::Downsample(pixels, width, height, channels, shift, alphaWeighted);
     bool quantized = !floatPrecision;
@@ -1227,15 +1235,24 @@ static id<MTLTexture> UploadPixels(id<MTLDevice> device, std::vector<float>& pix
     }
     const int stored = channels == 3 ? 4 : channels;
     const int levels = int(gpu_texture::FullChainLevels(uint32_t(width), uint32_t(height)));
-    const gpu_texture::Component component = StorageOf(quantized, peak, floatPrecision, sixteen, levels > 1);
+    const gpu_texture::Component component = srgbCodes ? gpu_texture::Component::Srgb8
+        : StorageOf(quantized, peak, floatPrecision, sixteen, levels > 1);
     const int componentBytes = int(gpu_texture::ComponentBytes(component));
     id<MTLTexture> texture = NewTexture(device, component, width, height, stored, levels);
     std::vector<uint8_t> staging(size_t(width) * height * stored * componentBytes);
+    const bool dithered = srgbCodes && shift > 0;
     for (size_t p = 0; p < size_t(width) * height; ++p) {
+        const float threshold = gpu_texture::DitherThreshold(uint32_t(p % width), uint32_t(p / width), uint32_t(width),
+                                                             uint32_t(height));
         for (int c = 0; c < stored; ++c) {
             const float v = c < channels ? pixels[p * channels + c] : 0.0f;
             uint8_t* out = staging.data() + (p * stored + c) * componentBytes;
-            if (component == gpu_texture::Component::Unorm8) *out = uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+            if (dithered)
+                *out = c < 3 ? gpu_texture::LinearToSrgb8Dithered(v, threshold)
+                             : uint8_t(gpu_texture::RoundDithered(std::clamp(v, 0.0f, 1.0f) * 255.0f, threshold));
+            else if (component == gpu_texture::Component::Srgb8 && c < 3) *out = gpu_texture::LinearToSrgb8(v);
+            else if (component == gpu_texture::Component::Unorm8 || component == gpu_texture::Component::Srgb8)
+                *out = uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
             else if (component == gpu_texture::Component::Unorm16) {
                 const uint16_t u = uint16_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535.0f));
                 std::memcpy(out, &u, 2);
@@ -1280,6 +1297,12 @@ static id<MTLTexture> UploadCopy(id<MTLDevice> device, std::filesystem::path con
     if (shift > 0 || component != h.component || h.levelCount != levels || (levels > 1 && BlitMips())) {
         // Through float, as the .tx.exr holds the texels.
         std::vector<float> pixels(size_t(h.width) * h.height * channels);
+        if (h.component == gpu_texture::Component::Srgb8) {
+            gpu_texture::DecodeSrgb8(payload.get(), size_t(h.width) * h.height, h.channels, pixels.data());
+            payload.reset();
+            return UploadPixels(device, pixels, int(h.width), int(h.height), channels, floatPrecision, shift, sixteen,
+                                h.flags & gpu_texture::kAlphaWeighted, component == gpu_texture::Component::Srgb8);
+        }
         OIIO::TypeDesc type = OIIO::TypeDesc::FLOAT;
         switch (h.component) {
         case gpu_texture::Component::Unorm8: type = OIIO::TypeDesc::UINT8; break;
@@ -1291,7 +1314,7 @@ static id<MTLTexture> UploadCopy(id<MTLDevice> device, std::filesystem::path con
             return nil;
         payload.reset();
         return UploadPixels(device, pixels, int(h.width), int(h.height), channels, floatPrecision, shift, sixteen,
-                            h.flags & gpu_texture::kAlphaWeighted);
+                            h.flags & gpu_texture::kAlphaWeighted, false);
     }
     if (levels > 1 &&
         !gpu_texture::ReadLevels(path, h, 1, levels - 1, payload.get() + h.levels[1].offset, &reason))
@@ -1314,6 +1337,18 @@ static id<MTLTexture> UploadCopy(id<MTLDevice> device, std::filesystem::path con
                      withBytes:texels bytesPerRow:NSUInteger(level.width) * stored * componentBytes];
     }
     return texture;
+}
+
+// Whether a prepared texture's GPU copy holds sRGB codes, from the attribute
+// of its .tx.exr: the upload without the copy then stores the same texels.
+static bool PreparedFromSrgbCodes(prism::TextureResource const& resource)
+{
+    auto const file = OIIO::ImageInput::open(Utf8(resource.preparedPath()));
+    if (!file) {
+        OIIO::geterror(); // clear it
+        return false;
+    }
+    return file->spec().get_int_attribute(gpu_texture::kComponentAttribute) == int(gpu_texture::Component::Srgb8);
 }
 
 // Uploads one image: from its GPU copy when the cache has one, else from the
@@ -1350,8 +1385,11 @@ static id<MTLTexture> UploadImage(id<MTLDevice> device, prism::TextureService& s
     std::vector<float> pixels(size_t(width) * height * channels);
     if (!service.readPixels(resource, 0, 0, width, height, 0, channels, pixels.data()))
         std::fill(pixels.begin(), pixels.end(), 0.0f);
+    // At 16 bits, only an image of a single level keeps its codes, as its copy does.
+    const bool codes = !floatPrecision && (!sixteen || (width == 1 && height == 1));
+    const bool srgbCodes = channels >= 3 && codes && PreparedFromSrgbCodes(resource);
     return UploadPixels(device, pixels, width, height, channels, floatPrecision, shift, sixteen,
-                        resource.alphaWeighted());
+                        resource.alphaWeighted(), srgbCodes);
 }
 
 void MetalDevice::Impl::writeCopies(std::vector<std::shared_ptr<const prism::TextureResource>> resources,

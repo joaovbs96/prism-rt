@@ -4501,6 +4501,63 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/expect_wide_gpu_copy.cmake")
         set_tests_properties(prism_metal_texture_copies_written_copy PROPERTIES
             FIXTURES_REQUIRED prism_metal_texture_copies_written)
+        # 8-bit sRGB images that are not uploaded as their copies hold them: one
+        # halved by the smallest texture budget, which the floats of the 8-bit
+        # sRGB dome exceed, and one of a single texel. With and without the copies
+        # the same texels are stored; at precision 16 the halved image is averaged
+        # from half floats or floats, within their rounding. The CPU reads all
+        # images whole.
+        set(_prism_srgb_codes "${_prism_texture_filtering}/srgb_codes")
+        set(_prism_srgb_codes_args --scene "${_prism_srgb_codes}/srgb_codes.usda" --camera /World/Camera
+            --width 64 --height 64 --spp 16 ${_prism_fixed_sampling} --seed 1 --denoise none)
+        add_test(NAME prism_texture_srgb_codes_fixture
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/make_srgb_codes_fixture.py"
+                "${_prism_srgb_codes}")
+        add_test(NAME prism_texture_srgb_codes_clean
+            COMMAND ${CMAKE_COMMAND} -E rm -rf "${_prism_srgb_codes}/cache_cpu" "${_prism_srgb_codes}/cache_copies"
+                "${_prism_srgb_codes}/cache_prepared" "${_prism_srgb_codes}/cpu.exr" "${_prism_srgb_codes}/reduced.exr"
+                "${_prism_srgb_codes}/reduced_prepared.exr" "${_prism_srgb_codes}/wide.exr"
+                "${_prism_srgb_codes}/wide_prepared.exr")
+        set_tests_properties(prism_texture_srgb_codes_fixture prism_texture_srgb_codes_clean PROPERTIES
+            FIXTURES_SETUP prism_texture_srgb_codes)
+        add_test(NAME prism_texture_srgb_codes_cpu_render
+            COMMAND PrismRT ${_prism_srgb_codes_args} --device cpu --output "${_prism_srgb_codes}/cpu.exr")
+        set_tests_properties(prism_texture_srgb_codes_cpu_render PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_srgb_codes}/cache_cpu"
+            FIXTURES_SETUP prism_texture_srgb_codes_cpu FIXTURES_REQUIRED prism_texture_srgb_codes
+            FAIL_REGULAR_EXPRESSION "magenta error material")
+        foreach(_run "reduced:copies:1:8" "reduced_prepared:prepared:0:8" "wide:copies:1:16" "wide_prepared:prepared:0:16")
+            string(REPLACE ":" ";" _parts "${_run}")
+            list(GET _parts 0 _name)
+            list(GET _parts 1 _cache)
+            list(GET _parts 2 _enabled)
+            list(GET _parts 3 _bits)
+            add_test(NAME prism_metal_texture_copies_${_name}
+                COMMAND PrismRT ${_prism_srgb_codes_args} --device metal --gpu-texture-budget-mib 64
+                    --gpu-texture-precision ${_bits} --output "${_prism_srgb_codes}/${_name}.exr")
+            set_tests_properties(prism_metal_texture_copies_${_name} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_srgb_codes}/cache_${_cache};PRISM_GPU_TEXTURE_COPIES=${_enabled}"
+                FIXTURES_SETUP prism_metal_texture_copies_${_name} FIXTURES_REQUIRED prism_texture_srgb_codes
+                PASS_REGULAR_EXPRESSION "PrismRT Metal: 1 of [0-9]+ images uploaded at reduced resolution to fit GPU memory"
+                FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
+        endforeach()
+        foreach(_run "reduced:0:0" "wide:0.001:0.0001")
+            string(REPLACE ":" ";" _parts "${_run}")
+            list(GET _parts 0 _name)
+            list(GET _parts 1 _tolerance)
+            list(GET _parts 2 _mean_tolerance)
+            add_test(NAME prism_metal_texture_copies_${_name}_match
+                COMMAND prism_compare_images "${_prism_srgb_codes}/${_name}.exr"
+                    "${_prism_srgb_codes}/${_name}_prepared.exr" --tolerance ${_tolerance}
+                    --mean-tolerance ${_mean_tolerance})
+            set_tests_properties(prism_metal_texture_copies_${_name}_match PROPERTIES
+                FIXTURES_REQUIRED "prism_metal_texture_copies_${_name};prism_metal_texture_copies_${_name}_prepared")
+            add_test(NAME prism_metal_texture_copies_${_name}_parity
+                COMMAND prism_compare_images "${_prism_srgb_codes}/cpu.exr" "${_prism_srgb_codes}/${_name}.exr"
+                    --tolerance 0.05 --mean-tolerance 0.005)
+            set_tests_properties(prism_metal_texture_copies_${_name}_parity PROPERTIES
+                FIXTURES_REQUIRED "prism_texture_srgb_codes_cpu;prism_metal_texture_copies_${_name}")
+        endforeach()
     endif()
 endif()
 

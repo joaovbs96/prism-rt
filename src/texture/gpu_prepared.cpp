@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <string_view>
@@ -133,9 +134,9 @@ std::vector<std::string_view> Split(std::string_view text)
 
 } // namespace
 
-void EncodeExact(Component component, float const *in, size_t count, uint8_t *out)
+void EncodeExact(Component component, float const *in, size_t count, uint8_t *out, uint32_t channels)
 {
-    // Branch-free, so the compiler vectorizes it: the UNORM encodings are
+    // Branch-free, so the compiler vectorizes them: the UNORM encodings are
     // lround(clamp(v, 0, 1) * max) (halves away from zero) from the truncated
     // value and the exact remainder.
     switch (component) {
@@ -161,6 +162,11 @@ void EncodeExact(Component component, float const *in, size_t count, uint8_t *ou
             const uint16_t v = FloatToHalf(in[i]);
             std::memcpy(out + 2 * i, &v, 2);
         }
+        break;
+    case Component::Srgb8:
+        for (size_t i = 0; i != count; ++i)
+            out[i] = i % channels < 3 ? LinearToSrgb8(in[i])
+                                      : uint8_t(std::lround(std::clamp(in[i], 0.0f, 1.0f) * 255.0f));
         break;
     default: std::memcpy(out, in, 4 * count);
     }
@@ -199,7 +205,7 @@ PreparedLevel LevelZeroFromPrepared(std::filesystem::path const &path, Header *h
         exr_attr_get_string(ctx, 0, kChannelsAttribute, &channelsLength, &channelsText) != EXR_ERR_SUCCESS ||
         !channelsText)
         return unavailable("prepared texture without GPU attributes");
-    if (componentValue < int32_t(Component::Unorm8) || componentValue > int32_t(Component::Float32))
+    if (componentValue < int32_t(Component::Unorm8) || componentValue > int32_t(Component::Srgb8))
         return unavailable("prepared texture GPU component");
     const Component component = Component(componentValue);
     exr_storage_t storage{};
@@ -229,6 +235,7 @@ PreparedLevel LevelZeroFromPrepared(std::filesystem::path const &path, Header *h
             return unavailable("prepared texture channel names");
         userIndex[size_t(c)] = int(found - order.begin());
     }
+    if (component == Component::Srgb8 && channels < 3) return unavailable("prepared texture channels");
 
     const Header h = MakeHeader(uint32_t(width), uint32_t(height), uint32_t(channels), component,
                                 uint32_t(flagsValue), peak, 0);
@@ -308,7 +315,8 @@ PreparedLevel LevelZeroFromPrepared(std::filesystem::path const &path, Header *h
                 if (component == Component::Float16)
                     for (size_t v = 0; v < values; ++v)
                         if (row[v] != row[v]) nan = true;
-                EncodeExact(component, row, values, out + (pixelY + size_t(y)) * pitch + pixelX * channels * componentBytes);
+                EncodeExact(component, row, values, out + (pixelY + size_t(y)) * pitch + pixelX * channels * componentBytes,
+                            uint32_t(channels));
             }
         }
     });

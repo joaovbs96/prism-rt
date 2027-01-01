@@ -150,10 +150,11 @@ inline const char* PixelFilterName(PixelFilter filter)
 inline constexpr int kMaxSubdivisionLevel = 6;
 // The smallest explicit GPU texture budget.
 inline constexpr int kMinGpuTextureBudgetMiB = 64;
-// Bits per component of the GPU images whose texels are all k/255 and that
-// have mip levels (prism:materials:gpuTexturePrecision): 8 stores them in 8-bit
-// UNORM, which rounds their filtered levels to k/255; 16 keeps those levels
-// exact to 1/65535 at twice the memory.
+// Bits per component of the GPU images that have mip levels and whose texels
+// are all k/255 or 8-bit sRGB codes (prism:materials:gpuTexturePrecision): 8
+// stores them in 8 bits (UNORM or the sRGB format), which rounds their filtered
+// levels to a code; 16 takes twice the memory: k/255 images in 16-bit UNORM,
+// whose levels are exact to 1/65535, and the decoded sRGB codes as half floats.
 inline bool ValidGpuTexturePrecision(long long bits) { return bits == 8 || bits == 16; }
 
 inline int ClampSubdivisionLevel(int level) { return std::clamp(level, 0, kMaxSubdivisionLevel); }
