@@ -96,7 +96,7 @@ Slots MakeSlots(TexturePlanInput const& input)
 
 // A slot's or an image's solid angle by the level its footprints need.
 struct Need {
-    static constexpr uint32_t kLevels = 32;
+    static constexpr uint32_t kLevels = ImageNeed::kLevels;
     uint64_t importance[kLevels] = {};
 };
 
@@ -511,9 +511,14 @@ PlanCamera MakePlanCamera(CameraRayParameters const& camera, unsigned width, uns
         const Float3 position{float(eye[0]), float(eye[1]), float(eye[2])};
         float reach = 0.0f;
         if (!plan.positions.empty()) reach = 0.5f * (position - plan.positions.back()).length();
-        if (lens)
-            for (const prism::Vec3d& axis : {prism::Vec3d(now.apertureRadius, 0.0, 0.0), prism::Vec3d(0.0, now.apertureRadius, 0.0)})
-                reach += float(now.cameraToWorld.transformDir(axis).length());
+        if (lens) {
+            // The longest radius of the ellipse that the lens is in the world.
+            const prism::Vec3d x = now.cameraToWorld.transformDir(prism::Vec3d(now.apertureRadius, 0.0, 0.0));
+            const prism::Vec3d y = now.cameraToWorld.transformDir(prism::Vec3d(0.0, now.apertureRadius, 0.0));
+            const double a = x[0] * x[0] + x[1] * x[1] + x[2] * x[2], c = y[0] * y[0] + y[1] * y[1] + y[2] * y[2];
+            const double b = x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+            reach += float(std::sqrt(0.5 * (a + c + std::sqrt((a - c) * (a - c) + 4.0 * b * b))));
+        }
         plan.reach = std::max(plan.reach, reach);
         plan.positions.push_back(position);
     }
@@ -681,6 +686,7 @@ std::vector<ImageNeed> PlanSurfaces::needs(PlanCamera const& camera, Negligible 
             if (double(left += need.importance[finest]) > most) break;
         result[i].level = std::min(finest, std::max(1u, input.images[i].image.levels) - 1);
         result[i].importance = total;
+        std::partial_sum(std::begin(need.importance), std::end(need.importance), result[i].upTo.begin());
     }
     return result;
 }
@@ -710,14 +716,14 @@ TexturePlan FitNeeds(std::vector<PlanImage> const& images, std::vector<ImageNeed
         plan.finest[wholeImages[k]] = std::min(uint32_t(shift[k]), std::max(1u, images[wholeImages[k]].image.levels) - 1);
     for (size_t i = 0; i < images.size(); ++i) plan.bytes += StreamedBytes(images[i].image, plan.finest[i]);
 
-    // One level at a time, by importance per byte.
+    // One level at a time, by the importance of what needs it per byte.
     using Step = std::tuple<double, uint64_t, uint32_t>; // priority, ~image (ties: lower index first), level
     std::priority_queue<Step> steps;
     auto push = [&](size_t i) {
         if (images[i].whole || images[i].keepResolution || plan.finest[i] <= wanted[i]) return;
         const uint32_t level = plan.finest[i] - 1;
         const uint64_t bytes = std::max<uint64_t>(1, StreamedLevelBytes(images[i].image, level));
-        steps.push({double(needs[i].importance + 1) / double(bytes), ~uint64_t(i), level});
+        steps.push({double(needs[i].upTo[std::min(level, ImageNeed::kLevels - 1)] + 1) / double(bytes), ~uint64_t(i), level});
     };
     for (size_t i = 0; i < images.size(); ++i) push(i);
     while (!steps.empty()) {

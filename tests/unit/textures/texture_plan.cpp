@@ -218,6 +218,22 @@ int main()
         camera.reach = 0.0f;
         camera.positions.push_back(Float3(0, 0, -0.6f));
         check(level(camera) == 1, "a camera that moves nearer");
+        // A lens reaches as far as its rim, in a camera turned, scaled and skewed.
+        for (const double skew : {0.0, 0.5, 1.0}) {
+            CameraRayParameters lens = Perspective(40.0, 1.0);
+            lens.apertureRadius = 0.1;
+            lens.focusDistance = 2.0;
+            lens.cameraToWorld[0][0] = lens.cameraToWorld[1][1] = 1.8;
+            lens.cameraToWorld[0][1] = 2.4;
+            lens.cameraToWorld[1][0] = -2.4 + skew;
+            float rim = 0.0f;
+            for (int i = 0; i < 720; ++i) {
+                const double turn = double(i) * 3.14159265358979323846 / 360.0;
+                const prism::Vec3d p = lens.cameraToWorld.transformDir(prism::Vec3d(0.1 * std::cos(turn), 0.1 * std::sin(turn), 0.0));
+                rim = std::max(rim, float(std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2])));
+            }
+            check(Near(MakePlanCamera(lens, 512, 512).reach, rim, 1e-4f), "a lens reaches to its rim");
+        }
         CameraRayParameters moving = Perspective(40.0, 1.0);
         moving.motion.active = true;
         moving.motion.shutter = {0.0, 1.0};
@@ -307,11 +323,12 @@ int main()
 
     // A sliver at a seam, its coordinates stretched over a few texels, asks for
     // nothing while it is a negligible part of the image's surface: under a
-    // thousandth of it and under 64 pixels.
+    // thousandth of it and under kNegligiblePixels.
     {
         const Quad large(2.0f);
-        Quad sliver(0.01f); // 21 pixels
-        for (Float2& uv : sliver.uvs) uv = Float2(0.001f * uv.u(), 0.001f * uv.v());
+        const float unit = std::sqrt(float(kNegligiblePixels) / 64.0f);
+        Quad sliver(0.01f * unit); // a third of them
+        for (Float2& uv : sliver.uvs) uv = Float2(0.001f * unit * uv.u(), 0.001f * unit * uv.v());
         TexturePlanInput seam = input;
         seam.geometries = {large.geometry(), sliver.geometry()};
         seam.instances = {At(0, 0, -2.2f), At(0.1f, 0, -2.2f, 0, 1)};
@@ -320,12 +337,12 @@ int main()
             return ImageNeeds(seam, pinhole)[0].level;
         };
         check(scaled(1.0f) == 2, "a negligible sliver");
-        check(ImageNeeds(seam, pinhole, {0.0, 64.0})[0].level == 0, "... counts when nothing may be left out");
-        // 186 pixels, 1/4400 of the surface: a patch that can be seen.
+        check(ImageNeeds(seam, pinhole, {0.0, kNegligiblePixels})[0].level == 0, "... counts when nothing may be left out");
+        // Three times as many, still a small share of the surface: a patch that can be seen.
         check(scaled(3.0f) == 0, "a stretched patch of many pixels, though a small share");
-        check(ImageNeeds(seam, pinhole, {0.001, 256.0})[0].level == 2, "... is left out with a larger limit");
+        check(ImageNeeds(seam, pinhole, {0.001, 4.0 * kNegligiblePixels})[0].level == 2, "... is left out with a larger limit");
         // Four materials with a surface and a sliver each: the limit is the image's, not each one's.
-        seam.instances[1].toWorld[0] = seam.instances[1].toWorld[5] = 1.4f; // 41 pixels
+        seam.instances[1].toWorld[0] = seam.instances[1].toWorld[5] = 1.4f; // under two thirds of them
         check(ImageNeeds(seam, pinhole)[0].level == 2, "one sliver under the limit");
         TexturePlanInput shared = seam;
         shared.materials.resize(4, seam.materials[0]);
@@ -336,7 +353,7 @@ int main()
             }
         check(ImageNeeds(shared, pinhole)[0].level == 0, "slivers of several materials add up");
         // Few pixels, but not a small share of what reads the image.
-        seam.instances[0].toWorld[0] = seam.instances[0].toWorld[5] = 0.1f;
+        seam.instances[0].toWorld[0] = seam.instances[0].toWorld[5] = 0.1f * unit;
         check(scaled(1.0f) == 0, "a small stretched part that is not negligible");
         seam.instances = {At(0, 0, -2.2f, 0, 1)};
         check(ImageNeeds(seam, pinhole)[0].level == 0, "the sliver alone");
@@ -371,6 +388,14 @@ int main()
         tiles.materials = {{{PlanLookup{0, same, true, 0, 0}, PlanLookup{1, same, true, 1, 0}, PlanLookup{2, same, true, 0, 1}}}};
         const std::vector<ImageNeed> needs = ImageNeeds(tiles, pinhole);
         check(needs[0].level == 2 && needs[1].level == 5 && needs[2].level == kNoRequest, "a level per tile");
+
+        // One image on both: what needs each level, for the order within a budget.
+        tiles.materials = {{{PlanLookup{0}}}};
+        const ImageNeed both = ImageNeeds(tiles, pinhole)[0];
+        check(both.upTo[1] == 0 && both.upTo[2] == needs[0].importance && both.upTo[4] == both.upTo[2],
+              "the near surface needs the finer level");
+        check(both.upTo[5] == both.importance && both.importance == needs[0].importance + needs[1].importance,
+              "the far one the coarser");
     }
 
     // Budgets. Two images that need level 2; the second covers more of the picture.
@@ -378,8 +403,16 @@ int main()
         std::vector<PlanImage> images{Square(4096), Square(4096)};
         std::vector<ImageNeed> needs(2);
         needs[0].level = needs[1].level = 2;
-        needs[0].importance = 10;
-        needs[1].importance = 1000;
+        // An image all of whose surface needs the same level.
+        auto from = [](uint32_t level, uint64_t importance) {
+            ImageNeed need;
+            need.level = level;
+            need.importance = importance;
+            for (uint32_t l = level; l < ImageNeed::kLevels; ++l) need.upTo[l] = importance;
+            return need;
+        };
+        needs[0] = from(2, 10);
+        needs[1] = from(2, 1000);
         auto bytes = [&](uint32_t a, uint32_t b) { return StreamedBytes(images[0].image, a) + StreamedBytes(images[1].image, b); };
         using Levels = std::vector<uint32_t>;
         TexturePlan plan = FitNeeds(images, needs, kPlenty);
@@ -389,6 +422,12 @@ int main()
         plan = FitNeeds(images, needs, bytes(2, 2) - 1);
         check(plan.finest == Levels({3, 2}) && plan.belowNeed == 1, "the least important image loses a level");
         check(FitNeeds(images, needs, 0).finest == Levels({5, 5}), "tails are always loaded");
+        // A large surface of which only a corner needs the finest level, and a small one all of which does.
+        std::vector<ImageNeed> corner{from(2, 1000), from(2, 100)};
+        corner[0].upTo[2] = 10;
+        check(FitNeeds(images, corner, bytes(2, 2) - 1).finest == Levels({3, 2}),
+              "a level counts for what needs it, not for the image's whole surface");
+        check(FitNeeds(images, corner, bytes(4, 5)).finest == Levels({4, 5}), "... the coarser ones for all of it");
 
         // What is loaded stays while it fits, so a view that needs less, or the
         // same again, loads nothing.

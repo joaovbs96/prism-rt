@@ -13,10 +13,10 @@
 // texels of the images its material reads, and so into a level.
 //
 // An image gets the coarsest level that serves all but a thousandth of the solid
-// angle of the surfaces that read it, and all but 64 pixels of it. Without that, a
-// sliver at a texture seam whose coordinates are stretched over a few texels asks
-// for the finest level of an image that the rest of its surface shows far coarser;
-// with the thousandth alone, a large surface could give up a visible part.
+// angle of the surfaces that read it, and all but a few pixels of it (Negligible).
+// Without that, a sliver at a texture seam whose coordinates are stretched over a few
+// texels asks for the finest level of an image that the rest of its surface shows far
+// coarser; with the thousandth alone, a large surface could give up a visible part.
 //
 // The rule does not know the footprint of every lookup. Such images are marked
 // `whole` and keep all their levels: those read without a footprint (cutouts,
@@ -136,6 +136,10 @@ struct ImageNeed {
     // The solid angle of the surfaces that read it, those outside the picture
     // counted less, in 1/4096 of the smallest pixel's.
     uint64_t importance = 0;
+    // Per level: the part of it that needs this level or a finer one, so what a
+    // plan without the level shows too coarsely.
+    static constexpr uint32_t kLevels = 32;
+    std::array<uint64_t, kLevels> upTo{};
 };
 
 // The largest factor by which a row-major 3 x 4 transform stretches a length, exact
@@ -144,9 +148,11 @@ PRISM_INTERNAL_API float LargestScale(std::array<float, 12> const& m);
 
 // The part of an image's solid angle whose need the plan may leave out: at most this
 // share of it, and at most what this many pixels cover.
+inline constexpr double kNegligibleShare = 0.001;
+inline constexpr double kNegligiblePixels = 64.0;
 struct Negligible {
-    double share = 0.001;
-    double pixels = 64.0;
+    double share = kNegligibleShare;
+    double pixels = kNegligiblePixels;
 };
 
 // The level a footprint `width` wide needs of a surface with `density` texels
@@ -194,7 +200,8 @@ struct TexturePlan {
     uint32_t belowNeed = 0;       // images coarser than the view needs (budget)
 };
 
-// The levels to load within `budget` bytes. Whole images are halved, the largest
+// The levels to load within `budget` bytes, first those that the largest part of the
+// picture needs for their size. Whole images are halved, the largest
 // first, when they exceed what the needs of the others leave, or half the budget
 // if that is more.
 PRISM_INTERNAL_API TexturePlan FitNeeds(std::vector<PlanImage> const& images, std::vector<ImageNeed> const& needs,
