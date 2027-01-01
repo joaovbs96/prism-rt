@@ -59,10 +59,8 @@ bool SameMaps(Maps const& a, Maps const& b)
 
 } // namespace
 
-std::vector<prism::TextureUse> MDLMaterial::textureUses() const
+std::vector<MDLMaterial::TextureReads> MDLMaterial::probeTextures() const
 {
-    std::vector<prism::TextureUse> uses;
-    if (!m_valid || !m_target.program || !m_target.binding || !m_target.binding->texture_runtime) return uses;
     auto const& runtime = *m_target.binding->texture_runtime;
     auto const& functions = m_target.program->functions;
     auto const& code = *m_target.program->target_code;
@@ -100,7 +98,7 @@ std::vector<prism::TextureUse> MDLMaterial::textureUses() const
         const bool own = cutout && functions.cutout_only_function_index != missing;
         if (code.execute_init(own ? functions.cutout_init_function_index : functions.init_function_index, ss.base(),
                               recorder.handler(), m_target.argument_data()) != 0) return std::move(recorder.lookups);
-        // The largest value one of these functions returns is a color.
+        // The largest value one of these functions returns is a colour.
         alignas(16) mi::Float32 result[16] = {};
         auto call = [&](mi::Size index) {
             if (index != missing) code.execute(index, ss.base(), recorder.handler(), m_target.argument_data(), result);
@@ -123,10 +121,17 @@ std::vector<prism::TextureUse> MDLMaterial::textureUses() const
     std::vector<Seen> first(resources);
     std::vector<bool> unknown(resources, false), finest(resources, false);
     std::vector<int> read(resources, 0); // the probes that show a map
-    constexpr struct { float u, v, place, value; } kProbes[] = {
-        {0.25f, 0.5f, 0.0f, 0.5f}, {0.6875f, 0.125f, 3.0f, 0.25f}, {1.375f, 0.8125f, -7.0f, 0.75f}, {0.0625f, 2.25f, 11.0f, 0.4f}};
-    for (size_t k = 0; k < std::size(kProbes); ++k) {
-        auto const& probe = kProbes[k];
+    // An image that is clear outside its square shows a map only there: the
+    // probes are close in the texture coordinates' first square and reach four
+    // units from the origin, so that a second, larger square is not missed.
+    constexpr int kNear = 16, kProbes = 112;
+    for (int k = 0; k < kProbes; ++k) {
+        // Even in both coordinates (the R2 sequence).
+        const auto even = [&](float start, float step) { return std::fmod(start + step * float(k), 1.0f); };
+        const float a = even(0.25f, 0.7548777f), b = even(0.5f, 0.5698403f);
+        struct { float u, v, place, value; } const probe{
+            k < kNear ? a : 8.0f * a - 4.0f, k < kNear ? b : 8.0f * b - 4.0f,
+            float(k % 23 - 11), 0.2f + 0.6f * even(0.0f, 0.618034f)};
         std::vector<Seen> seen(resources);
         for (Lookup const& lookup : run(probeHit(probe.u, probe.v, probe.place, true), false, probe.value))
             Add(seen, lookup, probe.u, probe.v);
@@ -170,20 +175,35 @@ std::vector<prism::TextureUse> MDLMaterial::textureUses() const
     }
 
     using Kind = prism::TextureUse::Kind;
-    for (size_t i = 1; i < resources; ++i) {
-        const auto view = runtime.resource(i);
-        const Kind kind = finest[i] ? Kind::Finest : unknown[i] || read[i] == 1 ? Kind::Unknown
+    std::vector<TextureReads> reads(resources);
+    for (size_t i = 0; i < resources; ++i) {
+        reads[i].kind = finest[i] ? Kind::Finest : unknown[i] || read[i] == 1 ? Kind::Unknown
             : read[i] == 0 ? Kind::Unseen : Kind::Mapped;
-        if (kind == Kind::Unseen && !reached[i]) continue;
+        reads[i].reached = reads[i].kind != Kind::Unseen || reached[i];
+        if (reads[i].kind == Kind::Mapped) reads[i].maps = std::move(first[i].maps);
+    }
+    return reads;
+}
+
+std::vector<prism::TextureUse> MDLMaterial::textureUses() const
+{
+    std::vector<prism::TextureUse> uses;
+    if (!m_valid || !m_target.program || !m_target.binding || !m_target.binding->texture_runtime) return uses;
+    // The code and its arguments do not change: one probing serves every plan.
+    std::call_once(m_textureReadsOnce, [&] { m_textureReads = probeTextures(); });
+    for (size_t i = 1; i < m_textureReads.size(); ++i) {
+        TextureReads const& reads = m_textureReads[i];
+        if (!reads.reached) continue;
+        const auto view = m_target.binding->texture_runtime->resource(i);
         for (auto const& [tile, image] : view.tiles) {
             prism::TextureUse use;
             use.image = image;
-            use.kind = kind;
+            use.kind = reads.kind;
             use.tiled = view.tiled;
             use.tileU = tile.first;
             use.tileV = tile.second;
-            if (kind != Kind::Mapped) uses.push_back(use);
-            else for (auto const& map : first[i].maps) {
+            if (reads.kind != prism::TextureUse::Kind::Mapped) uses.push_back(use);
+            else for (auto const& map : reads.maps) {
                 use.map = map;
                 uses.push_back(use);
             }
