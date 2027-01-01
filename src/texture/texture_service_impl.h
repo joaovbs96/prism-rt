@@ -357,6 +357,10 @@ struct TextureResource::Impl {
     // file is left to OpenImageIO. An alias uses its base's.
     std::unique_ptr<texture_detail::NativeTexture> native;
     std::once_flag nativeOnce;
+    // The sampler of the lookups that start below the finest level, over the
+    // texture system's tiles, made on first use. An alias uses its base's.
+    std::unique_ptr<texture_detail::NativeTexture> limited;
+    std::once_flag limitedOnce;
     // Set while the .tx.exr is written in the background.
     std::shared_ptr<texture_detail::PendingTexture> pending;
     // An alias samples its base resource's OIIO handle, so it keeps the base

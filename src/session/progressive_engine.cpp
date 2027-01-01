@@ -128,7 +128,7 @@ void ProgressiveEngine::DeviceReplaced()
 static auto DeviceSettings(SceneManager const &scene)
 {
     return std::make_tuple(scene.max_depth, scene.rr_min_depth, scene.max_volume_depth, scene.environmentSampling,
-        int(scene.textureFiltering), scene.textureStreaming, scene.gpuTextureBudgetMiB, scene.gpuTexturePrecision, int(scene.gpuTextureFilter), scene.samplingOptions(),
+        int(scene.textureFiltering), scene.textureStreaming, scene.textureSizeLimit, scene.gpuTextureBudgetMiB, scene.gpuTexturePrecision, int(scene.gpuTextureFilter), scene.samplingOptions(),
         int(scene.mneeMode), int(scene.causticPassMode), scene.neutralBackdrop, scene.transparentBackground());
 }
 

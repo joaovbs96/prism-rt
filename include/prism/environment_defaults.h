@@ -41,6 +41,7 @@ struct EnvironmentDefaultValues {
     double defaultCurveWidth = 1.0;        // PRISM_DEFAULT_CURVE_WIDTH
     CurveAcceleration curveAcceleration = CurveAcceleration::Balanced;  // PRISM_CURVE_ACCELERATION
     int denoiseMemoryBudgetMiB = 1024;     // PRISM_DENOISE_MEMORY_BUDGET_MIB
+    int textureSizeLimit = 0;              // PRISM_TEXTURE_SIZE_LIMIT
 };
 
 PRISM_API EnvironmentDefaultValues const& EnvironmentDefaults();

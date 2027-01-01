@@ -17,6 +17,7 @@
 #include "core/rng.h"
 #include "scene/scene_manager.h"
 #include "scene/volume_grid.h"
+#include "texture/texture_size_limit.h"
 
 #include <tbb/blocked_range.h>
 #include <tbb/blocked_range2d.h>
@@ -78,6 +79,8 @@ SampleResult TraceSample(SceneManager& scene, CpuSceneState const& state, Camera
                          bool lightAovs = false, SampleMotion const& motion = {},
                          TraceOverrides const& overrides = {})
 {
+    // The materials' texture lookups of this sample.
+    const prism::TextureSizeLimitScope textureSize(scene.textureSizeLimit);
     if (motion.camera && state.lights && !state.lights->movingOf.empty())
         return TraceMovingLightsSample(scene, state, camera, settings, x, y, width, height, seed, sample, pixelSeed,
                                        lightAovs, motion, overrides);
@@ -118,6 +121,7 @@ void TraceCausticRound(SceneManager& scene, CpuSceneState const& state, CameraPa
     film.reset(size_t(width) * height, traced);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, paths, 256), [&](tbb::blocked_range<size_t> const& range) {
         profiling::Attach profile;
+        const prism::TextureSizeLimitScope textureSize(scene.textureSizeLimit);
         for (size_t t = range.begin(); t != range.end(); ++t) {
             if ((t & 255u) == 0u && stop()) return;
             const unsigned pathSeed = causticPathSeed(unsigned(t), seed);

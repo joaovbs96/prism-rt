@@ -254,4 +254,15 @@ PRISM_INTERNAL_API bool SameGeometry(GpuSceneData const& a, GpuSceneData const& 
 // texture records (appending their images).
 PRISM_INTERNAL_API void ApplyMdlShaderCode(GpuSceneData& data, MdlShaderCode const& code);
 
+// Per image (GpuSceneData::images), whether the texture size limit leaves it
+// alone: the images of domes, lights and the built-in materials' textures,
+// whose lookups the CPU does not limit either. A compiled material never reads
+// one of them: it prepares a file with options of its own
+// (MdlTexturePrepareOptions), so a file that a light uses too is another image.
+PRISM_INTERNAL_API std::vector<bool> FullSizeImages(GpuSceneData const& data);
+
+// The finest level of each image that a limit of `textureSizeLimit` texels
+// (texture_size_limit.h) allows: 0 for the images above.
+PRISM_INTERNAL_API std::vector<int> FinestImageLevels(GpuSceneData const& data, int textureSizeLimit);
+
 } // namespace prism::device::gpu

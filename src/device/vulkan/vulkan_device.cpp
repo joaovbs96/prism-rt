@@ -1098,6 +1098,7 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
 
 bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
 {
+    sceneTextureSizeLimit = scene.textureSizeLimit;
     sceneTextureBudgetMiB = scene.gpuTextureBudgetMiB;
     // The reference texture filter reads the CPU's levels at 16 bits: 8-bit
     // storage would round the k/255 images' minified levels it filters.

@@ -77,6 +77,9 @@ struct EnvironmentSettings {
     // PRISM_PREVIEW_HOLD_MS, 0-2000; -1 when unset (prism:preview:holdMs).
     int previewHoldMs = -1;
     int denoiseMemoryBudgetMiB = kDenoiseMemoryBudgetMiB;  // PRISM_DENOISE_MEMORY_BUDGET_MIB; 0: no limit
+    int textureSizeLimit = kTextureSizeLimit;            // PRISM_TEXTURE_SIZE_LIMIT, in texels; 0: no limit
+    // PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT (the Hydra delegate's interactive hosts); 0: textureSizeLimit's.
+    int viewportTextureSizeLimit = 0;
 };
 
 // Hardware threads a CPU pass leaves free at most (prism:device:cpuReservedThreads).
@@ -168,6 +171,9 @@ inline int ClampGpuTextureBudgetMiB(long long mib)
     return mib <= 0 ? 0 : int(std::clamp(mib, (long long)kMinGpuTextureBudgetMiB, (long long)INT_MAX));
 }
 
+// The larger side of a texture in texels; 0 is no limit.
+inline int ClampTextureSizeLimit(long long texels) { return int(std::clamp(texels, 0ll, (long long)INT_MAX)); }
+
 // The built-in defaults with the environment variables applied, read once.
 inline EnvironmentSettings const& FromEnvironment()
 {
@@ -249,6 +255,16 @@ inline EnvironmentSettings const& FromEnvironment()
             else std::fprintf(stderr, "PrismRT: PRISM_DENOISE_MEMORY_BUDGET_MIB must be 0 (no limit) or a number of MiB; using %d\n",
                               kDenoiseMemoryBudgetMiB);
         }
+        const auto textureSizeLimit = [&](const char* name, int* limit) {
+            const char* v = text(name);
+            if (!v) return;
+            char* end = nullptr;
+            const long long texels = std::strtoll(v, &end, 10);
+            if (end != v && !*end && texels >= 0) *limit = ClampTextureSizeLimit(texels);
+            else std::fprintf(stderr, "PrismRT: %s must be 0 (no limit) or a number of texels; using %d\n", name, *limit);
+        };
+        textureSizeLimit("PRISM_TEXTURE_SIZE_LIMIT", &result.textureSizeLimit);
+        textureSizeLimit("PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT", &result.viewportTextureSizeLimit);
         if (const char* v = text("PRISM_PREVIEW_HOLD_MS")) result.previewHoldMs = int(std::clamp(std::atoll(v), 0ll, 2000ll));
         return result;
     }();

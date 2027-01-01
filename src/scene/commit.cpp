@@ -887,6 +887,7 @@ void Scene::Impl::publish(std::shared_ptr<Revision> next, std::optional<std::vec
         manager.textureFiltering = renderSettings.textureFiltering;
         manager.honorDoubleSided = renderSettings.honorDoubleSided;
         manager.textureStreaming = renderSettings.textureStreaming;
+        manager.textureSizeLimit = renderSettings.textureSizeLimit;
         manager.gpuTextureBudgetMiB = renderSettings.gpuTextureBudgetMiB;
         manager.gpuTexturePrecision = renderSettings.gpuTexturePrecision;
         manager.gpuTextureFilter = renderSettings.gpuTextureFilter;

@@ -259,6 +259,9 @@ void help() {
         "                 folded into the compiled code; class keeps them runtime arguments; shared compiles\n"
         "                 one program per material class, folding what its materials agree on; default\n"
         "                 $PRISM_MDL_COMPILE_MODE)\n"
+        "  --texture-size-limit N (default $PRISM_TEXTURE_SIZE_LIMIT, else 0: none): the most texels on the\n"
+        "                 larger side of a material's textures; larger ones render from their mip level that\n"
+        "                 fits (domes, light textures and displacement keep their full size)\n"
         "  --gpu-texture-budget-mib N (default 0: 45% of device memory; textures beyond it upload at\n"
         "                 reduced resolution; default $PRISM_GPU_TEXTURE_BUDGET_MIB)\n"
         "  --gpu-texture-precision 8|16 (default 8: GPU images whose texels are all k/255 are\n"
@@ -575,6 +578,7 @@ Options parse(int argc, char** argv) {
         }
         else if (key == "--denoise-prefilter") o.denoiseSettings.prefilter = boolean(key, value);
         else if (key == "--denoise-memory-budget-mib") o.denoiseSettings.memoryBudgetMiB = integer(key, value);
+        else if (key == "--texture-size-limit") o.textureSizeLimit = integer(key, value);
         else if (key == "--gpu-texture-budget-mib") o.gpuTextureBudgetMiB = integer(key, value);
         else if (key == "--gpu-texture-precision") o.gpuTexturePrecision = integer(key, value);
         else if (key == "--gpu-texture-filter") o.gpuTextureFilter = value;
@@ -736,6 +740,8 @@ void validate(Options const& o) {
         throw std::runtime_error("--time-limit must be a nonnegative number of seconds");
     if (o.denoiseSettings.memoryBudgetMiB < 0)
         throw std::runtime_error("--denoise-memory-budget-mib must be nonnegative (0: no limit)");
+    if (o.textureSizeLimit < 0)
+        throw std::runtime_error("--texture-size-limit must be nonnegative (0: no limit)");
     if (o.gpuTextureBudgetMiB < 0)
         throw std::runtime_error("--gpu-texture-budget-mib must be nonnegative (0: automatic)");
     if (!prism::defaults::ValidCurveWidth(o.defaultCurveWidth))
@@ -775,6 +781,7 @@ const char* SettingFlag(std::string_view name) {
         {key::denoisePrefilter, "--denoise-prefilter"}, {key::denoiseMemoryBudgetMiB, "--denoise-memory-budget-mib"},
         {key::timeLimitSeconds, "--time-limit"},
         {key::textureStreaming, "--texture-streaming"}, {key::gpuTextureBudgetMiB, "--gpu-texture-budget-mib"},
+        {key::textureSizeLimit, "--texture-size-limit"},
         {key::gpuTexturePrecision, "--gpu-texture-precision"}, {key::gpuTextureFilter, "--gpu-texture-filter"},
         {key::sssFallback, "--sss-fallback"}, {key::materialxRepairs, "--materialx-repairs"},
         {key::compileMode, "--compile-mode"}, {key::untaggedColors, "--untagged-colors"},
@@ -850,6 +857,7 @@ void applyResolvedSettings(prism::usd::ResolvedRenderSettings const& r, Options&
     set(r.denoiseMemoryBudgetMiB, o.denoiseSettings.memoryBudgetMiB);
     set(r.timeLimitSeconds, o.timeLimit);
     set(r.textureStreaming, o.textureStreaming);
+    set(r.textureSizeLimit, o.textureSizeLimit);
     set(r.gpuTextureBudgetMiB, o.gpuTextureBudgetMiB);
     set(r.gpuTexturePrecision, o.gpuTexturePrecision);
     if (!prism::defaults::ValidGpuTexturePrecision(o.gpuTexturePrecision))

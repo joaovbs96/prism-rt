@@ -546,6 +546,28 @@
     }
 
     parm {
+	name	"xn__prismmaterialstextureSizeLimit_wpbj"
+	label	"Texture size limit"
+	type	integer
+	default	{ "0" }
+	range	{ 0! 8192 }
+	help	"Texture size limit (texels, 0 none)"
+	parmtag	{ "spare_category" "Materials" }
+	parmtag	{ "usdvaluetype" "int" }
+    }
+
+    parm {
+	name	"xn__prismmaterialsviewportTextureSizeLimit_x2bj"
+	label	"Texture size limit in the viewport"
+	type	integer
+	default	{ "0" }
+	range	{ 0! 8192 }
+	help	"Texture size limit in the viewport (texels, 0 as the texture size limit)"
+	parmtag	{ "spare_category" "Materials" }
+	parmtag	{ "usdvaluetype" "int" }
+    }
+
+    parm {
 	name	"xn__prismmaterialsgpuTextureBudgetMiB_subj"
 	label	"GPU texture budget"
 	type	integer

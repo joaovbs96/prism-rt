@@ -72,6 +72,8 @@ TfToken const _displacementLevel(prism::settings::key::displacementLevel);
 TfToken const _displacementMaxFaces(prism::settings::key::displacementMaxFaces);
 TfToken const _defaultCurveWidth(prism::settings::key::defaultCurveWidth);
 TfToken const _curveAcceleration(prism::settings::key::curveAcceleration);
+TfToken const _textureSizeLimit(prism::settings::key::textureSizeLimit);
+TfToken const _viewportTextureSizeLimit(prism::settings::key::viewportTextureSizeLimit);
 TfToken const _gpuTextureBudgetMiB(prism::settings::key::gpuTextureBudgetMiB);
 TfToken const _gpuTexturePrecision(prism::settings::key::gpuTexturePrecision);
 TfToken const _gpuTextureFilter(prism::settings::key::gpuTextureFilter);
@@ -453,6 +455,8 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_untaggedColors, VtValue(std::string(prism::color::UntaggedColorPolicyName(d.untaggedColors)))},
         {_compileMode, VtValue(std::string(prism::defaults::CompileModeName(d.compileMode)))},
         {_refoldDelay, VtValue(d.materialRefoldDelay)},
+        {_textureSizeLimit, VtValue(d.textureSizeLimit)},
+        {_viewportTextureSizeLimit, VtValue(d.viewportTextureSizeLimit)},
         {_gpuTextureBudgetMiB, VtValue(d.gpuTextureBudgetMiB)},
         {_gpuTexturePrecision, VtValue(d.gpuTexturePrecision)},
         {_gpuTextureFilter, VtValue(std::string(prism::defaults::GpuTextureFilterName(d.gpuTextureFilter)))},
@@ -606,6 +610,8 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _displacementMaxFaces) return VtValue(s.displacementMaxFaces);
     if (key == _defaultCurveWidth) return VtValue(float(s.defaultCurveWidth));
     if (key == _curveAcceleration) return VtValue(std::string(prism::CurveAccelerationName(s.curveAcceleration)));
+    if (key == _textureSizeLimit) return VtValue(s.textureSizeLimit);
+    if (key == _viewportTextureSizeLimit) return VtValue(s.viewportTextureSizeLimit);
     if (key == _gpuTextureBudgetMiB) return VtValue(s.gpuTextureBudgetMiB);
     if (key == _gpuTexturePrecision) return VtValue(s.gpuTexturePrecision);
     if (key == _gpuTextureFilter) return VtValue(std::string(prism::defaults::GpuTextureFilterName(s.gpuTextureFilter)));
@@ -874,6 +880,16 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         s.displacementMaxFaces = prism::defaults::ClampFaces(_Number<int64_t>(value, s.displacementMaxFaces));
     else if (key == _defaultCurveWidth) {
         if (!_IsBadValue(key, value)) s.defaultCurveWidth = _Number(value, s.defaultCurveWidth);
+    }
+    else if (key == _textureSizeLimit || key == _viewportTextureSizeLimit) {
+        int &limit = key == _textureSizeLimit ? s.textureSizeLimit : s.viewportTextureSizeLimit;
+        const int64_t texels = _Number<int64_t>(value, limit);
+        if (texels < 0) {
+            TF_WARN("PrismRT: %s must be nonnegative (0: %s); retaining the previous value", key.GetText(),
+                    key == _textureSizeLimit ? "no limit" : "as prism:materials:textureSizeLimit");
+            return;
+        }
+        limit = prism::defaults::ClampTextureSizeLimit(texels);
     }
     else if (key == _gpuTextureBudgetMiB)
         s.gpuTextureBudgetMiB = prism::defaults::ClampGpuTextureBudgetMiB(_Number<int64_t>(value, s.gpuTextureBudgetMiB));

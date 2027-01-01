@@ -1,16 +1,19 @@
 #pragma once
 
 // Fitting a scene's images into the GPU memory available for them: the
-// largest images are halved (repeatedly) until the estimate fits. Shared by
-// the GPU devices; environment images keep full resolution.
+// largest images are halved (repeatedly) until the estimate fits. Shared by the
+// GPU devices; environment images keep full resolution. Its caller gives the
+// images at the size the texture size limit leaves them (texture_plan_scene.h).
 
 #include "renderer/render_defaults.h"
 #include "texture/mip_filter.h"
+#include "texture/texture_size_limit.h"
 #include "texture/texture_writer.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <queue>
 #include <vector>
 
@@ -83,20 +86,15 @@ inline std::vector<int> FitImages(std::vector<ImageFootprint> const& images, uin
     return shift;
 }
 
-// Raises `shift` (FitImages') so that no image's larger side exceeds
-// `maxDimension`, the device's largest texture side; environment images too,
-// since no texture over it can be created. Returns how many images it lowered.
-inline size_t CapImageDimension(std::vector<ImageFootprint> const& images, std::vector<int>& shift,
-                                int maxDimension)
+// Whether an image may be uploaded whole before its scene is complete: only
+// when the texture size limit that will apply is known and leaves it whole, so
+// that no image is uploaded twice. `noted`: the front end's limit for the scene
+// it loads; `rendered`: the limit of the scene the device prepared last.
+inline bool WholeForEarlyUpload(int width, int height, std::optional<int> noted, std::optional<int> rendered)
 {
-    size_t lowered = 0;
-    for (size_t i = 0; i < images.size() && i < shift.size(); ++i) {
-        const int side = std::max(images[i].width, images[i].height);
-        const int before = shift[i];
-        while ((side >> shift[i]) > maxDimension) ++shift[i];
-        if (shift[i] != before) ++lowered;
-    }
-    return lowered;
+    if (!noted && !rendered) return false;
+    return prism::FinestLevelWithin(width, height, noted.value_or(0)) == 0 &&
+        prism::FinestLevelWithin(width, height, rendered.value_or(0)) == 0;
 }
 
 // Box-filters `pixels` (width x height x channels) down by 2^shift in place;

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "integrator/texture_footprint.h"
+#include "shared/texture_levels.h"
 
 GpuFrame gpu_frame() { return frameBuffer()[0]; }
 float3 gpu_position(uint v)

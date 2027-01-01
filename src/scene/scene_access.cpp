@@ -110,6 +110,7 @@ void SceneAccess::setRenderSettings(Scene& scene, SceneRenderSettings const& set
         manager.textureFiltering = settings.textureFiltering;
         manager.honorDoubleSided = settings.honorDoubleSided;
         manager.textureStreaming = settings.textureStreaming;
+        manager.textureSizeLimit = settings.textureSizeLimit;
         manager.gpuTextureBudgetMiB = settings.gpuTextureBudgetMiB;
         manager.gpuTexturePrecision = settings.gpuTexturePrecision;
         manager.gpuTextureFilter = settings.gpuTextureFilter;

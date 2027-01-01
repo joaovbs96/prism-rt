@@ -36,6 +36,9 @@ struct TextureLookup {
     TextureWrap wrapT = TextureWrap::Default;
     TextureFiltering filtering = TextureFiltering::Filtered;
     bool nearest = false;
+    // The finest mip level the lookup reads: finer ones count as absent
+    // (texture_size_limit.h). Clamped to the texture's levels.
+    int finestLevel = 0;
 };
 
 // The transfer function decoded from the colour channels while preparing,
@@ -329,6 +332,9 @@ private:
     // The resource's native sampler (TextureServiceOptions::nativeSampler),
     // opened on first use; null when its file is left to OpenImageIO.
     texture_detail::NativeTexture const *nativeTexture(TextureResource const &resource) const;
+    // The resource's sampler for lookups that start below the finest level
+    // (TextureLookup::finestLevel), over the texture system's tiles.
+    texture_detail::NativeTexture const *limitedTexture(TextureResource const &resource) const;
     std::unique_ptr<Impl> m_impl;
 };
 

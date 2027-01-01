@@ -352,6 +352,14 @@ bool VulkanDevice::Impl::earlyUpload(prism::TextureResource const& resource)
         int(h.width) != resource.width() || int(h.height) != resource.height() ||
         int(h.channels) != std::clamp(resource.channels(), 1, 4))
         return false;
+    // An image that the size limit reduces, or may reduce, is uploaded with the scene.
+    {
+        std::optional<int> noted;
+        if (varyingEmitters)
+            if (auto const settings = varyingEmitters->Current().settings) noted = settings->textureSizeLimit;
+        std::lock_guard lock(earlyMutex);
+        if (!gpu::WholeForEarlyUpload(int(h.width), int(h.height), noted, earlyRenderedSizeLimit)) return false;
+    }
     // Scene images other than environments: those keep float storage and are
     // uploaded with the scene.
     const auto storage = ChooseStorage(h, false, unorm16Filterable, srgbTextures, initialTexturePrecision == 16);
@@ -455,6 +463,7 @@ void VulkanDevice::Impl::resumeEarly()
         earlyPaused = false;
         earlySeen.clear();
         earlyFootprints.clear();
+        earlyRenderedSizeLimit = sceneTextureSizeLimit;
         earlyUploaded = earlySkipped = 0;
         earlySeconds = 0.0;
     }
@@ -695,6 +704,8 @@ bool VulkanDevice::Impl::uploadImages(SceneManager& scene, bool* changed, std::s
     const uint64_t textureBudget = gpu::TextureBudget(deviceLocal, sceneTextureBudgetMiB);
     gpu::DeviceImages stored;
     stored.pinned = isEnvironment;
+    const std::vector<int> finest = gpu::FinestImageLevels(d, sceneTextureSizeLimit);
+    stored.limit.assign(finest.begin(), finest.end());
     for (size_t i = 0; i < d.images.size(); ++i) {
         const int channels = std::clamp(d.images[i]->channels(), 1, 4);
         // Without a GPU copy the storage is unknown until the texels are

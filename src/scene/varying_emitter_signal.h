@@ -70,6 +70,7 @@ struct SettingsOutlook {
     bool textureStreaming = true;  // prism:materials:textureStreaming
     bool mnee = true;              // prism:paths:mnee (manifold next-event estimation)
     bool hiddenDome = false;       // prism:domeLightCameraVisibility off (a transparent background)
+    int textureSizeLimit = 0;      // the limit the renders have (prism:materials:textureSizeLimit, the viewport's)
     bool operator==(SettingsOutlook const&) const = default;
 };
 

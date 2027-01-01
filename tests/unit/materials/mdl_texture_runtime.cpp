@@ -1,6 +1,7 @@
 #include "core/df_table_filter.h"
 #include "material/mdl/texture_runtime.h"
 #include "material/mdl/context.h"
+#include "texture/texture_size_limit.h"
 
 #include <OpenImageIO/imagebuf.h>
 
@@ -534,6 +535,42 @@ void checkDfLookupMatchesReference()
 }
 }
 
+// Texel fetches with a texture size limit: texel (x, y) of an image reads texel
+// (x * loaded / size, y * loaded / size) of the level loaded, rows counted from
+// the top, also for sizes that do not halve evenly. Without a limit it reads
+// itself.
+void checkLimitedTexels(std::filesystem::path const &dir)
+{
+    const int width = 13, height = 21;
+    std::vector<float> pixels(size_t(width) * height * 3);
+    for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = float((i * 37) % 101) / 101.0f;
+    const auto path = writeExr(dir, "odd-size.exr", {"R", "G", "B"}, -1, pixels, width, height);
+    auto runtime = Runtime::CreateForTesting(path);
+    require(bool(runtime), "cannot prepare the odd-size image");
+    prism::TextureResource const &image = *runtime->resource(1).tiles.front().second;
+    auto *handler = reinterpret_cast<Handler *>(runtime->handler());
+    const auto *base = reinterpret_cast<Base const *>(handler);
+    const int tile[2] = {0, 0};
+    for (int limit : {0, 21, 20, 10, 5, 2, 1}) {
+        const prism::TextureSizeLimitScope scope(limit);
+        const int level = prism::FinestLevelWithin(width, height, limit);
+        OIIO::ImageBuf stored(image.preparedPath().string(), 0, level);
+        const int w = std::max(1, width >> level), h = std::max(1, height >> level);
+        require(stored.read(0, level, true, OIIO::TypeDesc::FLOAT) && stored.spec().width == w &&
+                    stored.spec().height == h, "unexpected level size");
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                const int coordinate[2] = {x, y}; // MDL counts rows from the bottom
+                float texel[4]{}, expected[3]{};
+                handler->vtable->m_tex_texel_float4_2d(texel, base, 1, coordinate, tile, 0.0f);
+                stored.getpixel(x * w / width, (height - 1 - y) * h / height, 0, expected, 3);
+                for (int c = 0; c < 3; ++c)
+                    require(closeEnough(texel[c], expected[c]), "limit " + std::to_string(limit) + ": texel " +
+                            std::to_string(x) + "," + std::to_string(y) + " is not the level's");
+            }
+    }
+}
+
 int main()
 {
     try {
@@ -573,6 +610,7 @@ int main()
         require(compareSdkCanvas(cropPath, false, &cropCanvas, &cropWidth, &cropHeight),
                 "crop source SDK comparison failed");
         checkDiscreteCrop(cropPath, cropCanvas, cropWidth, cropHeight);
+        checkLimitedTexels(scratch.path);
         checkSyntheticDfData();
         checkSdkDfData();
         checkDfLookupMatchesReference();

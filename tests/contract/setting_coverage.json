@@ -121,6 +121,8 @@
   {"setting": "Untagged colours", "cli": "--untagged-colors", "key": "prism:materials:untaggedColors", "sdk": "MaterialOptions::untaggedColors"},
   {"setting": "Material compile mode", "cli": "--compile-mode", "key": "prism:materials:compileMode", "sdk": "MaterialOptions::compileMode"},
   {"setting": "Quiet time before edited materials fold", "cli": null, "key": "prism:materials:refoldDelay", "sdk": null, "na": {"cli": "a live-edit timing of the Hydra viewport", "sdk": "a live-edit timing of the Hydra viewport", "python": "a live-edit timing of the Hydra viewport"}},
+  {"setting": "Texture size limit", "cli": "--texture-size-limit", "key": "prism:materials:textureSizeLimit", "sdk": "RenderSettings::textureSizeLimit"},
+  {"setting": "Texture size limit in the viewport", "cli": null, "key": "prism:materials:viewportTextureSizeLimit", "sdk": null, "na": {"cli": "a final render has no viewport", "sdk": "a session has its own RenderSettings: a program with a viewport sets textureSizeLimit there", "python": "a session has its own RenderSettings: a program with a viewport sets texture_size_limit there"}},
   {"setting": "GPU texture budget", "cli": "--gpu-texture-budget-mib", "key": "prism:materials:gpuTextureBudgetMiB", "sdk": "RenderSettings::gpuTextureBudgetMiB"},
   {"setting": "GPU texture precision", "cli": "--gpu-texture-precision", "key": "prism:materials:gpuTexturePrecision", "sdk": "RenderSettings::gpuTexturePrecision"},
   {"setting": "GPU texture filter", "cli": "--gpu-texture-filter", "key": "prism:materials:gpuTextureFilter", "sdk": "RenderSettings::gpuTextureFilter"},

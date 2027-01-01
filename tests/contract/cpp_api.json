@@ -2447,6 +2447,13 @@
    "index": 1,
    "header": "prism/environment_defaults.h"
   },
+  "prism::EnvironmentDefaultValues::textureSizeLimit": {
+   "kind": "field",
+   "type": "int",
+   "default": "0",
+   "index": 22,
+   "header": "prism/environment_defaults.h"
+  },
   "prism::EnvironmentDefaultValues::textureStreaming": {
    "kind": "field",
    "type": "bool",
@@ -8281,6 +8288,13 @@
    "index": 16,
    "header": "prism/session.h"
   },
+  "prism::RenderSettings::textureSizeLimit": {
+   "kind": "field",
+   "type": "int",
+   "default": "EnvironmentDefaults().textureSizeLimit",
+   "index": 25,
+   "header": "prism/session.h"
+  },
   "prism::RenderSettings::textureStreaming": {
    "kind": "field",
    "type": "bool",
@@ -12222,6 +12236,13 @@
    "constexpr": true,
    "header": "prism/defaults.h"
   },
+  "prism::defaults::kTextureSizeLimit": {
+   "kind": "variable",
+   "type": "int",
+   "value": "0",
+   "constexpr": true,
+   "header": "prism/defaults.h"
+  },
   "prism::defaults::kTextureStreaming": {
    "kind": "variable",
    "type": "bool",
@@ -14621,6 +14642,13 @@
    "type": "std::optional<TextureFiltering>",
    "default": null,
    "index": 34,
+   "header": "prism/usd_render_settings.h"
+  },
+  "prism::usd::ResolvedRenderSettings::textureSizeLimit": {
+   "kind": "field",
+   "type": "std::optional<int>",
+   "default": null,
+   "index": 74,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::textureStreaming": {

@@ -270,6 +270,10 @@ int main(int argc, char** argv) {
     // --crop x0 y0 x1 y1: compare only the pixels in [x0, x1) x [y0, y1)
     // (default: all), such as the region a caustic lights.
     int crop[4] = {0, 0, -1, -1};
+    // --expect-difference: succeed only when both images were compared and are
+    // not within the tolerances. Unlike WILL_FAIL, an image that is missing,
+    // empty or of another size still fails.
+    bool expectDifference = false;
     bool usage = argc < 3;
     for (int i = 3; i < argc && !usage; ++i) {
         const std::string option = argv[i];
@@ -281,6 +285,7 @@ int main(int argc, char** argv) {
         else if (option == "--same-tags") sameTags = true;
         else if (option == "--allow-black") allowed.black = true;
         else if (option == "--allow-flat") allowed.flat = true;
+        else if (option == "--expect-difference") expectDifference = true;
         else if (option == "--outliers" && i + 1 < argc) outliers = std::max(0, std::stoi(argv[++i]));
         else if (option == "--floor" && i + 2 < argc) {
             floorImage = argv[++i];
@@ -290,11 +295,11 @@ int main(int argc, char** argv) {
         } else usage = true;
     }
     if (meanTolerance < 0) meanTolerance = tolerance;
-    if (usage || !(tolerance >= 0) || (!floorImage.empty() && !(floorFraction >= 0))) {
+    if (usage || (expectDifference && relabel) || !(tolerance >= 0) || (!floorImage.empty() && !(floorFraction >= 0))) {
         std::cerr << "usage: prism_compare_images reference.exr actual.exr --identical\n"
                      "       prism_compare_images reference.exr actual.exr [--exact | --tolerance 0.01]"
                      " [--mean-tolerance 0.01] [--floor other.exr <fraction>] [--outliers N] [--layer NAME [--relabel]]"
-                     " [--same-tags] [--crop x0 y0 x1 y1] [--allow-black] [--allow-flat]\n";
+                     " [--same-tags] [--crop x0 y0 x1 y1] [--allow-black] [--allow-flat] [--expect-difference]\n";
         return 2;
     }
     OIIO::ImageBuf reference(argv[1]), actual(argv[2]);
@@ -420,5 +425,7 @@ int main(int argc, char** argv) {
     if (!measure(actual, cb, &nrmse, &luminanceDelta)) return 1;
     std::cout << "Normalized RMSE: " << nrmse << "; relative mean luminance error: " << luminanceDelta
               << " (tolerances " << tolerance << ", " << meanTolerance << ")\n";
-    return nrmse <= tolerance && luminanceDelta <= meanTolerance ? 0 : 1;
+    const bool match = nrmse <= tolerance && luminanceDelta <= meanTolerance;
+    if (expectDifference && match) std::cerr << "The images are the same within the tolerances\n";
+    return match != expectDifference ? 0 : 1;
 }

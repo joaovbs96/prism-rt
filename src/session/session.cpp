@@ -36,6 +36,7 @@ detail::SceneRenderSettings SceneSettings(RenderSettings const& settings, bool o
     scene.textureFiltering = settings.textureFiltering;
     scene.honorDoubleSided = settings.honorDoubleSided;
     scene.textureStreaming = settings.textureStreaming;
+    scene.textureSizeLimit = settings.textureSizeLimit;
     scene.gpuTextureBudgetMiB = defaults::ClampGpuTextureBudgetMiB(settings.gpuTextureBudgetMiB);
     scene.gpuTexturePrecision = settings.gpuTexturePrecision;
     scene.gpuTextureFilter = settings.gpuTextureFilter;
@@ -58,6 +59,7 @@ void Validate(RenderSettings const& s)
           "render settings: timeLimitSeconds must be a nonnegative number of seconds");
     Check(s.pixelFilter == PixelFilter::BlackmanHarris || s.pixelFilter == PixelFilter::Box,
           "render settings: pixelFilter must be BlackmanHarris or Box");
+    Check(s.textureSizeLimit >= 0, "render settings: textureSizeLimit must be nonnegative");
     Check(s.gpuTextureBudgetMiB >= 0, "render settings: gpuTextureBudgetMiB must be nonnegative");
     Check(defaults::ValidGpuTexturePrecision(s.gpuTexturePrecision), "render settings: gpuTexturePrecision must be 8 or 16");
     Check(std::isfinite(s.exposure), "render settings: exposure must be finite");

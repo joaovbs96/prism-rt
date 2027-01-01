@@ -129,6 +129,7 @@
     "subdivisionLevel": 2,
     "subdivisionMaxFaces": 65536,
     "textureFiltering": "filtered",
+    "textureSizeLimit": 0,
     "textureStreaming": true,
     "threads": null,
     "time": null,
@@ -256,6 +257,7 @@
     "subdivisionLevel": 2,
     "subdivisionMaxFaces": 65536,
     "textureFiltering": "filtered",
+    "textureSizeLimit": 0,
     "textureStreaming": true,
     "threads": null,
     "time": null,
@@ -385,6 +387,7 @@
     "subdivisionLevel": 2,
     "subdivisionMaxFaces": 65536,
     "textureFiltering": "filtered",
+    "textureSizeLimit": 0,
     "textureStreaming": true,
     "threads": null,
     "time": null,
@@ -2695,6 +2698,21 @@
     "filtered"
    ],
    "effects": {}
+  },
+  "--texture-size-limit 3": {
+   "flag": "--texture-size-limit",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--texture-size-limit",
+    "3"
+   ],
+   "effects": {
+    "textureSizeLimit": 3
+   }
   },
   "--texture-streaming false": {
    "flag": "--texture-streaming",

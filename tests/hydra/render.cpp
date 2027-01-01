@@ -435,6 +435,7 @@ int main(int argc, char** argv) {
         std::vector<std::pair<std::string, VtValue>> optional;
         int maxDepth = 32;
         int changeDepth = 0;
+        std::optional<int> changeTextureSizeLimit;
         float neeProbabilityMin = 0.0f;
         std::string lightSelection = "all";
         int previewSequence = 0;
@@ -503,6 +504,10 @@ int main(int argc, char** argv) {
             else if (option == "--adaptive-threshold") adaptiveThreshold = std::stof(argv[i]);
             else if (option == "--adaptive-min-samples") adaptiveMinSamples = std::stoi(argv[i]);
             else if (option == "--time-limit") timeLimit = std::stod(argv[i]);
+            else if (option == "--texture-size-limit")
+                optional.emplace_back(prism::settings::key::textureSizeLimit, VtValue(std::stoi(argv[i])));
+            else if (option == "--viewport-texture-size-limit")
+                optional.emplace_back(prism::settings::key::viewportTextureSizeLimit, VtValue(std::stoi(argv[i])));
             else if (option == "--gpu-texture-budget-mib")
                 optional.emplace_back(prism::settings::key::gpuTextureBudgetMiB, VtValue(std::stoi(argv[i])));
             else if (option == "--gpu-texture-precision")
@@ -608,6 +613,8 @@ int main(int argc, char** argv) {
             // Render, then change the maximum depth and render again: the saved
             // image must match a render made at the new depth from the start.
             else if (option == "--change-depth") changeDepth = std::stoi(argv[i]);
+            // The same for the texture size limit.
+            else if (option == "--change-texture-size-limit") changeTextureSizeLimit = std::stoi(argv[i]);
             else throw std::runtime_error("Unknown option: " + option);
         }
         if ((sampling != "mis" && sampling != "bsdf") ||
@@ -625,7 +632,7 @@ int main(int argc, char** argv) {
             throw std::runtime_error("--denoise takes an explicit camera and output (render products "
                                      "denoise their 'denoised' vars)");
         if (productMode && (exercise || animationExercise || previewSequence || editSequence ||
-                            changeDepth || hideDomeBackground))
+                            changeDepth || changeTextureSizeLimit || hideDomeBackground))
             throw std::runtime_error("Validation exercises take an explicit camera and output");
         prism::load_profile::Mark("cli.start");
         // The MDL context and the material pre-warm start now, overlapping the
@@ -970,6 +977,10 @@ int main(int argc, char** argv) {
         }
         if (changeDepth > 0) {
             engine.SetRendererSetting(TfToken("prism:paths:maxDepth"), VtValue(changeDepth));
+            render(engine, stage, renderTime, !hideDomeBackground, purposes);
+        }
+        if (changeTextureSizeLimit) {
+            engine.SetRendererSetting(TfToken(prism::settings::key::textureSizeLimit), VtValue(*changeTextureSizeLimit));
             render(engine, stage, renderTime, !hideDomeBackground, purposes);
         }
         for (const auto& [name,value] : engine.GetRenderStats())

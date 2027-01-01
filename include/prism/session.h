@@ -149,11 +149,16 @@ struct RenderSettings {
     // overrides it. Closed (the default [0, 0]): no motion blur, the frame
     // time's instant renders.
     Shutter shutter;
+    // The most texels on the larger side of a material's textures (0: no
+    // limit): the mip levels above it are left out, on every device. Domes,
+    // light textures and displacement keep their full size. A program with a
+    // viewport can set a smaller limit in the viewport's session.
+    int textureSizeLimit = EnvironmentDefaults().textureSizeLimit;
 
-    // pixelSampling, pixelFilter, nee.mnee, nee.causticPass, gpuTextureBudgetMiB, gpuTexturePrecision and
-    // gpuTextureFilter start from the environment variables every front end reads (PRISM_PIXEL_CENTERS,
+    // pixelSampling, pixelFilter, nee.mnee, nee.causticPass, gpuTextureBudgetMiB, gpuTexturePrecision,
+    // gpuTextureFilter and textureSizeLimit start from the environment variables every front end reads (PRISM_PIXEL_CENTERS,
     // PRISM_PIXEL_FILTER, PRISM_MNEE, PRISM_CAUSTIC_PASS, PRISM_GPU_TEXTURE_BUDGET_MIB, PRISM_GPU_TEXTURE_PRECISION,
-    // PRISM_GPU_TEXTURE_FILTER; environment_defaults.h,
+    // PRISM_GPU_TEXTURE_FILTER, PRISM_TEXTURE_SIZE_LIMIT; environment_defaults.h,
     // docs/sdk.md, "Defaults"); an invalid value keeps the default, with a
     // message on standard error. FromEnvironment() is the default-constructed
     // settings; BuiltIn() the built-in defaults alone.
