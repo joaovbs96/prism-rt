@@ -43,9 +43,9 @@ public:
     RTCRayHit Intersect(SceneManager& scene, prism::PathRay const& ray) override;
     void Prepare(SceneManager& scene) override;
     void PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
-                     unsigned height, bool repeatable, std::function<bool()> stop = {}) override;
+                     unsigned height, ViewTextures textures, std::function<bool()> stop = {}) override;
     bool ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
-                      unsigned height, bool repeatable) override;
+                      unsigned height, ViewTextures textures) override;
 
 protected:
     // The view whose textures the device holds or is to load. PrepareScene serves
@@ -73,9 +73,9 @@ protected:
         PRISM_INTERNAL_API void Stopped(SceneManager const& prepared);
     };
     TextureView m_textureView; // m_renderMutex held
-    // m_renderMutex held. `repeatable`: PlanCamera's.
+    // m_renderMutex held.
     void SetView(SceneManager const& scene, prism::CameraRayParameters const& camera, unsigned width, unsigned height,
-                 bool repeatable);
+                 ViewTextures textures);
     // The views of a device's requests, before it prepares their scene; they take
     // m_renderMutex.
     void SetRequestView(SceneManager const& scene, ImageRequest const& request);

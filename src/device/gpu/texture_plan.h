@@ -40,6 +40,7 @@
 
 #include "core/internal_export.h"
 #include "device/gpu/texture_streaming.h"
+#include "device/view_textures.h"
 #include "prism/math/float2.h"
 #include "prism/math/float3.h"
 
@@ -67,8 +68,7 @@ struct PlanCamera {
     Float3 direction{0.0f, 0.0f, -1.0f};
     float coneCosine = -1.0f;
     bool orthographic = false;
-    // The levels are the same whatever is loaded already (no KeepLoaded).
-    bool repeatable = false;
+    ViewTextures textures = ViewTextures::Interactive;
 
     bool operator==(PlanCamera const& other) const;
 };
@@ -149,7 +149,7 @@ PRISM_INTERNAL_API float LargestScale(std::array<float, 12> const& m);
 // The part of an image's solid angle whose need the plan may leave out: at most this
 // share of it, and at most what this many pixels cover.
 inline constexpr double kNegligibleShare = 0.001;
-inline constexpr double kNegligiblePixels = 64.0;
+inline constexpr double kNegligiblePixels = 4.0;
 struct Negligible {
     double share = kNegligibleShare;
     double pixels = kNegligiblePixels;

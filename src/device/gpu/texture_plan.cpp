@@ -489,7 +489,7 @@ bool PlanCamera::operator==(PlanCamera const& other) const
     return std::equal(positions.begin(), positions.end(), other.positions.begin(), other.positions.end(), same) &&
         same(direction, other.direction) && reach == other.reach && pixelAngle == other.pixelAngle &&
         pixelWidth == other.pixelWidth && coneCosine == other.coneCosine && orthographic == other.orthographic &&
-        repeatable == other.repeatable;
+        textures == other.textures;
 }
 
 PlanCamera MakePlanCamera(CameraRayParameters const& camera, unsigned width, unsigned height)

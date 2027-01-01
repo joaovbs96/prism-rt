@@ -521,7 +521,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // The camera is at rest: a device whose textures depend on the view loads this
     // one's before the first pass, so that all passes read the same levels.
     auto loadTextures = [&] {
-        if (activeDevice->ViewPrepared(scene, run.view.rays, width, height, run.view.repeatable)) {
+        if (activeDevice->ViewPrepared(scene, run.view.rays, width, height, run.view.textures)) {
             m_preparedView = run.view;
             return true;
         }
@@ -916,7 +916,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         passRequest.tiles = deviceTiles;
         passRequest.activePixels = adaptive.Enabled() ? m_adaptiveActive.Mask() : nullptr;
         passRequest.traceColor = hasColor;
-        passRequest.repeatable = run.view.repeatable;
+        passRequest.textures = run.view.textures;
         passRequest.tracePrimary = sample == 0 && !primaryPlanes.empty();
         passRequest.rngStates = rngStates.data();
         passRequest.colors = passColors.data();

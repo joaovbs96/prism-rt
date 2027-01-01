@@ -17,6 +17,7 @@
 #include <utility>
 
 using namespace prism::device::gpu;
+using prism::device::ViewTextures;
 using Levels = std::vector<uint32_t>;
 
 namespace {
@@ -121,11 +122,30 @@ int main()
         device.loaded = {1, 5};
         check(levels(&camera, half), {1, 4}, "loaded levels stay, missing ones are added");
         PlanCamera repeatable = camera;
-        repeatable.repeatable = true;
+        repeatable.textures = ViewTextures::Repeatable;
         const std::vector<uint32_t> after = levels(&repeatable, half);
         device.loaded.clear();
         check(after, levels(&camera, half), "... unless the levels must not depend on them");
         device.loaded.clear();
+
+        // A final image loads what its view needs of large images that fit.
+        {
+            PlanCamera final = camera;
+            final.textures = ViewTextures::Final;
+            auto fitting = [&](PlanCamera const& view, uint64_t plannedFrom) {
+                return ChooseTextureLevels(scene, images, device, &view, whole, nullptr, plannedFrom).finest;
+            };
+            check(fitting(final, whole - 1), {2, 4}, "a final image of large images that fit");
+            check(fitting(final, whole), {0, 0}, "... of images too small to plan for");
+            check(fitting(camera, 0), {0, 0}, "a viewport's images that fit stay whole");
+            check(fitting(repeatable, 0), {0, 0}, "... also when its levels must not depend on others");
+            device.loaded = {0, 0};
+            check(fitting(final, 0), {2, 4}, "a final image's levels do not depend on loaded ones");
+            device.loaded.clear();
+            scene.textureStreaming = false;
+            check(fitting(final, 0), {0, 0}, "a final image without texture streaming");
+            scene.textureStreaming = true;
+        }
 
         device.pinned = {false, true};
         check(levels(&camera, half + (half >> 2)), {2, 0}, "a pinned image keeps its resolution");
