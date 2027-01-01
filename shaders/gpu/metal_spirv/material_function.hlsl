@@ -129,7 +129,7 @@
 #endif
 }
 
-[[vk::binding(kSlotTextureFeedback, 0)]] RWStructuredBuffer<MaterialCall> g_prism_call;
+[[vk::binding(kSlotMaterialCalls, 0)]] RWStructuredBuffer<MaterialCall> g_prism_call;
 
 [numthreads(1, 1, 1)]
 void main()

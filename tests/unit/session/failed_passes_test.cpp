@@ -42,7 +42,6 @@ public:
     int calls = 0;
     bool losesGpu = false; // that failure loses the GPU
     int prepareFailsAt = 0, prepares = 0;
-    bool streams = false, held = false;
     bool plansTextures = false; // the textures depend on the view
     bool texturesFit = false;   // ... unless all fit whole
     int loads = 0, passesAtLoad = 0;
@@ -74,8 +73,6 @@ public:
 
 protected:
     bool Unusable() const override { return m_lost; }
-    bool StreamsTextures() const override { return streams; }
-    void HoldResidency(int) override { held = true; }
     bool PrepareScene(SceneManager& scene, std::string* error) override
     {
         if (atPrepare) atPrepare();
@@ -237,43 +234,6 @@ void failedPreparation(prism::Scene const& scene)
     prism::Session session = createSession(scene, device);
     session.start();
     check(finish(session).empty() && value(session) == 2.0f, "a scene that fails in a pass renders on the CPU");
-}
-
-void failedSettle(prism::Scene& scene)
-{
-    for (int mode = 0; mode < 3; ++mode) {  // in use, lost, stopped
-        FakeGpu fake;
-        fake.streams = true;
-        fake.failAt = 1;
-        fake.losesGpu = mode == 1;
-        bool stopped = false;
-        fake.atFailure = [&] { stopped = mode == 2; };
-        PassRequest request;
-        request.width = request.height = 8;
-        request.abandoned = [&] { return stopped; };
-        std::string error;
-        try {
-            fake.SettleTextures(prism::detail::SceneAccess::committed(scene), request);
-        } catch (std::exception const& failure) {
-            error = failure.what();
-        }
-        const std::string what = "settle failure " + std::to_string(mode);
-        check((error.find("cannot settle the streamed textures: fake failure") != std::string::npos) == (mode == 0),
-              what + ": \"" + error + "\"");
-        check(!fake.held, what + " holds no textures");
-    }
-    auto device = std::make_unique<FakeGpu>();
-    device->streams = true;
-    device->failAt = 1;
-    prism::Session session = createSession(scene, device);
-    std::string error;
-    try {
-        session.render();
-    } catch (std::exception const& failure) {
-        error = failure.what();
-    }
-    check(error.find("cannot settle the streamed textures: fake failure") != std::string::npos,
-          "a one-shot render that cannot settle fails (\"" + error + "\")");
 }
 
 // A device that plans its textures from the camera loads them once per view at
@@ -443,7 +403,6 @@ int main()
                 for (bool losesGpu : {false, true})
                     for (bool stopped : {false, true}) failedCall(scene, sample, call, losesGpu, stopped);
         failedPreparation(scene);
-        failedSettle(scene);
         viewTextures(scene);
         editedTextures(scene);
         prism::Scene other = renderer.createScene();

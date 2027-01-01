@@ -70,6 +70,6 @@ Both paths compile each material set once and cache the result. See [Caches](cac
 
 ### Known limitations
 
-- **SPIRV-Cross path.** Metal compiles the kernel from MSL text at run time. The first render on a new GPU or macOS version compiles it again; the binary archive keeps it for later runs. The material function table takes the argument buffer entry of texture streaming, which Metal does not use.
+- **SPIRV-Cross path.** Metal compiles the kernel from MSL text at run time. The first render on a new GPU or macOS version compiles it again; the binary archive keeps it for later runs. The material function table has its own entry in the argument buffer.
 - **Converter path.** It needs Apple's converter library on every Mac at run time, and its headers at build time. It is not in the release packages or wheels.
 - **Both.** The Metal device needs Metal ray tracing (Apple silicon; in hardware from M3). Renders on Metal can differ between runs where triangles coincide exactly, as noted in [Render devices](devices.md).

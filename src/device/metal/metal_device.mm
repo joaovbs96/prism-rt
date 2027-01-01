@@ -1584,7 +1584,7 @@ bool MetalDevice::Impl::uploadImages(SceneManager& scene, bool prepared, std::st
     streaming.residentBytes = levels.bytes;
     streaming.imageBytes = 0;
     for (id<MTLTexture> t : images) streaming.imageBytes += t.allocatedSize;
-    streaming.images = levels.planned ? uint32_t(count) : 0u;
+    streaming.images = streaming.requested = levels.planned ? uint32_t(count) : 0u;
     streaming.belowRequested = levels.planned ? levels.belowNeed : 0u;
     if (levels.planned) {
         streaming.uploads += missing.size();
@@ -3396,8 +3396,7 @@ bool MetalDevice::Impl::run(GpuFrame const& work, uint32_t threads, double* gpuS
             // every dispatch: this is safe because each waits for its command
             // buffer to complete (below) before the next one writes it.
             if (calls) {
-                // The table takes the texture feedback entry, which Metal
-                // never binds (no texture streaming).
+                // The table takes an entry that has no buffer.
                 if (buffers[metal::MaterialFunctionTableSlot()]) {
                     [encoder endEncoding];
                     if (error) *error = "Metal: the material function table's argument buffer entry is in use";
@@ -3696,12 +3695,6 @@ void MetalDevice::PrepareAhead(SceneManager& scene)
     // A failure shows when the scene is prepared.
     if (m_impl->compileLayout(*code, features, false, &state, nullptr, &error) && m_impl->usesAovs)
         m_impl->compileLayout(*code, features, true, &state, nullptr, &error);
-}
-
-bool MetalDevice::SettleTextures(SceneManager& scene, PassRequest const& request)
-{
-    if (RendersOnCpu(scene)) return false;
-    return GpuRenderDevice::SettleTextures(scene, request);
 }
 
 void MetalDevice::CancelPreparation() { m_cpu->CancelPreparation(); }

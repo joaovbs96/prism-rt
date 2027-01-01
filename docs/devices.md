@@ -79,7 +79,7 @@ Set `PRISM_GPU_STRICT=1` to make any of these, and any fallback from a GPU devic
 | --- | --- | --- | --- |
 | Motion blur | Each sample has its own time | All pixels of a pass share one time | All pixels of a pass share one time |
 | Denoiser | Open Image Denoise on the CPU | vk_oidn (Open Image Denoise's network on Vulkan, see [Denoising](denoising.md#devices)), else the CPU | Open Image Denoise on the GPU, else the CPU |
-| Texture streaming | No | Yes | No |
+| Texture levels chosen from the camera above the memory budget | No | Yes | Yes |
 | Volumes (a build with OpenVDB) | Yes | Yes | Yes |
 | Texture filter | PrismRT's own (`PRISM_TEXTURE_SAMPLER=oiio`: OpenImageIO's; both give the same values) | The GPU's sampler | The GPU's sampler |
 
@@ -107,7 +107,7 @@ A source build compiles every built-in GPU shader variant with DXC (the `prism_s
 
 ## GPU memory
 
-- **Textures** use at most 45% of the device's memory. Above that they lose resolution, and PrismRT prints how many did. Change the limit with `--gpu-texture-budget-mib`. Foliage and other cutouts in view need more of this memory, because their opacity is read at full resolution also from far away. Above the limit the opacity loses resolution too.
+- **Textures** use at most 45% of the device's memory. When they do not fit whole, PrismRT loads of each texture the mip levels that the camera needs: textures seen only from far away take little memory. A new camera loads what it needs once it rests. If those levels do not fit either, textures lose resolution, and PrismRT prints how many did; `--texture-streaming false` halves the largest textures instead of asking the camera. Change the limit with `--gpu-texture-budget-mib`. Foliage and other cutouts in view need more of this memory, because their opacity is read at full resolution also from far away. Above the limit the opacity loses resolution too.
 - **Image size.** An image that is too large for the device stops with an error before the render. Render it in parts with `--data-window`, or use `--device cpu`.
 - **Textures and allocations.** On Vulkan, a scene can bind as many textures (each UDIM tile counts as one) as the driver's descriptor limits allow, and use as many GPU memory allocations as the driver allows (often 4096; each texture and each mesh's acceleration structure takes one). A scene over either limit renders on the CPU, or fails with `--device vulkan`, with the counts in the message, before its shaders compile. `PRISM_GPU_VERBOSE=1` prints both limits.
 

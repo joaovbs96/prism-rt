@@ -1,8 +1,9 @@
 // Work that is stopped between its parts on a GPU (device/gpu/dispatch_parts.h):
-// an image, a texture settling, a pass and a preview end early, and what the
-// device renders after them is bit-identical to an undisturbed render. A
-// path-traced preview that has begun is shown although a stop is set.
-//   prism_gpu_stopped_parts_test <vulkan|metal> <scene.usd> [streamed]
+// an image, a pass and a preview end early, and what the device renders after
+// them is bit-identical to an undisturbed render. A path-traced preview that
+// has begun is shown although a stop is set.
+//   prism_gpu_stopped_parts_test <vulkan|metal> <scene.usd> [planned]
+// planned: the scene's textures do not fit the budget whole.
 #include "camera/camera_projection.h"
 #include "device/device.h"
 #include "session/refinement_tiles.h"
@@ -100,16 +101,6 @@ struct Renders {
         return values;
     }
 
-    // Loads the textures that the passes ask for; ends after `stopAfter` questions.
-    void Settle(int stopAfter = 0)
-    {
-        PassRequest request;
-        request.camera = camera;
-        request.width = request.height = kSize;
-        if (stopAfter) request.abandoned = [stopAfter, asked = 0]() mutable { return ++asked > stopAfter; };
-        device.SettleTextures(scene, request);
-    }
-
     // The colours of a preview of `size` x `size`, none if it was stopped.
     Values Preview(unsigned size, std::function<bool()> stop = {})
     {
@@ -132,7 +123,7 @@ struct Renders {
 int main(int argc, char** argv)
 {
     if (argc < 3) return 2;
-    const bool metal = std::string(argv[1]) == "metal", streamed = argc > 3;
+    const bool metal = std::string(argv[1]) == "metal", planned = argc > 3;
     try {
         prism::Renderer renderer(prism::test::TestRendererOptions());
         prism::Scene scene = renderer.createScene();
@@ -156,11 +147,9 @@ int main(int argc, char** argv)
         const auto begin = std::chrono::steady_clock::now();
         const Values image = renders.Image();
         const double seconds = SecondsSince(begin);
-        renders.Settle();
         const Values passes = renders.Passes(2);
-        renders.Settle();
         const Values preview = renders.Preview(kSize);
-        check(device->TextureStreaming().active == streamed, "the scene's textures stream");
+        check(device->TextureStreaming().active == planned, "the textures are loaded for the view");
         check(!image.empty() && !preview.empty(), "undisturbed renders are complete");
 
         // The first of two samples is stopped.
@@ -178,18 +167,15 @@ int main(int argc, char** argv)
                   std::to_string(stoppedSeconds) + " s");
         check(Same(renders.Image(), image), "the image after a stopped one");
 
-        renders.Settle(streamed ? 20 : 0);
         size_t finished = 0;
         renders.Passes(1, 20, &finished);
         check(finished > 0 && finished < 256, "a stopped pass ends after " + std::to_string(finished) + " of 256 tiles");
-        renders.Settle();
         check(Same(renders.Passes(2), passes), "the passes after a stopped one");
 
         // A stop that comes once the preview has begun, and one before it.
         const auto once = [asked = 0]() mutable { return ++asked > 1; };
         check(renders.Preview(2048, once).empty(), "a long preview stops between parts");
         check(renders.Preview(kSize, [] { return true; }).empty(), "a preview that a stop precedes");
-        renders.Settle();
         check(Same(renders.Preview(kSize), preview), "the preview after a stopped one");
         SetTarget("");
         const auto shown = std::chrono::steady_clock::now();

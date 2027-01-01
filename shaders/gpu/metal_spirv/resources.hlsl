@@ -2,8 +2,7 @@
 // spirv-cross): descriptor set 0 as on Vulkan, translated by SPIRV-Cross into
 // one Metal argument buffer whose [[id]]s are the bindings (metal_spirv_cross.cpp).
 // The samplers precede the unsized image array, which must come last.
-// Unlike shaders/gpu/vulkan/resources.hlsl there is no texture streaming and no
-// normalize correction, matching the Metal shader converter path.
+// Unlike shaders/gpu/vulkan/resources.hlsl there is no normalize correction, matching the Metal shader converter path.
 
 #pragma once
 
@@ -91,11 +90,10 @@ SamplerState imageSampler(uint index) { return g_samplers[NonUniformResourceInde
 #ifdef PRISM_MATERIAL_FUNCTIONS
 // Material programs are Metal visible functions (material_function.hlsl),
 // called through a visible function table at argument buffer entry
-// kSlotTextureFeedback (no texture streaming on Metal). SPIRV-Cross has no
-// callable shaders: the call is this function, kept out of line ([noinline]),
-// whose MSL body the host replaces with the table call
-// (metal_spirv_cross.cpp MaterialFunctionKernelMsl). Two slots per program
-// as on Vulkan: Metal compiles programs whole, so both slots of a program shade.
+// kSlotMaterialCalls. SPIRV-Cross has no callable shaders: the call is this
+// function, kept out of line ([noinline]), whose MSL body the host replaces
+// with the table call (metal_spirv_cross.cpp MaterialFunctionKernelMsl). Two
+// slots per program as on Vulkan: Metal compiles programs whole, so both slots of a program shade.
 [noinline] void prism_material_function(uint slot, inout MaterialCall call)
 {
     call.flags ^= slot; // replaced: any body that reads and writes the call

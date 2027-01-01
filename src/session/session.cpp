@@ -877,7 +877,6 @@ HostedCounters SessionAccess::counters(Session const& session)
     counters.gpuPreviewSamples = engine.gpuPreviewSamples.load();
     counters.gpuPreviewHandovers = engine.gpuPreviewHandovers.load();
     counters.gpuPreviewHandoverSample = engine.gpuPreviewHandoverSample.load();
-    counters.textureStreamingRestarts = engine.textureStreamingRestarts.load();
     counters.devicePreparations = engine.devicePreparations.load();
     counters.devicePreparationsInterrupted = engine.devicePreparationsInterrupted.load();
     counters.profileBufferWrites = engine.profileBufferWrites;

@@ -29,7 +29,6 @@ public:
     bool RenderPreview(SceneManager& scene, PreviewRequest const& request) override;
     void Prepare(SceneManager& scene) override;
     void PrepareAhead(SceneManager& scene) override;
-    bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
     void CancelPreparation() override;
     TextureStreamingStats TextureStreaming() const override;
     AccelerationStats Acceleration() const override;
