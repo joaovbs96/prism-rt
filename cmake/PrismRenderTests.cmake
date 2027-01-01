@@ -4428,52 +4428,135 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     endforeach()
 endif()
 
-# The wrap modes of UsdUVTexture, both loaders and each GPU device with both texture
-# filters: "black" is clear outside the image (the dome shows, at a luminance of
-# 0.2076), alone, beside other modes and around UDIM tiles; the scale and the bias
-# apply there too; the fallback stays for a missing file; and "useMetadata" is as no
-# wrap mode at all.
-if(TARGET prism_hydra_render AND TARGET prism_compare_images)
-    set(_prism_wrap_modes_args SCENE tests/hydra/fixtures/texture_wrap_modes.usda WIDTH 128 HEIGHT 64 NO_DOME)
-    prism_add_parity_fixture(NAME texture_wrap_modes ${_prism_wrap_modes_args})
-    set(_prism_wrap_modes_images "cli|texture_wrap_modes|cli" "hydra|texture_wrap_modes|hydra")
-    set(_prism_wrap_modes_devices "")
-    if(PRISM_ENABLE_VULKAN)
-        list(APPEND _prism_wrap_modes_devices vulkan)
-    endif()
-    if(PRISM_ENABLE_METAL)
-        list(APPEND _prism_wrap_modes_devices metal)
-    endif()
-    foreach(_device IN LISTS _prism_wrap_modes_devices)
-        foreach(_filter hardware reference)
-            prism_add_parity_fixture(NAME texture_wrap_modes_${_filter}_${_device} ${_prism_wrap_modes_args}
-                TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device} CLI_ARGS --gpu-texture-filter ${_filter})
-            list(APPEND _prism_wrap_modes_images
-                "${_filter}_${_device}|texture_wrap_modes_${_filter}_${_device}|cli")
-        endforeach()
+# The means of regions ("name:x0,y0,x1,y1:mean") of a fixture's image: on the CPU from
+# both loaders, and on each GPU device from the command line.
+function(prism_add_region_fixture NAME WIDTH HEIGHT)
+    set(_args SCENE tests/hydra/fixtures/${NAME}.usda WIDTH ${WIDTH} HEIGHT ${HEIGHT} SPP 64 NO_DOME)
+    prism_add_parity_fixture(NAME ${NAME} ${_args})
+    set(_images "cli|${NAME}|cli" "hydra|${NAME}|hydra")
+    foreach(_device vulkan metal)
+        string(TOUPPER ${_device} _option)
+        if(PRISM_ENABLE_${_option})
+            prism_add_parity_fixture(NAME ${NAME}_${_device} ${_args} TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
+            list(APPEND _images "${_device}|${NAME}_${_device}|cli")
+        endif()
     endforeach()
-    foreach(_image IN LISTS _prism_wrap_modes_images)
+    foreach(_image IN LISTS _images)
         string(REPLACE "|" ";" _parts "${_image}")
         list(GET _parts 0 _name)
         list(GET _parts 1 _fixture)
         list(GET _parts 2 _loader)
-        foreach(_case "black:2,2,6,30:0.2076" "black_image:10,10,14,14:0.7782"
-                      "black_repeat:42,2,46,6:0.4416" "black_repeat_beside:34,2,38,30:0.2076"
-                      "clamp_black:66,10,70,14:0.7782" "clamp_black_above:74,2,92,6:0.2076"
-                      "scale_bias:98,2,102,30:0.1860"
-                      "use_metadata:2,34,6,38:0.2999" "unset:34,34,38,38:0.2999"
-                      "fallback:66,34,94,62:0.5001"
-                      "tile:114,42,120,54:0.2749" "tiles_beside:124,34,127,62:0.2076")
+        foreach(_case IN LISTS ARGN)
             string(REPLACE ":" ";" _parts "${_case}")
             list(GET _parts 0 _region)
             list(GET _parts 1 _crop)
             string(REPLACE "," ";" _crop "${_crop}")
             list(GET _parts 2 _mean)
-            add_test(NAME prism_texture_wrap_modes_${_name}_${_region}
+            add_test(NAME prism_${NAME}_${_name}_${_region}
                 COMMAND prism_compare_images "${prism_parity_${_fixture}_dir}/${_loader}/image.exr"
-                    --expect-mean ${_mean} --mean-tolerance 0.004 --max-deviation 0.004 --crop ${_crop})
-            set_tests_properties(prism_texture_wrap_modes_${_name}_${_region} PROPERTIES
+                    --expect-mean ${_mean} --mean-tolerance 0.01 --crop ${_crop})
+            set_tests_properties(prism_${NAME}_${_name}_${_region} PROPERTIES
                 FIXTURES_REQUIRED prism_parity_${_fixture})
+        endforeach()
+    endforeach()
+endfunction()
+
+# The wrap modes of UsdUVTexture, both loaders and each GPU device with both texture
+# filters: "black" is clear outside the image (the dome shows, at a luminance of
+# 0.2076), alone, beside other modes and around UDIM tiles; the scale and the bias
+# apply there too; the fallback stays for a file that is missing or not an image; and
+# "useMetadata" and no wrap mode at all are "black" for a file that names none.
+# texture_wrap_defaults: the modes a file names for itself (an OpenEXR file with
+# "mirror,black", a PNG file with "repeat" and "clamp"), an authored mode beside
+# them, UDIM tiles without a mode, and nodes of a MaterialX document or type, which
+# keep MaterialX's default (periodic).
+if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+    set(_prism_wrap_cases_texture_wrap_modes
+        "black:2,2,6,30:0.2076" "black_image:10,10,14,14:0.7782"
+        "black_repeat:42,2,46,6:0.4416" "black_repeat_beside:34,2,38,30:0.2076"
+        "clamp_black:66,10,70,14:0.7782" "clamp_black_above:74,2,92,6:0.2076"
+        "scale_bias:98,2,102,30:0.1860"
+        "use_metadata:2,34,6,62:0.2076" "use_metadata_image:10,42,14,46:0.7782"
+        "unset:34,34,38,62:0.2076" "unset_image:42,42,46,46:0.7782"
+        "fallback:66,34,78,62:0.5001" "fallback_unreadable:82,34,94,62:0.5001"
+        "tile:114,42,120,54:0.2749" "tiles_beside:124,34,127,62:0.2076")
+    set(_prism_wrap_cases_texture_wrap_defaults
+        "file_mirror:2,10,6,14:0.7781" "file_black:2,2,30,6:0.2076"
+        "file_repeat:34,10,38,14:0.6365" "file_clamp:42,2,46,6:0.7782"
+        "one_authored:66,10,70,14:0.7781" "one_authored_repeat:74,2,78,6:0.4417"
+        "tile:102,11,107,20:0.3520" "tiles_above:98,2,126,6:0.2076"
+        "definition:2,42,6,46:0.6365" "document:34,42,38,46:0.4301" "document_image:66,42,70,46:0.6365"
+        "definition_metadata:98,34,102,62:0.2076")
+    foreach(_wrap IN ITEMS texture_wrap_modes texture_wrap_defaults)
+        set(_prism_wrap_modes_args SCENE tests/hydra/fixtures/${_wrap}.usda WIDTH 128 HEIGHT 64 NO_DOME)
+        prism_add_parity_fixture(NAME ${_wrap} ${_prism_wrap_modes_args})
+        set(_prism_wrap_modes_images "cli|${_wrap}|cli" "hydra|${_wrap}|hydra")
+        set(_prism_wrap_modes_devices "")
+        if(PRISM_ENABLE_VULKAN)
+            list(APPEND _prism_wrap_modes_devices vulkan)
+        endif()
+        if(PRISM_ENABLE_METAL)
+            list(APPEND _prism_wrap_modes_devices metal)
+        endif()
+        foreach(_device IN LISTS _prism_wrap_modes_devices)
+            foreach(_filter hardware reference)
+                prism_add_parity_fixture(NAME ${_wrap}_${_filter}_${_device} ${_prism_wrap_modes_args}
+                    TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device} CLI_ARGS --gpu-texture-filter ${_filter})
+                list(APPEND _prism_wrap_modes_images
+                    "${_filter}_${_device}|${_wrap}_${_filter}_${_device}|cli")
+            endforeach()
+        endforeach()
+        foreach(_image IN LISTS _prism_wrap_modes_images)
+            string(REPLACE "|" ";" _parts "${_image}")
+            list(GET _parts 0 _name)
+            list(GET _parts 1 _fixture)
+            list(GET _parts 2 _loader)
+            foreach(_case IN LISTS _prism_wrap_cases_${_wrap})
+                string(REPLACE ":" ";" _parts "${_case}")
+                list(GET _parts 0 _region)
+                list(GET _parts 1 _crop)
+                string(REPLACE "," ";" _crop "${_crop}")
+                list(GET _parts 2 _mean)
+                add_test(NAME prism_${_wrap}_${_name}_${_region}
+                    COMMAND prism_compare_images "${prism_parity_${_fixture}_dir}/${_loader}/image.exr"
+                        --expect-mean ${_mean} --mean-tolerance 0.004 --max-deviation 0.004 --crop ${_crop})
+                set_tests_properties(prism_${_wrap}_${_name}_${_region} PROPERTIES
+                    FIXTURES_REQUIRED prism_parity_${_fixture})
+            endforeach()
+        endforeach()
+    endforeach()
+    # texture_wrap_normal: a normal map outside its image gives the normal (-1, -1, -1)
+    # with the scale 2 and the bias -1, as an authored normal of that value.
+    # texture_wrap_shadow: a cutout throws no shadow outside its image.
+    prism_add_region_fixture(texture_wrap_normal 96 32
+        "outside:2,2,30,30:0.4330" "value:34,2,62,30:0.4330" "tilted:66,2,94,30:0.4964")
+    prism_add_region_fixture(texture_wrap_shadow 64 64
+        "image:18,18,46,46:0.0" "above:2,2,62,14:0.5" "beside:2,18,14,46:0.5")
+    # A glTF texture repeats without a sampler (left) and with one that names no mode
+    # (right), and so does an OBJ map: neither takes the default of USD.
+    foreach(_scene gltf obj)
+        set(_image "${CMAKE_BINARY_DIR}/texture_wrap_defaults/${_scene}.exr")
+        add_test(NAME prism_texture_wrap_defaults_${_scene}_render
+            COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/texture_wrap_defaults/repeat.${_scene}"
+                --camera-position 0,0,10 --camera-target 0,0,0 --vfov 5.72481 --width 64 --height 32 --spp 16
+                --device cpu ${_prism_fixed_sampling} --seed 0 --output "${_image}")
+        set_tests_properties(prism_texture_wrap_defaults_${_scene}_render PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" FIXTURES_SETUP prism_texture_wrap_defaults_${_scene})
+        set(_cases "beside:2,10,6,14:0.4301" "above:10,2,14,6:0.2330")
+        if(_scene STREQUAL "gltf")
+            list(APPEND _cases "sampler_beside:34,10,38,14:0.4301" "sampler_above:42,2,46,6:0.2330")
+        endif()
+        foreach(_case IN LISTS _cases)
+            string(REPLACE ":" ";" _parts "${_case}")
+            list(GET _parts 0 _region)
+            list(GET _parts 1 _crop)
+            string(REPLACE "," ";" _crop "${_crop}")
+            list(GET _parts 2 _mean)
+            add_test(NAME prism_texture_wrap_defaults_${_scene}_${_region}
+                COMMAND prism_compare_images "${_image}"
+                    --expect-mean ${_mean} --mean-tolerance 0.004 --max-deviation 0.004 --crop ${_crop})
+            set_tests_properties(prism_texture_wrap_defaults_${_scene}_${_region} PROPERTIES
+                FIXTURES_REQUIRED prism_texture_wrap_defaults_${_scene})
         endforeach()
     endforeach()
 endif()

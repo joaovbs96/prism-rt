@@ -71,16 +71,6 @@ inline bool IsCompatibleTemplateValue(const CapturedNode& node,
         type.find("UsdUVTexture")==std::string::npos &&
         type.find("image_")==std::string::npos)
         return false;
-    // A UsdUVTexture's wrap mode "black" converts to another mode for UDIM tiles
-    // than for an image (ConvertWrapModes), so tiles stay structural there.
-    if (name=="file" && type.find("UsdUVTexture")!=std::string::npos &&
-        CapturedFile(parameter.data.value).find("<UDIM>")!=std::string::npos &&
-        std::any_of(node.parameters.begin(),node.parameters.end(),[](const CapturedParameter& p) {
-            const auto& mode=p.data.value;
-            return (p.name==PXR_NS::TfToken("wrapS") || p.name==PXR_NS::TfToken("wrapT")) &&
-                ((mode.IsHolding<PXR_NS::TfToken>() && mode.UncheckedGet<PXR_NS::TfToken>()==PXR_NS::TfToken("black")) ||
-                 (mode.IsHolding<std::string>() && mode.UncheckedGet<std::string>()=="black"));
-        })) return false;
     // DocumentLoader may force SSS to zero (PRISM_SSS_FALLBACK). Keeping the
     // authored value structural prevents a bound variant from bypassing that
     // preprocessing rule.

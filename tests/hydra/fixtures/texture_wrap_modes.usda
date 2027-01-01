@@ -215,7 +215,7 @@ def Xform "World"
         }
     }
 
-    # As Unset.
+    # As Unset: the file names no wrap mode.
     def Mesh "UseMetadata" (
         prepend apiSchemas = ["MaterialBindingAPI"]
     )
@@ -262,7 +262,7 @@ def Xform "World"
         }
     }
 
-    # The image repeats.
+    # Clear outside the image, as Black.
     def Mesh "Unset" (
         prepend apiSchemas = ["MaterialBindingAPI"]
     )
@@ -307,12 +307,12 @@ def Xform "World"
         }
     }
 
-    # The fallback everywhere, as the file is missing.
+    # The fallback everywhere, as the file is missing (left) or not an image (right).
     def Mesh "Fallback" (
         prepend apiSchemas = ["MaterialBindingAPI"]
     )
     {
-        point3f[] points = [(0, -1, 0), (1, -1, 0), (1, 0, 0), (0, 0, 0)]
+        point3f[] points = [(0, -1, 0), (0.5, -1, 0), (0.5, 0, 0), (0, 0, 0)]
         int[] faceVertexCounts = [4]
         int[] faceVertexIndices = [0, 1, 2, 3]
         texCoord2f[] primvars:st = [(-0.5, -0.5), (1.5, -0.5), (1.5, 1.5), (-0.5, 1.5)] (interpolation = "vertex")
@@ -343,6 +343,53 @@ def Xform "World"
             token inputs:wrapT = "black"
             float4 inputs:fallback = (0.3, 0.6, 0.1, 1)
             float2 inputs:st.connect = </World/FallbackMaterial/Reader.outputs:result>
+            float outputs:a
+            float3 outputs:rgb
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+
+    def Mesh "FallbackUnreadable" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(0.5, -1, 0), (1, -1, 0), (1, 0, 0), (0.5, 0, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(-0.5, -0.5), (1.5, -0.5), (1.5, 1.5), (-0.5, 1.5)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/FallbackUnreadableMaterial>
+    }
+
+    def Material "FallbackUnreadableMaterial"
+    {
+        token outputs:surface.connect = </World/FallbackUnreadableMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/FallbackUnreadableMaterial/Texture.outputs:rgb>
+            float inputs:ior = 1
+            float inputs:opacity.connect = </World/FallbackUnreadableMaterial/Texture.outputs:a>
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @texture_wrap_modes_unreadable.ppm@
+            token inputs:sourceColorSpace = "raw"
+            token inputs:wrapS = "black"
+            token inputs:wrapT = "black"
+            float4 inputs:fallback = (0.3, 0.6, 0.1, 1)
+            float2 inputs:st.connect = </World/FallbackUnreadableMaterial/Reader.outputs:result>
             float outputs:a
             float3 outputs:rgb
         }
