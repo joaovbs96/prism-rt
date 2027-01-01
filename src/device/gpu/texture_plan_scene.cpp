@@ -235,9 +235,42 @@ StreamedImage StoredImage(prism::TextureResource const& image, gpu_texture::Comp
     return stored;
 }
 
+class ScenePlan {
+public:
+    ScenePlan(SceneManager& scene, std::vector<std::shared_ptr<const prism::TextureResource>> const& images,
+              std::vector<StreamedImage> const& stored, std::vector<bool> const& pinned)
+        : made(MakeScenePlanInput(scene, images, stored, pinned)), surfaces(made.input), m_scene(&scene),
+          m_state(scene.state), m_images(images.begin(), images.end()), m_stored(stored), m_pinned(pinned) {}
+
+    // Whether this is the plan of the scene as it is, with these images.
+    bool of(SceneManager const& scene, std::vector<std::shared_ptr<const prism::TextureResource>> const& images,
+            std::vector<StreamedImage> const& stored, std::vector<bool> const& pinned) const
+    {
+        const auto same = [](StreamedImage const& a, StreamedImage const& b) {
+            return a.width == b.width && a.height == b.height && a.levels == b.levels && a.texelBytes == b.texelBytes &&
+                a.tailLevel == b.tailLevel;
+        };
+        const auto sameImage = [](std::weak_ptr<const prism::TextureResource> const& a, auto const& b) { return a.lock() == b; };
+        return scene.state != 0 && m_state == scene.state && m_scene == &scene && m_pinned == pinned &&
+            std::equal(m_stored.begin(), m_stored.end(), stored.begin(), stored.end(), same) &&
+            std::equal(m_images.begin(), m_images.end(), images.begin(), images.end(), sameImage);
+    }
+
+    const ScenePlanInput made;
+    const PlanSurfaces surfaces; // refers to `made`
+
+private:
+    SceneManager const* m_scene;
+    uint64_t m_state;
+    std::vector<std::weak_ptr<const prism::TextureResource>> m_images;
+    std::vector<StreamedImage> m_stored;
+    std::vector<bool> m_pinned;
+};
+
 SceneTextureLevels ChooseTextureLevels(SceneManager& scene,
                                        std::vector<std::shared_ptr<const prism::TextureResource>> const& images,
-                                       DeviceImages const& device, PlanCamera const* camera, uint64_t budget)
+                                       DeviceImages const& device, PlanCamera const* camera, uint64_t budget,
+                                       std::shared_ptr<ScenePlan>* kept)
 {
     const size_t count = images.size();
     SceneTextureLevels result;
@@ -253,8 +286,14 @@ SceneTextureLevels ChooseTextureLevels(SceneManager& scene,
         stored[i].tailLevel -= std::min(stored[i].tailLevel, limit);
         result.bytes += StreamedBytes(stored[i], 0);
     }
-    if (result.bytes <= budget) return result;
+    std::shared_ptr<ScenePlan> own;
+    std::shared_ptr<ScenePlan>& scenePlan = kept ? *kept : own;
+    if (result.bytes <= budget) {
+        scenePlan.reset();
+        return result;
+    }
     if (!camera || !scene.textureStreaming) {
+        scenePlan.reset();
         std::vector<ImageFootprint> footprints(count);
         for (size_t i = 0; i < count; ++i)
             footprints[i] = {int(stored[i].width), int(stored[i].height), 1, int(stored[i].texelBytes),
@@ -268,13 +307,17 @@ SceneTextureLevels ChooseTextureLevels(SceneManager& scene,
         }
         return result;
     }
-    const ScenePlanInput made = MakeScenePlanInput(scene, images, stored, device.pinned);
-    TexturePlan plan = FitNeeds(made.input.images, ImageNeeds(made.input, *camera), budget);
+    if (!scenePlan || !scenePlan->of(scene, images, stored, device.pinned)) {
+        scenePlan.reset(); // before the next one takes memory
+        scenePlan = std::make_shared<ScenePlan>(scene, images, stored, device.pinned);
+    }
+    std::vector<PlanImage> const& planImages = scenePlan->made.input.images;
+    TexturePlan plan = FitNeeds(planImages, scenePlan->surfaces.needs(*camera), budget);
     std::vector<uint32_t> loaded = device.loaded;
     loaded.resize(count, kNoRequest);
     for (size_t i = 0; i < count; ++i)
         if (loaded[i] != kNoRequest) loaded[i] -= std::min(loaded[i], result.finest[i]);
-    KeepLoaded(made.input.images, loaded, budget, plan);
+    KeepLoaded(planImages, loaded, budget, plan);
     for (size_t i = 0; i < count; ++i) result.finest[i] += plan.finest[i];
     result.bytes = plan.bytes;
     result.belowNeed = plan.belowNeed;

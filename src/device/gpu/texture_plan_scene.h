@@ -45,6 +45,11 @@ struct DeviceImages {
 // four). Its tail is the finest level of at most 128 texels on a side.
 PRISM_INTERNAL_API StreamedImage StoredImage(prism::TextureResource const& image, gpu_texture::Component component);
 
+// What planning a scene takes from it whatever the camera, so that a device plans
+// another view of the same scene without it. Tied to the scene's state: one whose
+// state is 0 is measured again for every view.
+class ScenePlan;
+
 struct SceneTextureLevels {
     std::vector<uint32_t> finest; // per image: the finest level to load
     uint64_t bytes = 0;
@@ -55,9 +60,11 @@ struct SceneTextureLevels {
 
 // The levels a device loads: every image whole when that fits `budget` bytes.
 // Otherwise the levels `camera` needs, or without a camera or with the scene's
-// textureStreaming off, whole images, the largest halved until they fit.
+// textureStreaming off, whole images, the largest halved until they fit. `kept`:
+// the scene's plan, made or replaced as needed, and empty where none is.
 PRISM_INTERNAL_API SceneTextureLevels ChooseTextureLevels(
     SceneManager& scene, std::vector<std::shared_ptr<const prism::TextureResource>> const& images,
-    DeviceImages const& device, PlanCamera const* camera, uint64_t budget);
+    DeviceImages const& device, PlanCamera const* camera, uint64_t budget,
+    std::shared_ptr<ScenePlan>* kept = nullptr);
 
 } // namespace prism::device::gpu

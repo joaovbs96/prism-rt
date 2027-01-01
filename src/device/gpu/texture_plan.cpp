@@ -43,6 +43,7 @@ struct Lookup {
 struct Slots {
     std::vector<std::vector<Lookup>> materials;
     std::vector<std::vector<uint32_t>> images; // per slot
+    std::vector<uint32_t> sides;               // per slot: the smaller side of its images
 };
 
 Slots MakeSlots(TexturePlanInput const& input)
@@ -81,6 +82,7 @@ Slots MakeSlots(TexturePlanInput const& input)
                 if (lookup.slots[cell] == kNoSlot) {
                     lookup.slots[cell] = uint32_t(result.images.size());
                     result.images.emplace_back();
+                    result.sides.push_back(std::min(lookup.width, lookup.height));
                 }
                 result.images[lookup.slots[cell]].push_back(member->image);
             }
@@ -126,10 +128,247 @@ float TriangleDistance(Float3 const& p, Float3 const& a, Float3 const& b, Float3
     return (ap - ab * (vb / sum) - ac * (vc / sum)).length();
 }
 
+// TexelDensity of a lookup, from the steps of its coordinates.
+float LookupDensity(Lookup const& lookup, bool reference, std::array<double, 3> const& gram,
+                    std::array<double, 2> const& st1, std::array<double, 2> const& st2)
+{
+    const double w = reference ? std::min(lookup.width, lookup.height) : lookup.width;
+    const double h = reference ? w : lookup.height;
+    return TexelDensity(gram, {st1[0] * w, st1[1] * h}, {st2[0] * w, st2[1] * h},
+                        reference ? TexelRule::Reference : TexelRule::Sampler);
+}
+
+// Calls found(slot, density) for each slot a triangle reads. `gram`: of its edges
+// from the first corner.
+template <class Found>
+void ForEachSlot(std::vector<Lookup> const& lookups, bool reference, std::array<double, 3> const& gram,
+                 std::array<Float2, 3> const& uv, Found&& found)
+{
+    for (Lookup const& lookup : lookups) {
+        float s[3], t[3];
+        for (size_t k = 0; k < 3; ++k) {
+            s[k] = lookup.map[0] * uv[k].u() + lookup.map[1] * uv[k].v() + lookup.map[2];
+            t[k] = lookup.map[3] * uv[k].u() + lookup.map[4] * uv[k].v() + lookup.map[5];
+        }
+        const float density = LookupDensity(lookup, reference, gram, {s[1] - s[0], t[1] - t[0]}, {s[2] - s[0], t[2] - t[0]});
+        if (!(density > 0.0f)) continue; // one texel all over: any level serves
+        if (!lookup.tiled) {
+            found(lookup.slots[0], density);
+            continue;
+        }
+        const auto range = [](float const* x, int first, int count) {
+            const float low = std::min({x[0], x[1], x[2]}) + kTileEdge;
+            const float high = std::max({x[0], x[1], x[2]}) - kTileEdge;
+            const float limit = float(first + count);
+            const int from = int(std::floor(std::clamp(low, float(first), limit)));
+            const int to = int(std::floor(std::clamp(std::max(low, high), float(first) - 1.0f, limit - 0.5f)));
+            return std::pair{from - first, to - first};
+        };
+        const auto [u0, u1] = range(s, lookup.firstU, lookup.countU);
+        const auto [v0, v1] = range(t, lookup.firstV, lookup.countV);
+        for (int v = v0; v <= v1 && v < lookup.countV; ++v)
+            for (int u = u0; u <= u1 && u < lookup.countU; ++u)
+                if (const uint32_t slot = lookup.slots[size_t(v) * size_t(lookup.countU) + size_t(u)]; slot != kNoSlot)
+                    found(slot, density);
+    }
+}
+
+struct Triangle {
+    Float3 a, b, c;
+    std::array<double, 3> gram{};
+    double area = 0.0;
+    std::array<Float2, 3> uv{Float2(0, 0), Float2(0, 0), Float2(0, 0)};
+};
+
+// False without texture coordinates, and for a triangle that no ray hits.
+template <class Place>
+bool GetTriangle(PlanGeometry const& geometry, size_t primitive, Place&& place, Triangle& result)
+{
+    unsigned const* index = geometry.indices + 3 * primitive;
+    if (!geometry.texcoords || index[0] >= geometry.vertices || index[1] >= geometry.vertices ||
+        index[2] >= geometry.vertices) return false;
+    result.a = place(geometry.positions[index[0]]);
+    result.b = place(geometry.positions[index[1]]);
+    result.c = place(geometry.positions[index[2]]);
+    const Float3 e1 = result.b - result.a, e2 = result.c - result.a;
+    result.gram = {dot(e1, e1), dot(e1, e2), dot(e2, e2)};
+    const double determinant = result.gram[0] * result.gram[2] - result.gram[1] * result.gram[1];
+    if (!(determinant > 0.0) || !std::isfinite(determinant)) return false;
+    result.area = 0.5 * std::sqrt(determinant);
+    for (size_t k = 0; k < 3; ++k) result.uv[k] = geometry.texcoords[index[k]];
+    return true;
+}
+
+// A sphere's coordinates go once around it and from pole to pole; a step in
+// u is longest at the equator, where the image is seen the finest.
+template <class Found>
+void ForEachSphereSlot(std::vector<Lookup> const& lookups, bool reference, float radius, Found&& found)
+{
+    const double around = 2.0 * 3.14159265358979323846 * radius, down = 0.5 * around;
+    for (Lookup const& lookup : lookups) {
+        const float density = LookupDensity(lookup, reference, {around * around, 0.0, down * down},
+                                            {lookup.map[0], lookup.map[3]}, {lookup.map[1], lookup.map[4]});
+        if (!(density > 0.0f)) continue;
+        for (uint32_t slot : lookup.slots)
+            if (slot != kNoSlot) found(slot, density);
+    }
+}
+
+// Primitives of a cluster.
+constexpr size_t kClusterPrimitives = 64;
+// A cluster counts as a whole from this many times its radius on.
+constexpr float kClusterDistance = 32.0f;
+constexpr float kDensitySteps = 16.0f; // per level
+
+// The surface of a cluster that shows the images of a slot at nearly one density.
+struct Part {
+    uint32_t slot = 0;
+    int step = 0;         // of the density's logarithm
+    float density = 0.0f; // the lowest
+    float area = 0.0f;
+};
+
+struct Cluster {
+    Float3 centre{0.0f};
+    float radius = 0.0f;
+    size_t begin = 0, end = 0; // primitives
+    std::vector<Part> parts;
+};
+
+// A geometry with its materials.
+struct Surface {
+    Cluster all;
+    std::vector<Cluster> clusters; // empty: too few primitives for more than one
+};
+
+void Merge(std::vector<Part>& parts)
+{
+    std::sort(parts.begin(), parts.end(), [](Part const& a, Part const& b) {
+        return std::tie(a.slot, a.step, a.density, a.area) < std::tie(b.slot, b.step, b.density, b.area);
+    });
+    size_t kept = 0;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (kept > 0 && parts[kept - 1].slot == parts[i].slot && parts[kept - 1].step == parts[i].step)
+            parts[kept - 1].area += parts[i].area; // the first has the lowest density
+        else
+            parts[kept++] = parts[i];
+    }
+    parts.resize(kept);
+    parts.shrink_to_fit();
+}
+
+struct Bounds {
+    Float3 low{std::numeric_limits<float>::max()}, high{std::numeric_limits<float>::lowest()};
+    void add(Float3 const& p)
+    {
+        low = Float3(std::min(low.x(), p.x()), std::min(low.y(), p.y()), std::min(low.z(), p.z()));
+        high = Float3(std::max(high.x(), p.x()), std::max(high.y(), p.y()), std::max(high.z(), p.z()));
+    }
+    void set(Cluster& cluster) const
+    {
+        if (!(low.x() <= high.x())) return;
+        cluster.centre = 0.5f * (low + high);
+        cluster.radius = 0.5f * (high - low).length();
+    }
+};
+
+Cluster MakeCluster(TexturePlanInput const& input, Slots const& slots, PlanInstance const& instance, size_t begin,
+                    size_t end)
+{
+    PlanGeometry const& geometry = input.geometries[instance.geometry];
+    Cluster cluster;
+    cluster.begin = begin;
+    cluster.end = end;
+    Bounds bounds;
+    const auto same = [](Float3 const& p) { return p; };
+    for (size_t primitive = begin; primitive < end; ++primitive) {
+        const uint32_t material = instance.materials ? instance.materials[primitive] : instance.material;
+        if (material >= slots.materials.size() || slots.materials[material].empty()) continue;
+        float area = 0.0f;
+        const auto found = [&](uint32_t slot, float density) {
+            cluster.parts.push_back({slot, int(std::floor(std::log2(density) * kDensitySteps)), density, area});
+        };
+        if (geometry.spheres.empty()) {
+            Triangle triangle;
+            if (!GetTriangle(geometry, primitive, same, triangle)) continue;
+            area = float(triangle.area);
+            for (Float3 const& p : {triangle.a, triangle.b, triangle.c}) bounds.add(p);
+            ForEachSlot(slots.materials[material], input.referenceFilter, triangle.gram, triangle.uv, found);
+        } else {
+            PlanSphere const& sphere = geometry.spheres[primitive];
+            const float radius = std::abs(sphere.radius);
+            if (!(radius > 0.0f) || !std::isfinite(radius)) continue;
+            area = 3.14159265f * radius * radius;
+            bounds.add(sphere.center - Float3(radius));
+            bounds.add(sphere.center + Float3(radius));
+            ForEachSphereSlot(slots.materials[material], input.referenceFilter, radius, found);
+        }
+    }
+    bounds.set(cluster);
+    Merge(cluster.parts);
+    return cluster;
+}
+
+Surface MakeSurface(TexturePlanInput const& input, Slots const& slots, PlanInstance const& instance)
+{
+    Surface surface;
+    const size_t primitives = input.geometries[instance.geometry].primitives();
+    if (primitives <= kClusterPrimitives) {
+        surface.all = MakeCluster(input, slots, instance, 0, primitives);
+        return surface;
+    }
+    surface.clusters.resize((primitives + kClusterPrimitives - 1) / kClusterPrimitives);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, surface.clusters.size(), 16), [&](tbb::blocked_range<size_t> const& some) {
+        for (size_t c = some.begin(); c != some.end(); ++c)
+            surface.clusters[c] = MakeCluster(input, slots, instance, c * kClusterPrimitives,
+                                              std::min(primitives, (c + 1) * kClusterPrimitives));
+    });
+    surface.all.end = primitives;
+    std::erase_if(surface.clusters, [](Cluster const& cluster) { return cluster.parts.empty(); });
+    Bounds bounds;
+    for (Cluster const& cluster : surface.clusters) {
+        bounds.add(cluster.centre - Float3(cluster.radius));
+        bounds.add(cluster.centre + Float3(cluster.radius));
+        surface.all.parts.insert(surface.all.parts.end(), cluster.parts.begin(), cluster.parts.end());
+    }
+    bounds.set(surface.all);
+    Merge(surface.all.parts);
+    return surface;
+}
+
 class Measure {
 public:
     Measure(TexturePlanInput const& input, PlanCamera const& camera, Slots const& slots)
         : m_input(input), m_camera(camera), m_slots(slots) {}
+
+    // An instance's transform: the most it stretches a length, and an area on average.
+    struct Placed {
+        PlanInstance const& instance;
+        float scale;
+        double area;
+        explicit Placed(PlanInstance const& placed) : instance(placed), scale(LargestScale(placed.toWorld)), area(0.0)
+        {
+            std::array<float, 12> const& m = placed.toWorld;
+            const Float3 x(m[0], m[4], m[8]), y(m[1], m[5], m[9]), z(m[2], m[6], m[10]);
+            const Float3 xy = cross(x, y), yz = cross(y, z), zx = cross(z, x);
+            area = std::sqrt((dot(xy, xy) + dot(yz, yz) + dot(zx, zx)) / 3.0f);
+        }
+    };
+
+    // Counts a cluster as a whole; false when it is too near for that.
+    bool cluster(Cluster const& cluster, Placed const& placed, std::vector<Need>& needs) const
+    {
+        if (cluster.parts.empty()) return true;
+        const Float3 centre = TransformPoint(placed.instance.toWorld, cluster.centre);
+        const float radius = cluster.radius * placed.scale;
+        if (!(radius > 0.0f) || !std::isfinite(radius)) return false;
+        const float distance = nearest([&](Float3 const& p) { return (p - centre).length(); });
+        if (!(distance - m_camera.reach - m_input.mediaReach >= kClusterDistance * radius)) return false;
+        const float footprint = width(distance - radius) / placed.scale;
+        for (Part const& part : cluster.parts)
+            add(part.slot, footprint * part.density, importance(centre, radius, part.area * placed.area), needs);
+        return true;
+    }
 
     void primitives(PlanInstance const& instance, size_t begin, size_t end, std::vector<Need>& needs) const
     {
@@ -162,92 +401,44 @@ private:
         return uint64_t(std::min(angle * kImportanceUnit, 1e12)) + 1;
     }
 
-    void add(Lookup const& lookup, uint32_t slot, float texels, uint64_t importance, std::vector<Need>& needs) const
+    void add(uint32_t slot, float texels, uint64_t importance, std::vector<Need>& needs) const
     {
-        if (slot == kNoSlot) return;
-        const uint32_t level = m_input.referenceFilter
-            ? ReferenceLevel(texels, std::min(lookup.width, lookup.height), Need::kLevels)
-            : FootprintLevel(texels, 1.0f, Need::kLevels);
+        const uint32_t level = m_input.referenceFilter ? ReferenceLevel(texels, m_slots.sides[slot], Need::kLevels)
+                                                       : FootprintLevel(texels, 1.0f, Need::kLevels);
         needs[slot].importance[level] += importance;
-    }
-
-    // TexelDensity of a lookup, from the steps of its coordinates.
-    float density(Lookup const& lookup, std::array<double, 3> const& gram, std::array<double, 2> const& st1,
-                  std::array<double, 2> const& st2) const
-    {
-        const bool reference = m_input.referenceFilter;
-        const double w = reference ? std::min(lookup.width, lookup.height) : lookup.width;
-        const double h = reference ? w : lookup.height;
-        return TexelDensity(gram, {st1[0] * w, st1[1] * h}, {st2[0] * w, st2[1] * h},
-                            reference ? TexelRule::Reference : TexelRule::Sampler);
     }
 
     void triangle(PlanGeometry const& geometry, PlanInstance const& instance, size_t primitive,
                   std::vector<Lookup> const& lookups, std::vector<Need>& needs) const
     {
-        unsigned const* index = geometry.indices + 3 * primitive;
-        if (!geometry.texcoords || index[0] >= geometry.vertices || index[1] >= geometry.vertices ||
-            index[2] >= geometry.vertices) return;
-        const Float3 a = TransformPoint(instance.toWorld, geometry.positions[index[0]]);
-        const Float3 b = TransformPoint(instance.toWorld, geometry.positions[index[1]]);
-        const Float3 c = TransformPoint(instance.toWorld, geometry.positions[index[2]]);
-        const Float3 e1 = b - a, e2 = c - a;
-        const std::array<double, 3> gram{dot(e1, e1), dot(e1, e2), dot(e2, e2)};
-        const double determinant = gram[0] * gram[2] - gram[1] * gram[1];
-        if (!(determinant > 0.0) || !std::isfinite(determinant)) return; // no ray hits it
+        Triangle triangle;
+        if (!GetTriangle(geometry, primitive, [&](Float3 const& p) { return TransformPoint(instance.toWorld, p); },
+                         triangle)) return;
+        auto const& [a, b, c, gram, area, uv] = triangle;
         const Float3 centre = (a + b + c) / 3.0f;
         const float radius = std::max({(a - centre).length(), (b - centre).length(), (c - centre).length()});
-        const uint64_t weight = importance(centre, radius, 0.5 * std::sqrt(determinant));
-        const Float2 uv[3] = {geometry.texcoords[index[0]], geometry.texcoords[index[1]], geometry.texcoords[index[2]]};
+        const uint64_t weight = importance(centre, radius, area);
         float narrowest = -1.0f; // the footprint, found when a slot asks for it
-        for (Lookup const& lookup : lookups) {
-            float s[3], t[3];
-            for (int k = 0; k < 3; ++k) {
-                s[k] = lookup.map[0] * uv[k].u() + lookup.map[1] * uv[k].v() + lookup.map[2];
-                t[k] = lookup.map[3] * uv[k].u() + lookup.map[4] * uv[k].v() + lookup.map[5];
-            }
-            const float shown = density(lookup, gram, {s[1] - s[0], t[1] - t[0]}, {s[2] - s[0], t[2] - t[0]});
-            if (!(shown > 0.0f)) continue; // one texel all over: any level serves
-            if (narrowest < 0.0f) narrowest = width(nearest([&](Float3 const& p) { return TriangleDistance(p, a, b, c); }));
-            const float texels = narrowest * shown;
-            if (!lookup.tiled) {
-                add(lookup, lookup.slots[0], texels, weight, needs);
-                continue;
-            }
-            const auto range = [](float const* x, int first, int count) {
-                const float low = std::min({x[0], x[1], x[2]}) + kTileEdge;
-                const float high = std::max({x[0], x[1], x[2]}) - kTileEdge;
-                const float limit = float(first + count);
-                const int from = int(std::floor(std::clamp(low, float(first), limit)));
-                const int to = int(std::floor(std::clamp(std::max(low, high), float(first) - 1.0f, limit - 0.5f)));
-                return std::pair{from - first, to - first};
-            };
-            const auto [u0, u1] = range(s, lookup.firstU, lookup.countU);
-            const auto [v0, v1] = range(t, lookup.firstV, lookup.countV);
-            for (int v = v0; v <= v1 && v < lookup.countV; ++v)
-                for (int u = u0; u <= u1 && u < lookup.countU; ++u)
-                    add(lookup, lookup.slots[size_t(v) * size_t(lookup.countU) + size_t(u)], texels, weight, needs);
-        }
+        ForEachSlot(lookups, m_input.referenceFilter, gram, uv, [&](uint32_t slot, float density) {
+            if (narrowest < 0.0f)
+                narrowest = width(nearest([&](Float3 const& p) {
+                    return TriangleDistance(p, triangle.a, triangle.b, triangle.c);
+                }));
+            add(slot, narrowest * density, weight, needs);
+        });
     }
 
-    // A sphere's coordinates go once around it and from pole to pole; a step in
-    // u is longest at the equator, where the image is seen the finest.
     void sphere(PlanSphere const& sphere, PlanInstance const& instance, std::vector<Lookup> const& lookups,
                 std::vector<Need>& needs) const
     {
         const Float3 centre = TransformPoint(instance.toWorld, sphere.center);
         const float radius = std::abs(sphere.radius) * LargestScale(instance.toWorld);
         if (!(radius > 0.0f) || !std::isfinite(radius)) return;
-        const double around = 2.0 * 3.14159265358979323846 * radius, down = 0.5 * around;
         const float footprint =
             width(nearest([&](Float3 const& p) { return std::max(0.0f, (p - centre).length() - radius); }));
         const uint64_t weight = importance(centre, radius, 3.14159265358979323846 * radius * radius);
-        for (Lookup const& lookup : lookups) {
-            const float shown = density(lookup, {around * around, 0.0, down * down}, {lookup.map[0], lookup.map[3]},
-                                        {lookup.map[1], lookup.map[4]});
-            if (shown > 0.0f)
-                for (uint32_t slot : lookup.slots) add(lookup, slot, footprint * shown, weight, needs);
-        }
+        ForEachSphereSlot(lookups, m_input.referenceFilter, radius,
+                          [&](uint32_t slot, float density) { add(slot, footprint * density, weight, needs); });
     }
 
     template <class Distance>
@@ -389,37 +580,84 @@ uint32_t ReferenceLevel(float texels, uint32_t side, uint32_t levels)
     return level;
 }
 
-std::vector<ImageNeed> ImageNeeds(TexturePlanInput const& input, PlanCamera const& camera,
-                                  Negligible const& negligible)
+struct PlanSurfaces::Data {
+    TexturePlanInput const& input;
+    Slots slots;
+    std::vector<Surface> surfaces;
+    std::vector<std::pair<uint32_t, uint32_t>> instances; // that read images: index, surface
+};
+
+PlanSurfaces::PlanSurfaces(TexturePlanInput const& input) : m_data(new Data{input, MakeSlots(input), {}, {}})
 {
-    const Slots slots = MakeSlots(input);
-    // Ranges of primitives, so that one large mesh is shared between threads too.
-    constexpr size_t kRange = 8192;
-    struct Range {
-        uint32_t instance = 0;
-        size_t begin = 0, end = 0;
-    };
-    std::vector<Range> ranges;
+    Data& data = *m_data;
+    std::map<std::tuple<uint32_t, uint32_t, uint32_t const*>, uint32_t> known;
+    std::vector<PlanInstance const*> first; // per surface: an instance that has it
     for (size_t i = 0; i < input.instances.size(); ++i) {
         PlanInstance const& instance = input.instances[i];
         if (instance.geometry >= input.geometries.size()) continue;
         if (!instance.materials &&
-            (instance.material >= slots.materials.size() || slots.materials[instance.material].empty())) continue;
-        const size_t primitives = input.geometries[instance.geometry].primitives();
-        for (size_t begin = 0; begin < primitives; begin += kRange)
-            ranges.push_back({uint32_t(i), begin, std::min(primitives, begin + kRange)});
+            (instance.material >= data.slots.materials.size() || data.slots.materials[instance.material].empty())) continue;
+        const auto key = std::tuple{instance.geometry, instance.materials ? 0u : instance.material, instance.materials};
+        const auto [found, added] = known.emplace(key, uint32_t(first.size()));
+        if (added) first.push_back(&instance);
+        data.instances.emplace_back(uint32_t(i), found->second);
     }
+    data.surfaces.resize(first.size());
+    tbb::parallel_for(size_t(0), first.size(),
+                      [&](size_t s) { data.surfaces[s] = MakeSurface(input, data.slots, *first[s]); });
+}
+
+PlanSurfaces::~PlanSurfaces() = default;
+
+std::vector<ImageNeed> ImageNeeds(TexturePlanInput const& input, PlanCamera const& camera,
+                                  Negligible const& negligible)
+{
+    return PlanSurfaces(input).needs(camera, negligible);
+}
+
+std::vector<ImageNeed> PlanSurfaces::needs(PlanCamera const& camera, Negligible const& negligible, bool exact) const
+{
+    TexturePlanInput const& input = m_data->input;
+    Slots const& slots = m_data->slots;
     const Measure measure(input, camera, slots);
+    // Integer sums do not depend on the threads.
     tbb::enumerable_thread_specific<std::vector<Need>> perThread(slots.images.size());
+    // Instances too near to count as a whole, in ranges of their clusters, so that
+    // one large mesh is shared between threads too.
+    constexpr size_t kRange = 128;
+    struct Range {
+        size_t instance = 0, begin = 0, end = 0;
+    };
+    tbb::enumerable_thread_specific<std::vector<Range>> near;
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, m_data->instances.size(), 64), [&](tbb::blocked_range<size_t> const& some) {
+        std::vector<Need>& needs = perThread.local();
+        for (size_t i = some.begin(); i != some.end(); ++i) {
+            auto const& [index, surface] = m_data->instances[i];
+            PlanInstance const& instance = input.instances[index];
+            Surface const& shown = m_data->surfaces[surface];
+            if (!exact && measure.cluster(shown.all, Measure::Placed(instance), needs)) continue;
+            if (shown.clusters.empty()) measure.primitives(instance, shown.all.begin, shown.all.end, needs);
+            for (size_t begin = 0; begin < shown.clusters.size(); begin += kRange)
+                near.local().push_back({i, begin, std::min(shown.clusters.size(), begin + kRange)});
+        }
+    });
+    std::vector<Range> ranges;
+    for (std::vector<Range> const& some : near) ranges.insert(ranges.end(), some.begin(), some.end());
     tbb::parallel_for(tbb::blocked_range<size_t>(0, ranges.size(), 1), [&](tbb::blocked_range<size_t> const& some) {
         std::vector<Need>& needs = perThread.local();
-        for (size_t r = some.begin(); r != some.end(); ++r)
-            measure.primitives(input.instances[ranges[r].instance], ranges[r].begin, ranges[r].end, needs);
+        for (size_t r = some.begin(); r != some.end(); ++r) {
+            auto const& [index, surface] = m_data->instances[ranges[r].instance];
+            const Measure::Placed placed(input.instances[index]);
+            for (size_t c = ranges[r].begin; c < ranges[r].end; ++c) {
+                Cluster const& cluster = m_data->surfaces[surface].clusters[c];
+                if (exact || !measure.cluster(cluster, placed, needs))
+                    measure.primitives(placed.instance, cluster.begin, cluster.end, needs);
+            }
+        }
     });
     // What a pixel covers, as Measure::importance counts it.
     const double side = camera.orthographic ? camera.pixelWidth : camera.pixelAngle;
     const double pixels = negligible.pixels * side * side * kImportanceUnit;
-    // Integer sums do not depend on the threads.
     // The limits hold for an image, whatever number of materials and maps read it.
     std::vector<Need> perImage(input.images.size());
     for (std::vector<Need> const& part : perThread)

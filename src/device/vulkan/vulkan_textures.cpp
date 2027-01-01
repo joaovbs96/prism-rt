@@ -709,7 +709,8 @@ bool VulkanDevice::Impl::uploadImages(SceneManager& scene, bool* changed, std::s
     }
     const auto planStart = Clock::now();
     const gpu::SceneTextureLevels levels =
-        gpu::ChooseTextureLevels(scene, d.images, stored, viewCamera ? &*viewCamera : nullptr, textureBudget);
+        gpu::ChooseTextureLevels(scene, d.images, stored, viewCamera ? &*viewCamera : nullptr, textureBudget,
+                                 &scenePlan);
     const double planSeconds = SecondsSince(planStart);
     viewChosen = true;
     viewPlanned = levels.planned;

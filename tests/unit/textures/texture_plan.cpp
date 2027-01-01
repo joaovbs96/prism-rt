@@ -438,6 +438,68 @@ int main()
         }
     }
 
+    // Clusters of primitives that are far for their size count as a whole: never
+    // coarser than one by one, and almost never finer.
+    {
+        // A wavy sheet of 7200 triangles whose coordinates get denser along it.
+        Quad sheet(1.0f);
+        sheet.positions.clear();
+        sheet.uvs.clear();
+        sheet.indices.clear();
+        constexpr unsigned kSide = 60;
+        for (unsigned y = 0; y <= kSide; ++y)
+            for (unsigned x = 0; x <= kSide; ++x) {
+                const float u = float(x) / kSide, v = float(y) / kSide;
+                sheet.positions.push_back(Float3(u - 0.5f, v - 0.5f, 0.05f * std::sin(20.0f * u)));
+                sheet.uvs.push_back(Float2(u * (1.0f + u), v));
+                if (x == kSide || y == kSide) continue;
+                const unsigned i = y * (kSide + 1) + x;
+                for (unsigned corner : {i, i + 1, i + kSide + 2, i, i + kSide + 2, i + kSide + 1}) sheet.indices.push_back(corner);
+            }
+        TexturePlanInput many;
+        many.geometries = {sheet.geometry(), {}};
+        for (int i = 0; i < 200; ++i)
+            many.geometries[1].spheres.push_back({Float3(0.01f * float(i % 10), 0.01f * float(i / 10), 0.0f), 0.004f});
+        many.materials = {{{PlanLookup{0}, PlanLookup{1, {3, 0, 0, 0, 3, 0}}}}, {{PlanLookup{2}}}};
+        many.images = {Square(4096), Picture(2048, 1024), Square(1024)};
+        for (int i = 0; i < 300; ++i) {
+            PlanInstance instance = At(float(i % 9) - 4.0f, float(i % 7) - 3.0f, -1.0f - 0.2f * float(i), uint32_t(i % 4 == 3),
+                                       uint32_t(i % 4 == 3));
+            const float scale = 0.2f + 0.1f * float(i % 13);
+            instance.toWorld[0] = scale;
+            instance.toWorld[5] = i % 5 == 0 ? 0.5f * scale : scale;
+            instance.toWorld[10] = scale;
+            many.instances.push_back(instance);
+        }
+        const PlanSurfaces surfaces(many);
+        int views = 0, finer = 0;
+        for (const bool reference : {false, true}) {
+            TexturePlanInput other = many;
+            other.referenceFilter = reference;
+            const PlanSurfaces filtered(other);
+            for (float z = 0.0f; z < 400.0f; z = 1.1f * z + 0.3f) {
+                PlanCamera camera = Pinhole(1.0f / 1500.0f);
+                camera.positions = {Float3(0.0f, 0.0f, z)};
+                const std::vector<ImageNeed> exact = filtered.needs(camera, {}, true), together = filtered.needs(camera);
+                if (!reference) {
+                    const std::vector<ImageNeed> again = surfaces.needs(camera), alone = ImageNeeds(many, camera);
+                    for (size_t i = 0; i < again.size(); ++i)
+                        check(again[i].level == alone[i].level && again[i].importance == alone[i].importance &&
+                                  again[i].level == together[i].level, "surfaces that serve several views");
+                }
+                for (size_t i = 0; i < exact.size(); ++i) {
+                    check(together[i].level <= exact[i].level, "a cluster is never coarser than its primitives");
+                    check(together[i].level + 1 >= exact[i].level, "a cluster is a level finer at most");
+                    check(Near(float(together[i].importance), float(exact[i].importance), 0.1f), "a cluster's importance");
+                    ++views;
+                    finer += together[i].level < exact[i].level ? 1 : 0;
+                }
+            }
+        }
+        check(views > 300 && finer * 8 < views, "clusters ask for finer levels in " + std::to_string(finer) + " of " +
+              std::to_string(views) + " cases");
+    }
+
     if (failures == 0) std::cout << "texture plan: all checks passed\n";
     return failures == 0 ? 0 : 1;
 }

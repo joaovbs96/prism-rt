@@ -27,6 +27,8 @@ struct Layer;
 namespace prism::device::gpu {
 
 // Bytes of a render buffer (GpuRenderDevice::DownloadRenderBuffer).
+class ScenePlan;
+
 struct ByteRange {
     size_t offset = 0, bytes = 0;
 };
@@ -57,6 +59,7 @@ protected:
         bool planned = false;             // the levels depend on the camera
         uint64_t state = 0;               // SceneManager::state they were chosen for
         SceneManager const* scene = nullptr; // the view's (its state may be 0: unnamed)
+        std::shared_ptr<ScenePlan> plan;  // what the views of one scene share (ChooseTextureLevels)
 
         // The device holds the levels chosen for the scene at `sceneState`.
         void Loaded(uint64_t sceneState, bool fromCamera)
