@@ -445,6 +445,7 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     // Their wrap modes, before capture for the same reason.
     prism::materialx::ApplyPreviewTextureWrapModes(netInterface,
         [&](const VtValue& file) { return header(file).wrapModes; });
+    prism::materialx::ApplyPreviewTextureCoordinates(netInterface);
     result.network = CaptureNetwork(netInterface, contextName, materialPath);
     const bool backSurface = RequestsBackSurface(primDataSource);
     if (backSurface) {

@@ -4609,6 +4609,14 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         "normal:68,4,92,28:0.85" "normal_value:100,4,124,28:0.85")
 endif()
 
+# A UsdUVTexture without texture coordinates: one point of its image,
+# and the whole image for a node of the MaterialX type.
+if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+    prism_add_region_fixture(texture_coordinates_default 96 32
+        "usd:4,4,28,28:0.4417" "authored:36,4,60,28:0.6365" "materialx_upper_left:68,4,76,12:0.7782"
+        "materialx_lower_right:84,20,92,28:0.2999")
+endif()
+
 # Texture filtering of sRGB images: one-texel black and white stripes seen 16
 # texels to a pixel average to 0.5 linear only when the texels are decoded
 # before the mips and bilinear taps average them (0.214 otherwise), and stay
