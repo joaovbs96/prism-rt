@@ -191,6 +191,7 @@ struct PassRequest {
     const uint8_t* activePixels = nullptr;
     // Trace one color sample per pixel; false traces only primary hits.
     bool traceColor = true;
+    bool repeatable = false; // as PrepareView's
     // Resolve pixel-center primary hits (deterministic geometric outputs).
     bool tracePrimary = false;
     // Persistent per-pixel RNG states; initialized by the device on sample 0.

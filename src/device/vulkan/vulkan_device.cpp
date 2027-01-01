@@ -1750,6 +1750,7 @@ void VulkanDevice::RenderPass(SceneManager& scene, PassRequest const& request)
 {
     m_restartAccumulation.store(false);
     const bool traces = request.traceColor || (request.tracePrimary && request.resolvePrimary);
+    if (request.traceColor) SetRequestView(scene, request);
     if (traces && RendersOnCpu(scene)) return m_cpu.RenderPass(scene, request);
     if (request.traceColor) TakeBackgroundKernel();
     const bool lostBefore = m_impl->lost.load();
@@ -1774,6 +1775,7 @@ bool VulkanDevice::KeepsPreviews() const
 
 bool VulkanDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)
 {
+    SetRequestView(scene, request);
     if (request.card && RendersOnCpu(scene)) {
         request.card->reason = "the scene renders on the CPU";
         request.card->refused = true;
@@ -1867,7 +1869,7 @@ bool VulkanDevice::PrepareScene(SceneManager& scene, std::string* error)
     m_impl->viewChosen = false;
     if (!m_impl->ensureScene(scene, error)) return false;
     // Not after a move of instances alone: the view is then prepared again at rest.
-    if (m_impl->viewChosen) m_textureView.Loaded(scene.state, m_impl->viewPlanned);
+    if (m_impl->viewChosen) m_textureView.Loaded(scene, m_impl->viewPlanned);
     return true;
 }
 bool VulkanDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer, double time,

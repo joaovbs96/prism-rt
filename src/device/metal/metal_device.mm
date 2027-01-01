@@ -1578,7 +1578,7 @@ bool MetalDevice::Impl::uploadImages(SceneManager& scene, bool prepared, std::st
                                      levels.planned ? ", levels for the view" : "");
         }
     }
-    view->Loaded(scene.state, levels.planned);
+    view->Loaded(scene, levels.planned);
     std::lock_guard lock(streamingMutex);
     streaming.active = levels.planned;
     streaming.budgetBytes = budget;
@@ -3616,6 +3616,7 @@ void MetalDevice::RenderPass(SceneManager& scene, PassRequest const& request)
 {
     m_restartAccumulation.store(false);
     const bool traces = request.traceColor || (request.tracePrimary && request.resolvePrimary);
+    if (request.traceColor) SetRequestView(scene, request);
     if (traces && RendersOnCpu(scene)) return m_cpu->RenderPass(scene, request);
     const bool lostBefore = m_impl->lost.load();
     try {
@@ -3654,6 +3655,7 @@ bool MetalDevice::RenderPreview(SceneManager& scene, PreviewRequest const& reque
         request.card->refused = true;
         return false;
     };
+    SetRequestView(scene, request);
     if (RendersOnCpu(scene)) return onCpu();
     const bool lostBefore = m_impl->lost.load();
     bool rendered = false;
