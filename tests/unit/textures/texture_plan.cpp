@@ -340,6 +340,7 @@ int main()
     // nothing while it is a negligible part of the image's surface: under a
     // thousandth of it and under kNegligiblePixels.
     {
+        static_assert(kNegligiblePixels == 4.0, "a visible patch of a picture: a change shows in renders");
         const Quad large(2.0f);
         const float unit = std::sqrt(float(kNegligiblePixels) / 64.0f);
         Quad sliver(0.01f * unit); // a third of them

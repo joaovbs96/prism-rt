@@ -339,7 +339,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     device::RenderDevice *activeDevice = renderDevice.get();
     bool previewingGpu = false;
     if (hasColor || hasGeometric) {
-        if (!m_preparedView) m_preparedView = run.view;
+        // An edited scene keeps the textures of the view that rested last while the
+        // camera moves; a final image's are of its own view.
+        if (!m_preparedView || run.view.textures == device::ViewTextures::Final) m_preparedView = run.view;
         const PreparationOutcome outcome = PrepareOrPreview(renderDevice, run.scene, settings, target);
         if (outcome == PreparationOutcome::Stopped) return Outcome::Stopped;
         if (outcome == PreparationOutcome::Preview) {

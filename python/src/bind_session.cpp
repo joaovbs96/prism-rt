@@ -81,7 +81,8 @@ void BindSessionSettings(nb::module_& m)
             "False: the camera sees transparent black instead of the domes, which still light the scene.")
         .rw("nee", &RenderSettings::nee, "Settings of the light sampling (NeeSettings).")
         .rw("texture_streaming", &RenderSettings::textureStreaming,
-            "GPU devices load only the mip levels that shading asks for; False: whole textures.")
+            "GPU devices load only the mip levels that the camera needs of large textures; False: whole textures, or "
+            "halved ones where they do not fit.")
         .rw("texture_size_limit", &RenderSettings::textureSizeLimit,
             "The most texels on the larger side of a material's textures, on every device; 0: no limit.")
         .rw("gpu_texture_budget_mib", &RenderSettings::gpuTextureBudgetMiB,

@@ -348,8 +348,8 @@ public:
     // SceneChanged may be called while it runs.
     virtual void Prepare(SceneManager& scene) { (void)scene; }
     // Prepare for the pictures of a camera at rest, of `width` x `height` pixels:
-    // on a device that cannot hold every texture whole it also loads the levels
-    // this view needs (texture_plan.h). They stay, whatever the camera does, until
+    // a device that cannot hold every texture whole, or need not for a Final view,
+    // also loads the levels this view needs (texture_plan.h). They stay, whatever the camera does, until
     // the next call: a moving camera's previews read what is loaded. RenderImage
     // prepares its own view, a Final one.
     // `stop`, asked before each image or batch of images, from any thread: true ends
