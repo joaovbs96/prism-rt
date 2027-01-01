@@ -339,7 +339,7 @@ if(PRISM_ENABLE_VULKAN)
     endif()
     target_sources(prism PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_device.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_textures.cpp"
-                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_streaming.cpp"
+                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_stored_images.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_buffers.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_acceleration.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_dispatch.cpp"

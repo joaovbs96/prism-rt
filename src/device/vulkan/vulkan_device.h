@@ -43,8 +43,6 @@ public:
     void Prepare(SceneManager& scene) override;
     bool AllowInterimLayout(bool allow) override;
     void CancelPreparation() override;
-    bool AccumulationOutdated(SceneManager& scene) override;
-    bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
     TextureStreamingStats TextureStreaming() const override;
     AccelerationStats Acceleration() const override;
     prism::material::PlanCounts MaterialPlan() const override;
@@ -61,12 +59,6 @@ public:
     struct Impl;
 
 protected:
-    void BeginWork(uint32_t mode, int sample) override;
-    bool StreamsTextures() const override;
-    bool SettleResidency() override;
-    void FullFeedback(bool full) override;
-    void KeepFeedback() override;
-    void HoldResidency(int sample) override;
     bool PrepareScene(SceneManager& scene, std::string* error) override;
     bool SetInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer, double time,
                     std::string* error) override;

@@ -49,6 +49,7 @@ set(_prism_gpu_test_patterns
     "^prism_texture_mips_(vulkan_render|vulkan_parity)$"
     "^prism_texture_filtering_(primvar_)?(usd|gltf|raw)_(vulkan|metal)(_8|_16)?_(render|parity|copy|clean)$"
     "^prism_metal_texture_copies_[a-z_]+$"
+    "^prism_vulkan_texture_copies_[a-z0-9]+$"
     "^prism_metal_shader_path_[a-z_]+$"
     "^prism_metal_math_options_[a-z_]+$"
     "^prism_texcoord_sets_(gltf|usd|obj)_(vulkan|metal)_(render|match)$"

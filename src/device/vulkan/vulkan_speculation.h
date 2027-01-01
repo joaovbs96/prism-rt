@@ -38,7 +38,7 @@ struct RaygenPrediction {
 };
 
 PRISM_INTERNAL_API RaygenPrediction PredictRaygen(prism::VaryingEmitterSignal::Outlook const& notes, uint32_t programs,
-                                                  bool media, bool scattering, bool images, bool reorderSupported);
+                                                  bool media, bool scattering, bool minLevel, bool reorderSupported);
 std::string DescribePrediction(RaygenPrediction const& p);
 
 // Callables compiled while the scene's materials still compile: every program
@@ -61,9 +61,10 @@ struct CallableSpeculation {
     // turns it off: the raygen shader then compiles with the scene's pipeline.
     std::shared_ptr<prism::VaryingEmitterSignal> notes;
     bool reorderSupported = false;
+    bool minLevel = false; // the device's sampler takes a finest level (kFeatureMinLevel)
     bool predicting = true;
     std::unordered_set<std::string> digests;
-    bool programMedia = false, programScattering = false, programImages = false;
+    bool programMedia = false, programScattering = false;
     // Programs that sample images (of digests).
     size_t imagePrograms = 0;
     std::optional<RaygenPrediction> predicted;

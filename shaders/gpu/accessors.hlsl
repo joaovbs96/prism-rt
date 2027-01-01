@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "integrator/texture_footprint.h"
+
 GpuFrame gpu_frame() { return frameBuffer()[0]; }
 float3 gpu_position(uint v)
 {
@@ -247,26 +249,14 @@ float4 gpu_image_texel(uint image, int x, int y)
     return imageTexture(image).Load(int3(x, y, 0));
 }
 
-// The finest level a lookup may read, in levels of the image's texture: the one
-// whose texels are as wide as the footprint's short side, or as a sixteenth of
-// its long side, as in the CPU's filter. Without this bound the hardware, which
-// rounds its number of probes along the long side up, reads up to one level finer.
-// The bound depends on the footprint alone, so a lookup gives the same value
-// whichever finer levels are loaded.
+// The finest level a lookup may read, in levels of the image's texture
+// (texture_footprint.h). It depends on the footprint alone, so a lookup gives
+// the same value whichever finer levels are loaded.
 float gpu_image_min_level(uint image, float2 dx, float2 dy)
 {
     const GpuImage img = gpu_image_loaded(image);
     const float2 size = float2(float(img.info.x), float(img.info.y));
-    const float2 x = dx * size;
-    const float2 y = dy * size;
-    const float a = dot(x, x);
-    const float b = 2.0f * dot(x, y);
-    const float c = dot(y, y);
-    // The squared sides of the footprint's ellipse.
-    const float major2 = 0.5f * (a + c + sqrt((a - c) * (a - c) + b * b));
-    const float area = x.x * y.y - x.y * y.x;
-    const float minor2 = major2 > 0.0f ? max(area * area / major2, major2 / 256.0f) : 0.0f;
-    return 0.5f * log2(max(minor2, 1.0f));
+    return textureMinLevel(dx * size, dy * size);
 }
 
 #if !PRISM_FEATURE_MIN_LEVEL
@@ -274,7 +264,12 @@ float gpu_image_min_level(uint image, float2 dx, float2 dy)
 // `minLevel` is the finest level it should read, `sampler` the sampler's index.
 float4 gpu_image_sample_unbounded(uint image, uint sampler, float2 st, float2 dx, float2 dy, float minLevel)
 {
-    return imageTexture(image).SampleGrad(imageSampler(sampler), st, dx, dy);
+    const GpuImage img = gpu_image_loaded(image);
+    const float2 size = float2(float(img.info.x), float(img.info.y));
+    const TextureProbes lookup = textureProbes(dx * size, dy * size, minLevel);
+    if (lookup.probes == 0.0f) return imageTexture(image).SampleGrad(imageSampler(sampler), st, dx, dy);
+    if (lookup.probes < 2.0f) return imageTexture(image).SampleLevel(imageSampler(sampler), st, lookup.level);
+    return imageTexture(image).SampleGrad(imageSampler(sampler), st, lookup.x / size, lookup.y / size);
 }
 #endif
 
