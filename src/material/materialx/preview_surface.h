@@ -134,16 +134,14 @@ inline void DropPreviewDisplacement(PXR_NS::HdMaterialNetworkInterface& net)
         if (!reached.contains(node)) net.DeleteNode(node);
 }
 
-inline bool RewritePreviewSurfaceNetwork(PXR_NS::HdMaterialNetworkInterface& net)
+// Gives the nodes of the UsdPreviewSurface specification, which USD networks name
+// by their own identifiers, the types and outputs of their MaterialX definitions,
+// also under a MaterialX surface. Other nodes stay: `unknown` is then the first
+// that is neither (empty: none). Without `unknown`, a network without such nodes
+// is not touched.
+inline void RewritePreviewNodes(PXR_NS::HdMaterialNetworkInterface& net, const PXR_NS::TfToken& terminalName,
+                                PXR_NS::TfToken* unknown = nullptr)
 {
-    const PXR_NS::TfToken terminalName = SurfaceTerminalName(net);
-    if (terminalName.IsEmpty()) return false;
-    const auto terminal = net.GetTerminalConnection(terminalName);
-    if (!terminal.first ||
-        (net.GetNodeType(terminal.second.upstreamNodeName) != PXR_NS::TfToken("UsdPreviewSurface") &&
-         net.GetNodeType(terminal.second.upstreamNodeName) != PXR_NS::TfToken("ND_UsdPreviewSurface_surfaceshader")))
-        return false;
-
     auto mappedType = [](const PXR_NS::TfToken& type) -> PXR_NS::TfToken {
         const std::string value = type.GetString();
         if (value == "UsdPreviewSurface") return PXR_NS::TfToken("ND_UsdPreviewSurface_surfaceshader");
@@ -184,15 +182,15 @@ inline bool RewritePreviewSurfaceNetwork(PXR_NS::HdMaterialNetworkInterface& net
         return output;
     };
 
-    for (const PXR_NS::TfToken& node : net.GetNodeNames()) {
+    const PXR_NS::TfTokenVector nodes = net.GetNodeNames();
+    if (!unknown && std::none_of(nodes.begin(), nodes.end(), [&](const PXR_NS::TfToken& node) {
+            return !mappedType(net.GetNodeType(node)).IsEmpty();
+        })) return;
+    for (const PXR_NS::TfToken& node : nodes) {
         const PXR_NS::TfToken sourceType = net.GetNodeType(node);
         const PXR_NS::TfToken translated = mappedType(sourceType);
         if (!translated.IsEmpty()) net.SetNodeType(node, translated);
-        else if (sourceType.GetString().rfind("ND_", 0) != 0) {
-            TF_WARN("[Hydra Material] Unsupported node '%s' in UsdPreviewSurface graph",
-                    sourceType.GetText());
-            return false;
-        }
+        else if (unknown && unknown->IsEmpty() && sourceType.GetString().rfind("ND_", 0) != 0) *unknown = sourceType;
 
         for (const PXR_NS::TfToken& input : net.GetNodeInputConnectionNames(node)) {
             auto connections = net.GetNodeInputConnection(node, input);
@@ -205,12 +203,23 @@ inline bool RewritePreviewSurfaceNetwork(PXR_NS::HdMaterialNetworkInterface& net
         }
     }
 
+    const auto terminal = net.GetTerminalConnection(terminalName);
+    if (!terminal.first) return;
     PXR_NS::HdMaterialNetworkInterface::InputConnection translatedTerminal = terminal.second;
     translatedTerminal.upstreamOutputName = mappedOutput(
         net.GetNodeType(translatedTerminal.upstreamNodeName),
         translatedTerminal.upstreamOutputName);
     net.SetTerminalConnection(terminalName, translatedTerminal);
-    return true;
+}
+
+inline bool RewritePreviewSurfaceNetwork(PXR_NS::HdMaterialNetworkInterface& net)
+{
+    if (!IsPreviewSurfaceNetwork(net)) return false;
+    PXR_NS::TfToken unknown;
+    RewritePreviewNodes(net, SurfaceTerminalName(net), &unknown);
+    if (unknown.IsEmpty()) return true;
+    TF_WARN("[Hydra Material] Unsupported node '%s' in UsdPreviewSurface graph", unknown.GetText());
+    return false;
 }
 
 inline bool IsPreviewTextureType(PXR_NS::TfToken const& type)

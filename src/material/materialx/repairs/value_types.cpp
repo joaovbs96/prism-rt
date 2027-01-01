@@ -261,6 +261,11 @@ void FixDeclaredInputTypes(const MaterialX::DocumentPtr& doc, const MaterialX::D
             if (output && output->getType() == from && output->hasNodeName()) {
                 auto adapter = AddAdapter(graph, from, to, output->getNodeName(), output->getNodeName());
                 if (!adapter) continue;
+                // The output of a node with several moves to the adapter's input.
+                if (output->hasOutputString()) {
+                    adapter->getInput("in")->setOutputString(output->getOutputString());
+                    output->removeAttribute(MaterialX::PortElement::OUTPUT_ATTRIBUTE);
+                }
                 output->setNodeName(adapter->getName());
                 output->setType(to);
                 ++tRepairs.connectionTypes;
