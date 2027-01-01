@@ -334,6 +334,24 @@ int RunDependencyUpdateTests() {
                     Read<float>(fixture.color)==expected(-.4f),
                     "A moved copy of a native instance listed as a prototype differs from a fresh scene");
         }
+        {
+            // The displayed scene has a name that lasts until it is edited: a device measures it once.
+            Fixture fixture;
+            fixture.scene->AddPrims({{SdfPath("/Plane"),HdPrimTypeTokens->mesh,Plane()},
+                {SdfPath("/Dome"),HdPrimTypeTokens->domeLight,Dome()}});
+            fixture.Render();
+            const uint64_t first=PlacementCheck::SceneState(*fixture.bridge);
+            fixture.camera.worldToView.SetTranslate(GfVec3d(.1,0,-3)); fixture.Render();
+            const uint64_t moved=PlacementCheck::SceneState(*fixture.bridge);
+            fixture.scene->AddPrims({{SdfPath("/Plane"),HdPrimTypeTokens->mesh,Plane(.2f)}});
+            fixture.bridge->MarkSceneDirty(SceneDirtyKind::Placement,SdfPath("/Plane")); fixture.Render();
+            const uint64_t edited=PlacementCheck::SceneState(*fixture.bridge);
+            fixture.bridge->MarkSceneDirty(SceneDirtyKind::Prototype,SdfPath("/Plane")); fixture.Render();
+            const uint64_t again=PlacementCheck::SceneState(*fixture.bridge);
+            Require(first!=0 && moved==first,"A camera move does not keep the state of the scene");
+            Require(edited!=0 && edited!=moved && again!=0 && again!=edited,
+                    "An edit does not give the scene another state");
+        }
         std::cout << "Dependency-local prototype and placement tests passed\n";
         return 0;
     } catch(std::exception const& error) { std::cerr << error.what() << '\n'; return 1; }

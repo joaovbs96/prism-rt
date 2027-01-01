@@ -732,6 +732,7 @@ void SceneBridge::Render()
                                                         : camera.linearExposureScale;
     run.view.width = width;
     run.view.height = height;
+    run.view.repeatable = settings.textureStreamingPrepass;
     run.generation = generation;
     run.diagnosticsLabel = "hydra";
     // A run that fails (an image over the GPU's buffer limits, a device that

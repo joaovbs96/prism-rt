@@ -380,7 +380,7 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images AND (PRISM_ENABLE_VULKAN OR
                 FIXTURES_REQUIRED prism_texture_plan_fixture)
             list(APPEND _stopped_parts_tests prism_gpu_stopped_parts_streaming_${_device})
             set_tests_properties(${_stopped_parts_tests} PROPERTIES
-                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache;PRISM_GPU_TEXTURE_BUDGET_MIB=64"
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache"
                 LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900)
             if(PRISM_ENABLE_OPENVDB)
                 add_test(NAME prism_gpu_stopped_parts_volumes_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}

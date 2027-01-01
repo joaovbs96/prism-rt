@@ -78,7 +78,7 @@ void ReportVulkanPrograms(SceneManager& scene, std::ostream& out,
     out << std::format("programs {} varying_define {} success {}\n", code.programCount, code.varyingEmitters,
                        code.success);
     // The kernel features of the scene's kernel or raygen shader (as
-    // prepareMaterials decides them).
+    // prepareMaterials decides them), on a device with shaderResourceMinLod.
     GpuSceneData applied = data;
     gpu::ApplyMdlShaderCode(applied, code);
     const uint32_t features = gpu::SceneKernelFeatures(applied, code, /*minLevel=*/true) |

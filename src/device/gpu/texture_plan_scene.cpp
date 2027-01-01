@@ -240,9 +240,13 @@ public:
     ScenePlan(SceneManager& scene, std::vector<std::shared_ptr<const prism::TextureResource>> const& images,
               std::vector<StreamedImage> const& stored, std::vector<bool> const& pinned)
         : made(MakeScenePlanInput(scene, images, stored, pinned)), surfaces(made.input), m_scene(&scene),
-          m_state(scene.state), m_images(images.begin(), images.end()), m_stored(stored), m_pinned(pinned) {}
+          m_state(scene.state), m_filtering(scene.textureFiltering), m_filter(scene.gpuTextureFilter),
+          m_mnee(scene.mneeMode), m_causticPass(scene.causticPassMode),
+          m_images(images.begin(), images.end()), m_stored(stored), m_pinned(pinned) {}
 
-    // Whether this is the plan of the scene as it is, with these images.
+    // Whether this is the plan of the scene as it is, with these images. A scene
+    // may keep its state while its settings change: all that MakeScenePlanInput
+    // reads are compared here.
     bool of(SceneManager const& scene, std::vector<std::shared_ptr<const prism::TextureResource>> const& images,
             std::vector<StreamedImage> const& stored, std::vector<bool> const& pinned) const
     {
@@ -252,6 +256,8 @@ public:
         };
         const auto sameImage = [](std::weak_ptr<const prism::TextureResource> const& a, auto const& b) { return a.lock() == b; };
         return scene.state != 0 && m_state == scene.state && m_scene == &scene && m_pinned == pinned &&
+            m_filtering == scene.textureFiltering && m_filter == scene.gpuTextureFilter &&
+            m_mnee == scene.mneeMode && m_causticPass == scene.causticPassMode &&
             std::equal(m_stored.begin(), m_stored.end(), stored.begin(), stored.end(), same) &&
             std::equal(m_images.begin(), m_images.end(), images.begin(), images.end(), sameImage);
     }
@@ -262,6 +268,10 @@ public:
 private:
     SceneManager const* m_scene;
     uint64_t m_state;
+    prism::TextureFiltering m_filtering;
+    prism::GpuTextureFilter m_filter;
+    prism::MneeMode m_mnee;
+    prism::CausticPassMode m_causticPass;
     std::vector<std::weak_ptr<const prism::TextureResource>> m_images;
     std::vector<StreamedImage> m_stored;
     std::vector<bool> m_pinned;
@@ -313,11 +323,13 @@ SceneTextureLevels ChooseTextureLevels(SceneManager& scene,
     }
     std::vector<PlanImage> const& planImages = scenePlan->made.input.images;
     TexturePlan plan = FitNeeds(planImages, scenePlan->surfaces.needs(*camera), budget);
-    std::vector<uint32_t> loaded = device.loaded;
-    loaded.resize(count, kNoRequest);
-    for (size_t i = 0; i < count; ++i)
-        if (loaded[i] != kNoRequest) loaded[i] -= std::min(loaded[i], result.finest[i]);
-    KeepLoaded(planImages, loaded, budget, plan);
+    if (!camera->repeatable) {
+        std::vector<uint32_t> loaded = device.loaded;
+        loaded.resize(count, kNoRequest);
+        for (size_t i = 0; i < count; ++i)
+            if (loaded[i] != kNoRequest) loaded[i] -= std::min(loaded[i], result.finest[i]);
+        KeepLoaded(planImages, loaded, budget, plan);
+    }
     for (size_t i = 0; i < count; ++i) result.finest[i] += plan.finest[i];
     result.bytes = plan.bytes;
     result.belowNeed = plan.belowNeed;

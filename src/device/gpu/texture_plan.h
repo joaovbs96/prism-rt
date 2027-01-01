@@ -67,6 +67,8 @@ struct PlanCamera {
     Float3 direction{0.0f, 0.0f, -1.0f};
     float coneCosine = -1.0f;
     bool orthographic = false;
+    // The levels are the same whatever is loaded already (no KeepLoaded).
+    bool repeatable = false;
 
     bool operator==(PlanCamera const& other) const;
 };
@@ -132,7 +134,7 @@ struct TexturePlanInput {
 struct ImageNeed {
     uint32_t level = kNoRequest; // the level its footprints need (kNoRequest: none)
     // The solid angle of the surfaces that read it, those outside the picture
-    // counted less, in units of 2^-24 sr.
+    // counted less, in 1/4096 of the smallest pixel's.
     uint64_t importance = 0;
 };
 

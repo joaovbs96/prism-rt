@@ -78,7 +78,8 @@ constexpr SceneSet kSceneSets[] = {
 
 uint32_t Features(uint32_t surface, uint32_t cutouts, uint32_t lights, uint32_t extras)
 {
-    // No feature, then what the set has.
+    // No feature, then what the set has. Devices whose sampler takes no finest
+    // level (shaderResourceMinLod) find no packed shader and compile their own.
     const bool media = surface == kSubsurface;
     uint32_t features = PredictedKernelFeatures(std::optional<prism::SceneOutlook>{}, media, cutouts == kCutouts,
                                                 /*minLevel=*/true, media);

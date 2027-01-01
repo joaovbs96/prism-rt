@@ -349,20 +349,21 @@ public:
     // on a device that cannot hold every texture whole it also loads the levels
     // this view needs (texture_plan.h). They stay, whatever the camera does, until
     // the next call: a moving camera's previews read what is loaded. RenderImage
-    // prepares its own view.
+    // prepares its own view. `repeatable`: the levels do not depend on the views
+    // before this one, as a final image wants; else finer ones loaded already stay.
     virtual void PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
-                             unsigned height)
+                             unsigned height, bool repeatable = false)
     {
-        (void)camera; (void)width; (void)height;
+        (void)camera; (void)width; (void)height; (void)repeatable;
         Prepare(scene);
     }
     // Whether the device holds what this view of the prepared scene needs, so
     // that PrepareView would load nothing. Never waits: false while the device
     // is in use.
     virtual bool ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
-                              unsigned height)
+                              unsigned height, bool repeatable = false)
     {
-        (void)scene; (void)camera; (void)width; (void)height;
+        (void)scene; (void)camera; (void)width; (void)height; (void)repeatable;
         return true;
     }
     // Compiles what `scene`'s programs need ahead of its SceneChanged, while

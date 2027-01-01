@@ -270,6 +270,9 @@ struct VulkanDevice::Impl {
         int precision = 8; // the prism:materials:gpuTexturePrecision it was uploaded at
     };
     std::unordered_map<const prism::TextureResource*, CachedImage> imageCache;
+    // The components of the images that have no GPU copy, read once from their files.
+    std::unordered_map<const prism::TextureResource*,
+                       std::pair<std::weak_ptr<const prism::TextureResource>, gpu_texture::Component>> preparedComponents;
     size_t reportedReducedImages = 0;
     std::vector<AccelerationStructure> bottomLevel;
     // Per bottom-level structure: the prototype key it was built for, and
@@ -528,9 +531,8 @@ struct VulkanDevice::Impl {
     VkFence earlyFence = VK_NULL_HANDLE;
     bool unorm16Filterable = false;
     // Colours stored as sRGB codes keep the sRGB formats. Software drivers
-    // approximate the decoding curve (by up to 2.5% in the dark), so they get
-    // the decoded values as half floats; PRISM_VULKAN_SRGB_TEXTURES=1 gives
-    // them the formats too (tests).
+    // approximate the decoding curve, so they get the decoded values as half
+    // floats; PRISM_VULKAN_SRGB_TEXTURES=1 gives them the formats too (tests).
     bool srgbTextures = true;
     int textureObserver = 0;
     void earlyPrepared(std::shared_ptr<const prism::TextureResource> const& resource);

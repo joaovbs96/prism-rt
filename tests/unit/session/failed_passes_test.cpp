@@ -284,12 +284,31 @@ void viewTextures(prism::Scene& scene)
     // Whether the device is ready for a view is not waited for while it loads.
     fake.atLoad = [&] {
         std::thread([&] {
-            check(!fake.ViewPrepared(prism::detail::SceneAccess::committed(scene), {}, 8, 8), "a device in use");
+            check(!fake.ViewPrepared(prism::detail::SceneAccess::committed(scene), {}, 8, 8, false), "a device in use");
         }).join();
     };
     moveCamera(3.0);
     check(finish(session).empty() && fake.loads == 4, "a view asked for during a load");
     fake.atLoad = nullptr;
+}
+
+// A view whose textures cannot be loaded renders on the CPU, without an error.
+void failedViewTextures(prism::Scene& scene)
+{
+    auto device = std::make_unique<FakeGpu>();
+    FakeGpu& fake = *device;
+    fake.plansTextures = true;
+    prism::Session session = createSession(scene, device);
+    session.start();
+    check(finish(session).empty() && value(session) == 1.0f, "a render before a failed load");
+    fake.atLoad = [&] { fake.prepareFailsAt = fake.prepares + 1; };
+    prism::CameraDesc camera;
+    prism::Matrix4d toWorld;
+    toWorld[3][0] = 1.0;
+    camera.cameraToWorld = prism::Constant(toWorld);
+    session.setCamera(camera);
+    check(finish(session).empty() && value(session) == 2.0f && fake.loads == 2,
+          "a view whose textures fail to load renders on the CPU");
 }
 
 // A view belongs to its scene, also when neither has a state of its own.
@@ -301,11 +320,36 @@ void sceneOfView(prism::Scene& scene, prism::Scene& other)
     FakeGpu fake;
     fake.plansTextures = true;
     const prism::CameraRayParameters camera;
-    fake.PrepareView(first, camera, 8, 8);
-    check(fake.ViewPrepared(first, camera, 8, 8), "a prepared view");
-    check(!fake.ViewPrepared(second, camera, 8, 8), "the same view of another scene");
+    fake.PrepareView(first, camera, 8, 8, false);
+    check(fake.ViewPrepared(first, camera, 8, 8, false), "a prepared view");
+    check(!fake.ViewPrepared(first, camera, 8, 8, true), "... whose levels may depend on earlier views");
+    check(!fake.ViewPrepared(second, camera, 8, 8, false), "the same view of another scene");
     first.state = states[0];
     second.state = states[1];
+}
+
+// A new camera makes the device load nothing while all textures fit, nor choose again.
+void fittingTextures(prism::Scene& scene)
+{
+    SceneManager& manager = prism::detail::SceneAccess::committed(scene);
+    for (const bool fit : {true, false}) {
+        FakeGpu fake;
+        fake.plansTextures = true;
+        fake.texturesFit = fit;
+        prism::CameraRayParameters camera;
+        for (double x : {0.0, 1.0, 2.0}) {
+            camera.cameraToWorld[3][0] = x;
+            fake.PrepareView(manager, camera, 8, 8, false);
+            check(fake.ViewPrepared(manager, camera, 8, 8, false), "a prepared view of whole textures");
+        }
+        check(fake.loads == (fit ? 1 : 3), "loads for three cameras: " + std::to_string(fake.loads));
+    }
+    // Prepared without a camera, large textures may be halved: the first one counts.
+    FakeGpu fake;
+    fake.plansTextures = fake.texturesFit = true;
+    fake.Prepare(manager);
+    fake.PrepareView(manager, {}, 8, 8, false);
+    check(fake.loads == 2, "the first camera chooses: " + std::to_string(fake.loads));
 }
 
 // Textures that fit whole serve every view. An edit after which they no longer
@@ -404,7 +448,9 @@ int main()
                     for (bool stopped : {false, true}) failedCall(scene, sample, call, losesGpu, stopped);
         failedPreparation(scene);
         viewTextures(scene);
+        failedViewTextures(scene);
         editedTextures(scene);
+        fittingTextures(scene);
         prism::Scene other = renderer.createScene();
         other.commit();
         sceneOfView(scene, other);

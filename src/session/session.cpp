@@ -519,7 +519,7 @@ void Session::prepare()
     CameraRayParameters rays = setup->rays;
     motion::ResolveRender(rays, manager, m_impl->device->Info(), true, m_impl->scene.options().timeCodesPerSecond,
                           &detail::SceneAccess::renderMutex(m_impl->scene));
-    m_impl->device->PrepareView(manager, rays, setup->window.width, setup->window.height);
+    m_impl->device->PrepareView(manager, rays, setup->window.width, setup->window.height, true);
 }
 
 RenderResult Session::render(ProgressCallback const& progress) { return m_impl->render(progress); }

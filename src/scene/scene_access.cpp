@@ -80,6 +80,8 @@ void SceneAccess::setCommitBarrier(Scene& scene, std::function<void(Scene&)> bar
     };
 }
 
+uint64_t SceneAccess::newState() { return Scene::Impl::NewState(); }
+
 void SceneAccess::setRenderSettings(Scene& scene, SceneRenderSettings const& settings)
 {
     SceneRenderSettings& held = scene.m_impl->renderSettings;

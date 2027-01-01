@@ -157,11 +157,14 @@ bool UsesStoredMips(gpu_texture::Header const& h)
 // Adds the levels of an image whose size is not a power of two to its staged
 // level 0: a blit takes one bilinear sample per texel, which is the average
 // (mip_filter.h) only where the level above has even sizes. Levels weighted by
-// the alpha always need them.
+// the alpha always need them, and so do 8-bit ones: a blit rounds, where the
+// levels of the GPU copies are dithered.
 void StageLevels(PreparedImage& image, Storage storage, int stored, bool alphaWeighted)
 {
     const auto width = uint32_t(image.width), height = uint32_t(image.height);
-    if (image.levels == 1 || (!alphaWeighted && std::has_single_bit(width) && std::has_single_bit(height))) return;
+    const bool blits = !alphaWeighted && StorageBytes(storage) > 1 && std::has_single_bit(width) &&
+        std::has_single_bit(height);
+    if (image.levels == 1 || blits) return;
     const auto component = storage == Storage::Unorm8 ? gpu_texture::Component::Unorm8
         : storage == Storage::Unorm16                 ? gpu_texture::Component::Unorm16
         : storage == Storage::Float16                 ? gpu_texture::Component::Float16
@@ -197,6 +200,15 @@ bool ReadPreparedImage(prism::TextureResource const& resource, int channels, flo
     *srgbCodes = read && channels >= 3 &&
         spec.get_int_attribute(gpu_texture::kComponentAttribute) == int(gpu_texture::Component::Srgb8);
     return read;
+}
+
+// The component of an image's GPU copy, from the attribute of its .tx.exr:
+// what an upload without the copy stores is known before its texels are read.
+gpu_texture::Component PreparedComponent(prism::TextureResource const& resource)
+{
+    auto const file = OIIO::ImageInput::open(Utf8(resource.preparedPath()));
+    if (!file) OIIO::geterror(); // clear it
+    return gpu_texture::Component(file ? file->spec().get_int_attribute(gpu_texture::kComponentAttribute) : 0);
 }
 
 // The coarsest level a plan may choose: at most this many texels on a side.
@@ -704,13 +716,25 @@ bool VulkanDevice::Impl::uploadImages(SceneManager& scene, bool* changed, std::s
     const uint64_t textureBudget = gpu::TextureBudget(deviceLocal, sceneTextureBudgetMiB);
     gpu::DeviceImages stored;
     stored.pinned = isEnvironment;
+    std::erase_if(preparedComponents, [](auto const& known) { return known.second.first.expired(); });
+    // The bytes of a component of an image without a GPU copy.
+    auto uncopiedBytes = [&](size_t i, int channels) {
+        if (isEnvironment[i]) return 4;
+        auto known = preparedComponents.find(d.images[i].get());
+        if (known == preparedComponents.end())
+            known = preparedComponents.emplace(d.images[i].get(), std::pair{std::weak_ptr(d.images[i]),
+                                                                            PreparedComponent(*d.images[i])}).first;
+        const auto component = known->second.second;
+        const bool codes = component == gpu_texture::Component::Unorm8 ||
+            (component == gpu_texture::Component::Srgb8 && srgbTextures && channels >= 3);
+        return codes && sceneTexturePrecision != 16 ? 1 : 2;
+    };
     const std::vector<int> finest = gpu::FinestImageLevels(d, sceneTextureSizeLimit);
     stored.limit.assign(finest.begin(), finest.end());
     for (size_t i = 0; i < d.images.size(); ++i) {
         const int channels = std::clamp(d.images[i]->channels(), 1, 4);
-        // Without a GPU copy the storage is unknown until the texels are
-        // read; estimate the 8-bit case.
-        const int componentBytes = copies[i].valid ? StorageBytes(copies[i].storage) : isEnvironment[i] ? 4 : 1;
+        const int componentBytes = copies[i].valid ? StorageBytes(copies[i].storage)
+            : uncopiedBytes(i, channels);
         const uint32_t width = uint32_t(d.images[i]->width()), height = uint32_t(d.images[i]->height());
         const uint32_t levels = gpu_texture::FullChainLevels(width, height);
         stored.stored.push_back({width, height, levels, uint32_t((channels == 3 ? 4 : channels) * componentBytes),
