@@ -26,9 +26,9 @@ struct Layer;
 
 namespace prism::device::gpu {
 
-// Bytes of a render buffer (GpuRenderDevice::DownloadRenderBuffer).
 class ScenePlan;
 
+// Bytes of a render buffer (GpuRenderDevice::DownloadRenderBuffer).
 struct ByteRange {
     size_t offset = 0, bytes = 0;
 };
@@ -68,9 +68,9 @@ protected:
 
         bool StopRequested() const { return stop && stop(); }
         // The device holds the levels chosen for `prepared` as it is.
-        void Loaded(SceneManager const& prepared, bool fromCamera);
+        PRISM_INTERNAL_API void Loaded(SceneManager const& prepared, bool fromCamera);
         // ... some of them, as a stop was requested.
-        void Stopped(SceneManager const& prepared);
+        PRISM_INTERNAL_API void Stopped(SceneManager const& prepared);
     };
     TextureView m_textureView; // m_renderMutex held
     // m_renderMutex held.
