@@ -280,7 +280,7 @@ private:
 SceneTextureLevels ChooseTextureLevels(SceneManager& scene,
                                        std::vector<std::shared_ptr<const prism::TextureResource>> const& images,
                                        DeviceImages const& device, PlanCamera const* camera, uint64_t budget,
-                                       std::shared_ptr<ScenePlan>* kept)
+                                       std::shared_ptr<ScenePlan>* kept, uint64_t plannedFrom)
 {
     const size_t count = images.size();
     SceneTextureLevels result;
@@ -298,7 +298,8 @@ SceneTextureLevels ChooseTextureLevels(SceneManager& scene,
     }
     std::shared_ptr<ScenePlan> own;
     std::shared_ptr<ScenePlan>& scenePlan = kept ? *kept : own;
-    if (result.bytes <= budget) {
+    const bool final = camera && camera->textures == ViewTextures::Final && scene.textureStreaming;
+    if (result.bytes <= (final ? std::min(budget, plannedFrom) : budget)) {
         scenePlan.reset();
         return result;
     }
@@ -323,7 +324,7 @@ SceneTextureLevels ChooseTextureLevels(SceneManager& scene,
     }
     std::vector<PlanImage> const& planImages = scenePlan->made.input.images;
     TexturePlan plan = FitNeeds(planImages, scenePlan->surfaces.needs(*camera), budget);
-    if (!camera->repeatable) {
+    if (camera->textures == ViewTextures::Interactive) {
         std::vector<uint32_t> loaded = device.loaded;
         loaded.resize(count, kNoRequest);
         for (size_t i = 0; i < count; ++i)

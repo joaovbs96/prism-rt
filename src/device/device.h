@@ -10,6 +10,7 @@
 #include "core/internal_export.h"
 #include "adaptive_sampling.h"
 #include "denoiser.h"
+#include "view_textures.h"
 #include "camera/camera_rays.h"
 #include "core/math_types.h"
 #include "core/ray.h"
@@ -191,7 +192,7 @@ struct PassRequest {
     const uint8_t* activePixels = nullptr;
     // Trace one color sample per pixel; false traces only primary hits.
     bool traceColor = true;
-    bool repeatable = false; // as PrepareView's
+    ViewTextures textures = ViewTextures::Interactive; // as PrepareView's
     // Resolve pixel-center primary hits (deterministic geometric outputs).
     bool tracePrimary = false;
     // Persistent per-pixel RNG states; initialized by the device on sample 0.
@@ -350,24 +351,24 @@ public:
     // on a device that cannot hold every texture whole it also loads the levels
     // this view needs (texture_plan.h). They stay, whatever the camera does, until
     // the next call: a moving camera's previews read what is loaded. RenderImage
-    // prepares its own view. `repeatable`: the levels do not depend on the views
-    // before this one, as a final image wants; else finer ones loaded already stay.
+    // prepares its own view, a Final one.
     // `stop`, asked before each image or batch of images, from any thread: true ends
     // the load of a scene whose images are there at other levels; ViewPrepared then
     // stays false.
     virtual void PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
-                             unsigned height, bool repeatable = false, std::function<bool()> stop = {})
+                             unsigned height, ViewTextures textures = ViewTextures::Interactive,
+                             std::function<bool()> stop = {})
     {
-        (void)camera; (void)width; (void)height; (void)repeatable; (void)stop;
+        (void)camera; (void)width; (void)height; (void)textures; (void)stop;
         Prepare(scene);
     }
     // Whether the device holds what this view of the prepared scene needs, so
     // that PrepareView would load nothing. Never waits: false while the device
     // is in use.
     virtual bool ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
-                              unsigned height, bool repeatable = false)
+                              unsigned height, ViewTextures textures = ViewTextures::Interactive)
     {
-        (void)scene; (void)camera; (void)width; (void)height; (void)repeatable;
+        (void)scene; (void)camera; (void)width; (void)height; (void)textures;
         return true;
     }
     // Compiles what `scene`'s programs need ahead of its SceneChanged, while

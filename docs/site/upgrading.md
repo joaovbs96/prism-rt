@@ -64,7 +64,7 @@ A `--display` or `--view` that the OpenColorIO config does not have now stops th
 | --- | --- |
 | `auto` does not take a software Vulkan driver, such as Mesa's lavapipe. It renders on the CPU device, with a warning | Name the device: `--device vulkan`, `device="vulkan"` or `PRISM_DEVICE=vulkan` |
 | A scene with more than 8,000 lights (at the default maximum depth) renders on the CPU, or stops with an error when you named the GPU device. Domes and emissive geometry do not count | `PRISM_GPU_MAX_LIGHTS=0` removes the limit. A slow GPU can then lose its device ([details](../devices.md#time-limits)) |
-| Vulkan loads the textures of a scene before the render: whole when they fit the GPU texture budget, else at the mip levels that the camera needs. 1.0 loaded them as rays asked for them, so a scene that fits now uses more GPU memory | A smaller budget: `--gpu-texture-budget-mib`, `prism:materials:gpuTextureBudgetMiB` |
+| Vulkan loads the textures of a scene before the render: at the mip levels that the camera needs, or whole in viewports when they fit the GPU texture budget. 1.0 loaded them as rays asked for them, so a viewport of a scene that fits now uses more GPU memory | A smaller budget: `--gpu-texture-budget-mib`, `prism:materials:gpuTextureBudgetMiB` |
 
 These environment variables tuned the loading of 1.0 and no longer do anything: `PRISM_GPU_STREAMING_FEEDBACK`, `PRISM_GPU_STREAMING_FEEDBACK_STRIDE`, `PRISM_GPU_STREAMING_LOD_MARGIN`, `PRISM_GPU_STREAMING_RESTART_SAMPLES`, `PRISM_GPU_STREAMING_SETTLE_MIN_ROUNDS`, `PRISM_GPU_STREAMING_SETTLE_ROUNDS`, `PRISM_GPU_STREAMING_SETTLE_SECONDS`, `PRISM_GPU_STREAMING_TAIL` and `PRISM_GPU_STREAMING_THRESHOLD`. You can remove them from your scripts.
 

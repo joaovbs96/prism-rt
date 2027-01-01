@@ -743,7 +743,7 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
         if (const char *delay = std::getenv("PRISM_TEST_GPU_PREPARATION_DELAY_MS"); delay && *delay)
             std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(delay)));
         if (view)
-            device->PrepareView(*prepared, view->rays, view->width, view->height, view->repeatable,
+            device->PrepareView(*prepared, view->rays, view->width, view->height, view->textures,
                                 [stop] { return stop->load(); });
         else device->Prepare(*prepared);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -775,7 +775,7 @@ bool ProgressiveEngine::PrepareTextures(std::shared_ptr<device::RenderDevice> co
                                         std::shared_ptr<SceneManager> const &prepared, ProgressiveView const &view,
                                         ProgressiveTarget const &target)
 {
-    if (device->ViewPrepared(*prepared, view.rays, view.width, view.height, view.repeatable)) return true;
+    if (device->ViewPrepared(*prepared, view.rays, view.width, view.height, view.textures)) return true;
     load_profile::Scope profile("frame.view_textures");
     m_preparedView = view;
     {

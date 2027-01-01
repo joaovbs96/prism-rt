@@ -58,13 +58,18 @@ struct SceneTextureLevels {
     uint32_t belowNeed = 0; // planned coarser than the view needs (budget)
 };
 
-// The levels a device loads: every image whole when that fits `budget` bytes.
+// A final image's view is planned although every image fits whole when they take
+// more than this: a plan of fewer saves less time in the upload than it takes.
+inline constexpr uint64_t kPlannedFromBytes = uint64_t(256) << 20;
+
+// The levels a device loads: every image whole when that fits `budget` bytes, but
+// for a final image only if they take at most kPlannedFromBytes (`plannedFrom`).
 // Otherwise the levels `camera` needs, or without a camera or with the scene's
 // textureStreaming off, whole images, the largest halved until they fit. `kept`:
 // the scene's plan, made or replaced as needed, and empty where none is.
 PRISM_INTERNAL_API SceneTextureLevels ChooseTextureLevels(
     SceneManager& scene, std::vector<std::shared_ptr<const prism::TextureResource>> const& images,
     DeviceImages const& device, PlanCamera const* camera, uint64_t budget,
-    std::shared_ptr<ScenePlan>* kept = nullptr);
+    std::shared_ptr<ScenePlan>* kept = nullptr, uint64_t plannedFrom = kPlannedFromBytes);
 
 } // namespace prism::device::gpu

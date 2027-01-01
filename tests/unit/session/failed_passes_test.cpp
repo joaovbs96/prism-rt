@@ -26,6 +26,8 @@ namespace {
 
 using namespace prism::device;
 
+constexpr ViewTextures kInteractive = ViewTextures::Interactive;
+
 int failures = 0;
 void check(bool condition, std::string const& message)
 {
@@ -300,7 +302,7 @@ void viewTextures(prism::Scene& scene)
     // Whether the device is ready for a view is not waited for while it loads.
     fake.atLoad = [&] {
         std::thread([&] {
-            check(!fake.ViewPrepared(prism::detail::SceneAccess::committed(scene), {}, 8, 8, false), "a device in use");
+            check(!fake.ViewPrepared(prism::detail::SceneAccess::committed(scene), {}, 8, 8, kInteractive), "a device in use");
         }).join();
     };
     moveCamera(3.0);
@@ -336,15 +338,15 @@ void sceneOfView(prism::Scene& scene, prism::Scene& other)
     FakeGpu fake;
     fake.plansTextures = true;
     const prism::CameraRayParameters camera;
-    fake.PrepareView(first, camera, 8, 8, false);
-    check(fake.ViewPrepared(first, camera, 8, 8, false), "a prepared view");
-    check(!fake.ViewPrepared(first, camera, 8, 8, true), "... whose levels may depend on earlier views");
-    check(!fake.ViewPrepared(second, camera, 8, 8, false), "the same view of another scene");
+    fake.PrepareView(first, camera, 8, 8, kInteractive);
+    check(fake.ViewPrepared(first, camera, 8, 8, kInteractive), "a prepared view");
+    check(!fake.ViewPrepared(first, camera, 8, 8, ViewTextures::Repeatable), "... whose levels may depend on earlier views");
+    check(!fake.ViewPrepared(second, camera, 8, 8, kInteractive), "the same view of another scene");
     FakeGpu whole;
     whole.plansTextures = whole.texturesFit = true;
-    whole.PrepareView(first, camera, 8, 8, false);
-    whole.SetView(second, camera, 8, 8, false);
-    check(!whole.ViewPrepared(second, camera, 8, 8, false), "a scene set after one of whole textures, not loaded yet");
+    whole.PrepareView(first, camera, 8, 8, kInteractive);
+    whole.SetView(second, camera, 8, 8, kInteractive);
+    check(!whole.ViewPrepared(second, camera, 8, 8, kInteractive), "a scene set after one of whole textures, not loaded yet");
     first.state = states[0];
     second.state = states[1];
 }
@@ -364,7 +366,7 @@ void sharedDevice(prism::Scene& scene, prism::Scene& other)
         camera.cameraToWorld[3][0] = x;
         return camera;
     };
-    auto prepare = [&](SceneManager& manager, double x) { fake.PrepareView(manager, at(x), 8, 8, false); };
+    auto prepare = [&](SceneManager& manager, double x) { fake.PrepareView(manager, at(x), 8, 8, kInteractive); };
     auto pass = [&](SceneManager& manager, double x) {
         PassRequest request;
         request.camera = at(x);
@@ -379,14 +381,14 @@ void sharedDevice(prism::Scene& scene, prism::Scene& other)
     };
     prepare(planned, 1.0);
     prepare(whole, 2.0);
-    check(fake.ViewPrepared(whole, at(3.0), 8, 8, false), "whole textures of the scene prepared last");
-    check(!fake.ViewPrepared(planned, at(1.0), 8, 8, false), "a scene prepared before another session's");
+    check(fake.ViewPrepared(whole, at(3.0), 8, 8, kInteractive), "whole textures of the scene prepared last");
+    check(!fake.ViewPrepared(planned, at(1.0), 8, 8, kInteractive), "a scene prepared before another session's");
     fake.loadedAt.clear();
     pass(planned, 1.0);
     check(fake.loadedAt == std::vector<float>{1.0f}, "a pass after another session's scene");
     pass(planned, 1.0);
     check(fake.loadedAt.size() == 1, "the next pass loads nothing");
-    fake.PrepareView(planned, at(4.0), 8, 8, false); // the other session shows the same scene
+    fake.PrepareView(planned, at(4.0), 8, 8, kInteractive); // the other session shows the same scene
     pass(planned, 1.0);
     check(fake.loadedAt == std::vector<float>{1.0f, 4.0f, 1.0f}, "a pass after another session's view of its scene");
     prepare(whole, 2.0);
@@ -410,9 +412,9 @@ void stoppedView(prism::Scene& scene)
     FakeGpu fake;
     fake.plansTextures = true;
     const prism::CameraRayParameters camera;
-    auto stopped = [&] { fake.PrepareView(manager, camera, 8, 8, false, [] { return true; }); };
+    auto stopped = [&] { fake.PrepareView(manager, camera, 8, 8, kInteractive, [] { return true; }); };
     stopped();
-    check(fake.stoppedLoads == 1 && !fake.ViewPrepared(manager, camera, 8, 8, false), "a stopped view is not prepared");
+    check(fake.stoppedLoads == 1 && !fake.ViewPrepared(manager, camera, 8, 8, kInteractive), "a stopped view is not prepared");
     check(!fake.stopAsked(), "a stop ends with its call");
     check(fake.ownPrepares == 1, "preparing a view takes the device's own steps");
     PreviewRequest preview;
@@ -421,13 +423,13 @@ void stoppedView(prism::Scene& scene)
     preview.writePixel = [](unsigned, unsigned, Color3 const&, float, RayHit const*) {};
     fake.GpuRenderDevice::RenderPreview(manager, preview);
     check(fake.loads == 1, "a preview loads nothing after a stop");
-    fake.PrepareView(manager, camera, 8, 8, false);
-    check(fake.loads == 2 && fake.ViewPrepared(manager, camera, 8, 8, false), "the same view loads the rest");
-    fake.PrepareView(manager, camera, 8, 8, false);
+    fake.PrepareView(manager, camera, 8, 8, kInteractive);
+    check(fake.loads == 2 && fake.ViewPrepared(manager, camera, 8, 8, kInteractive), "the same view loads the rest");
+    fake.PrepareView(manager, camera, 8, 8, kInteractive);
     check(fake.loads == 2, "... once");
     prism::CameraRayParameters moved;
     moved.cameraToWorld[3][0] = 1.0;
-    fake.PrepareView(manager, moved, 8, 8, false, [] { return true; });
+    fake.PrepareView(manager, moved, 8, 8, kInteractive, [] { return true; });
     PassRequest request;
     request.camera = moved;
     request.width = request.height = 8;
@@ -438,7 +440,7 @@ void stoppedView(prism::Scene& scene)
     request.colors = colors.data();
     request.coverage = coverage.data();
     fake.GpuRenderDevice::RenderPass(manager, request);
-    check(fake.loads == 4 && fake.stoppedLoads == 2 && fake.ViewPrepared(manager, moved, 8, 8, false),
+    check(fake.loads == 4 && fake.stoppedLoads == 2 && fake.ViewPrepared(manager, moved, 8, 8, kInteractive),
           "a pass loads the rest of its view: " + std::to_string(fake.loads));
 }
 
@@ -453,8 +455,8 @@ void fittingTextures(prism::Scene& scene)
         prism::CameraRayParameters camera;
         for (double x : {0.0, 1.0, 2.0}) {
             camera.cameraToWorld[3][0] = x;
-            fake.PrepareView(manager, camera, 8, 8, false);
-            check(fake.ViewPrepared(manager, camera, 8, 8, false), "a prepared view of whole textures");
+            fake.PrepareView(manager, camera, 8, 8, kInteractive);
+            check(fake.ViewPrepared(manager, camera, 8, 8, kInteractive), "a prepared view of whole textures");
         }
         check(fake.loads == (fit ? 1 : 3), "loads for three cameras: " + std::to_string(fake.loads));
     }
@@ -462,8 +464,21 @@ void fittingTextures(prism::Scene& scene)
     FakeGpu fake;
     fake.plansTextures = fake.texturesFit = true;
     fake.Prepare(manager);
-    fake.PrepareView(manager, {}, 8, 8, false);
+    fake.PrepareView(manager, {}, 8, 8, kInteractive);
     check(fake.loads == 2, "the first camera chooses: " + std::to_string(fake.loads));
+
+    // A final image may need less than whole textures: it chooses for itself, once.
+    check(!fake.ViewPrepared(manager, {}, 8, 8, ViewTextures::Final), "whole textures do not prepare a final image");
+    for (int i = 0; i < 2; ++i) fake.PrepareView(manager, {}, 8, 8, ViewTextures::Final);
+    check(fake.loads == 3 && fake.ViewPrepared(manager, {}, 8, 8, ViewTextures::Final),
+          "a final image chooses once: " + std::to_string(fake.loads));
+    fake.texturesFit = false; // its levels are of its view
+    prism::CameraRayParameters moved;
+    moved.cameraToWorld[3][0] = 1.0;
+    fake.PrepareView(manager, moved, 8, 8, ViewTextures::Final);
+    fake.texturesFit = true;
+    fake.PrepareView(manager, moved, 8, 8, kInteractive);
+    check(fake.loads == 5, "a viewport after a final image loads the rest: " + std::to_string(fake.loads));
 }
 
 // Textures that fit whole serve every view. An edit after which they no longer
