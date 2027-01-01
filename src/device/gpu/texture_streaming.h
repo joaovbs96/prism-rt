@@ -3,7 +3,7 @@
 // Texture streaming at whole-mip-level granularity: which levels of each
 // streamed image a GPU device keeps resident, from the levels shading asked
 // for (texture feedback), within a byte budget. Independent of the graphics
-// API; the Vulkan device applies the plans (vulkan_streaming.cpp).
+// API; the Vulkan device loads the levels (vulkan_stored_images.cpp).
 //
 // Each image keeps a contiguous range of levels resident, [finest, coarsest],
 // and never less than its tail (the levels at most PRISM_GPU_STREAMING_TAIL

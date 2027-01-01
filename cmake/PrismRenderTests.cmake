@@ -4496,6 +4496,26 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             endforeach()
         endforeach()
     endif()
+    # Vulkan stores the same texels and levels of 8-bit textures from their GPU
+    # copies and from the float prepared images.
+    if(PRISM_ENABLE_VULKAN)
+        set(_prism_vulkan_copies "${_prism_texture_filtering}/vulkan_copies")
+        foreach(_enabled 1 0)
+            add_test(NAME prism_vulkan_texture_copies_${_enabled}
+                COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/obj/textured.obj"
+                    --camera-position 0,0,6 --camera-target 0,0,0 --width 64 --height 64 --spp 16
+                    ${_prism_fixed_sampling} --seed 1 --denoise none --device vulkan
+                    --output "${_prism_vulkan_copies}/${_enabled}.exr")
+            set_tests_properties(prism_vulkan_texture_copies_${_enabled} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_vulkan_copies}/cache_${_enabled};PRISM_GPU_TEXTURE_COPIES=${_enabled};PRISM_VULKAN_SRGB_TEXTURES=1"
+                FIXTURES_SETUP prism_vulkan_texture_copies_${_enabled}
+                FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
+        endforeach()
+        add_test(NAME prism_vulkan_texture_copies_exact
+            COMMAND prism_compare_images "${_prism_vulkan_copies}/1.exr" "${_prism_vulkan_copies}/0.exr" --exact)
+        set_tests_properties(prism_vulkan_texture_copies_exact PROPERTIES
+            FIXTURES_REQUIRED "prism_vulkan_texture_copies_1;prism_vulkan_texture_copies_0")
+    endif()
     # Metal uploads textures from their GPU copies (the stored mip chain) and,
     # with PRISM_GPU_TEXTURE_COPIES=0, from the float prepared images: for
     # these 8-bit textures both store the same texels and levels, so the

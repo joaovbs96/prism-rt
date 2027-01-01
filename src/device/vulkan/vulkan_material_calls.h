@@ -260,12 +260,12 @@ PRISM_INTERNAL_API bool MaterialCallSources(gpu::MdlShaderCode const& code, Reor
                          std::vector<uint32_t>* programs = nullptr);
 // One part of the callables of one program translated alone (MdlProgramCode):
 // the same source in every scene, so it can compile before the scene is complete.
-// fusedLights: its payload carries a second light sample, as the raygen
-// shader's does with kFeatureFusedLights; referenceTextures: it carries the
-// reference texture filter (kFeatureReferenceTextures).
+// kernelFeatures: the raygen shader's; a callable takes from them the second
+// light sample of its payload (kFeatureFusedLights), the reference texture
+// filter (kFeatureReferenceTextures) and the sampler's finest level
+// (kFeatureMinLevel).
 PRISM_INTERNAL_API bool ProgramCallableSource(gpu::MdlProgramCode const& program, MaterialCallPart part,
-                                              bool fusedLights, std::string* source, std::string* error,
-                                              bool referenceTextures = false);
+                                              uint32_t kernelFeatures, std::string* source, std::string* error);
 // The parts a program's code of `codeBytes` compiles to (Whole, or Sample and Evaluate).
 std::vector<MaterialCallPart> ProgramParts(size_t codeBytes);
 extern PRISM_INTERNAL_API const char* const kMaterialCallProfile; // lib_6_6

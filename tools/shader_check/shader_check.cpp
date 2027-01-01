@@ -240,7 +240,9 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
     for (auto part : {vk::MaterialCallPart::Whole, vk::MaterialCallPart::Sample, vk::MaterialCallPart::Evaluate})
         for (bool fused : {false, true})
             for (bool reference : {false, true}) {
-                const bool ok = vk::ProgramCallableSource(program, part, fused, &source, &error, reference);
+                const uint32_t features = (fused ? kFeatureFusedLights : 0u) |
+                    (reference ? kFeatureReferenceTextures : 0u) | (reference ? 0u : kFeatureMinLevel);
+                const bool ok = vk::ProgramCallableSource(program, part, features, &source, &error);
                 v.add(std::format("vulkan-callable-{}{}{}",
                                   part == vk::MaterialCallPart::Whole    ? "whole"
                                   : part == vk::MaterialCallPart::Sample ? "sample"
