@@ -1,8 +1,9 @@
 // MDLMaterial::textureUses: where a material reads its images, found by running
 // its own code. Lookups at a fixed linear map of the texture coordinates show
 // the same map at every probe; anything else (coordinates from the position,
-// another primvar, a factor from one, a texture or a condition) differs between
-// probes or has no differentials, and counts as unknown.
+// another primvar, a factor from one, a texture) differs between probes or has no
+// differentials, and counts as unknown. Some probes may show no lookup at all, as
+// an image that is clear outside [0, 1] is not read there: two that do are enough.
 
 #include "material/mdl/gpu/program_traits.h"
 #include "material/mdl/mdl_material.h"
@@ -121,6 +122,7 @@ std::vector<prism::TextureUse> MDLMaterial::textureUses() const
 
     std::vector<Seen> first(resources);
     std::vector<bool> unknown(resources, false), finest(resources, false);
+    std::vector<int> read(resources, 0); // the probes that show a map
     constexpr struct { float u, v, place, value; } kProbes[] = {
         {0.25f, 0.5f, 0.0f, 0.5f}, {0.6875f, 0.125f, 3.0f, 0.25f}, {1.375f, 0.8125f, -7.0f, 0.75f}, {0.0625f, 2.25f, 11.0f, 0.4f}};
     for (size_t k = 0; k < std::size(kProbes); ++k) {
@@ -129,8 +131,10 @@ std::vector<prism::TextureUse> MDLMaterial::textureUses() const
         for (Lookup const& lookup : run(probeHit(probe.u, probe.v, probe.place, true), false, probe.value))
             Add(seen, lookup, probe.u, probe.v);
         for (size_t i = 0; i < resources; ++i) {
-            if (seen[i].other || (k > 0 && !SameMaps(first[i].maps, seen[i].maps))) unknown[i] = true;
-            if (k == 0) first[i] = std::move(seen[i]);
+            if (seen[i].other) unknown[i] = true;
+            if (seen[i].maps.empty()) continue;
+            if (read[i]++ == 0) first[i] = std::move(seen[i]);
+            else if (!SameMaps(first[i].maps, seen[i].maps)) unknown[i] = true;
         }
         if (constant_cutout()) continue;
         for (Lookup const& lookup : run(probeHit(probe.u, probe.v, probe.place, false), true, probe.value))
@@ -168,7 +172,8 @@ std::vector<prism::TextureUse> MDLMaterial::textureUses() const
     using Kind = prism::TextureUse::Kind;
     for (size_t i = 1; i < resources; ++i) {
         const auto view = runtime.resource(i);
-        const Kind kind = finest[i] ? Kind::Finest : unknown[i] ? Kind::Unknown : first[i].maps.empty() ? Kind::Unseen : Kind::Mapped;
+        const Kind kind = finest[i] ? Kind::Finest : unknown[i] || read[i] == 1 ? Kind::Unknown
+            : read[i] == 0 ? Kind::Unseen : Kind::Mapped;
         if (kind == Kind::Unseen && !reached[i]) continue;
         for (auto const& [tile, image] : view.tiles) {
             prism::TextureUse use;
