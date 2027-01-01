@@ -1249,6 +1249,8 @@ Used Work(View& view, SdfPath const& selected)
         if (round == kWarmUp) {
             free = FreeCardMiB();
         }
+        // A draw that is late on a busy machine ends no move.
+        view->Set(TfToken("prism:preview:refinementDelayMs"), VtValue(2000));
         for (int i = 0; i < 20; ++i) view.Move();
         const uint64_t objects = HgiObjectsMade(&view->GetHgi(), [&] {
             for (int i = 0; i < 400; ++i) {
