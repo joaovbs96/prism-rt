@@ -867,7 +867,7 @@ void MDLMaterial::evaluateDiffuseEmission() {
 }
 
 void MDLMaterial::evaluateVolume() {
-    m_hasMedium = m_positionDependentMedium = false;
+    m_hasMedium = m_positionDependentMedium = m_scatteringMedium = false;
     if (!m_valid || !m_target.program || !mayEnterInterior()) return;
     auto const& functions = m_target.program->functions;
     if (functions.volume_absorption_function_index == ~mi::Size(0) &&
@@ -875,13 +875,14 @@ void MDLMaterial::evaluateVolume() {
     // The medium a path entering the front face at `p` gets; texture
     // coordinates, normal and tangent stay those of the first point, as the
     // walk keeps them (MDL evaluates texture spaces at the entry point).
-    auto mediumAt = [&](Float3 p) {
+    auto mediumAt = [&](Float3 p, float u = 0.5f, float v = 0.5f) {
         RTCRayHit miss{};
         miss.hit.geomID = RTC_INVALID_GEOMETRY_ID;
         RayHit hit(miss);
         hit.n = hit.n_g = Float3(0.0f, 0.0f, 1.0f);
         hit.tangent = Float3(1.0f, 0.0f, 0.0f);
-        hit.u = hit.v = 0.5f;
+        hit.u = u;
+        hit.v = v;
         hit.front_face = true;
         hit.d = Float3(0.0f, 0.0f, -1.0f);
         hit.p = p;
@@ -903,6 +904,12 @@ void MDLMaterial::evaluateVolume() {
         if (first.has_value() != other.has_value() || differs(a.absorption, b.absorption) ||
             differs(a.scattering, b.scattering))
             m_positionDependentMedium = true;
+    }
+    // The coefficients may come from a texture.
+    m_scatteringMedium = m_positionDependentMedium;
+    for (Float2 at : {Float2(0.5f, 0.5f), Float2(0.13f, 0.87f), Float2(0.91f, 0.09f), Float2(0.29f, 0.31f)}) {
+        const std::optional<SurfaceMedium> here = m_hasMedium ? mediumAt(Float3(0.0f), at.u(), at.v()) : std::nullopt;
+        for (int i = 0; here && i < 3; ++i) m_scatteringMedium = m_scatteringMedium || here->scattering[i] > 0.0f;
     }
     const std::vector<std::string> notes = volumeNotes();
     if (notes.empty()) return;

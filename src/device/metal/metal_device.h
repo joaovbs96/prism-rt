@@ -31,6 +31,7 @@ public:
     void PrepareAhead(SceneManager& scene) override;
     bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
     void CancelPreparation() override;
+    TextureStreamingStats TextureStreaming() const override;
     AccelerationStats Acceleration() const override;
     void RequireDevice() override { m_required = true; }
     std::string CpuFallbackReason() const override

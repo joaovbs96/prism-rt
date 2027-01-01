@@ -1,8 +1,8 @@
 // MDLMaterial::textureUses: where a material reads its images, found by running
 // its own code. Lookups at a fixed linear map of the texture coordinates show
 // the same map at every probe; anything else (coordinates from the position,
-// another primvar, a texture or a condition) differs between probes or has no
-// differentials, and counts as unknown.
+// another primvar, a factor from one, a texture or a condition) differs between
+// probes or has no differentials, and counts as unknown.
 
 #include "material/mdl/mdl_material.h"
 

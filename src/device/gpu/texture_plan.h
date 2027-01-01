@@ -13,25 +13,30 @@
 // texels of the images its material reads, and so into a level.
 //
 // An image gets the coarsest level that serves all but a thousandth of the solid
-// angle of the surfaces that read it. Without that, a sliver at a texture seam
-// whose coordinates are stretched over a few texels asks for the finest level of
-// an image that the rest of its surface shows far coarser.
+// angle of the surfaces that read it, and all but 64 pixels of it. Without that, a
+// sliver at a texture seam whose coordinates are stretched over a few texels asks
+// for the finest level of an image that the rest of its surface shows far coarser;
+// with the thousandth alone, a large surface could give up a visible part.
 //
 // The rule does not know the footprint of every lookup. Such images are marked
 // `whole` and keep all their levels: those read without a footprint (cutouts,
 // single texels, the glass solver's and the caustic pass's paths), at coordinates
 // that are not a fixed linear map of the mesh's texture coordinates, or by
-// surfaces the plan does not measure. Not covered: a path that scatters inside a
-// medium does not add the distance to that event to its footprint, so surfaces in
-// or behind a wide medium can ask for finer levels than planned.
+// surfaces the plan does not measure.
+//
+// A path that scatters inside a medium does not add the distance it travelled in it
+// to its footprint. The plan takes the size of the scene's media off every distance
+// (TexturePlanInput::mediaReach): small media change little, and surfaces nearer
+// than a wide one is wide keep their finest level.
 //
 // A limit on the size of an image is applied by its caller: an image given at the
 // size it may have at most gets levels counted from that size.
 //
-// The hardware's anisotropic filter rounds its number of probes up, so it may
-// read one level finer than the footprint needs. The plan includes that level
-// while it fits the budget. Over the budget it goes first, then the levels of the
-// images that cover the least of the picture for their bytes.
+// The level is the one of the footprint's short side, or of a sixteenth of its long
+// side, as in the lookups of the GPU devices, whose level of detail has that lower
+// bound (accessors.hlsl: gpu_image_min_level). The reference filter has a rule of
+// its own (TexelRule). Over the budget the images that cover the least of the
+// picture for their bytes lose levels first.
 
 #include "core/internal_export.h"
 #include "device/gpu/texture_streaming.h"
@@ -61,6 +66,8 @@ struct PlanCamera {
     Float3 direction{0.0f, 0.0f, -1.0f};
     float coneCosine = -1.0f;
     bool orthographic = false;
+
+    bool operator==(PlanCamera const& other) const;
 };
 
 PRISM_INTERNAL_API PlanCamera MakePlanCamera(CameraRayParameters const& camera, unsigned width, unsigned height);
@@ -106,6 +113,7 @@ struct PlanMaterial {
 struct PlanImage {
     StreamedImage image;
     bool whole = false;
+    bool keepResolution = false; // whole, and not halved for the budget either
 };
 
 struct TexturePlanInput {
@@ -113,6 +121,10 @@ struct TexturePlanInput {
     std::vector<PlanInstance> instances;
     std::vector<PlanMaterial> materials;
     std::vector<PlanImage> images;
+    // The lookups use the reference filter (accessors.hlsl: gpu_image_reference).
+    bool referenceFilter = false;
+    // The distance a path can travel inside the scene's scattering media.
+    float mediaReach = 0.0f;
 };
 
 // What the view needs of an image.
@@ -123,37 +135,54 @@ struct ImageNeed {
     uint64_t importance = 0;
 };
 
-// The share of an image's solid angle whose need the plan may leave out.
-constexpr double kNegligibleShare = 0.001;
+// The largest factor by which a row-major 3 x 4 transform stretches a length, exact
+// for rotations with a uniform scale and an upper bound for the others.
+PRISM_INTERNAL_API float LargestScale(std::array<float, 12> const& m);
+
+// The part of an image's solid angle whose need the plan may leave out: at most this
+// share of it, and at most what this many pixels cover.
+struct Negligible {
+    double share = 0.001;
+    double pixels = 64.0;
+};
 
 // The level a footprint `width` wide needs of a surface with `density` texels
 // per unit of length (TexelDensity), and that need for each image.
 PRISM_INTERNAL_API uint32_t FootprintLevel(float width, float density, uint32_t levels);
+// The finest level the reference filter reads of an image whose smaller side has
+// `side` texels, for a footprint `texels` of them wide.
+PRISM_INTERNAL_API uint32_t ReferenceLevel(float texels, uint32_t side, uint32_t levels);
 PRISM_INTERNAL_API std::vector<ImageNeed> ImageNeeds(TexturePlanInput const& input, PlanCamera const& camera,
-                                                       double negligible = kNegligibleShare);
+                                                       Negligible const& negligible = {});
+
+// How a filter takes the width of a footprint more than sixteen times as long as
+// wide: the sampler a sixteenth of its length, the reference filter the mean of
+// that and the width. The reference filter also counts texels of the image's
+// smaller side along both of its axes.
+enum class TexelRule { Sampler, Reference };
 
 // Texels per unit of length along the direction in which a surface shows the
-// fewest of them, at least a sixteenth of the direction that shows the most (the
-// filter's largest anisotropy). `gram`: the dot products e1 e1, e1 e2, e2 e2 of two
+// fewest of them, by `rule` for the largest anisotropy. `gram`: the dot products e1 e1, e1 e2, e2 e2 of two
 // vectors spanning the surface; `t1`, `t2`: the steps in texels along them.
 PRISM_INTERNAL_API float TexelDensity(std::array<double, 3> const& gram, std::array<double, 2> const& t1,
-                                      std::array<double, 2> const& t2);
+                                      std::array<double, 2> const& t2, TexelRule rule = TexelRule::Sampler);
 
 struct TexturePlan {
     std::vector<uint32_t> finest; // per image: the finest level to load
     uint64_t bytes = 0;
-    uint32_t extraLevels = 0;     // images with the filter's extra level
     uint32_t belowNeed = 0;       // images coarser than the view needs (budget)
 };
 
-// The levels to load within `budget` bytes. `extraLevel`: also the level the
-// hardware's filter may ask for, while it fits.
+// The levels to load within `budget` bytes. Whole images are halved, the largest
+// first, when they exceed what the needs of the others leave, or half the budget
+// if that is more.
 PRISM_INTERNAL_API TexturePlan FitNeeds(std::vector<PlanImage> const& images, std::vector<ImageNeed> const& needs,
-                                        uint64_t budget, bool extraLevel = true);
+                                        uint64_t budget);
 
-// Every image whole when that fits the budget, whatever the camera; otherwise
-// the levels its view needs.
-PRISM_INTERNAL_API TexturePlan PlanTextures(TexturePlanInput const& input, PlanCamera const& camera, uint64_t budget,
-                                            bool extraLevel = true);
+// Finer levels that are loaded already (`loaded`: the finest one per image,
+// kNoRequest: none) stay in the plan while they fit `budget`: a view that needs
+// nothing finer than what is loaded loads nothing.
+PRISM_INTERNAL_API void KeepLoaded(std::vector<PlanImage> const& images, std::vector<uint32_t> const& loaded,
+                                   uint64_t budget, TexturePlan& plan);
 
 } // namespace prism::device::gpu

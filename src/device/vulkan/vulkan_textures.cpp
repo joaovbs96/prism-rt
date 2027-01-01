@@ -700,9 +700,8 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
     std::vector<size_t> missing;
     for (size_t i = 0; i < d.images.size(); ++i) {
         auto const& resource = d.images[i];
-        info[i].info = {uint32_t(std::max(1, resource->width() >> shift[i])),
-                        uint32_t(std::max(1, resource->height() >> shift[i])),
-                        uint32_t(resource->channels()), 0u};
+        info[i].info = {uint32_t(resource->width()), uint32_t(resource->height()), uint32_t(resource->channels()),
+                        gpu::LoadedSize(uint32_t(resource->width()), uint32_t(resource->height()), uint32_t(shift[i]))};
         auto found = imageCache.find(resource.get());
         if (streamed[i]) {
             gpu_texture::Header const& h = copies[i].header;
@@ -727,7 +726,8 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
                 }
                 streamMissing.push_back(s.sources.size());
             }
-            info[i].info = {h.width, h.height, uint32_t(resource->channels()), resident};
+            info[i].info = {h.width, h.height, uint32_t(resource->channels()),
+                            gpu::LoadedSize(h.width, h.height, resident)};
             s.sources.push_back({i, copies[i], resource.get()});
             streamImages.push_back(image);
             streamResident.push_back(resident);

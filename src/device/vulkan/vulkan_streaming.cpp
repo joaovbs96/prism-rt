@@ -392,7 +392,8 @@ void VulkanDevice::Impl::applyStreaming(bool newAccumulation)
             cached->second.streamedLevel = int(item.finest);
         }
         imageViews[source.image] = item.image.view;
-        records[source.image].info.w = item.finest;
+        uint4& info = records[source.image].info;
+        info.w = gpu::LoadedSize(info.x, info.y, item.finest);
         infos[r] = {VK_NULL_HANDLE, item.image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet& write = writes[r];
         write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};

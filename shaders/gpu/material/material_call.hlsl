@@ -46,10 +46,6 @@ static const uint kMaterialCallEvaluated = 1u << 26u;
 static const uint kMaterialCallEvaluateOnly = 1u << 28u;
 // In: the call carries the path's wavelength (setMaterialCallWavelength).
 static const uint kMaterialCallDispersion = 1u << 22u;
-// The caller's texture feedback: on, and its path weight (9 bits from bit 12).
-static const uint kMaterialCallFeedback = 1024u;
-static const uint kMaterialCallFeedbackWeightShift = 12u;
-static const uint kMaterialCallFeedbackWeightMask = 511u;
 // flags: outputs
 static const uint kMaterialCallScattered = 16u;
 static const uint kMaterialCallDelta = 32u;
@@ -153,10 +149,6 @@ MaterialCall materialCall(SurfaceHit hit, uint material, uint mode)
     call.material = material;
     call.flags = mode | (hit.front_face ? kMaterialCallFrontFace : 0u) |
                  (hit.texture_footprint.filtered ? kMaterialCallFiltered : 0u);
-#if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
-    if (g_prism_feedback != 0u)
-        call.flags |= kMaterialCallFeedback | (g_prism_feedback_weight << kMaterialCallFeedbackWeightShift);
-#endif
     call.rng = 0u;
     call.xi = (float4)0.0f;
     call.lightWi = (float3)0.0f;
@@ -274,8 +266,7 @@ void storeMaterialResult(inout MaterialCall call, MaterialResult result)
     // evaluate part with the shading point packed again.
     uint flags = call.flags & (kMaterialCallModeMask | kMaterialCallFrontFace | kMaterialCallFiltered |
                                kMaterialCallEvaluateLight | kMaterialCallLightPdf | kMaterialCallLobes |
-                               kMaterialCallSecondFlags | kMaterialCallFeedback |
-                               (kMaterialCallFeedbackWeightMask << kMaterialCallFeedbackWeightShift));
+                               kMaterialCallSecondFlags);
     if (result.sample.scattered) flags |= kMaterialCallScattered;
     if (result.sample.delta) flags |= kMaterialCallDelta;
     if (result.sample.null_event) flags |= kMaterialCallNullEvent;

@@ -152,6 +152,8 @@ class Material {
         // MDL volume; SceneManager::metersPerUnit scales it in auto media
         // units).
         virtual bool hasMedium() const { return false; }
+        // With hasMedium: paths may scatter in it.
+        virtual bool scatteringMedium() const { return false; }
         // With hasMedium: the boundary may be index-matched (an interior IOR
         // near 1, or one that is not uniform), so random walks inside may
         // connect to lights through it (PRISM_FEATURE_MATCHED_BOUNDARY).

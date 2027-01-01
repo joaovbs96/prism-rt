@@ -47,6 +47,44 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     set_tests_properties(prism_hydra_streaming_cold_matches_whole prism_hydra_streaming_warm_matches_whole
         prism_hydra_streaming_cold_matches_warm PROPERTIES FIXTURES_REQUIRED prism_streaming_renders)
 
+    # A texture that does not fit the budget (85 of 64 MiB) is loaded at the levels
+    # its camera needs, and the image is that of the whole texture.
+    set(_prism_plan_devices)
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_plan_devices metal)
+    endif()
+    if(_prism_plan_devices)
+        set(_prism_plan "${CMAKE_BINARY_DIR}/hydra/texture_plan")
+        add_test(NAME prism_hydra_texture_plan_fixture
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/make_streaming_fixture.py"
+                "${_prism_plan}" 4)
+        set_tests_properties(prism_hydra_texture_plan_fixture PROPERTIES FIXTURES_SETUP prism_texture_plan_fixture)
+    endif()
+    foreach(_device IN LISTS _prism_plan_devices)
+        foreach(_run planned whole)
+            if(_run STREQUAL planned)
+                set(_budget 64)
+                set(_unexpected 0)
+            else()
+                set(_budget 9000)
+                set(_unexpected 1)
+            endif()
+            add_test(NAME prism_hydra_texture_plan_${_device}_${_run}
+                COMMAND prism_hydra_render "${_prism_plan}/streaming.usda" /World/Camera
+                    "${_prism_plan}/${_device}_${_run}.exr" 160 120 16 ${_prism_fixed_sampling})
+            set_tests_properties(prism_hydra_texture_plan_${_device}_${_run} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_device};PRISM_CACHE_DIR=${_prism_plan}/cache;PRISM_GPU_TEXTURE_BUDGET_MIB=${_budget}"
+                FAIL_REGULAR_EXPRESSION "Render stat prismTextureStreaming: ${_unexpected}|Render stat prismDevice: cpu \\("
+                FIXTURES_REQUIRED prism_texture_plan_fixture FIXTURES_SETUP prism_texture_plan_${_device}_renders)
+        endforeach()
+        set_tests_properties(prism_hydra_texture_plan_${_device}_whole PROPERTIES
+            DEPENDS prism_hydra_texture_plan_${_device}_planned)
+        add_test(NAME prism_hydra_texture_plan_${_device}_matches_whole
+            COMMAND prism_compare_images "${_prism_plan}/${_device}_whole.exr" "${_prism_plan}/${_device}_planned.exr")
+        set_tests_properties(prism_hydra_texture_plan_${_device}_matches_whole PROPERTIES
+            FIXTURES_REQUIRED prism_texture_plan_${_device}_renders)
+    endforeach()
+
     # An offline Hydra render is deterministic while the GPU prepares: the
     # same streamed-texture render twice, each from an empty cache (kernel,
     # materials and textures prepared during the run), with the CPU preview
@@ -4502,8 +4540,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         set_tests_properties(prism_metal_texture_copies_written_copy PROPERTIES
             FIXTURES_REQUIRED prism_metal_texture_copies_written)
         # 8-bit sRGB images that are not uploaded as their copies hold them: one
-        # halved by the smallest texture budget, which the floats of the 8-bit
-        # sRGB dome exceed, and one of a single texel. With and without the copies
+        # halved, without texture streaming, by the smallest texture budget, which
+        # the floats of the 8-bit sRGB dome exceed, and one of a single texel. With and without the copies
         # the same texels are stored; at precision 16 the halved image is averaged
         # from half floats or floats, within their rounding. The CPU reads all
         # images whole.
@@ -4534,7 +4572,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             list(GET _parts 3 _bits)
             add_test(NAME prism_metal_texture_copies_${_name}
                 COMMAND PrismRT ${_prism_srgb_codes_args} --device metal --gpu-texture-budget-mib 64
-                    --gpu-texture-precision ${_bits} --output "${_prism_srgb_codes}/${_name}.exr")
+                    --texture-streaming false --gpu-texture-precision ${_bits} --output "${_prism_srgb_codes}/${_name}.exr")
             set_tests_properties(prism_metal_texture_copies_${_name} PROPERTIES
                 ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_srgb_codes}/cache_${_cache};PRISM_GPU_TEXTURE_COPIES=${_enabled}"
                 FIXTURES_SETUP prism_metal_texture_copies_${_name} FIXTURES_REQUIRED prism_texture_srgb_codes

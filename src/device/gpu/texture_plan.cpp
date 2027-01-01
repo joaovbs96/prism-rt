@@ -53,7 +53,8 @@ Slots MakeSlots(TexturePlanInput const& input)
         using Key = std::tuple<std::array<float, 6>, uint32_t, uint32_t, bool>;
         std::map<Key, std::vector<PlanLookup const*>> groups;
         for (PlanLookup const& lookup : input.materials[m].lookups) {
-            if (lookup.image >= input.images.size() || input.images[lookup.image].whole) continue;
+            if (lookup.image >= input.images.size() || input.images[lookup.image].whole ||
+                input.images[lookup.image].keepResolution) continue;
             StreamedImage const& image = input.images[lookup.image].image;
             groups[{lookup.map, image.width, image.height, lookup.tiled}].push_back(&lookup);
         }
@@ -89,7 +90,7 @@ Slots MakeSlots(TexturePlanInput const& input)
     return result;
 }
 
-// A slot's solid angle by the level its footprints need.
+// A slot's or an image's solid angle by the level its footprints need.
 struct Need {
     static constexpr uint32_t kLevels = 32;
     uint64_t importance[kLevels] = {};
@@ -99,23 +100,6 @@ Float3 TransformPoint(std::array<float, 12> const& m, Float3 const& p)
 {
     return Float3(m[0] * p.x() + m[1] * p.y() + m[2] * p.z() + m[3], m[4] * p.x() + m[5] * p.y() + m[6] * p.z() + m[7],
                   m[8] * p.x() + m[9] * p.y() + m[10] * p.z() + m[11]);
-}
-
-// The largest factor by which the transform stretches a length, exact for
-// rotations with a uniform scale and an upper bound for the others.
-float LargestScale(std::array<float, 12> const& m)
-{
-    float largest = 0.0f;
-    for (int i = 0; i < 3; ++i) {
-        float row = 0.0f;
-        for (int j = 0; j < 3; ++j) {
-            float product = 0.0f;
-            for (int k = 0; k < 3; ++k) product += m[size_t(4 * k + i)] * m[size_t(4 * k + j)];
-            row += std::abs(product);
-        }
-        largest = std::max(largest, row);
-    }
-    return std::sqrt(largest);
 }
 
 // The distance from p to the triangle a, b, c.
@@ -162,7 +146,7 @@ private:
     float width(float distance) const
     {
         return kFootprintRounding *
-            (std::max(0.0f, distance - m_camera.reach) * m_camera.pixelAngle + m_camera.pixelWidth);
+            (std::max(0.0f, distance - m_camera.reach - m_input.mediaReach) * m_camera.pixelAngle + m_camera.pixelWidth);
     }
 
     // `area` over the squared distance of its centre, less outside the picture.
@@ -178,10 +162,24 @@ private:
         return uint64_t(std::min(angle * kImportanceUnit, 1e12)) + 1;
     }
 
-    static void add(uint32_t slot, float texels, uint64_t importance, std::vector<Need>& needs)
+    void add(Lookup const& lookup, uint32_t slot, float texels, uint64_t importance, std::vector<Need>& needs) const
     {
         if (slot == kNoSlot) return;
-        needs[slot].importance[FootprintLevel(texels, 1.0f, Need::kLevels)] += importance;
+        const uint32_t level = m_input.referenceFilter
+            ? ReferenceLevel(texels, std::min(lookup.width, lookup.height), Need::kLevels)
+            : FootprintLevel(texels, 1.0f, Need::kLevels);
+        needs[slot].importance[level] += importance;
+    }
+
+    // TexelDensity of a lookup, from the steps of its coordinates.
+    float density(Lookup const& lookup, std::array<double, 3> const& gram, std::array<double, 2> const& st1,
+                  std::array<double, 2> const& st2) const
+    {
+        const bool reference = m_input.referenceFilter;
+        const double w = reference ? std::min(lookup.width, lookup.height) : lookup.width;
+        const double h = reference ? w : lookup.height;
+        return TexelDensity(gram, {st1[0] * w, st1[1] * h}, {st2[0] * w, st2[1] * h},
+                            reference ? TexelRule::Reference : TexelRule::Sampler);
     }
 
     void triangle(PlanGeometry const& geometry, PlanInstance const& instance, size_t primitive,
@@ -208,14 +206,12 @@ private:
                 s[k] = lookup.map[0] * uv[k].u() + lookup.map[1] * uv[k].v() + lookup.map[2];
                 t[k] = lookup.map[3] * uv[k].u() + lookup.map[4] * uv[k].v() + lookup.map[5];
             }
-            const double w = lookup.width, h = lookup.height;
-            const float density = TexelDensity(gram, {(s[1] - s[0]) * w, (t[1] - t[0]) * h},
-                                               {(s[2] - s[0]) * w, (t[2] - t[0]) * h});
-            if (!(density > 0.0f)) continue; // one texel all over: any level serves
+            const float shown = density(lookup, gram, {s[1] - s[0], t[1] - t[0]}, {s[2] - s[0], t[2] - t[0]});
+            if (!(shown > 0.0f)) continue; // one texel all over: any level serves
             if (narrowest < 0.0f) narrowest = width(nearest([&](Float3 const& p) { return TriangleDistance(p, a, b, c); }));
-            const float texels = narrowest * density;
+            const float texels = narrowest * shown;
             if (!lookup.tiled) {
-                add(lookup.slots[0], texels, weight, needs);
+                add(lookup, lookup.slots[0], texels, weight, needs);
                 continue;
             }
             const auto range = [](float const* x, int first, int count) {
@@ -230,7 +226,7 @@ private:
             const auto [v0, v1] = range(t, lookup.firstV, lookup.countV);
             for (int v = v0; v <= v1 && v < lookup.countV; ++v)
                 for (int u = u0; u <= u1 && u < lookup.countU; ++u)
-                    add(lookup.slots[size_t(v) * size_t(lookup.countU) + size_t(u)], texels, weight, needs);
+                    add(lookup, lookup.slots[size_t(v) * size_t(lookup.countU) + size_t(u)], texels, weight, needs);
         }
     }
 
@@ -247,11 +243,10 @@ private:
             width(nearest([&](Float3 const& p) { return std::max(0.0f, (p - centre).length() - radius); }));
         const uint64_t weight = importance(centre, radius, 3.14159265358979323846 * radius * radius);
         for (Lookup const& lookup : lookups) {
-            const double w = lookup.width, h = lookup.height;
-            const float density = TexelDensity({around * around, 0.0, down * down}, {lookup.map[0] * w, lookup.map[3] * h},
-                                               {lookup.map[1] * w, lookup.map[4] * h});
-            if (density > 0.0f)
-                for (uint32_t slot : lookup.slots) add(slot, footprint * density, weight, needs);
+            const float shown = density(lookup, {around * around, 0.0, down * down}, {lookup.map[0], lookup.map[3]},
+                                        {lookup.map[1], lookup.map[4]});
+            if (shown > 0.0f)
+                for (uint32_t slot : lookup.slots) add(lookup, slot, footprint * shown, weight, needs);
         }
     }
 
@@ -269,6 +264,29 @@ private:
 };
 
 } // namespace
+
+float LargestScale(std::array<float, 12> const& m)
+{
+    float largest = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        float row = 0.0f;
+        for (int j = 0; j < 3; ++j) {
+            float product = 0.0f;
+            for (int k = 0; k < 3; ++k) product += m[size_t(4 * k + i)] * m[size_t(4 * k + j)];
+            row += std::abs(product);
+        }
+        largest = std::max(largest, row);
+    }
+    return std::sqrt(largest);
+}
+
+bool PlanCamera::operator==(PlanCamera const& other) const
+{
+    auto same = [](Float3 const& a, Float3 const& b) { return a.x() == b.x() && a.y() == b.y() && a.z() == b.z(); };
+    return std::equal(positions.begin(), positions.end(), other.positions.begin(), other.positions.end(), same) &&
+        same(direction, other.direction) && reach == other.reach && pixelAngle == other.pixelAngle &&
+        pixelWidth == other.pixelWidth && coneCosine == other.coneCosine && orthographic == other.orthographic;
+}
 
 PlanCamera MakePlanCamera(CameraRayParameters const& camera, unsigned width, unsigned height)
 {
@@ -335,7 +353,8 @@ PlanCamera MakePlanCamera(CameraRayParameters const& camera, unsigned width, uns
     return plan;
 }
 
-float TexelDensity(std::array<double, 3> const& gram, std::array<double, 2> const& t1, std::array<double, 2> const& t2)
+float TexelDensity(std::array<double, 3> const& gram, std::array<double, 2> const& t1, std::array<double, 2> const& t2,
+                   TexelRule rule)
 {
     const double determinant = gram[0] * gram[2] - gram[1] * gram[1];
     if (!(determinant > 0.0)) return 0.0f;
@@ -349,7 +368,9 @@ float TexelDensity(std::array<double, 3> const& gram, std::array<double, 2> cons
     const double both = jacobian * jacobian / determinant;
     const double major = half + std::sqrt(std::max(0.0, half * half - both));
     if (!(major > 0.0) || !std::isfinite(major)) return 0.0f;
-    return float(std::sqrt(std::max(both / major, major / 256.0)));
+    const double width = std::sqrt(both / major), sixteenth = std::sqrt(major) / 16.0;
+    if (width >= sixteenth) return float(width);
+    return float(rule == TexelRule::Reference ? 0.5 * (sixteenth + width) : sixteenth);
 }
 
 uint32_t FootprintLevel(float width, float density, uint32_t levels)
@@ -359,7 +380,17 @@ uint32_t FootprintLevel(float width, float density, uint32_t levels)
     return std::min(levels - 1, uint32_t(std::min(31.0f, std::floor(std::log2(texels)))));
 }
 
-std::vector<ImageNeed> ImageNeeds(TexturePlanInput const& input, PlanCamera const& camera, double negligible)
+uint32_t ReferenceLevel(float texels, uint32_t side, uint32_t levels)
+{
+    // A level whose texels are as wide as the footprint or wider is read alone,
+    // or blended with the next finer one; the sides round down from level to level.
+    uint32_t level = 0;
+    while (level + 1 < levels && float(side >> (level + 1)) * texels >= float(side)) ++level;
+    return level;
+}
+
+std::vector<ImageNeed> ImageNeeds(TexturePlanInput const& input, PlanCamera const& camera,
+                                  Negligible const& negligible)
 {
     const Slots slots = MakeSlots(input);
     // Ranges of primitives, so that one large mesh is shared between threads too.
@@ -385,91 +416,90 @@ std::vector<ImageNeed> ImageNeeds(TexturePlanInput const& input, PlanCamera cons
         for (size_t r = some.begin(); r != some.end(); ++r)
             measure.primitives(input.instances[ranges[r].instance], ranges[r].begin, ranges[r].end, needs);
     });
+    // What a pixel covers, as Measure::importance counts it.
+    const double side = camera.orthographic ? camera.pixelWidth : camera.pixelAngle;
+    const double pixels = negligible.pixels * side * side * kImportanceUnit;
     // Integer sums do not depend on the threads.
+    // The limits hold for an image, whatever number of materials and maps read it.
+    std::vector<Need> perImage(input.images.size());
+    for (std::vector<Need> const& part : perThread)
+        for (size_t s = 0; s < slots.images.size(); ++s)
+            for (uint32_t image : slots.images[s])
+                for (uint32_t l = 0; l < Need::kLevels; ++l) perImage[image].importance[l] += part[s].importance[l];
     std::vector<ImageNeed> result(input.images.size());
-    for (size_t s = 0; s < slots.images.size(); ++s) {
-        Need need;
-        for (std::vector<Need> const& part : perThread)
-            for (uint32_t l = 0; l < Need::kLevels; ++l) need.importance[l] += part[s].importance[l];
+    for (size_t i = 0; i < result.size(); ++i) {
+        Need const& need = perImage[i];
         const uint64_t total = std::accumulate(std::begin(need.importance), std::end(need.importance), uint64_t(0));
         if (total == 0) continue;
+        const double most = std::min(negligible.share * double(total), pixels);
         uint32_t finest = 0;
         for (uint64_t left = 0; finest + 1 < Need::kLevels; ++finest)
-            if (double(left += need.importance[finest]) > negligible * double(total)) break;
-        for (uint32_t image : slots.images[s]) {
-            const uint32_t level = std::min(finest, std::max(1u, input.images[image].image.levels) - 1);
-            result[image].level = std::min(result[image].level, level);
-            result[image].importance += total;
-        }
+            if (double(left += need.importance[finest]) > most) break;
+        result[i].level = std::min(finest, std::max(1u, input.images[i].image.levels) - 1);
+        result[i].importance = total;
     }
     return result;
 }
 
-TexturePlan FitNeeds(std::vector<PlanImage> const& images, std::vector<ImageNeed> const& needs, uint64_t budget,
-                     bool extraLevel)
+TexturePlan FitNeeds(std::vector<PlanImage> const& images, std::vector<ImageNeed> const& needs, uint64_t budget)
 {
     TexturePlan plan;
     plan.finest.resize(images.size());
     std::vector<uint32_t> wanted(images.size());
-    // Whole images first; when they alone exceed the budget the largest are
-    // halved, as images are without a plan.
     std::vector<ImageFootprint> whole;
     std::vector<size_t> wholeImages;
+    uint64_t needed = 0; // by the images that are not whole
     for (size_t i = 0; i < images.size(); ++i) {
         StreamedImage const& image = images[i].image;
         plan.finest[i] = std::min(image.tailLevel, std::max(1u, image.levels) - 1);
         wanted[i] = i < needs.size() ? std::min(plan.finest[i], needs[i].level) : plan.finest[i];
-        if (!images[i].whole) continue;
+        if (!images[i].whole && !images[i].keepResolution) {
+            needed += StreamedBytes(image, wanted[i]);
+            continue;
+        }
         wanted[i] = plan.finest[i] = 0;
-        whole.push_back({int(image.width), int(image.height), 1, int(image.texelBytes), false});
+        whole.push_back({int(image.width), int(image.height), 1, int(image.texelBytes), images[i].keepResolution});
         wholeImages.push_back(i);
     }
-    const std::vector<int> shift = FitImages(whole, budget);
+    const std::vector<int> shift = FitImages(whole, std::max(budget / 2, budget - std::min(budget, needed)));
     for (size_t k = 0; k < wholeImages.size(); ++k)
         plan.finest[wholeImages[k]] = std::min(uint32_t(shift[k]), std::max(1u, images[wholeImages[k]].image.levels) - 1);
     for (size_t i = 0; i < images.size(); ++i) plan.bytes += StreamedBytes(images[i].image, plan.finest[i]);
 
-    // One level at a time, by importance per byte, down to `target`.
-    auto raise = [&](std::vector<uint32_t> const& target) {
-        using Step = std::tuple<double, uint64_t, uint32_t>; // priority, ~image (ties: lower index first), level
-        std::priority_queue<Step> steps;
-        auto push = [&](size_t i) {
-            if (images[i].whole || plan.finest[i] <= target[i]) return;
-            const uint32_t level = plan.finest[i] - 1;
-            const uint64_t bytes = std::max<uint64_t>(1, StreamedLevelBytes(images[i].image, level));
-            steps.push({double(needs[i].importance + 1) / double(bytes), ~uint64_t(i), level});
-        };
-        for (size_t i = 0; i < images.size(); ++i) push(i);
-        while (!steps.empty()) {
-            const auto [priority, key, level] = steps.top();
-            steps.pop();
-            const size_t i = size_t(~key);
-            const uint64_t bytes = StreamedLevelBytes(images[i].image, level);
-            if (plan.bytes + bytes > budget) continue; // its finer levels cost more still
-            plan.bytes += bytes;
-            plan.finest[i] = level;
-            push(i);
-        }
+    // One level at a time, by importance per byte.
+    using Step = std::tuple<double, uint64_t, uint32_t>; // priority, ~image (ties: lower index first), level
+    std::priority_queue<Step> steps;
+    auto push = [&](size_t i) {
+        if (images[i].whole || images[i].keepResolution || plan.finest[i] <= wanted[i]) return;
+        const uint32_t level = plan.finest[i] - 1;
+        const uint64_t bytes = std::max<uint64_t>(1, StreamedLevelBytes(images[i].image, level));
+        steps.push({double(needs[i].importance + 1) / double(bytes), ~uint64_t(i), level});
     };
-    raise(wanted);
+    for (size_t i = 0; i < images.size(); ++i) push(i);
+    while (!steps.empty()) {
+        const auto [priority, key, level] = steps.top();
+        steps.pop();
+        const size_t i = size_t(~key);
+        const uint64_t bytes = StreamedLevelBytes(images[i].image, level);
+        if (plan.bytes + bytes > budget) continue; // its finer levels cost more still
+        plan.bytes += bytes;
+        plan.finest[i] = level;
+        push(i);
+    }
     for (size_t i = 0; i < images.size(); ++i) plan.belowNeed += plan.finest[i] > wanted[i] ? 1 : 0;
-    if (!extraLevel || plan.belowNeed > 0) return plan;
-    std::vector<uint32_t> finer = wanted;
-    for (size_t i = 0; i < images.size(); ++i)
-        if (!images[i].whole && i < needs.size() && needs[i].level != kNoRequest && needs[i].level > 0)
-            finer[i] = std::min(finer[i], needs[i].level - 1);
-    raise(finer);
-    for (size_t i = 0; i < images.size(); ++i) plan.extraLevels += plan.finest[i] < wanted[i] ? 1 : 0;
     return plan;
 }
 
-TexturePlan PlanTextures(TexturePlanInput const& input, PlanCamera const& camera, uint64_t budget, bool extraLevel)
+void KeepLoaded(std::vector<PlanImage> const& images, std::vector<uint32_t> const& loaded, uint64_t budget,
+                TexturePlan& plan)
 {
-    TexturePlan whole;
-    whole.finest.assign(input.images.size(), 0);
-    for (PlanImage const& image : input.images) whole.bytes += StreamedBytes(image.image, 0);
-    if (whole.bytes <= budget) return whole;
-    return FitNeeds(input.images, ImageNeeds(input, camera), budget, extraLevel);
+    for (size_t i = 0; i < images.size() && i < loaded.size(); ++i) {
+        if (loaded[i] >= plan.finest[i]) continue; // kNoRequest too
+        const uint64_t more = StreamedBytes(images[i].image, loaded[i]) - StreamedBytes(images[i].image, plan.finest[i]);
+        if (plan.bytes + more > budget) continue;
+        plan.bytes += more;
+        plan.finest[i] = loaded[i];
+    }
 }
 
 } // namespace prism::device::gpu

@@ -157,6 +157,12 @@ std::string ReferenceTexturesDefine(bool reference)
     return reference ? "" : "#define PRISM_FEATURE_REFERENCE_TEXTURES 0\n";
 }
 
+// The sampler takes no finest level (kFeatureMinLevel), as in the raygen shader.
+std::string MinLevelDefine()
+{
+    return "#define PRISM_FEATURE_MIN_LEVEL 0\n";
+}
+
 // A callable builds the state of its own program: it fills the texture
 // coordinate sets that program reads.
 std::string TextureSpacesDefine(uint32_t spaces)
@@ -252,7 +258,7 @@ bool ProgramCallableSource(gpu::MdlProgramCode const& program, MaterialCallPart 
         return false;
     *source = std::format("// MDL program {} {}\n", program.digest.substr(0, 12), PartName(part)) +
         ShaderSaltDefine() + "#define PRISM_MDL_PROGRAM_TABLES 1\n" + PartDefine(part) +
-        FusedLightsDefine(fusedLights) + ReferenceTexturesDefine(referenceTextures) +
+        FusedLightsDefine(fusedLights) + ReferenceTexturesDefine(referenceTextures) + MinLevelDefine() +
         TextureSpacesDefine(program.textureSpaces) + *source;
     if (const char* dir = Utf8Getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
         std::ofstream(Utf8Path(dir) /

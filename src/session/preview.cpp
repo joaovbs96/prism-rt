@@ -728,7 +728,7 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
     }
     // The job owns the scene (its holder's snapshot), so a published
     // replacement cannot free or edit the scene it is reading.
-    m_devicePreparation = std::async(std::launch::async, [this, device, prepared,
+    m_devicePreparation = std::async(std::launch::async, [this, device, prepared, view = m_preparedView,
                                                           work = exit_guard::Work(exit_guard::Hosted())]() mutable {
         const exit_guard::Work running = std::move(work);
         logging::Bind logBinding(&m_renderer->logger());
@@ -739,7 +739,8 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
         // that covers it.
         if (const char *delay = std::getenv("PRISM_TEST_GPU_PREPARATION_DELAY_MS"); delay && *delay)
             std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(delay)));
-        device->Prepare(*prepared);
+        if (view) device->PrepareView(*prepared, view->rays, view->width, view->height);
+        else device->Prepare(*prepared);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         std::lock_guard lock(m_mutex);
         m_stats.devicePreparationSeconds = seconds;
@@ -760,6 +761,20 @@ bool ProgressiveEngine::PrepareRenderDevice(std::shared_ptr<device::RenderDevice
         }
     }
     return true;
+}
+
+bool ProgressiveEngine::PrepareTextures(std::shared_ptr<device::RenderDevice> const &device,
+                                        std::shared_ptr<SceneManager> const &prepared, ProgressiveView const &view,
+                                        ProgressiveTarget const &target)
+{
+    if (device->ViewPrepared(*prepared, view.rays, view.width, view.height)) return true;
+    load_profile::Scope profile("frame.view_textures");
+    m_preparedView = view;
+    {
+        std::lock_guard lock(m_mutex);
+        ++m_deviceSceneEpoch;
+    }
+    return PrepareRenderDevice(device, prepared, target);
 }
 
 // Like PrepareRenderDevice, but a GPU device that is still preparing after

@@ -3,11 +3,6 @@
 
 #pragma once
 
-// Texture streaming (src/device/gpu/texture_streaming.h): images hold only
-// their resident mip levels (GpuImage.info.w is the finest), and lookups
-// record the levels they ask for in the texture feedback buffer.
-#define PRISM_TEXTURE_STREAMING 1
-
 [[vk::binding(kSlotFrame, 0)]] StructuredBuffer<GpuFrame> g_frame;
 [[vk::binding(kSlotPositions, 0)]] StructuredBuffer<float> g_positions;
 [[vk::binding(kSlotNormals, 0)]] StructuredBuffer<float> g_normals;
@@ -49,7 +44,6 @@ uint gpu_next_item()
 }
 #endif
 [[vk::binding(kSlotAccumulation, 0)]] RWStructuredBuffer<float4> g_accumulation;
-[[vk::binding(kSlotTextureFeedback, 0)]] RWStructuredBuffer<uint> g_textureFeedback;
 [[vk::binding(kSlotAccel, 0)]] RaytracingAccelerationStructure g_scene;
 // The samplers, then (after the cost profile's binding, kSlotImageBase + 2)
 // the image array: the set's highest binding, as its variable descriptor
@@ -111,7 +105,6 @@ StructuredBuffer<uint> pixelsBuffer() { return g_pixels; }
 RWStructuredBuffer<uint> rngBuffer() { return g_rng; }
 RWStructuredBuffer<float4> outputBuffer() { return g_output; }
 RWStructuredBuffer<float4> accumulationBuffer() { return g_accumulation; }
-RWStructuredBuffer<uint> textureFeedbackBuffer() { return g_textureFeedback; }
 RaytracingAccelerationStructure sceneStructure() { return g_scene; }
 // Macros, not functions: DXC marks a sampled image NonUniform only where
 // NonUniformResourceIndex, the array access and the sample are one expression.

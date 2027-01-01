@@ -365,6 +365,26 @@ public:
     // thread it can stop waiting for. Not concurrent with rendering calls;
     // SceneChanged may be called while it runs.
     virtual void Prepare(SceneManager& scene) { (void)scene; }
+    // Prepare for the pictures of a camera at rest, of `width` x `height` pixels:
+    // on a device that cannot hold every texture whole it also loads the levels
+    // this view needs (texture_plan.h). They stay, whatever the camera does, until
+    // the next call: a moving camera's previews read what is loaded. RenderImage
+    // prepares its own view.
+    virtual void PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                             unsigned height)
+    {
+        (void)camera; (void)width; (void)height;
+        Prepare(scene);
+    }
+    // Whether the device holds what this view of the prepared scene needs, so
+    // that PrepareView would load nothing. Never waits: false while the device
+    // is in use.
+    virtual bool ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                              unsigned height)
+    {
+        (void)scene; (void)camera; (void)width; (void)height;
+        return true;
+    }
     // Compiles what `scene`'s programs need ahead of its SceneChanged, while
     // another scene renders (any thread; `scene` is not edited meanwhile).
     // Optional: without it the next Prepare compiles.

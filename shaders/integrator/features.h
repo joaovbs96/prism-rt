@@ -124,9 +124,12 @@
 #ifndef PRISM_FEATURE_REFERENCE_TEXTURES
 #define PRISM_FEATURE_REFERENCE_TEXTURES 1
 #endif
-// Texture streaming feedback (Vulkan).
-#ifndef PRISM_FEATURE_TEXTURE_FEEDBACK
-#define PRISM_FEATURE_TEXTURE_FEEDBACK 1
+// Texture lookups pass the sampler the finest level it may read
+// (gpu_image_min_level in gpu/accessors.hlsl). Off on a device whose sampler
+// does not take one: shaders that name it do not load there, whether they run
+// the lookup or not.
+#ifndef PRISM_FEATURE_MIN_LEVEL
+#define PRISM_FEATURE_MIN_LEVEL 1
 #endif
 // Motion blur: MDL's animation_time is the pass's instant (GpuFrame::motion);
 // scenes without motion data keep the constant 0.

@@ -4353,7 +4353,6 @@ struct PathTracer {
         // They also tell diffuse transmission from a view through the surface.
         if (path.clear) query.lobes = true;
 #endif
-        backend.pathWeight(path.throughput); // texture streaming feedback (GPU)
         // Initialized although the first call always sets it: undefined, Metal
         // (DXIL via the shader converter) kept the last, evaluate-only call's
         // result whenever a second light was evaluated, ending the path.

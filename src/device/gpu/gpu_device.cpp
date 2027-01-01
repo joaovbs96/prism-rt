@@ -1285,6 +1285,39 @@ void GpuRenderDevice::Prepare(SceneManager& scene)
     (void)PrepareScene(scene, &error);
 }
 
+void GpuRenderDevice::SetView(SceneManager const& scene, prism::CameraRayParameters const& camera, unsigned width,
+                              unsigned height)
+{
+    std::lock_guard lock(m_renderMutex);
+    PlanCamera view = MakePlanCamera(camera, width, height);
+    if (m_textureView.camera && *m_textureView.camera == view && m_textureView.state == scene.state &&
+        m_textureView.scene == &scene) return;
+    m_textureView.camera = std::move(view);
+    m_textureView.scene = &scene;
+    m_textureView.pending = true;
+}
+
+void GpuRenderDevice::PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                                  unsigned height)
+{
+    SetView(scene, camera, width, height);
+    Prepare(scene);
+}
+
+bool GpuRenderDevice::ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                                   unsigned height)
+{
+    // A device that renders for another session is not waited for: the caller's
+    // PrepareView does that where a stop can end the wait.
+    std::unique_lock lock(m_renderMutex, std::try_to_lock);
+    if (!lock) return false;
+    // Whole textures serve every view; without a view, as a scene prepared without
+    // one, its large images may be halved.
+    if (!m_textureView.planned && (m_textureView.camera || !scene.textureStreaming)) return true;
+    return m_textureView.camera && !m_textureView.pending && m_textureView.state == scene.state &&
+        m_textureView.scene == &scene && *m_textureView.camera == MakePlanCamera(camera, width, height);
+}
+
 RTCRayHit GpuRenderDevice::Intersect(SceneManager& scene, prism::PathRay const& ray)
 {
     return scene.intersectRaw(ray);

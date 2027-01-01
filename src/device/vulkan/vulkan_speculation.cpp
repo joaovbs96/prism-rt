@@ -23,16 +23,15 @@ namespace prism::device {
 using prism::material::kEstimateMargin;
 
 RaygenPrediction PredictRaygen(prism::VaryingEmitterSignal::Outlook const& notes, uint32_t programs, bool media,
-                               bool scattering, bool images, bool reorderSupported)
+                               bool scattering, bool /*images*/, bool reorderSupported)
 {
     RaygenPrediction prediction;
     prediction.reorder = vulkan::ResolveReorderMode(reorderSupported, programs);
     prediction.programs = programs;
     prediction.varyingEmitters = notes.varyingEmitters > 0;
     prediction.nestedDielectrics = notes.interiors;
-    // Scenes stream their textures unless a render setting says otherwise.
     prediction.kernelFeatures =
-        gpu::PredictedKernelFeatures(notes, media, images, StreamingExpected(), scattering) |
+        gpu::PredictedKernelFeatures(notes, media, /*minLevel=*/false, scattering) |
         gpu::ForcedKernelFeatures();
     return prediction;
 }
@@ -82,8 +81,7 @@ void ReportVulkanPrograms(SceneManager& scene, std::ostream& out,
     // prepareMaterials decides them).
     GpuSceneData applied = data;
     gpu::ApplyMdlShaderCode(applied, code);
-    const uint32_t features = gpu::SceneKernelFeatures(
-        applied, code, StreamingEnabled() && scene.textureStreaming && !applied.images.empty()) |
+    const uint32_t features = gpu::SceneKernelFeatures(applied, code, /*minLevel=*/false) |
         gpu::ForcedKernelFeatures();
     // The reorder mode of a device with VK_NV_ray_tracing_invocation_reorder.
     const vulkan::ReorderMode reorder = vulkan::ResolveReorderMode(true, code.programCount);
@@ -216,7 +214,7 @@ void CallableSpeculation::startCallables(std::vector<std::shared_ptr<const gpu::
     // callables again.
     const bool fusedLights =
         (gpu::PredictedKernelFeatures(notes ? notes->Current() : prism::VaryingEmitterSignal::Outlook{}, programMedia,
-                                      programImages, StreamingExpected(), programScattering) &
+                                      /*minLevel=*/false, programScattering) &
          gpu::kFeatureFusedLights) != 0u;
     for (auto const& program : start) {
         started.push_back(prism::material::ProgramKeyOf(program->digest));

@@ -319,7 +319,7 @@ bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCo
     // are compiled out of the kernel or raygen shader. An edit that turns
     // one on (an analytic light added, a material given a cutout) builds
     // the pipeline again.
-    const uint32_t features = gpu::SceneKernelFeatures(*data, code, streamScene && !data->images.empty()) |
+    const uint32_t features = gpu::SceneKernelFeatures(*data, code, /*minLevel=*/false) |
         gpu::ForcedKernelFeatures();
     if (keyedCode != shared) {
         keyedCode = shared;

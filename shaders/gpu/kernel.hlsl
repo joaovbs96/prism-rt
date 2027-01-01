@@ -211,14 +211,6 @@ void renderThread(uint thread)
         else
             tracer.backend.rng.state = gpu_load_rng(pixel);
     }
-#if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
-    // Texture feedback: one pixel of each stride x stride block records the
-    // levels its lookups ask for; the phase moves it from pass to pass.
-    if ((flags & kFrameTextureFeedback) != 0u) {
-        const uint s = max(frame.streaming.w, 1u);
-        g_prism_feedback = (x % s) + (y % s) * s == frame.streaming.z % (s * s) ? 1u : 0u;
-    }
-#endif
     // Image mode without listed pixels may trace work.w consecutive samples of
     // the thread's pixel (the host's sample batch): each is accumulated as its
     // own dispatch would, in sample order, and the white-noise state carries

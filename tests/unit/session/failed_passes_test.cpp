@@ -1,11 +1,13 @@
 // A failed GPU pass is never a sample: the shared pass code of the GPU devices
 // (GpuRenderDevice) on a device without a GPU, in a progressive session. Every
 // device call of a pass fails once, with the GPU still in use and lost, with
-// and without a stop during the failure. Also the CPU preview's handover to it.
+// and without a stop during the failure. Also the CPU preview's handover to it,
+// and the textures of a camera at rest, loaded before its first pass.
 //   prism_failed_passes_test
 #include "device/gpu/gpu_device.h"
 #include "renderer/renderer_context.h"
 #include "scene/scene_internal.h"
+#include "scene/scene_manager.h"
 #include "session/session_internal.h"
 
 #include <prism/renderer.h>
@@ -18,6 +20,7 @@
 #include <iostream>
 #include <map>
 #include <thread>
+#include <utility>
 
 namespace {
 
@@ -40,7 +43,11 @@ public:
     bool losesGpu = false; // that failure loses the GPU
     int prepareFailsAt = 0, prepares = 0;
     bool streams = false, held = false;
-    std::function<void()> atFailure, atPrepare, atInfo;
+    bool plansTextures = false; // the textures depend on the view
+    bool texturesFit = false;   // ... unless all fit whole
+    int loads = 0, passesAtLoad = 0;
+    std::vector<float> loadedAt; // the camera's x of each load
+    std::function<void()> atFailure, atPrepare, atInfo, atLoad;
 
     FakeGpu()
     {
@@ -69,9 +76,16 @@ protected:
     bool Unusable() const override { return m_lost; }
     bool StreamsTextures() const override { return streams; }
     void HoldResidency(int) override { held = true; }
-    bool PrepareScene(SceneManager&, std::string* error) override
+    bool PrepareScene(SceneManager& scene, std::string* error) override
     {
         if (atPrepare) atPrepare();
+        if (plansTextures && (m_textureView.pending || m_textureView.state != scene.state)) {
+            ++loads;
+            passesAtLoad = calls / 8;
+            loadedAt.push_back(m_textureView.camera ? m_textureView.camera->positions[0].x() : -1.0f);
+            if (atLoad) atLoad();
+            m_textureView.Loaded(scene.state, m_textureView.camera.has_value() && !texturesFit);
+        }
         if (++prepares != prepareFailsAt) return true;
         *error = "fake preparation failure";
         m_onCpu = true;
@@ -262,6 +276,108 @@ void failedSettle(prism::Scene& scene)
           "a one-shot render that cannot settle fails (\"" + error + "\")");
 }
 
+// A device that plans its textures from the camera loads them once per view at
+// rest, before the view's first sample, and none for a view it is prepared for.
+void viewTextures(prism::Scene& scene)
+{
+    auto device = std::make_unique<FakeGpu>();
+    FakeGpu& fake = *device;
+    fake.plansTextures = true;
+    prism::Session session = createSession(scene, device);
+    session.start();
+    check(finish(session).empty() && value(session) == 1.0f, "a render with planned textures");
+    check(fake.loads == 1 && fake.passesAtLoad == 0, "one load for the first view: " + std::to_string(fake.loads));
+
+    session.restart();
+    check(finish(session).empty() && fake.loads == 1, "the same view loads nothing: " + std::to_string(fake.loads));
+
+    auto moveCamera = [&](double x) {
+        prism::CameraDesc camera;
+        prism::Matrix4d toWorld;
+        toWorld[3][0] = x;
+        camera.cameraToWorld = prism::Constant(toWorld);
+        session.setCamera(camera);
+    };
+    const int before = fake.calls;
+    moveCamera(1.0);
+    check(finish(session).empty() && value(session) == 1.0f && fake.loads == 2 &&
+              fake.passesAtLoad == before / kCallsPerPass,
+          "another view loads once, before its first pass: " + std::to_string(fake.loads));
+
+    // A stop does not wait for the load, and the load is not repeated.
+    std::atomic<bool> loading{false}, release{false};
+    fake.atLoad = [&] {
+        loading = true;
+        for (int i = 0; i < 6000 && !release; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+    moveCamera(2.0);
+    for (int i = 0; i < 6000 && !loading; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    session.pause();
+    for (int i = 0; i < 6000 && session.status().state == prism::SessionState::Running; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    check(!release && session.status().state == prism::SessionState::Paused, "a stop during the load");
+    release = true;
+    session.resume();
+    check(finish(session).empty() && value(session) == 1.0f && fake.loads == 3,
+          "the view renders after the stop: " + std::to_string(fake.loads));
+
+    // Whether the device is ready for a view is not waited for while it loads.
+    fake.atLoad = [&] {
+        std::thread([&] {
+            check(!fake.ViewPrepared(prism::detail::SceneAccess::committed(scene), {}, 8, 8), "a device in use");
+        }).join();
+    };
+    moveCamera(3.0);
+    check(finish(session).empty() && fake.loads == 4, "a view asked for during a load");
+    fake.atLoad = nullptr;
+}
+
+// A view belongs to its scene, also when neither has a state of its own.
+void sceneOfView(prism::Scene& scene, prism::Scene& other)
+{
+    SceneManager& first = prism::detail::SceneAccess::committed(scene);
+    SceneManager& second = prism::detail::SceneAccess::committed(other);
+    const uint64_t states[2] = {std::exchange(first.state, 0), std::exchange(second.state, 0)};
+    FakeGpu fake;
+    fake.plansTextures = true;
+    const prism::CameraRayParameters camera;
+    fake.PrepareView(first, camera, 8, 8);
+    check(fake.ViewPrepared(first, camera, 8, 8), "a prepared view");
+    check(!fake.ViewPrepared(second, camera, 8, 8), "the same view of another scene");
+    first.state = states[0];
+    second.state = states[1];
+}
+
+// Textures that fit whole serve every view. An edit after which they no longer
+// fit loads those of the view that rendered last, not of the first one.
+void editedTextures(prism::Scene& scene)
+{
+    auto device = std::make_unique<FakeGpu>();
+    FakeGpu& fake = *device;
+    fake.plansTextures = fake.texturesFit = true;
+    prism::Session session = createSession(scene, device);
+    session.start();
+    check(finish(session).empty() && fake.loads == 1, "a render with whole textures");
+    prism::CameraDesc camera;
+    prism::Matrix4d toWorld;
+    toWorld[3][0] = 5.0;
+    camera.cameraToWorld = prism::Constant(toWorld);
+    session.setCamera(camera);
+    check(finish(session).empty() && fake.loads == 1, "whole textures serve another view");
+
+    fake.texturesFit = false;
+    fake.loadedAt.clear();
+    prism::EnvironmentDesc environment;
+    environment.kind = prism::EnvironmentDesc::Kind::Constant;
+    scene.addEnvironment(environment);
+    scene.commit();
+    session.restart();
+    const std::string error = finish(session);
+    check(error.empty() && fake.loadedAt == std::vector<float>{5.0f},
+          "an edited scene loads once, for the last view: " + std::to_string(fake.loadedAt.size()) + " loads, x " +
+          std::to_string(fake.loadedAt.empty() ? -1.0f : fake.loadedAt[0]));
+}
+
 void SetEnvironment(const char* name, const char* value)
 {
 #ifdef _WIN32
@@ -328,6 +444,11 @@ int main()
                     for (bool stopped : {false, true}) failedCall(scene, sample, call, losesGpu, stopped);
         failedPreparation(scene);
         failedSettle(scene);
+        viewTextures(scene);
+        editedTextures(scene);
+        prism::Scene other = renderer.createScene();
+        other.commit();
+        sceneOfView(scene, other);
         previewHandover(scene);
     } catch (std::exception const& error) {
         std::cerr << "FAILED: unexpected exception: " << error.what() << '\n';

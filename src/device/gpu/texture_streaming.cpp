@@ -21,6 +21,12 @@ uint64_t StreamedBytes(StreamedImage const& image, uint32_t finest)
     return bytes;
 }
 
+uint32_t LoadedSize(uint32_t width, uint32_t height, uint32_t finest)
+{
+    if (finest == 0) return 0;
+    return std::max(1u, width >> finest) | std::max(1u, height >> finest) << 16;
+}
+
 uint32_t TailLevel(uint32_t width, uint32_t height, uint32_t levels, uint32_t tailSize)
 {
     uint32_t level = 0;
