@@ -1,7 +1,8 @@
 """Writes the texture streaming fixture: a 1024 x 1024 texture with detail at
 every scale and a scene with a textured plane receding from the camera, so
 its lookups ask for many mip levels, the finest ones near the camera; also a
-scene with a cube of a scattering medium on a ground with that texture.
+scene with a cube of a scattering medium on a ground with that texture, and one
+with a swatch on that plane whose corners all read one point of a second texture.
 
 usage: make_streaming_fixture.py <output directory> [tiles]
 tiles: the texture is that many copies of the pattern on a side (default 1).
@@ -22,6 +23,7 @@ for y in range(size):
         ring = 0.5 + 0.5 * math.sin(math.hypot(x - 512, y - 512) * 0.15)
         row += bytes((int(40 + 180 * checker), int(255 * ring), int(255 * x / (size - 1))))
     rows.append(bytes(row) * tiles)
+(out / "swatch.ppm").write_bytes(b"P6\n%d %d\n255\n" % (size, size) + b"".join(rows))
 texture = out / "streaming_texture.ppm"
 texture.write_bytes(b"P6\n%d %d\n255\n" % (size * tiles, size * tiles) + b"".join(rows) * tiles)
 
@@ -92,6 +94,41 @@ def Xform "World"
         float inputs:intensity = 1
     }
 }
+''')
+
+# The middle of a bright square of 4 x 4 texels.
+point = f"({6 / size}, {1 - 2 / size})"
+(out / "streaming_swatch.usda").write_text(f'''#usda 1.0
+(
+    defaultPrim = "World"
+    subLayers = [@streaming.usda@]
+    upAxis = "Y"
+)
+
+over "World"
+{{
+    def Mesh "Swatch" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {{
+        point3f[] points = [(-0.4,0,-0.5), (0.4,0,-0.5), (0.4,0.6,-0.5), (-0.4,0.6,-0.5)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0,1,2,3]
+        texCoord2f[] primvars:st = [{", ".join([point] * 4)}] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/SwatchMat>
+    }}
+
+    def "SwatchMat" (
+        references = @streaming.usda@</World/Mat>
+    )
+    {{
+        over "Texture"
+        {{
+            asset inputs:file = @swatch.ppm@
+        }}
+    }}
+}}
 ''')
 
 cube = (Path(__file__).resolve().parent / "fixtures" / "sss_glossy_cube.usda").as_posix()

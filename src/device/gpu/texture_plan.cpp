@@ -130,14 +130,20 @@ float TriangleDistance(Float3 const& p, Float3 const& a, Float3 const& b, Float3
     return (ap - ab * (vb / sum) - ac * (vc / sum)).length();
 }
 
+// The density of coordinates that do not change over a surface, as on models whose
+// faces each show one colour of a palette: the lookups read one point of the image,
+// from its finest level at any distance.
+constexpr float kConstantDensity = 1e-12f;
+
 // TexelDensity of a lookup, from the steps of its coordinates.
 float LookupDensity(Lookup const& lookup, bool reference, std::array<double, 3> const& gram,
                     std::array<double, 2> const& st1, std::array<double, 2> const& st2)
 {
     const double w = reference ? std::min(lookup.width, lookup.height) : lookup.width;
     const double h = reference ? w : lookup.height;
-    return TexelDensity(gram, {st1[0] * w, st1[1] * h}, {st2[0] * w, st2[1] * h},
-                        reference ? TexelRule::Reference : TexelRule::Sampler);
+    const float density = TexelDensity(gram, {st1[0] * w, st1[1] * h}, {st2[0] * w, st2[1] * h},
+                                       reference ? TexelRule::Reference : TexelRule::Sampler);
+    return density > kConstantDensity ? density : kConstantDensity;
 }
 
 // Calls found(slot, density) for each slot a triangle reads. `gram`: of its edges
@@ -153,7 +159,6 @@ void ForEachSlot(std::vector<Lookup> const& lookups, bool reference, std::array<
             t[k] = lookup.map[3] * uv[k].u() + lookup.map[4] * uv[k].v() + lookup.map[5];
         }
         const float density = LookupDensity(lookup, reference, gram, {s[1] - s[0], t[1] - t[0]}, {s[2] - s[0], t[2] - t[0]});
-        if (!(density > 0.0f)) continue; // one texel all over: any level serves
         if (!lookup.tiled) {
             found(lookup.slots[0], density);
             continue;
@@ -182,12 +187,12 @@ struct Triangle {
     std::array<Float2, 3> uv{Float2(0, 0), Float2(0, 0), Float2(0, 0)};
 };
 
-// False without texture coordinates, and for a triangle that no ray hits.
+// Without texture coordinates all are 0. False for a triangle that no ray hits.
 template <class Place>
 bool GetTriangle(PlanGeometry const& geometry, size_t primitive, Place&& place, Triangle& result)
 {
     unsigned const* index = geometry.indices + 3 * primitive;
-    if (!geometry.texcoords || index[0] >= geometry.vertices || index[1] >= geometry.vertices ||
+    if (index[0] >= geometry.vertices || index[1] >= geometry.vertices ||
         index[2] >= geometry.vertices) return false;
     result.a = place(geometry.positions[index[0]]);
     result.b = place(geometry.positions[index[1]]);
@@ -197,7 +202,8 @@ bool GetTriangle(PlanGeometry const& geometry, size_t primitive, Place&& place, 
     const double determinant = result.gram[0] * result.gram[2] - result.gram[1] * result.gram[1];
     if (!(determinant > 0.0) || !std::isfinite(determinant)) return false;
     result.area = 0.5 * std::sqrt(determinant);
-    for (size_t k = 0; k < 3; ++k) result.uv[k] = geometry.texcoords[index[k]];
+    if (geometry.texcoords)
+        for (size_t k = 0; k < 3; ++k) result.uv[k] = geometry.texcoords[index[k]];
     return true;
 }
 
@@ -210,7 +216,6 @@ void ForEachSphereSlot(std::vector<Lookup> const& lookups, bool reference, float
     for (Lookup const& lookup : lookups) {
         const float density = LookupDensity(lookup, reference, {around * around, 0.0, down * down},
                                             {lookup.map[0], lookup.map[3]}, {lookup.map[1], lookup.map[4]});
-        if (!(density > 0.0f)) continue;
         for (uint32_t slot : lookup.slots)
             if (slot != kNoSlot) found(slot, density);
     }

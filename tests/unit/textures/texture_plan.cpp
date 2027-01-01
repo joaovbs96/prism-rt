@@ -196,6 +196,21 @@ int main()
     input.instances[0].toWorld[5] = 0.25f;
     check(level(pinhole) == 3, "an instance stretched one way");
 
+    // Faces that each show one point of a palette read its finest level from afar too.
+    {
+        Quad point(1.0f);
+        for (Float2& uv : point.uvs) uv = Float2(0.3f, 0.3f);
+        input.instances = {At(0, 0, -20.0f)};
+        input.geometries = {point.geometry()};
+        check(level(pinhole) == 0, "constant texture coordinates");
+        input.geometries[0].texcoords = nullptr;
+        check(level(pinhole) == 0, "no texture coordinates");
+        input.referenceFilter = true;
+        check(level(pinhole) == 0, "constant texture coordinates through the reference filter");
+        input.referenceFilter = false;
+        input.geometries = {quad.geometry()};
+    }
+
     // The distance is to the triangle, not to its vertices or centre.
     {
         TexturePlanInput floor = input;

@@ -70,7 +70,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             add_test(NAME prism_hydra_texture_plan_${_device}_${_run}
                 COMMAND prism_hydra_render "${_prism_plan}/streaming.usda" /World/Camera
                     "${_prism_plan}/${_device}_${_run}.exr" 160 120 16 ${_prism_fixed_sampling})
-            set_tests_properties(prism_hydra_texture_plan_${_device}_${_run} PROPERTIES
+            add_test(NAME prism_hydra_texture_plan_${_device}_swatch_${_run}
+                COMMAND prism_hydra_render "${_prism_plan}/streaming_swatch.usda" /World/Camera
+                    "${_prism_plan}/${_device}_swatch_${_run}.exr" 160 120 16 ${_prism_fixed_sampling})
+            set_tests_properties(prism_hydra_texture_plan_${_device}_${_run}
+                prism_hydra_texture_plan_${_device}_swatch_${_run} PROPERTIES
                 ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_device};PRISM_CACHE_DIR=${_prism_plan}/cache;PRISM_GPU_TEXTURE_BUDGET_MIB=${_budget}"
                 FAIL_REGULAR_EXPRESSION "Render stat prismTextureStreaming: ${_unexpected}|Render stat prismDevice: cpu \\("
                 FIXTURES_REQUIRED prism_texture_plan_fixture FIXTURES_SETUP prism_texture_plan_${_device}_renders)
@@ -79,7 +83,12 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             DEPENDS prism_hydra_texture_plan_${_device}_planned)
         add_test(NAME prism_hydra_texture_plan_${_device}_matches_whole
             COMMAND prism_compare_images "${_prism_plan}/${_device}_whole.exr" "${_prism_plan}/${_device}_planned.exr")
-        set_tests_properties(prism_hydra_texture_plan_${_device}_matches_whole PROPERTIES
+        # The swatch shows one texel of a second texture at any distance.
+        add_test(NAME prism_hydra_texture_plan_${_device}_swatch_matches_whole
+            COMMAND prism_compare_images "${_prism_plan}/${_device}_swatch_whole.exr"
+                "${_prism_plan}/${_device}_swatch_planned.exr")
+        set_tests_properties(prism_hydra_texture_plan_${_device}_matches_whole
+            prism_hydra_texture_plan_${_device}_swatch_matches_whole PROPERTIES
             FIXTURES_REQUIRED prism_texture_plan_${_device}_renders)
     endforeach()
 
@@ -4289,34 +4298,6 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu" TIMEOUT 1800)
 endif()
 
-# Texture coordinates without an area (tests/hydra/fixtures/constant_coordinates.usda),
-# constant ones, ones along a line and none: planes that read white parts of a mostly
-# black texture are white, on every device.
-if(TARGET prism_hydra_render AND TARGET prism_compare_images)
-    foreach(_device cpu vulkan metal)
-        string(TOUPPER ${_device} _option)
-        if(NOT _device STREQUAL "cpu" AND NOT PRISM_ENABLE_${_option})
-            continue()
-        endif()
-        set(_name constant_coordinates)
-        if(NOT _device STREQUAL "cpu")
-            set(_name constant_coordinates_${_device})
-        endif()
-        prism_add_parity_fixture(NAME ${_name} SCENE tests/hydra/fixtures/constant_coordinates.usda
-            WIDTH 96 HEIGHT 32 SPP 16 CLI_DEVICE ${_device} HYDRA_DEVICE ${_device})
-        foreach(_case "point:4,4,28,28" "line:36,4,60,28" "none:68,4,92,28")
-            string(REPLACE ":" ";" _parts "${_case}")
-            list(GET _parts 0 _plane)
-            list(GET _parts 1 _crop)
-            string(REPLACE "," ";" _crop "${_crop}")
-            add_test(NAME prism_${_name}_${_plane}
-                COMMAND prism_compare_images "${prism_parity_${_name}_dir}/cli/image.exr"
-                    --expect-mean 0.95 --mean-tolerance 0.02 --crop ${_crop})
-            set_tests_properties(prism_${_name}_${_plane} PROPERTIES FIXTURES_REQUIRED prism_parity_${_name})
-        endforeach()
-    endforeach()
-endif()
-
 # The texture size limit (prism:materials:textureSizeLimit, --texture-size-limit;
 # tests/hydra/fixtures/texture_size_limit.usda): both loaders with a limit of 4
 # texels, which differs from the render without one except where the camera sees
@@ -4416,6 +4397,34 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             ${_prism_size_limit_view}
             HYDRA_ARGS --gpu-texture-filter reference --texture-size-limit 4 --change-texture-size-limit 0
             HYDRA_DEVICE ${_device} TOLERANCE 0.02)
+    endforeach()
+endif()
+
+# Texture coordinates without an area (tests/hydra/fixtures/constant_coordinates.usda),
+# constant ones, ones along a line and none: planes that read white parts of a mostly
+# black texture are white, on every device.
+if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+    foreach(_device cpu vulkan metal)
+        string(TOUPPER ${_device} _option)
+        if(NOT _device STREQUAL "cpu" AND NOT PRISM_ENABLE_${_option})
+            continue()
+        endif()
+        set(_name constant_coordinates)
+        if(NOT _device STREQUAL "cpu")
+            set(_name constant_coordinates_${_device})
+        endif()
+        prism_add_parity_fixture(NAME ${_name} SCENE tests/hydra/fixtures/constant_coordinates.usda
+            WIDTH 96 HEIGHT 32 SPP 16 CLI_DEVICE ${_device} HYDRA_DEVICE ${_device})
+        foreach(_case "point:4,4,28,28" "line:36,4,60,28" "none:68,4,92,28")
+            string(REPLACE ":" ";" _parts "${_case}")
+            list(GET _parts 0 _plane)
+            list(GET _parts 1 _crop)
+            string(REPLACE "," ";" _crop "${_crop}")
+            add_test(NAME prism_${_name}_${_plane}
+                COMMAND prism_compare_images "${prism_parity_${_name}_dir}/cli/image.exr"
+                    --expect-mean 0.95 --mean-tolerance 0.02 --crop ${_crop})
+            set_tests_properties(prism_${_name}_${_plane} PROPERTIES FIXTURES_REQUIRED prism_parity_${_name})
+        endforeach()
     endforeach()
 endif()
 
