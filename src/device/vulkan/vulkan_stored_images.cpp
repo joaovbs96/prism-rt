@@ -103,7 +103,7 @@ bool VulkanDevice::Impl::createStoredImages(std::vector<LevelJob> const& jobs, V
             imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
             imageInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             if (vkCreateImage(device, &imageInfo, nullptr, &image.image) != VK_SUCCESS) {
-                errors.push_back("cannot create a streamed image");
+                errors.push_back("cannot create a stored image");
                 ok = false;
                 break;
             }
@@ -114,7 +114,7 @@ bool VulkanDevice::Impl::createStoredImages(std::vector<LevelJob> const& jobs, V
             allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
             if (allocation.memoryTypeIndex == ~0u || allocateMemory(allocation, &image.memory) != VK_SUCCESS) {
                 errors.push_back(allocations.takeRefused() ? allocations.limitError()
-                                                           : std::string("cannot allocate a streamed image"));
+                                                           : std::string("cannot allocate a stored image"));
                 ok = false;
                 break;
             }
@@ -151,7 +151,7 @@ bool VulkanDevice::Impl::createStoredImages(std::vector<LevelJob> const& jobs, V
             viewInfo.format = imageInfo.format;
             viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, 0, 1};
             if (vkCreateImageView(device, &viewInfo, nullptr, &image.view) != VK_SUCCESS) {
-                errors.push_back("cannot create a streamed image view");
+                errors.push_back("cannot create a stored image view");
                 ok = false;
             }
         }

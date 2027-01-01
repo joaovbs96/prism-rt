@@ -290,6 +290,8 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     // Denoising needs the albedo and normal guides of the light AOVs.
     const bool lightAovs = request.lightAovs != nullptr || request.denoised != nullptr;
     if (lightAovs) ExpectLightAovs();
+    // Another session may have prepared its view since SetRequestView.
+    SetView(scene, request.camera, request.width, request.height, true);
     // A failed render throws: returning the zeroed image would save a black
     // picture and report success.
     if (!PrepareScene(scene, &error))
@@ -1183,26 +1185,37 @@ void GpuRenderDevice::Prepare(SceneManager& scene)
 }
 
 void GpuRenderDevice::SetView(SceneManager const& scene, prism::CameraRayParameters const& camera, unsigned width,
-                              unsigned height)
+                              unsigned height, bool repeatable)
 {
-    std::lock_guard lock(m_renderMutex);
     PlanCamera view = MakePlanCamera(camera, width, height);
+    view.repeatable = repeatable;
     if (m_textureView.camera && *m_textureView.camera == view && m_textureView.state == scene.state &&
         m_textureView.scene == &scene) return;
+    // What was chosen for a camera, but does not depend on it, as whole textures,
+    // serves this one too. An edit prepares the scene again.
+    if (!m_textureView.camera || m_textureView.planned) m_textureView.pending = true;
     m_textureView.camera = std::move(view);
     m_textureView.scene = &scene;
-    m_textureView.pending = true;
+}
+
+void GpuRenderDevice::SetRequestView(SceneManager const& scene, ImageRequest const& request)
+{
+    std::lock_guard lock(m_renderMutex);
+    SetView(scene, request.camera, request.width, request.height, true);
 }
 
 void GpuRenderDevice::PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
-                                  unsigned height)
+                                  unsigned height, bool repeatable)
 {
-    SetView(scene, camera, width, height);
+    {
+        std::lock_guard lock(m_renderMutex);
+        SetView(scene, camera, width, height, repeatable);
+    }
     Prepare(scene);
 }
 
 bool GpuRenderDevice::ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
-                                   unsigned height)
+                                   unsigned height, bool repeatable)
 {
     // A device that renders for another session is not waited for: the caller's
     // PrepareView does that where a stop can end the wait.
@@ -1211,8 +1224,10 @@ bool GpuRenderDevice::ViewPrepared(SceneManager& scene, prism::CameraRayParamete
     // Whole textures serve every view; without a view, as a scene prepared without
     // one, its large images may be halved.
     if (!m_textureView.planned && (m_textureView.camera || !scene.textureStreaming)) return true;
+    PlanCamera view = MakePlanCamera(camera, width, height);
+    view.repeatable = repeatable;
     return m_textureView.camera && !m_textureView.pending && m_textureView.state == scene.state &&
-        m_textureView.scene == &scene && *m_textureView.camera == MakePlanCamera(camera, width, height);
+        m_textureView.scene == &scene && *m_textureView.camera == view;
 }
 
 RTCRayHit GpuRenderDevice::Intersect(SceneManager& scene, prism::PathRay const& ray)

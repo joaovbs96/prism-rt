@@ -128,6 +128,7 @@ int main(int argc, char** argv)
         prism::Renderer renderer(prism::test::TestRendererOptions());
         prism::Scene scene = renderer.createScene();
         SceneManager& manager = prism::test::LoadUsd(scene, argv[2]);
+        if (planned) manager.gpuTextureBudgetMiB = 64; // no front end sets it here
         const prism::CameraDesc camera =
             prism::usd::LoadCamera(pxr::UsdStage::Open(argv[2]), pxr::SdfPath("/World/Camera"));
         prism::camera::Framing framing;

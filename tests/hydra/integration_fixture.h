@@ -42,7 +42,11 @@ inline int64_t Stat(pxr::VtDictionary const& stats,const char* name) {
 }
 // The placements of the displayed snapshot whose geometry is not the one their
 // prototype or sphere batch owns (placement_check.cpp).
-struct PlacementCheck { static size_t Misplaced(SceneBridge const& bridge); };
+struct PlacementCheck {
+    static size_t Misplaced(SceneBridge const& bridge);
+    // SceneManager::state of the displayed snapshot.
+    static uint64_t SceneState(SceneBridge const& bridge);
+};
 template<class T> std::vector<T> Read(pxr::PrismRenderBuffer const& buffer) {
     auto view=buffer.Capture();
     std::vector<T> values(view.pixels?view.pixels->size()/sizeof(T):0);

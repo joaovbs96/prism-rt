@@ -417,9 +417,9 @@ int main(int argc, char** argv) {
         bool animationExercise = false;
         bool sphereBatching = false;
         bool hideDomeBackground = false;
-        // GPU texture streaming: settle the levels the view asks for before
-        // the first sample (deterministic final images), unless the
-        // interactive restart policy is asked for; or no streaming at all.
+        // Textures beyond the GPU's budget: the levels the view needs, chosen as
+        // for a final image or (--progressive-textures) as in a viewport; or no
+        // streaming at all.
         bool textureStreaming = true;
         bool textureStreamingPrepass = true;
         std::string sampling = "mis";

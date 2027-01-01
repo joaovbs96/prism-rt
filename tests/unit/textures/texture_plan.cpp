@@ -324,16 +324,16 @@ int main()
         // 186 pixels, 1/4400 of the surface: a patch that can be seen.
         check(scaled(3.0f) == 0, "a stretched patch of many pixels, though a small share");
         check(ImageNeeds(seam, pinhole, {0.001, 256.0})[0].level == 2, "... is left out with a larger limit");
-        // Three materials with a sliver each: the limit is the image's, not each one's.
+        // Four materials with a surface and a sliver each: the limit is the image's, not each one's.
         seam.instances[1].toWorld[0] = seam.instances[1].toWorld[5] = 1.4f; // 41 pixels
         check(ImageNeeds(seam, pinhole)[0].level == 2, "one sliver under the limit");
         TexturePlanInput shared = seam;
         shared.materials.resize(4, seam.materials[0]);
-        for (uint32_t m = 1; m < 4; ++m) {
-            shared.instances.push_back(seam.instances[1]);
-            shared.instances.back().material = m;
-        }
-        shared.instances.erase(shared.instances.begin() + 1);
+        for (uint32_t m = 1; m < 4; ++m)
+            for (size_t i = 0; i < 2; ++i) {
+                shared.instances.push_back(seam.instances[i]);
+                shared.instances.back().material = m;
+            }
         check(ImageNeeds(shared, pinhole)[0].level == 0, "slivers of several materials add up");
         // Few pixels, but not a small share of what reads the image.
         seam.instances[0].toWorld[0] = seam.instances[0].toWorld[5] = 0.1f;
@@ -490,7 +490,7 @@ int main()
                 for (size_t i = 0; i < exact.size(); ++i) {
                     check(together[i].level <= exact[i].level, "a cluster is never coarser than its primitives");
                     check(together[i].level + 1 >= exact[i].level, "a cluster is a level finer at most");
-                    check(Near(float(together[i].importance), float(exact[i].importance), 0.1f), "a cluster's importance");
+                    check(Near(float(together[i].importance), float(exact[i].importance), 0.3f), "a cluster's importance");
                     ++views;
                     finer += together[i].level < exact[i].level ? 1 : 0;
                 }

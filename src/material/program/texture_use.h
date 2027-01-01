@@ -15,7 +15,7 @@ struct TextureUse {
         Mapped,   // at a fixed linear map of the texture coordinates, filtered by the footprint
         Finest,   // read at its finest level: a cutout, a single texel
         Unknown,  // at other coordinates
-        Unseen,   // by none of the probes: a default its material replaced, or read under a condition
+        Unseen,   // by none of the probes: read under a condition
     };
     std::shared_ptr<const TextureResource> image;
     Kind kind = Kind::Unknown;

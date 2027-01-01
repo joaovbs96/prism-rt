@@ -251,8 +251,9 @@ float4 gpu_image_texel(uint image, int x, int y)
 }
 
 // The finest level a lookup may read, in levels of the image's texture
-// (texture_footprint.h). It depends on the footprint alone, so a lookup gives
-// the same value whichever finer levels are loaded.
+// (texture_footprint.h). It depends on the footprint alone, so finer levels that
+// happen to be loaded do not change a lookup. (Where a side does not halve evenly,
+// the loaded texture is not exactly 2^n smaller, and the level differs by a trifle.)
 float gpu_image_min_level(uint image, float2 dx, float2 dy)
 {
     const GpuImage img = gpu_image_loaded(image);

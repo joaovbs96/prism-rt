@@ -23,7 +23,9 @@ namespace {
 // needed when a footprint this much narrower would need it.
 constexpr float kFootprintRounding = 0.98f;
 
-constexpr double kImportanceUnit = 16777216.0; // 2^24 per steradian
+// Importance is counted in parts of a pixel: each primitive counts for at least one,
+// and a mesh may show thousands of them in a pixel.
+constexpr double kImportanceUnit = 4096.0;
 constexpr double kOutsidePicture = 1.0 / 16.0;
 
 constexpr uint32_t kNoSlot = ~0u;
@@ -339,7 +341,11 @@ Surface MakeSurface(TexturePlanInput const& input, Slots const& slots, PlanInsta
 class Measure {
 public:
     Measure(TexturePlanInput const& input, PlanCamera const& camera, Slots const& slots)
-        : m_input(input), m_camera(camera), m_slots(slots) {}
+        : m_input(input), m_camera(camera), m_slots(slots)
+    {
+        const double side = camera.orthographic ? camera.pixelWidth : camera.pixelAngle;
+        m_unit = kImportanceUnit / std::max(side * side, 1e-20);
+    }
 
     // An instance's transform: the most it stretches a length, and an area on average.
     struct Placed {
@@ -398,7 +404,7 @@ private:
         const bool inside = m_camera.orthographic || distance <= radius ||
             dot(to, m_camera.direction) >= m_camera.coneCosine * distance - radius;
         if (!inside) angle *= kOutsidePicture;
-        return uint64_t(std::min(angle * kImportanceUnit, 1e12)) + 1;
+        return uint64_t(std::min(angle * m_unit, 1e12)) + 1;
     }
 
     void add(uint32_t slot, float texels, uint64_t importance, std::vector<Need>& needs) const
@@ -452,6 +458,7 @@ private:
     TexturePlanInput const& m_input;
     PlanCamera const& m_camera;
     Slots const& m_slots;
+    double m_unit = 0.0; // of importance, per steradian or area
 };
 
 } // namespace
@@ -476,7 +483,8 @@ bool PlanCamera::operator==(PlanCamera const& other) const
     auto same = [](Float3 const& a, Float3 const& b) { return a.x() == b.x() && a.y() == b.y() && a.z() == b.z(); };
     return std::equal(positions.begin(), positions.end(), other.positions.begin(), other.positions.end(), same) &&
         same(direction, other.direction) && reach == other.reach && pixelAngle == other.pixelAngle &&
-        pixelWidth == other.pixelWidth && coneCosine == other.coneCosine && orthographic == other.orthographic;
+        pixelWidth == other.pixelWidth && coneCosine == other.coneCosine && orthographic == other.orthographic &&
+        repeatable == other.repeatable;
 }
 
 PlanCamera MakePlanCamera(CameraRayParameters const& camera, unsigned width, unsigned height)
@@ -655,9 +663,7 @@ std::vector<ImageNeed> PlanSurfaces::needs(PlanCamera const& camera, Negligible 
             }
         }
     });
-    // What a pixel covers, as Measure::importance counts it.
-    const double side = camera.orthographic ? camera.pixelWidth : camera.pixelAngle;
-    const double pixels = negligible.pixels * side * side * kImportanceUnit;
+    const double pixels = negligible.pixels * kImportanceUnit;
     // The limits hold for an image, whatever number of materials and maps read it.
     std::vector<Need> perImage(input.images.size());
     for (std::vector<Need> const& part : perThread)

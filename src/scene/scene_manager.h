@@ -934,7 +934,8 @@ public:
     bool honorDoubleSided = false;
     std::unordered_set<int> single_sided_placements;
 
-    // `state` names this content with these settings (0: unnamed). `moves`, when
+    // `state` names this content (0: unnamed); render settings may change under it
+    // (texture_plan_scene.cpp compares those it reads). `moves`, when
     // set, lists the visible instances whose transforms are all that differs
     // from state `moves->from`, so a device can update its copy.
     struct InstanceMoves {

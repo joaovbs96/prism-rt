@@ -1735,7 +1735,7 @@ std::vector<float> VulkanDevice::RenderImage(SceneManager& scene, ImageRequest c
 {
     // An image is the same whatever the compile timing (AllowInterimLayout).
     m_impl->interimAllowed.store(false);
-    SetView(scene, request.camera, request.width, request.height);
+    SetRequestView(scene, request);
     if (RendersOnCpu(scene)) return m_cpu.RenderImage(scene, request);
     const bool lostBefore = m_impl->lost.load();
     try {

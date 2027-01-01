@@ -3601,7 +3601,7 @@ bool MetalDevice::LostDuringWork(SceneManager& scene, bool lostBefore)
 
 std::vector<float> MetalDevice::RenderImage(SceneManager& scene, ImageRequest const& request)
 {
-    SetView(scene, request.camera, request.width, request.height);
+    SetRequestView(scene, request);
     if (RendersOnCpu(scene)) return m_cpu->RenderImage(scene, request);
     const bool lostBefore = m_impl->lost.load();
     try {

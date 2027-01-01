@@ -14,6 +14,7 @@
 
 #include <fstream>
 #include <iostream>
+#include <utility>
 
 using namespace prism::device::gpu;
 using Levels = std::vector<uint32_t>;
@@ -50,15 +51,16 @@ private:
     std::shared_ptr<const prism::TextureResource> m_image;
 };
 
-// A square of side 2 facing +z, `wide` times as wide, one image across it.
+// Adds a square of side 2 facing +z, `wide` times as wide, one image across it.
 void AddSquare(Mesh& mesh, float x, float z, Material* material, float wide = 1.0f)
 {
+    const unsigned base = unsigned(mesh.vertices.size());
     for (Float2 c : {Float2(0, 0), Float2(1, 0), Float2(1, 1), Float2(0, 1)}) {
         mesh.vertices.push_back(Float3(x + wide * (2 * c.u() - 1), 2 * c.v() - 1, z));
         mesh.normals.push_back(Float3(0, 0, 1));
         mesh.texcoords.push_back(c);
     }
-    for (unsigned i : {0u, 1u, 2u, 0u, 2u, 3u}) mesh.indices.push_back(i);
+    for (unsigned i : {0u, 1u, 2u, 0u, 2u, 3u}) mesh.indices.push_back(base + i);
     mesh.material_override = material;
 }
 
@@ -118,6 +120,11 @@ int main()
         device.limit.clear();
         device.loaded = {1, 5};
         check(levels(&camera, half), {1, 4}, "loaded levels stay, missing ones are added");
+        PlanCamera repeatable = camera;
+        repeatable.repeatable = true;
+        const std::vector<uint32_t> after = levels(&repeatable, half);
+        device.loaded.clear();
+        check(after, levels(&camera, half), "... unless the levels must not depend on them");
         device.loaded.clear();
 
         device.pinned = {false, true};
@@ -152,6 +159,20 @@ int main()
             const std::weak_ptr<ScenePlan> third = kept;
             plan(whole);
             expect(!kept && third.expired(), "whole images need no plan");
+            // Settings that change where images are read finely, without another state.
+            auto changes = [&](char const* what, auto& setting, auto value) {
+                plan(half);
+                const std::weak_ptr<ScenePlan> before = kept;
+                const auto old = std::exchange(setting, value);
+                plan(half);
+                expect(before.expired(), what);
+                setting = old;
+            };
+            changes("another texture filtering", scene.textureFiltering, prism::TextureFiltering::Bilinear);
+            changes("another filter of the GPU", scene.gpuTextureFilter, prism::GpuTextureFilter::Reference);
+            changes("another glass solver mode", scene.mneeMode, prism::MneeMode::Off);
+            changes("another caustic pass", scene.causticPassMode, prism::CausticPassMode::On);
+            changes("other pinned images", device.pinned, std::vector<bool>{false, true});
             scene.state = 0;
             plan(half);
             const std::weak_ptr<ScenePlan> unnamed = kept;
@@ -211,6 +232,61 @@ int main()
             lit.commitScene();
             check(ChooseTextureLevels(lit, {light.resource, read}, device, &camera, whole - 1).finest, {0, 4},
                   "a file a light and a material read");
+        }
+
+        auto levelsOf = [&](SceneManager& other) {
+            return ChooseTextureLevels(other, images, device, &camera, whole - 1).finest;
+        };
+        // What the plan takes from a scene's placements; the first image is read by
+        // none of them unless said, and stays whole. Two whole images do not quite fit:
+        // the second gives up a level.
+        {
+            Mesh square;
+            AddSquare(square, 0, 0, &far);
+            RTCScene prototype = rtcNewScene(embree);
+            square.setupEmbree(embree, prototype);
+            rtcCommitScene(prototype);
+            auto place = [&](float scale) {
+                SceneManager instanced(embree, prism::color::ColorManagement::Create({}));
+                RTCGeometry instance = rtcNewGeometry(embree, RTC_GEOMETRY_TYPE_INSTANCE);
+                rtcSetGeometryInstancedScene(instance, prototype);
+                const float toWorld[12] = {scale, 0, 0, 5, 0, scale, 0, 0, 0, 0, scale, -8.8f};
+                rtcSetGeometryTransform(instance, 0, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, toWorld);
+                rtcCommitGeometry(instance);
+                instanced.place(int(rtcAttachGeometry(instanced.scene, instance)), &square, true);
+                rtcReleaseGeometry(instance);
+                instanced.commitScene();
+                return levelsOf(instanced);
+            };
+            check(place(1.0f), {0, 4}, "an instance where it is placed");
+            check(place(4.0f), {0, 2}, "an instance of four times the size");
+            rtcReleaseScene(prototype);
+        }
+        {
+            Mesh squares;
+            AddSquare(squares, 0, -2.2f, nullptr);
+            AddSquare(squares, 5, -8.8f, nullptr);
+            squares.material_override = &near;
+            SceneManager placed(embree, prism::color::ColorManagement::Create({}));
+            placed.attachMesh(&squares);
+            placed.commitScene();
+            const int id = (*placed.placements().begin()).first;
+            check(levelsOf(placed), {2, 0}, "a mesh's own material");
+            placed.bind(id, {&far, TriangleMaterials(std::vector<Material*>{&near, &near})});
+            check(levelsOf(placed), {2, 4}, "materials bound to triangles");
+
+            auto motion = std::make_shared<prism::motion::Inputs>();
+            motion->placements[id];
+            placed.setMotion(motion);
+            check(levelsOf(placed), {0, 1}, "what moves during the shutter is not measured");
+            placed.setMotion(nullptr);
+
+            squares.type = RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE; // as a placement of curves
+            placed.place(id, &squares, false);
+            check(levelsOf(placed), {0, 1}, "curves are not measured");
+            squares.type = RTC_GEOMETRY_TYPE_TRIANGLE;
+            placed.place(id, &squares, false);
+            check(levelsOf(placed), {2, 4}, "... only those");
         }
 
         far.scatters = true; // paths may cross its square, 2.8 wide

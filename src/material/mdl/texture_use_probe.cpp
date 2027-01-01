@@ -4,10 +4,12 @@
 // another primvar, a factor from one, a texture or a condition) differs between
 // probes or has no differentials, and counts as unknown.
 
+#include "material/mdl/gpu/program_traits.h"
 #include "material/mdl/mdl_material.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace {
 
@@ -145,10 +147,29 @@ std::vector<prism::TextureUse> MDLMaterial::textureUses() const
                                                lookup.dtdy != 0.0f)) unknown[lookup.texture] = true;
     }
 
+    // Materials that share a program also hold the images of the material it was
+    // compiled for. Code reads an image that is in its body, or in the arguments.
+    std::vector<bool> reached(resources, true);
+    mi::base::Handle<mi::neuraylib::ITarget_value_layout const> layout(
+        m_target.argument_data() ? code.get_argument_block_layout(0) : nullptr);
+    if (layout) {
+        for (size_t i = 0; i < resources; ++i)
+            reached[i] = i < code.get_texture_count() && code.get_texture_is_body_resource(i);
+        char const* arguments = m_target.argument_data()->get_data();
+        prism::material::mdl_gpu::ForEachResource(
+            layout.get(), mi::neuraylib::Target_value_layout_state(), size_t(m_target.argument_data()->get_size()),
+            [&](mi::neuraylib::IValue::Kind kind, size_t offset) {
+                mi::Uint32 index = 0;
+                std::memcpy(&index, arguments + offset, sizeof(index));
+                if (kind == mi::neuraylib::IValue::VK_TEXTURE && index < resources) reached[index] = true;
+            });
+    }
+
     using Kind = prism::TextureUse::Kind;
     for (size_t i = 1; i < resources; ++i) {
         const auto view = runtime.resource(i);
         const Kind kind = finest[i] ? Kind::Finest : unknown[i] ? Kind::Unknown : first[i].maps.empty() ? Kind::Unseen : Kind::Mapped;
+        if (kind == Kind::Unseen && !reached[i]) continue;
         for (auto const& [tile, image] : view.tiles) {
             prism::TextureUse use;
             use.image = image;

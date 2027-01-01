@@ -519,7 +519,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // The camera is at rest: a device whose textures depend on the view loads this
     // one's before the first pass, so that all passes read the same levels.
     auto loadTextures = [&] {
-        if (activeDevice->ViewPrepared(scene, run.view.rays, width, height)) {
+        if (activeDevice->ViewPrepared(scene, run.view.rays, width, height, run.view.repeatable)) {
             m_preparedView = run.view;
             return true;
         }

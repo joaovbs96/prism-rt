@@ -1504,11 +1504,10 @@ if(PRISM_ENABLE_VULKAN)
         add_test(NAME prism_hydra_gpu_submission_failure_vulkan
             COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render> -DDEVICE=vulkan
                 -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
-                -DPRISMRT=$<TARGET_FILE:PrismRT> -DSTREAMING=${CMAKE_BINARY_DIR}/hydra/streaming/streaming.usda
                 -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_submission_failure_vulkan
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_submission_failure.cmake)
         set_tests_properties(prism_hydra_gpu_submission_failure_vulkan PROPERTIES
-            ENVIRONMENT "${_prism_test_environment}" LABELS gpu FIXTURES_REQUIRED prism_streaming_fixture TIMEOUT 600)
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
     endif()
     add_test(NAME prism_cli_gpu_size_limit_vulkan
         COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>

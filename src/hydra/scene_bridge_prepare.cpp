@@ -4,6 +4,7 @@
 #include "cache/trim_engine.h"
 #include "core/frame_timeline.h"
 #include "scene/bvh_build_memory.h"
+#include "scene/scene_internal.h"
 #include "scene/varying_emitter_signal.h"
 
 #include "pxr/usd/ar/resolver.h"
@@ -453,6 +454,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                 else completed.snapshot->picking = std::move(picking);
             }
             _impl->snapshot = std::move(completed.snapshot);
+            // Devices keep what they measured of a scene until it changes.
+            if (_impl->snapshot->scene) _impl->snapshot->scene->state = prism::detail::SceneAccess::newState();
             // The first scene of the process has listed its cache entries:
             // the start trim may run (once per process).
             prism::cache::ScheduleStartTrim();
