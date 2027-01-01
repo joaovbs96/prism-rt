@@ -4591,6 +4591,16 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     endforeach()
 endif()
 
+# The primvar readers of the types int, normal, point and vector: the primvar, of each
+# interpolation, and the fallback (integer primvars are not read: the fallback only).
+if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+    prism_add_region_fixture(primvar_reader_types 384 32
+        "normal:4,4,28,28:0.25" "normal_fallback:36,4,60,28:0.6" "point:68,4,92,28:0.25" "point_fallback:100,4,124,28:0.6"
+        "vector:132,4,156,28:0.25" "vector_fallback:164,4,188,28:0.6" "int_one:196,4,220,28:1.0" "int_zero:228,4,252,28:0.0"
+        "int_authored:260,4,284,28:1.0" "normal_vertex_left:290,4,294,28:0.275" "normal_vertex_right:314,4,318,28:0.725" "point_corners_left:322,4,326,28:0.725"
+        "point_corners_right:346,4,350,28:0.275" "vector_faces_left:354,4,366,28:0.25" "vector_faces_right:370,4,382,28:0.75")
+endif()
+
 # Texture filtering of sRGB images: one-texel black and white stripes seen 16
 # texels to a pixel average to 0.5 linear only when the texels are decoded
 # before the mips and bilinear taps average them (0.214 otherwise), and stay

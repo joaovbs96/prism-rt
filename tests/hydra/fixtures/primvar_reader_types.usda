@@ -1,0 +1,388 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """UsdPrimvarReader nodes of each type that MaterialX has under another name."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 120
+        float verticalAperture = 10
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (6, 0.5, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        color3f inputs:color = (1, 1, 1)
+    }
+
+    # The primvar, of type normal3f: 0.25.
+    def Mesh "Normal" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        normal3f[] primvars:value = [(0.25, 0.25, 0.25)] (interpolation = "constant")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/NormalMaterial>
+    }
+
+    def Material "NormalMaterial"
+    {
+        token outputs:surface.connect = </World/NormalMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/NormalMaterial/Reader.outputs:result>
+            float inputs:ior = 1
+            token outputs:surface
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_normal"
+            string inputs:varname = "value"
+            normal3f inputs:fallback = (0.6, 0.6, 0.6)
+            normal3f outputs:result
+        }
+    }
+
+    # The fallback, as the mesh has no such primvar: 0.6.
+    def Mesh "NormalFallback" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(1, 0, 0), (2, 0, 0), (2, 1, 0), (1, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/NormalFallbackMaterial>
+    }
+
+    def Material "NormalFallbackMaterial"
+    {
+        token outputs:surface.connect = </World/NormalFallbackMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/NormalFallbackMaterial/Reader.outputs:result>
+            float inputs:ior = 1
+            token outputs:surface
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_normal"
+            string inputs:varname = "missing"
+            normal3f inputs:fallback = (0.6, 0.6, 0.6)
+            normal3f outputs:result
+        }
+    }
+
+    # The primvar, of type point3f: 0.25.
+    def Mesh "Point" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        point3f[] primvars:value = [(0.25, 0.25, 0.25)] (interpolation = "constant")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/PointMaterial>
+    }
+
+    def Material "PointMaterial"
+    {
+        token outputs:surface.connect = </World/PointMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/PointMaterial/Reader.outputs:result>
+            float inputs:ior = 1
+            token outputs:surface
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_point"
+            string inputs:varname = "value"
+            point3f inputs:fallback = (0.6, 0.6, 0.6)
+            point3f outputs:result
+        }
+    }
+
+    # The fallback, as the mesh has no such primvar: 0.6.
+    def Mesh "PointFallback" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(3, 0, 0), (4, 0, 0), (4, 1, 0), (3, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/PointFallbackMaterial>
+    }
+
+    def Material "PointFallbackMaterial"
+    {
+        token outputs:surface.connect = </World/PointFallbackMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/PointFallbackMaterial/Reader.outputs:result>
+            float inputs:ior = 1
+            token outputs:surface
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_point"
+            string inputs:varname = "missing"
+            point3f inputs:fallback = (0.6, 0.6, 0.6)
+            point3f outputs:result
+        }
+    }
+
+    # The primvar, of type vector3f: 0.25.
+    def Mesh "Vector" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(4, 0, 0), (5, 0, 0), (5, 1, 0), (4, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        vector3f[] primvars:value = [(0.25, 0.25, 0.25)] (interpolation = "constant")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/VectorMaterial>
+    }
+
+    def Material "VectorMaterial"
+    {
+        token outputs:surface.connect = </World/VectorMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/VectorMaterial/Reader.outputs:result>
+            float inputs:ior = 1
+            token outputs:surface
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_vector"
+            string inputs:varname = "value"
+            vector3f inputs:fallback = (0.6, 0.6, 0.6)
+            vector3f outputs:result
+        }
+    }
+
+    # The fallback, as the mesh has no such primvar: 0.6.
+    def Mesh "VectorFallback" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(5, 0, 0), (6, 0, 0), (6, 1, 0), (5, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/VectorFallbackMaterial>
+    }
+
+    def Material "VectorFallbackMaterial"
+    {
+        token outputs:surface.connect = </World/VectorFallbackMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/VectorFallbackMaterial/Reader.outputs:result>
+            float inputs:ior = 1
+            token outputs:surface
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_vector"
+            string inputs:varname = "missing"
+            vector3f inputs:fallback = (0.6, 0.6, 0.6)
+            vector3f outputs:result
+        }
+    }
+
+    # The fallback selects the specular workflow: a white reflection of the dome.
+    def Mesh "IntOne" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(6, 0, 0), (7, 0, 0), (7, 1, 0), (6, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/IntOneMaterial>
+    }
+
+    def Material "IntOneMaterial"
+    {
+        token outputs:surface.connect = </World/IntOneMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:specularColor = (1, 1, 1)
+            float inputs:metallic = 1
+            int inputs:useSpecularWorkflow.connect = </World/IntOneMaterial/Reader.outputs:result>
+            token outputs:surface
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_int"
+            string inputs:varname = "missing"
+            int inputs:fallback = 1
+            int outputs:result
+        }
+    }
+
+    # The fallback selects the metallic workflow, whose black colour reflects nothing.
+    def Mesh "IntZero" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(7, 0, 0), (8, 0, 0), (8, 1, 0), (7, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/IntZeroMaterial>
+    }
+
+    def Material "IntZeroMaterial"
+    {
+        token outputs:surface.connect = </World/IntZeroMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:specularColor = (1, 1, 1)
+            float inputs:metallic = 1
+            int inputs:useSpecularWorkflow.connect = </World/IntZeroMaterial/Reader.outputs:result>
+            token outputs:surface
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_int"
+            string inputs:varname = "missing"
+            int inputs:fallback = 0
+            int outputs:result
+        }
+    }
+
+    # The mesh has the primvar, 0, but integer primvars are not read: the fallback, 1, as above.
+    def Mesh "IntAuthored" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(8, 0, 0), (9, 0, 0), (9, 1, 0), (8, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        int[] primvars:value = [0] (interpolation = "constant")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/IntAuthoredMaterial>
+    }
+
+    def Material "IntAuthoredMaterial"
+    {
+        token outputs:surface.connect = </World/IntAuthoredMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:specularColor = (1, 1, 1)
+            float inputs:metallic = 1
+            int inputs:useSpecularWorkflow.connect = </World/IntAuthoredMaterial/Reader.outputs:result>
+            token outputs:surface
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_int"
+            string inputs:varname = "value"
+            int inputs:fallback = 1
+            int outputs:result
+        }
+    }
+
+    # A primvar of the vertices: from 0.2 on the left to 0.8 on the right.
+    def Mesh "NormalVertex" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(9, 0, 0), (10, 0, 0), (10, 1, 0), (9, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        normal3f[] primvars:value = [(0.2, 0.2, 0.2), (0.8, 0.8, 0.8), (0.8, 0.8, 0.8), (0.2, 0.2, 0.2)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/NormalMaterial>
+    }
+
+    # A primvar of the face corners: from 0.8 to 0.2.
+    def Mesh "PointFaceVarying" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(10, 0, 0), (11, 0, 0), (11, 1, 0), (10, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        point3f[] primvars:value = [(0.8, 0.8, 0.8), (0.2, 0.2, 0.2), (0.2, 0.2, 0.2), (0.8, 0.8, 0.8)] (interpolation = "faceVarying")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/PointMaterial>
+    }
+
+    # A primvar of the faces: 0.25 and 0.75.
+    def Mesh "VectorUniform" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(11, 0, 0), (11.5, 0, 0), (12, 0, 0), (12, 1, 0), (11.5, 1, 0), (11, 1, 0)]
+        int[] faceVertexCounts = [4, 4]
+        int[] faceVertexIndices = [0, 1, 4, 5, 1, 2, 3, 4]
+        vector3f[] primvars:value = [(0.25, 0.25, 0.25), (0.75, 0.75, 0.75)] (interpolation = "uniform")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/VectorMaterial>
+    }
+}
