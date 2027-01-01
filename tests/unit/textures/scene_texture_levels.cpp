@@ -124,6 +124,42 @@ int main()
         check(levels(&camera, half + (half >> 2)), {2, 0}, "a pinned image keeps its resolution");
         device.pinned.clear();
 
+        // Views of one scene share what planning takes from it; an edited scene, or
+        // one without a state, is measured again.
+        {
+            std::shared_ptr<ScenePlan> kept;
+            auto plan = [&](uint64_t budget) { return ChooseTextureLevels(scene, images, device, &camera, budget, &kept).finest; };
+            auto expect = [&](bool condition, char const* what) {
+                if (condition) return;
+                ++failures;
+                std::cerr << "FAILED: " << what << '\n';
+            };
+            scene.state = 1;
+            check(plan(half), {2, 4}, "a kept plan's first view");
+            const std::weak_ptr<ScenePlan> first = kept;
+            camera.pixelAngle = 0.002f;
+            check(plan(half), {3, 5}, "a kept plan's second view");
+            expect(kept && first.lock() == kept, "a second view shares the plan");
+            device.limit = {1, 0};
+            check(plan(half), {3, 5}, "a kept plan with another limit");
+            expect(first.expired(), "images of another size are measured again");
+            device.limit.clear();
+            plan(half);
+            const std::weak_ptr<ScenePlan> second = kept;
+            scene.state = 2;
+            plan(half);
+            expect(kept && second.expired(), "an edited scene is measured again");
+            const std::weak_ptr<ScenePlan> third = kept;
+            plan(whole);
+            expect(!kept && third.expired(), "whole images need no plan");
+            scene.state = 0;
+            plan(half);
+            const std::weak_ptr<ScenePlan> unnamed = kept;
+            plan(half);
+            expect(unnamed.expired(), "a scene without a state is measured again");
+            camera.pixelAngle = 0.001f;
+        }
+
         // A second material that names the first image without showing where it reads
         // it: its surfaces may want any level.
         Textured hidden(images[0]);

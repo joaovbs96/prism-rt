@@ -46,6 +46,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace prism {
@@ -154,6 +155,24 @@ PRISM_INTERNAL_API uint32_t FootprintLevel(float width, float density, uint32_t 
 PRISM_INTERNAL_API uint32_t ReferenceLevel(float texels, uint32_t side, uint32_t levels);
 PRISM_INTERNAL_API std::vector<ImageNeed> ImageNeeds(TexturePlanInput const& input, PlanCamera const& camera,
                                                        Negligible const& negligible = {});
+
+// What the needs take from the scene alone: how densely each geometry shows the
+// images of its materials, measured once however many instances it has and views
+// are planned. Primitives next to each other form clusters. One that is far for its
+// size counts as a whole: its nearest point with its densest coordinates, in steps
+// of a sixteenth of a level, so never coarser than its primitives one by one.
+// `input` and the arrays it names must stay as they are.
+class PRISM_INTERNAL_API PlanSurfaces {
+public:
+    explicit PlanSurfaces(TexturePlanInput const& input);
+    ~PlanSurfaces();
+    // `exact`: every primitive by itself, whatever its distance.
+    std::vector<ImageNeed> needs(PlanCamera const& camera, Negligible const& negligible = {}, bool exact = false) const;
+
+private:
+    struct Data;
+    std::unique_ptr<Data> m_data;
+};
 
 // How a filter takes the width of a footprint more than sixteen times as long as
 // wide: the sampler a sixteenth of its length, the reference filter the mean of

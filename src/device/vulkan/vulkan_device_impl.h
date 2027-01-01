@@ -541,6 +541,7 @@ struct VulkanDevice::Impl {
     // its camera (none: no view yet), that a prepared scene is to serve it, that
     // the levels were chosen for it, and from its camera. Render thread.
     std::optional<gpu::PlanCamera> viewCamera;
+    std::shared_ptr<gpu::ScenePlan> scenePlan; // what the views of one scene share
     bool viewPending = false;
     bool viewChosen = false;
     bool viewPlanned = false;

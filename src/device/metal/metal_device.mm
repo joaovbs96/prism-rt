@@ -1499,7 +1499,7 @@ bool MetalDevice::Impl::uploadImages(SceneManager& scene, bool prepared, std::st
     }
     const uint64_t budget = gpu::TextureBudget(device.recommendedMaxWorkingSetSize, scene.gpuTextureBudgetMiB);
     const gpu::SceneTextureLevels levels =
-        gpu::ChooseTextureLevels(scene, d.images, stored, view->camera ? &*view->camera : nullptr, budget);
+        gpu::ChooseTextureLevels(scene, d.images, stored, view->camera ? &*view->camera : nullptr, budget, &view->plan);
     const size_t reduced = levels.halved + levels.belowNeed;
     if (reduced && reduced != reportedReducedImages) {
         std::cerr << "PrismRT Metal: " << reduced << " of " << count
