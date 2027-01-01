@@ -153,8 +153,10 @@ inline bool RewritePreviewSurfaceNetwork(PXR_NS::HdMaterialNetworkInterface& net
         if (value.rfind(readerPrefix, 0) == 0) {
             std::string typeName = value.substr(readerPrefix.size());
             if (typeName == "float2") typeName = "vector2";
-            else if (typeName == "float3") typeName = "vector3";
+            else if (typeName == "float3" || typeName == "normal" || typeName == "point" || typeName == "vector")
+                typeName = "vector3";
             else if (typeName == "float4") typeName = "vector4";
+            else if (typeName == "int") typeName = "integer";
             return PXR_NS::TfToken("ND_UsdPrimvarReader_" + typeName);
         }
         return {};
@@ -168,6 +170,11 @@ inline bool RewritePreviewSurfaceNetwork(PXR_NS::HdMaterialNetworkInterface& net
              type == PXR_NS::TfToken("UsdPrimvarReader_float2") ||
              type == PXR_NS::TfToken("UsdPrimvarReader_float3") ||
              type == PXR_NS::TfToken("UsdPrimvarReader_float4") ||
+             type == PXR_NS::TfToken("UsdPrimvarReader_int") ||
+             type == PXR_NS::TfToken("UsdPrimvarReader_normal") ||
+             type == PXR_NS::TfToken("UsdPrimvarReader_point") ||
+             type == PXR_NS::TfToken("UsdPrimvarReader_vector") ||
+             type == PXR_NS::TfToken("ND_UsdPrimvarReader_integer") ||
              type == PXR_NS::TfToken("ND_UsdPrimvarReader_float") ||
              type == PXR_NS::TfToken("ND_UsdPrimvarReader_vector2") ||
              type == PXR_NS::TfToken("ND_UsdPrimvarReader_vector3") ||
