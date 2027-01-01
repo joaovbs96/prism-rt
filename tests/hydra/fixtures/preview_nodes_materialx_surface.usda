@@ -1,0 +1,203 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """Nodes of the UsdPreviewSurface specification under a MaterialX surface."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 40
+        float verticalAperture = 10
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (2, 0.5, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        color3f inputs:color = (1, 1, 1)
+    }
+
+    # Only the last two planes reflect light.
+    def DistantLight "Light"
+    {
+        float inputs:angle = 0
+        float inputs:intensity = 3.1415927
+        bool inputs:normalize = 1
+    }
+
+    # A UsdUVTexture and its primvar reader.
+    def Mesh "Texture" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/TextureMaterial>
+    }
+
+    def Material "TextureMaterial"
+    {
+        token outputs:mtlx:surface.connect = </World/TextureMaterial/Surface.outputs:out>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_standard_surface_surfaceshader"
+            float inputs:base = 0
+            float inputs:specular = 0
+            float inputs:emission = 1
+            color3f inputs:emission_color.connect = </World/TextureMaterial/Texture.outputs:rgb>
+            token outputs:out
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @texture_wrap_modes.ppm@
+            token inputs:sourceColorSpace = "raw"
+            float2 inputs:st.connect = </World/TextureMaterial/Reader.outputs:result>
+            float3 outputs:rgb
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+
+    # The same through a UsdTransform2d, which shows the lower left quarter.
+    def Mesh "Transform" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(1, 0, 0), (2, 0, 0), (2, 1, 0), (1, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/TransformMaterial>
+    }
+
+    def Material "TransformMaterial"
+    {
+        token outputs:mtlx:surface.connect = </World/TransformMaterial/Surface.outputs:out>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_standard_surface_surfaceshader"
+            float inputs:base = 0
+            float inputs:specular = 0
+            float inputs:emission = 1
+            color3f inputs:emission_color.connect = </World/TransformMaterial/Texture.outputs:rgb>
+            token outputs:out
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @texture_wrap_modes.ppm@
+            token inputs:sourceColorSpace = "raw"
+            float2 inputs:st.connect = </World/TransformMaterial/Transform.outputs:result>
+            float3 outputs:rgb
+        }
+
+        def Shader "Transform"
+        {
+            uniform token info:id = "UsdTransform2d"
+            float2 inputs:in.connect = </World/TransformMaterial/Reader.outputs:result>
+            float2 inputs:scale = (0.5, 0.5)
+            float2 outputs:result
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+
+    # The colour output of a UsdUVTexture as a normal, here (0.6, 0, 0.8) for the whole image.
+    def Mesh "Normal" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/NormalMaterial>
+    }
+
+    def Material "NormalMaterial"
+    {
+        token outputs:mtlx:surface.connect = </World/NormalMaterial/Surface.outputs:out>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_standard_surface_surfaceshader"
+            float inputs:base = 1
+            color3f inputs:base_color = (0.5, 0.5, 0.5)
+            float inputs:specular = 0
+            vector3f inputs:normal.connect = </World/NormalMaterial/Texture.outputs:rgb>
+            token outputs:out
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @texture_wrap_modes.ppm@
+            token inputs:sourceColorSpace = "raw"
+            float4 inputs:scale = (0, 0, 0, 0)
+            float4 inputs:bias = (0.6, 0, 0.8, 1)
+            float2 inputs:st.connect = </World/NormalMaterial/Reader.outputs:result>
+            float3 outputs:rgb
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+
+    # The same normal as a value.
+    def Mesh "NormalValue" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(3, 0, 0), (4, 0, 0), (4, 1, 0), (3, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/NormalValueMaterial>
+    }
+
+    def Material "NormalValueMaterial"
+    {
+        token outputs:mtlx:surface.connect = </World/NormalValueMaterial/Surface.outputs:out>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_standard_surface_surfaceshader"
+            float inputs:base = 1
+            color3f inputs:base_color = (0.5, 0.5, 0.5)
+            float inputs:specular = 0
+            vector3f inputs:normal = (0.6, 0, 0.8)
+            token outputs:out
+        }
+    }
+}

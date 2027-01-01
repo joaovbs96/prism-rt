@@ -4601,6 +4601,14 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         "point_corners_right:346,4,350,28:0.275" "vector_faces_left:354,4,366,28:0.25" "vector_faces_right:370,4,382,28:0.75")
 endif()
 
+# Nodes of the UsdPreviewSurface specification under a MaterialX surface, and the colour
+# output of a texture as its normal.
+if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+    prism_add_region_fixture(preview_nodes_materialx_surface 128 32
+        "upper_left:4,4,12,12:0.7782" "lower_right:20,20,28,28:0.2999" "transform:36,4,58,28:0.4417"
+        "normal:68,4,92,28:0.85" "normal_value:100,4,124,28:0.85")
+endif()
+
 # Texture filtering of sRGB images: one-texel black and white stripes seen 16
 # texels to a pixel average to 0.5 linear only when the texels are decoded
 # before the mips and bilinear taps average them (0.214 otherwise), and stay

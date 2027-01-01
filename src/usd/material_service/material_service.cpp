@@ -54,6 +54,7 @@ void ShareBackSurfaceShader(mx::DocumentPtr const& doc)
 using prism::materialx::AddDisplacementShader;
 using prism::materialx::FixPreviewSurfaceNormalOutput;
 using prism::materialx::IsPreviewSurfaceNetwork;
+using prism::materialx::RewritePreviewNodes;
 using prism::materialx::RewritePreviewSurfaceNetwork;
 using prism::materialx::SurfaceTerminalName;
 
@@ -645,8 +646,8 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
         return result;
     }
 
-    if (previewSurface && !RewritePreviewSurfaceNetwork(netInterface))
-        return result;
+    if (!previewSurface) RewritePreviewNodes(netInterface, terminalName);
+    else if (!RewritePreviewSurfaceNetwork(netInterface)) return result;
     uint64_t resolvedTextureBytes = 0;
     prism::load_profile::Scope conversionProfile("material.convert");
     auto profileClock = std::chrono::steady_clock::now();
