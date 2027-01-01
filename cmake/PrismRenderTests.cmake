@@ -4429,7 +4429,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
 endif()
 
 # The means of regions ("name:x0,y0,x1,y1:mean") of a fixture's image: on the CPU from
-# both loaders, and on each GPU device from the command line.
+# both loaders, and on each GPU device from the command line; there the delegate's image
+# is compared with the CPU's.
 function(prism_add_region_fixture NAME WIDTH HEIGHT)
     set(_args SCENE tests/hydra/fixtures/${NAME}.usda WIDTH ${WIDTH} HEIGHT ${HEIGHT} SPP 64 NO_DOME)
     prism_add_parity_fixture(NAME ${NAME} ${_args})
@@ -4439,6 +4440,8 @@ function(prism_add_region_fixture NAME WIDTH HEIGHT)
         if(PRISM_ENABLE_${_option})
             prism_add_parity_fixture(NAME ${NAME}_${_device} ${_args} TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
             list(APPEND _images "${_device}|${NAME}_${_device}|cli")
+            prism_add_parity_fixture(NAME ${NAME}_hydra_${_device} ${_args} TOLERANCE 0.05 MEAN_TOLERANCE 0.01
+                HYDRA_DEVICE ${_device})
         endif()
     endforeach()
     foreach(_image IN LISTS _images)
@@ -4505,6 +4508,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 list(APPEND _prism_wrap_modes_images
                     "${_filter}_${_device}|${_wrap}_${_filter}_${_device}|cli")
             endforeach()
+            prism_add_parity_fixture(NAME ${_wrap}_hydra_${_device} ${_prism_wrap_modes_args}
+                TOLERANCE 0.05 MEAN_TOLERANCE 0.01 HYDRA_DEVICE ${_device})
+            list(APPEND _prism_wrap_modes_images "hydra_${_device}|${_wrap}_hydra_${_device}|hydra")
         endforeach()
         foreach(_image IN LISTS _prism_wrap_modes_images)
             string(REPLACE "|" ";" _parts "${_image}")
@@ -4565,6 +4571,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     set(_prism_wrap_borders "texture_wrap_border||cpu")
     foreach(_device IN LISTS _prism_wrap_modes_devices)
         list(APPEND _prism_wrap_borders "texture_wrap_border_${_device}|TOLERANCE 0.05 MEAN_TOLERANCE 0.01|${_device}")
+        prism_add_parity_fixture(NAME texture_wrap_border_hydra_${_device} SCENE tests/hydra/fixtures/texture_wrap_border.usda
+            WIDTH 128 HEIGHT 32 NO_DOME TOLERANCE 0.05 MEAN_TOLERANCE 0.01 HYDRA_DEVICE ${_device})
     endforeach()
     foreach(_border IN LISTS _prism_wrap_borders)
         string(REPLACE "|" ";" _parts "${_border}")
