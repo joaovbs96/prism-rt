@@ -138,6 +138,11 @@ private:
     PreparationOutcome PrepareOrPreview(std::shared_ptr<device::RenderDevice> const &device,
                                         std::shared_ptr<SceneManager> const &prepared,
                                         ProgressiveSettings const &settings, ProgressiveTarget const &target);
+    // Loads the textures that `view`, whose camera is at rest, needs. Render
+    // thread only; false if a stop was requested first.
+    bool PrepareTextures(std::shared_ptr<device::RenderDevice> const &device,
+                         std::shared_ptr<SceneManager> const &prepared, ProgressiveView const &view,
+                         ProgressiveTarget const &target);
     void BeginGpuPreview();
     void EndGpuPreview(device::RenderDevice const &gpu, device::DevicePreference preference);
     void ResetDenoise(size_t pixels, bool keep);
@@ -165,6 +170,10 @@ private:
     std::future<void> m_devicePreparation;
     // The device m_devicePreparation prepares (under m_mutex).
     std::weak_ptr<device::RenderDevice> m_preparingDevice;
+    // The view a changed scene is prepared for: the last one that rendered at rest,
+    // so an edit while the camera moves loads no textures for a view on its way
+    // (render thread only).
+    std::optional<ProgressiveView> m_preparedView;
     bool m_lightAovs = false; // the last run's passes write the light AOVs
     uint64_t m_devicePreparationEpoch = 0;
     std::chrono::steady_clock::time_point m_devicePreparationStart;

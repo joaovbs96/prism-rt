@@ -318,8 +318,8 @@ struct GpuLegacyTexture {
 };
 
 struct GpuImage {
-    uint4 info;      // x: width, y: height, z: source channels, w: finest resident mip level
-                     // (Vulkan texture streaming: the image holds levels w and coarser; else 0)
+    uint4 info;      // x: width, y: height, z: source channels, w: the size of the finest level the
+                     // device holds, width | height << 16 (0: the image's own size)
 };
 
 struct GpuMdlTexture {

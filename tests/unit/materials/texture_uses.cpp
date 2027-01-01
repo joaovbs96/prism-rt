@@ -150,6 +150,35 @@ int main()
         uses = h.Uses(Document(warped + kImage + At("Moved") + kEnd), "other");
         require(uses.size() == 1 && Maps(uses[0], 1.0f, 1.0f), "the image that moves them");
 
+        // Coordinates scaled by a primvar, whose value the mesh gives.
+        const std::string byMesh = R"(
+  <geompropvalue name="Tiling" type="float"><input name="geomprop" type="string" value="tiling"/>
+    <input name="default" type="float" value="1"/></geompropvalue>
+  <multiply name="Tiled" type="vector2"><input name="in1" type="vector2" nodename="Uv"/>
+    <input name="in2" type="float" nodename="Tiling"/></multiply>)";
+        require(All(h.Uses(Document(byMesh + kImage + At("Tiled") + kEnd)), [](Kind k) { return k == Kind::Unknown; }),
+                "an image at coordinates scaled by a primvar");
+        const std::string byInteger = R"(
+  <geompropvalue name="Count" type="integer"><input name="geomprop" type="string" value="count"/>
+    <input name="default" type="integer" value="1"/></geompropvalue>
+  <convert name="Tiling" type="float"><input name="in" type="integer" nodename="Count"/></convert>
+  <multiply name="Tiled" type="vector2"><input name="in1" type="vector2" nodename="Uv"/>
+    <input name="in2" type="float" nodename="Tiling"/></multiply>)";
+        require(All(h.Uses(Document(byInteger + kImage + At("Tiled") + kEnd)), [](Kind k) { return k == Kind::Unknown; }),
+                "an image at coordinates scaled by an integer primvar");
+        // A primvar elsewhere in the material changes no coordinates.
+        const std::string tinted = R"(
+  <geompropvalue name="Roughness" type="float"><input name="geomprop" type="string" value="roughness"/>
+    <input name="default" type="float" value="0.5"/></geompropvalue>)";
+        uses = h.Uses(Document(tinted + kImage + kEnd,
+                               "<input name=\"specular_roughness\" type=\"float\" nodename=\"Roughness\"/>"));
+        require(uses.size() == 1 && Maps(uses[0], 1.0f, 1.0f), "an image beside a primvar");
+        // The texture coordinates under their name are the texture coordinates.
+        const std::string named = R"(
+  <geompropvalue name="St" type="vector2"><input name="geomprop" type="string" value="st"/></geompropvalue>)";
+        uses = h.Uses(Document(named + kImage + At("St") + kEnd));
+        require(uses.size() == 1 && Maps(uses[0], 1.0f, 1.0f), "the texture coordinates by name");
+
         // A cutout and a height read the finest level.
         const std::string mask = kImage + kEnd + R"(
   <image name="Mask" type="float"><input name="file" type="filename" value="other.ppm"/></image>)";

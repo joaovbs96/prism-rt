@@ -337,6 +337,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     device::RenderDevice *activeDevice = renderDevice.get();
     bool previewingGpu = false;
     if (hasColor || hasGeometric) {
+        if (!m_preparedView) m_preparedView = run.view;
         const PreparationOutcome outcome = PrepareOrPreview(renderDevice, run.scene, settings, target);
         if (outcome == PreparationOutcome::Stopped) return Outcome::Stopped;
         if (outcome == PreparationOutcome::Preview) {
@@ -361,21 +362,21 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // last sample, so they skip the coarse preview and the refinement delay
     // after it, which came before every first sample (docs/hydra_settings.md);
     // so does an accumulation whose target keeps its image meanwhile.
+    // Preparation, not rendering time.
+    auto setPreparing = [&](bool preparing) {
+        std::lock_guard lock(m_mutex);
+        auto const now = std::chrono::steady_clock::now();
+        if (preparing) m_timing.seconds += std::chrono::duration<double>(now - m_timing.since).count();
+        m_timing.since = now;
+        m_timing.preparing = preparing;
+        m_timing.rendering = !preparing;
+    };
     // What the light AOVs need may still compile in the background
     // (LightAovsPending, such as the variant's shaders after a scene's first
     // load): a frame that reads them would wait for it inside its render
     // call, where a stop cannot end the wait. Wait here instead.
     auto lightAovsReady = [&] {
         if (!activeDevice->LightAovsPending()) return true;
-        // Preparation, not rendering time.
-        auto setPreparing = [&](bool preparing) {
-            std::lock_guard lock(m_mutex);
-            auto const now = std::chrono::steady_clock::now();
-            if (preparing) m_timing.seconds += std::chrono::duration<double>(now - m_timing.since).count();
-            m_timing.since = now;
-            m_timing.preparing = preparing;
-            m_timing.rendering = !preparing;
-        };
         setPreparing(true);
         while (activeDevice->LightAovsPending()) {
             if (target.StopRequested()) return false;
@@ -383,6 +384,29 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         }
         setPreparing(false);
         return true;
+    };
+    // Do not let full-resolution work contend with camera interaction.
+    // Each new camera state cancels this wait in at most two milliseconds
+    // and starts a fresh quiet period; refinement begins automatically
+    // after input stops. False: stopped.
+    bool rested = false; // that wait is over
+    auto cameraRests = [&] {
+        auto const quietStart = std::chrono::steady_clock::now();
+        bool waited = false;
+        for (;;) {
+            if (target.StopRequested()) return false;
+            auto start = quietStart;
+            const int delay = target.RefinementDelay(start);
+            if (std::chrono::steady_clock::now() >= start +
+                std::chrono::milliseconds(std::clamp(delay, 0, 2000))) break;
+            if (!waited) {
+                waited = true;
+                std::lock_guard lock(m_mutex);
+                ++m_stats.refinementDelays;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return !target.StopRequested();
     };
     const bool previewLightAovs = std::any_of(outputs.begin(), outputs.end(), [](ProgressiveOutput const &output) {
         return output.bound && output::LightAov(output.kind);
@@ -488,28 +512,24 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             target.FramePublished(frame);
         }
         if (target.StopRequested()) return Outcome::Stopped;
-        // Do not let full-resolution work contend with camera interaction.
-        // Each new camera state cancels this wait in at most two milliseconds
-        // and starts a fresh quiet period; refinement begins automatically
-        // after input stops.
-        auto const quietStart = std::chrono::steady_clock::now();
-        bool waited = false;
-        for (;;) {
-            if (target.StopRequested()) return Outcome::Stopped;
-            auto start = quietStart;
-            const int delay = target.RefinementDelay(start);
-            if (std::chrono::steady_clock::now() >= start +
-                std::chrono::milliseconds(std::clamp(delay, 0, 2000))) break;
-            if (!waited) {
-                waited = true;
-                std::lock_guard lock(m_mutex);
-                ++m_stats.refinementDelays;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        }
-        if (target.StopRequested()) return Outcome::Stopped;
+        if (!cameraRests()) return Outcome::Stopped;
+        rested = true;
     }
     if (!lightAovsReady()) return Outcome::Stopped;
+    // The camera is at rest: a device whose textures depend on the view loads this
+    // one's before the first pass, so that all passes read the same levels.
+    auto loadTextures = [&] {
+        if (activeDevice->ViewPrepared(scene, run.view.rays, width, height)) {
+            m_preparedView = run.view;
+            return true;
+        }
+        if (!rested && !settings.textureStreamingPrepass && !cameraRests()) return false;
+        setPreparing(true);
+        const bool loaded = PrepareTextures(renderDevice, run.scene, run.view, target);
+        setPreparing(false);
+        return loaded && !target.StopRequested();
+    };
+    if (hasColor && !previewingGpu && firstSample < sampleCount && !loadTextures()) return Outcome::Stopped;
     // Per pixel: RGB sums (RGBA with a noisy coverage) of all samples, of the
     // even-numbered ones, and the sample count.
     const size_t adaptiveChannels = scene.noisyCoverage() ? 4 : 3;
@@ -883,6 +903,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                 // the rest with the coarse levels its first passes find.
                 // If that fails, its passes load them as they go.
                 if (hasColor) {
+                    if (!loadTextures()) return Outcome::Stopped;
                     try {
                         settleTextures(sample);
                     } catch (std::exception const &failure) {

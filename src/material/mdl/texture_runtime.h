@@ -58,7 +58,9 @@ public:
         bool partial = false;
     };
     // The runtime's handler, except that 2D lookups are noted in `lookups` and
-    // return `value` without reading the image. It refers to the runtime.
+    // return `value` without reading the image, and that scene data other than the
+    // texture coordinates is there and differs from its default by an amount that
+    // depends on `value`. It refers to the runtime.
     struct Recorder : Handler {
         std::vector<Lookup> lookups;
         float value = 0.5f;

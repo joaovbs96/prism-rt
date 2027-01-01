@@ -215,8 +215,14 @@ float4 prism_mdl_texel_2d(int tex, int2 coord, int2 uvTile)
     GpuImage img = gpu_image(image);
     if (coord.x < 0 || coord.y < 0 || coord.x >= int(img.info.x) || coord.y >= int(img.info.y))
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
-    return prism_expand_channels(gpu_image_texel(image, coord.x, int(img.info.y) - 1 - coord.y),
-                                 img.info.z);
+    // The texel of the finest level the device holds that covers this one.
+    uint x = uint(coord.x);
+    uint y = img.info.y - 1u - uint(coord.y);
+    if (img.info.w != 0u) {
+        x = x * (img.info.w & 0xffffu) / img.info.x;
+        y = y * (img.info.w >> 16u) / img.info.y;
+    }
+    return prism_expand_channels(gpu_image_texel(image, int(x), int(y)), img.info.z);
 }
 
 // BSDF data tables: manual trilinear filtering, as in the native runtime

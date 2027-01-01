@@ -6,6 +6,7 @@
 #include "device/gpu/texture_plan.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -27,15 +28,32 @@ void check(bool condition, std::string const& what)
 
 bool Near(float a, float b, float tolerance) { return std::abs(a - b) <= tolerance * std::max(std::abs(a), std::abs(b)); }
 
-PlanImage Square(uint32_t size, bool whole = false)
+PlanImage Picture(uint32_t width, uint32_t height, bool whole = false)
 {
     PlanImage result;
-    result.image.width = result.image.height = size;
+    result.image.width = width;
+    result.image.height = height;
     result.image.levels = 1;
-    for (uint32_t s = size; s > 1; s /= 2) ++result.image.levels;
-    result.image.tailLevel = TailLevel(size, size, result.image.levels, 128);
+    for (uint32_t s = std::max(width, height); s > 1; s /= 2) ++result.image.levels;
+    result.image.tailLevel = TailLevel(width, height, result.image.levels, 128);
     result.whole = whole;
     return result;
+}
+
+PlanImage Square(uint32_t size, bool whole = false) { return Picture(size, size, whole); }
+
+// The finest level accessors.hlsl's gpu_texture_levels reads with a weight, for a
+// footprint `minor` wide in units of the image.
+uint32_t FilterLevel(float minor, uint32_t width, uint32_t height)
+{
+    auto highestBit = [](uint32_t x) { return uint32_t(std::bit_width(x)) - 1; };
+    const uint32_t side = std::min(width, height), levels = highestBit(std::max(width, height)) + 1;
+    if (minor * float(side) <= 1.0f) return 0;
+    if (!(minor <= 1.0f)) return levels - 1;
+    const uint32_t m = highestBit(side / (uint32_t(1.0f / minor) + 1)) + 1;
+    if (m >= levels) return levels - 1;
+    const float blend = std::clamp(2.0f * minor * float(std::max(1u, side >> m)) - 1.0f, 0.0f, 1.0f);
+    return blend < 1.0f ? m - 1 : m;
 }
 
 // A camera at the origin looking down -z, `degrees` high, one unit to its image plane.
@@ -108,6 +126,22 @@ int main()
     check(Near(TexelDensity({4.0, 2.0, 2.0}, {200.0, 0.0}, {100.0, 100.0}), 100.0f, 1e-5f), "density of a sheared basis");
     check(Near(TexelDensity({1.0, 0.0, 1.0}, {3200.0, 0.0}, {0.0, 10.0}), 200.0f, 1e-5f), "the filter's largest anisotropy");
     check(TexelDensity({1.0, 0.0, 1.0}, {0.0, 0.0}, {0.0, 0.0}) == 0.0f, "one texel all over");
+
+    // The reference filter: the mean of the width and a sixteenth of the length, and
+    // the level its own shader code finds, for every size of image.
+    check(Near(TexelDensity({1.0, 0.0, 1.0}, {3200.0, 0.0}, {0.0, 10.0}, TexelRule::Reference), 105.0f, 1e-5f) &&
+              Near(TexelDensity({1.0, 0.0, 1.0}, {3200.0, 0.0}, {0.0, 300.0}, TexelRule::Reference), 300.0f, 1e-5f),
+          "the reference filter's largest anisotropy");
+    for (const auto [width, height] : {std::pair{4096u, 4096u}, {4096u, 1024u}, {1000u, 3000u}, {1023u, 1023u}, {5u, 640u}}) {
+        const uint32_t side = std::min(width, height), levels = Picture(width, height).image.levels;
+        bool same = true, bound = true;
+        for (float minor = 1e-5f; minor < 2.0f; minor *= 1.003f) {
+            const uint32_t plan = ReferenceLevel(minor * float(side), side, levels), read = FilterLevel(minor, width, height);
+            bound = bound && plan <= read;
+            same = same && (plan == read || minor > 0.99f);
+        }
+        check(bound && same, "the reference filter's level, " + std::to_string(width) + " x " + std::to_string(height));
+    }
 
     // The camera's angle is a lower bound of the differentials of its own rays,
     // close to the smallest one, with a lens as without.
@@ -229,6 +263,21 @@ int main()
     check(level(pinhole) == 2, "two lookups of an image: the finer one counts");
     input.materials[0].lookups = {PlanLookup{0}};
 
+    // An image four times as wide as high, on a surface of that shape: the sampler
+    // counts its texels, the reference filter those of a square of its smaller side.
+    {
+        TexturePlanInput wide = input;
+        wide.images = {Picture(4096, 1024)};
+        wide.instances[0].toWorld[0] = 4.0f; // 1024 texels per unit both ways
+        wide.instances[0].toWorld[11] = -4.4f;
+        check(level(pinhole) == 2 && ImageNeeds(wide, pinhole)[0].level == 2, "a wide image, sampled");
+        wide.referenceFilter = true;
+        check(ImageNeeds(wide, pinhole)[0].level == 0, "a wide image through the reference filter");
+        wide.instances[0].toWorld[0] = 1.0f;
+        wide.images = {Square(1024)};
+        check(ImageNeeds(wide, pinhole)[0].level == 2, "a square one through the reference filter");
+    }
+
     // Spheres.
     {
         TexturePlanInput ball = input;
@@ -253,25 +302,61 @@ int main()
         const std::vector<ImageNeed> needs = ImageNeeds(split, pinhole);
         check(needs[0].level == kNoRequest && needs[1].level == 2 && needs[2].level == kNoRequest, "materials per primitive");
         const TexturePlan plan = FitNeeds(split.images, needs, kPlenty);
-        check(plan.finest == std::vector<uint32_t>({5, 1, 5}), "images nothing reads keep their tail");
+        check(plan.finest == std::vector<uint32_t>({5, 2, 5}), "images nothing reads keep their tail");
     }
 
     // A sliver at a seam, its coordinates stretched over a few texels, asks for
-    // nothing while it is a negligible part of the image's surface.
+    // nothing while it is a negligible part of the image's surface: under a
+    // thousandth of it and under 64 pixels.
     {
         const Quad large(2.0f);
-        Quad sliver(0.02f);
+        Quad sliver(0.01f); // 21 pixels
         for (Float2& uv : sliver.uvs) uv = Float2(0.001f * uv.u(), 0.001f * uv.v());
         TexturePlanInput seam = input;
         seam.geometries = {large.geometry(), sliver.geometry()};
-        seam.instances = {At(0, 0, -2.2f), At(0.1f, 0, -2.2f, 0, 1)}; // 1/10000 of the square's area
-        check(ImageNeeds(seam, pinhole)[0].level == 2, "a negligible sliver");
-        check(ImageNeeds(seam, pinhole, 0.0)[0].level == 0, "... counts when nothing may be left out");
-        seam.instances[1].toWorld[0] = seam.instances[1].toWorld[5] = 5.0f; // 1/400
-        check(ImageNeeds(seam, pinhole)[0].level == 0, "a small stretched part that is not negligible");
-        seam.instances.pop_back();
-        seam.instances[0].geometry = 1;
+        seam.instances = {At(0, 0, -2.2f), At(0.1f, 0, -2.2f, 0, 1)};
+        auto scaled = [&](float side) {
+            seam.instances[1].toWorld[0] = seam.instances[1].toWorld[5] = side;
+            return ImageNeeds(seam, pinhole)[0].level;
+        };
+        check(scaled(1.0f) == 2, "a negligible sliver");
+        check(ImageNeeds(seam, pinhole, {0.0, 64.0})[0].level == 0, "... counts when nothing may be left out");
+        // 186 pixels, 1/4400 of the surface: a patch that can be seen.
+        check(scaled(3.0f) == 0, "a stretched patch of many pixels, though a small share");
+        check(ImageNeeds(seam, pinhole, {0.001, 256.0})[0].level == 2, "... is left out with a larger limit");
+        // Three materials with a sliver each: the limit is the image's, not each one's.
+        seam.instances[1].toWorld[0] = seam.instances[1].toWorld[5] = 1.4f; // 41 pixels
+        check(ImageNeeds(seam, pinhole)[0].level == 2, "one sliver under the limit");
+        TexturePlanInput shared = seam;
+        shared.materials.resize(4, seam.materials[0]);
+        for (uint32_t m = 1; m < 4; ++m) {
+            shared.instances.push_back(seam.instances[1]);
+            shared.instances.back().material = m;
+        }
+        shared.instances.erase(shared.instances.begin() + 1);
+        check(ImageNeeds(shared, pinhole)[0].level == 0, "slivers of several materials add up");
+        // Few pixels, but not a small share of what reads the image.
+        seam.instances[0].toWorld[0] = seam.instances[0].toWorld[5] = 0.1f;
+        check(scaled(1.0f) == 0, "a small stretched part that is not negligible");
+        seam.instances = {At(0, 0, -2.2f, 0, 1)};
         check(ImageNeeds(seam, pinhole)[0].level == 0, "the sliver alone");
+        // Twice the pixels per side: the same part covers four times as many.
+        seam.instances = {At(0, 0, -2.2f), At(0.1f, 0, -2.2f, 0, 1)};
+        check(ImageNeeds(seam, Pinhole(1.0f / 2000.0f))[0].level == 0, "the limit is in pixels of the picture");
+    }
+
+    // Paths can cross a medium without a wider footprint: its size comes off
+    // every distance, down to the finest level.
+    {
+        TexturePlanInput fog = input;
+        fog.instances = {At(0, 0, -8.8f)};
+        check(ImageNeeds(fog, pinhole)[0].level == 5, "a surface far away");
+        fog.mediaReach = 0.05f;
+        check(ImageNeeds(fog, pinhole)[0].level == 5, "a small medium changes little");
+        fog.mediaReach = 5.0f;
+        check(ImageNeeds(fog, pinhole)[0].level == 3, "a medium half as wide as the distance");
+        fog.mediaReach = 9.0f;
+        check(ImageNeeds(fog, pinhole)[0].level == 0, "a medium wider than the distance: the finest level");
     }
 
     // UDIM tiles: each by the triangles inside it.
@@ -288,48 +373,47 @@ int main()
         check(needs[0].level == 2 && needs[1].level == 5 && needs[2].level == kNoRequest, "a level per tile");
     }
 
-    // Budgets. Two images that need level 2; `important` covers more of the picture.
+    // Budgets. Two images that need level 2; the second covers more of the picture.
     {
         std::vector<PlanImage> images{Square(4096), Square(4096)};
         std::vector<ImageNeed> needs(2);
         needs[0].level = needs[1].level = 2;
         needs[0].importance = 10;
         needs[1].importance = 1000;
-        const uint64_t atNeed = StreamedBytes(images[0].image, 2);
-        const uint64_t withExtra = StreamedBytes(images[0].image, 1);
+        auto bytes = [&](uint32_t a, uint32_t b) { return StreamedBytes(images[0].image, a) + StreamedBytes(images[1].image, b); };
+        using Levels = std::vector<uint32_t>;
         TexturePlan plan = FitNeeds(images, needs, kPlenty);
-        check(plan.finest == std::vector<uint32_t>({1, 1}) && plan.extraLevels == 2 && plan.belowNeed == 0 &&
-                  plan.bytes == 2 * withExtra, "the filter's extra level while there is room");
-        check(FitNeeds(images, needs, kPlenty, false).finest == std::vector<uint32_t>({2, 2}), "without the extra level");
-        plan = FitNeeds(images, needs, atNeed + withExtra);
-        check(plan.finest == std::vector<uint32_t>({2, 1}) && plan.extraLevels == 1, "one extra level: the important image's");
-        plan = FitNeeds(images, needs, 2 * atNeed);
-        check(plan.finest == std::vector<uint32_t>({2, 2}) && plan.extraLevels == 0 && plan.belowNeed == 0,
-              "the extra levels go before any the view needs");
-        plan = FitNeeds(images, needs, 2 * atNeed - 1);
-        check(plan.finest == std::vector<uint32_t>({3, 2}) && plan.extraLevels == 0 && plan.belowNeed == 1,
-              "the least important image loses a level");
-        plan = FitNeeds(images, needs, 0);
-        check(plan.finest == std::vector<uint32_t>({5, 5}), "tails are always loaded");
-        // Images the rule does not cover stay whole; the others give way.
+        check(plan.finest == Levels({2, 2}) && plan.belowNeed == 0 && plan.bytes == bytes(2, 2),
+              "nothing finer than needed, whatever the budget");
+        check(FitNeeds(images, needs, bytes(2, 2)).finest == Levels({2, 2}), "the needs just fit");
+        plan = FitNeeds(images, needs, bytes(2, 2) - 1);
+        check(plan.finest == Levels({3, 2}) && plan.belowNeed == 1, "the least important image loses a level");
+        check(FitNeeds(images, needs, 0).finest == Levels({5, 5}), "tails are always loaded");
+
+        // What is loaded stays while it fits, so a view that needs less, or the
+        // same again, loads nothing.
+        auto kept = [&](Levels const& loaded, uint64_t budget) {
+            TexturePlan result = FitNeeds(images, needs, budget);
+            KeepLoaded(images, loaded, budget, result);
+            check(result.bytes == bytes(result.finest[0], result.finest[1]), "the kept levels are counted");
+            return result.finest;
+        };
+        check(kept({0, 1}, kPlenty) == Levels({0, 1}), "finer levels stay loaded");
+        check(kept({4, kNoRequest}, kPlenty) == Levels({2, 2}), "coarser ones are replaced");
+        check(kept({1, 0}, bytes(1, 2)) == Levels({1, 2}), "... while they fit the budget");
+        check(kept({0, 0}, bytes(2, 2)) == Levels({2, 2}), "no level is kept in place of a needed one");
+
+        // Images the rule does not cover stay whole.
         images[0].whole = true;
-        plan = FitNeeds(images, needs, StreamedBytes(images[0].image, 0) + StreamedBytes(images[1].image, 3));
-        check(plan.finest == std::vector<uint32_t>({0, 3}), "a whole image keeps its levels");
+        plan = FitNeeds(images, needs, bytes(0, 2) + 16); // FitImages rounds up
+        check(plan.finest == Levels({0, 2}) && plan.belowNeed == 0, "a whole image keeps its levels");
         needs[0].level = kNoRequest;
         check(FitNeeds(images, needs, kPlenty).finest[0] == 0, "whole without a need");
-        plan = FitNeeds(images, needs, StreamedBytes(images[0].image, 1) + (1u << 20));
-        check(plan.finest[0] == 1, "whole images alone over the budget are halved");
-    }
-
-    // Within the budget everything is loaded, whatever the view needs.
-    {
-        TexturePlanInput all = input;
-        all.instances = {At(0, 0, -20.0f)};
-        const uint64_t whole = StreamedBytes(all.images[0].image, 0);
-        const TexturePlan fits = PlanTextures(all, pinhole, whole);
-        check(fits.finest == std::vector<uint32_t>({0}) && fits.bytes == whole, "all fits: whole");
-        check(PlanTextures(all, pinhole, whole - 1).finest == std::vector<uint32_t>({5}), "a byte short: planned");
-        check(PlanTextures(all, pinhole, whole - 1, false).finest == std::vector<uint32_t>({5}), "... the tail bounds it");
+        check(FitNeeds(images, needs, bytes(0, 2) - (1u << 20)).finest == Levels({1, 2}),
+              "whole images are halved for what the others need");
+        images[0].whole = false;
+        images[0].keepResolution = true;
+        check(FitNeeds(images, needs, 0).finest[0] == 0, "one that keeps its resolution never is");
     }
 
     // A whole image takes no part in the measuring, and the result does not

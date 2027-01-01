@@ -81,7 +81,7 @@ uint32_t Features(uint32_t surface, uint32_t cutouts, uint32_t lights, uint32_t 
     // No feature, then what the set has.
     const bool media = surface == kSubsurface;
     uint32_t features = PredictedKernelFeatures(std::optional<prism::SceneOutlook>{}, media, cutouts == kCutouts,
-                                                (extras & kTextured) != 0u, true, media);
+                                                /*minLevel=*/false, media);
     if (lights >= kOneLight) features |= kFeatureAnalyticLights;
     if (lights == kEmitters || lights == kLightsAndDome || lights == kSpotsAndDome)
         features |= kFeatureSamplingOptions | kFeatureFusedLights;

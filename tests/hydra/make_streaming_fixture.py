@@ -3,7 +3,8 @@ every scale and a scene with a textured plane receding from the camera, so
 its lookups ask for many mip levels, the finest ones near the camera; also a
 scene with a cube of a scattering medium on a ground with that texture.
 
-usage: make_streaming_fixture.py <output directory>
+usage: make_streaming_fixture.py <output directory> [tiles]
+tiles: the texture is that many copies of the pattern on a side (default 1).
 """
 import math
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 out = Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
 size = 1024
+tiles = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 rows = []
 for y in range(size):
     row = bytearray()
@@ -19,9 +21,9 @@ for y in range(size):
         checker = ((x // 4) ^ (y // 4)) & 1
         ring = 0.5 + 0.5 * math.sin(math.hypot(x - 512, y - 512) * 0.15)
         row += bytes((int(40 + 180 * checker), int(255 * ring), int(255 * x / (size - 1))))
-    rows.append(bytes(row))
+    rows.append(bytes(row) * tiles)
 texture = out / "streaming_texture.ppm"
-texture.write_bytes(b"P6\n%d %d\n255\n" % (size, size) + b"".join(rows))
+texture.write_bytes(b"P6\n%d %d\n255\n" % (size * tiles, size * tiles) + b"".join(rows) * tiles)
 
 (out / "streaming.usda").write_text('''#usda 1.0
 (

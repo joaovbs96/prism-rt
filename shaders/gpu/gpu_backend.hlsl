@@ -128,16 +128,6 @@ struct GpuBackend {
     uint blockers;
 #endif
 
-    // The weight of the path's texture lookups from here on (texture
-    // streaming feedback); a no-op without streaming (Metal).
-    void pathWeight(float3 throughput)
-    {
-#if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
-        const float w = saturate(max(throughput.x, max(throughput.y, throughput.z)));
-        g_prism_feedback_weight = uint(w * 256.0f + 0.5f);
-#endif
-    }
-
     GpuHit intersect(PathRay ray) { return gpu_intersect(ray, kMaskAll); }
 #if PRISM_FEATURE_SHADOW_CATCHER
     // `mask` (kMaskOpaque or kMaskNonOpaque) of the instances `blockers` picks.

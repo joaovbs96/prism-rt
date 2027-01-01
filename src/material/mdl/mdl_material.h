@@ -157,6 +157,7 @@ public:
     // PRISM_NESTED_DIELECTRICS): it transmits and is not always thin-walled.
     bool mayEnterInterior() const { return m_transmissive && !(m_uniformThinWalled && *m_uniformThinWalled); }
     bool hasMedium() const override { return m_hasMedium; }
+    bool scatteringMedium() const override { return m_scatteringMedium; }
     bool mayMatchIndex() const override { return m_mayMatchIndex; }
     // What the random walk cannot follow in this material's volume, one line
     // each (reported once per material at load, reportVolumeNotes): the
@@ -504,6 +505,7 @@ private:
     float m_smoothRefractionIor = 0.0f;
     bool m_diffuseEmission = false;
     bool m_hasMedium = false;
+    bool m_scatteringMedium = false;
     bool m_positionDependentMedium = false;
     bool m_mayMatchIndex = false;
 

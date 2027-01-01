@@ -38,7 +38,7 @@ enum KernelFeature : uint32_t {
     kFeatureTexturedLights = 1u << 7,   // PRISM_FEATURE_TEXTURED_LIGHTS
     kFeatureMultipleDomes = 1u << 8,    // PRISM_FEATURE_MULTIPLE_DOMES
     kFeatureMedia = 1u << 9,            // PRISM_FEATURE_MEDIA: random walks in media
-    kFeatureTextureFeedback = 1u << 10, // PRISM_FEATURE_TEXTURE_FEEDBACK: texture streaming feedback
+    kFeatureMinLevel = 1u << 10,        // PRISM_FEATURE_MIN_LEVEL: the device's sampler takes a finest level
     kFeatureMotion = 1u << 11,          // PRISM_FEATURE_MOTION: motion blur's per-pass animation_time
     kFeatureMediumScattering = 1u << 12, // PRISM_FEATURE_MEDIUM_SCATTERING: media that scatter
     kFeatureMediumGuiding = 1u << 13,   // PRISM_FEATURE_MEDIUM_GUIDING: boundary probes, exit lights
@@ -82,34 +82,32 @@ constexpr uint32_t WithKernelTextureSpaces(uint32_t features, uint32_t spaces)
 constexpr uint32_t kAllKernelFeatures = ~uint32_t(kFeatureVolumes | kFeatureVolumeMaterials | kFeatureCubicCurves);
 
 // The features a scene may use, from its GPU data after ApplyMdlShaderCode
-// and its material code; textureFeedback: its textures may stream (the
-// kernel then records texture feedback).
+// and its material code; `minLevel`: the device's sampler takes the finest level
+// it may read (kFeatureMinLevel, the one feature that is the device's).
 PRISM_INTERNAL_API uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code,
-                                                bool textureFeedback);
+                                                bool minLevel);
 
 // The features SceneKernelFeatures will likely give a scene, predicted while
 // it loads (the raygen prediction): `scene` is the
 // front end's outlook (none: no lights, domes, spheres, curves or motion), `media`
 // some program seen so far has a volume coefficient, `materialCutouts` some
-// material may let shadow rays through, `images` the scene will have images
-// (material, dome or light textures), `streaming` its textures stream,
+// material may let shadow rays through, `minLevel` as above,
 // `thinWalls` some material is thin transmissive (Material::thinTransmissive),
 // `emitters` some material may emit (its triangles join the light table),
 // `dispersive` some material refracts with dispersion and `mnee` manifold
 // next-event estimation will run.
 PRISM_INTERNAL_API uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene, bool media,
-                                                    bool materialCutouts, bool images, bool streaming,
+                                                    bool materialCutouts, bool minLevel,
                                                     bool scattering = true, bool thinWalls = false,
                                                     bool emitters = false, bool dispersive = false,
                                                     bool mnee = false);
 
 // The same from all of a renderer's notes: the scene outlook, the render
-// settings (culled back faces; texture streaming, which `streaming`, the
-// device's own switch, also needs; manifold estimation; the transparent
+// settings (culled back faces; manifold estimation; the transparent
 // background) and the material notes
 // (cutouts, thin walls, emitters, dispersion, smooth glass).
 PRISM_INTERNAL_API uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& notes, bool media,
-                                                    bool images, bool streaming, bool scattering);
+                                                    bool minLevel, bool scattering);
 
 // The media features: `media` some material has a volume coefficient,
 // `scattering` some material's scattering coefficient is not the constant
@@ -146,6 +144,7 @@ PRISM_INTERNAL_API std::string AbsentKernelFeatures(uint32_t features);
 // PRISM_GPU_KERNEL_FEATURES: features compiled in whatever the scene ("all",
 // "none" (the default), or names as in AbsentKernelFeatures, comma
 // separated; "all,-name" leaves one out). For measurements and as a fallback.
+// Never kFeatureMinLevel: a device without it cannot load shaders that have it.
 PRISM_INTERNAL_API uint32_t ForcedKernelFeatures();
 
 } // namespace prism::device::gpu

@@ -9,12 +9,14 @@
 #include "buffer_limits.h"
 #include "dispatch_parts.h"
 #include "gpu_scene.h"
+#include "texture_plan.h"
 
 #include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -38,9 +40,35 @@ public:
     // Picking uses the CPU scene, which is exact and needs no GPU round trip.
     RTCRayHit Intersect(SceneManager& scene, prism::PathRay const& ray) override;
     void Prepare(SceneManager& scene) override;
+    void PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                     unsigned height) override;
+    bool ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                      unsigned height) override;
     bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
 
 protected:
+    // The view whose textures the device holds or is to load. PrepareScene serves
+    // it: for a new scene, and for a prepared one while `pending`, it chooses the
+    // levels (ChooseTextureLevels), loads what is missing and says so (Loaded). A
+    // device's RenderImage sets the request's view before it prepares the scene.
+    struct TextureView {
+        std::optional<PlanCamera> camera; // none: no view was prepared yet
+        bool pending = false;
+        bool planned = false;             // the levels depend on the camera
+        uint64_t state = 0;               // SceneManager::state they were chosen for
+        SceneManager const* scene = nullptr; // the view's (its state may be 0: unnamed)
+
+        // The device holds the levels chosen for the scene at `sceneState`.
+        void Loaded(uint64_t sceneState, bool fromCamera)
+        {
+            pending = false;
+            planned = fromCamera;
+            state = sceneState;
+        }
+    };
+    TextureView m_textureView; // m_renderMutex held
+    void SetView(SceneManager const& scene, prism::CameraRayParameters const& camera, unsigned width, unsigned height);
+
     // Texture streaming (Vulkan; the defaults stream nothing, as on Metal).
     // BeginWork precedes the dispatches of each pass, image or preview
     // (`mode` kMode*, `sample` its first sample index).

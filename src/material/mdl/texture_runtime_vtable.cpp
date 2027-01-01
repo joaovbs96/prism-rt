@@ -26,6 +26,22 @@ NativeTextureRuntime const *Self(Base const *base)
     return handler ? handler->owner : nullptr;
 }
 
+// What a Recorder's scene data differs by from the defaults: `value`, and for
+// integers a whole number that differs between values an eighth apart.
+float Recorded(Base const *base) { return reinterpret_cast<NativeTextureRuntime::Recorder const *>(base)->value; }
+int RecordedInteger(Base const *base) { return 1 + int(8.0f * Recorded(base)); }
+
+template <int N>
+void Offset(float *out, Base const *base, float const *defaults)
+{
+    for (int i=0;i<N;++i) out[i]=defaults[i]+Recorded(base);
+}
+template <int N>
+void Offset(int *out, Base const *base, int const *defaults)
+{
+    for (int i=0;i<N;++i) out[i]=defaults[i]+RecordedInteger(base);
+}
+
 prism::TextureWrap Wrap(mi::neuraylib::Tex_wrap_mode mode)
 {
     using M = mi::neuraylib::Tex_wrap_mode;
@@ -533,6 +549,53 @@ mi::neuraylib::Texture_handler_deriv_vtable const &NativeTextureRuntime::Recordi
             out[0]=out[1]=out[2]=out[3]=recorder->value;
             recorder->lookups.push_back({index,0.0f,0.0f,0.0f,0.0f,0.0f,0.0f,true});
         };
+        // A mesh may have any primvar, with any value.
+        v.m_scene_data_isvalid=[](Base const*,mi::neuraylib::Shading_state_material*,unsigned){return true;};
+        v.m_scene_data_lookup_float=[](Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,float d,bool){return d+Recorded(base);};
+        v.m_scene_data_lookup_float2=[](float out[2],Base const* base,
+            mi::neuraylib::Shading_state_material* state,unsigned id,float const d[2],bool uniform){
+            if(state && Self(base)->isTexcoordSceneData(id)) {
+                Vtable().m_scene_data_lookup_float2(out,base,state,id,d,uniform);return;}
+            Offset<2>(out,base,d);};
+        v.m_scene_data_lookup_float3=[](float out[3],Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,float const d[3],bool){Offset<3>(out,base,d);};
+        v.m_scene_data_lookup_float4=[](float out[4],Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,float const d[4],bool){Offset<4>(out,base,d);};
+        v.m_scene_data_lookup_color=v.m_scene_data_lookup_float3;
+        v.m_scene_data_lookup_float4x4=[](float out[16],Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,float const d[16],bool){Offset<16>(out,base,d);};
+        v.m_scene_data_lookup_int=[](Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,int d,bool){return d+RecordedInteger(base);};
+        v.m_scene_data_lookup_int2=[](int out[2],Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,int const d[2],bool){Offset<2>(out,base,d);};
+        v.m_scene_data_lookup_int3=[](int out[3],Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,int const d[3],bool){Offset<3>(out,base,d);};
+        v.m_scene_data_lookup_int4=[](int out[4],Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,int const d[4],bool){Offset<4>(out,base,d);};
+        v.m_scene_data_lookup_deriv_float=[](
+            mi::neuraylib::tct_deriv_float *out,Base const* base,
+            mi::neuraylib::Shading_state_material_with_derivs*,unsigned,
+            mi::neuraylib::tct_deriv_float const *d,bool){
+            *out=*d;out->val+=Recorded(base);};
+        v.m_scene_data_lookup_deriv_float2=[](
+            mi::neuraylib::tct_deriv_arr_float_2 *out,Base const* base,
+            mi::neuraylib::Shading_state_material_with_derivs* state,unsigned id,
+            mi::neuraylib::tct_deriv_arr_float_2 const *d,bool uniform){
+            if(state && Self(base)->isTexcoordSceneData(id)) {
+                Vtable().m_scene_data_lookup_deriv_float2(out,base,state,id,d,uniform);return;}
+            *out=*d;Offset<2>(out->val,base,d->val);};
+        v.m_scene_data_lookup_deriv_float3=[](
+            mi::neuraylib::tct_deriv_arr_float_3 *out,Base const* base,
+            mi::neuraylib::Shading_state_material_with_derivs*,unsigned,
+            mi::neuraylib::tct_deriv_arr_float_3 const *d,bool){
+            *out=*d;Offset<3>(out->val,base,d->val);};
+        v.m_scene_data_lookup_deriv_float4=[](
+            mi::neuraylib::tct_deriv_arr_float_4 *out,Base const* base,
+            mi::neuraylib::Shading_state_material_with_derivs*,unsigned,
+            mi::neuraylib::tct_deriv_arr_float_4 const *d,bool){
+            *out=*d;Offset<4>(out->val,base,d->val);};
+        v.m_scene_data_lookup_deriv_color=v.m_scene_data_lookup_deriv_float3;
         return v;
     }();
     return table;

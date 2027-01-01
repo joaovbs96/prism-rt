@@ -47,6 +47,9 @@ struct StreamedImage {
 PRISM_INTERNAL_API uint64_t StreamedLevelBytes(StreamedImage const& image, uint32_t level);
 // Bytes of levels [finest, levels).
 PRISM_INTERNAL_API uint64_t StreamedBytes(StreamedImage const& image, uint32_t finest);
+// GpuImage::info.w of an image whose finest level on the device is `finest`: that
+// level's size, or 0 for the image's own.
+PRISM_INTERNAL_API uint32_t LoadedSize(uint32_t width, uint32_t height, uint32_t finest);
 // The finest level whose larger side is at most `tailSize` (0 for small images).
 PRISM_INTERNAL_API uint32_t TailLevel(uint32_t width, uint32_t height, uint32_t levels, uint32_t tailSize);
 

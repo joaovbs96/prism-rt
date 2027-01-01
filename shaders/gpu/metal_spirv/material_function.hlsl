@@ -37,10 +37,6 @@
 #ifdef PRISM_SHADER_SALT
     if (call.material == PRISM_SHADER_SALT) return; // never: makes the code unique (cold-compile measurements)
 #endif
-#ifdef PRISM_TEXTURE_STREAMING
-    g_prism_feedback = (call.flags & kMaterialCallFeedback) != 0u ? 1u : 0u;
-    g_prism_feedback_weight = (call.flags >> kMaterialCallFeedbackWeightShift) & kMaterialCallFeedbackWeightMask;
-#endif
     const GpuMaterial material = gpu_material(call.material);
 #ifdef PRISM_DISPERSIVE_PROGRAMS
     // Before the MDL init: the path's wavelength, which the program's IOR reads.

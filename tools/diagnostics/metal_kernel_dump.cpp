@@ -51,7 +51,7 @@ int main(int argc, char** argv)
         std::cerr << "MDL code failed\n";
         return 1;
     }
-    const uint32_t features = SceneKernelFeatures(data, *code, /*textureFeedback=*/false) | ForcedKernelFeatures();
+    const uint32_t features = SceneKernelFeatures(data, *code, /*minLevel=*/true) | ForcedKernelFeatures();
     std::cerr << "kernel features: without " << AbsentKernelFeatures(features) << ", " << code->programCount
               << " programs\n";
     std::string mdlCode;

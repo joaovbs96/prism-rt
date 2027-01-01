@@ -506,7 +506,18 @@ void Session::prepare()
             return aov == Aov::Denoised || output::LightAov(KindOf(aov));
         }))
         (void)m_impl->device->ExpectLightAovs();
-    m_impl->device->Prepare(m_impl->sceneForDevice(options));
+    SceneManager& manager = m_impl->sceneForDevice(options);
+    std::optional<ViewSetup> setup;
+    try {
+        if (!options.uvLayout) setup = Setup(options, m_impl->scene);
+    } catch (prism::Error const&) {
+        // render() reports what is wrong with the view.
+    }
+    if (!setup) return m_impl->device->Prepare(manager);
+    CameraRayParameters rays = setup->rays;
+    motion::ResolveRender(rays, manager, m_impl->device->Info(), true, m_impl->scene.options().timeCodesPerSecond,
+                          &detail::SceneAccess::renderMutex(m_impl->scene));
+    m_impl->device->PrepareView(manager, rays, setup->window.width, setup->window.height);
 }
 
 RenderResult Session::render(ProgressCallback const& progress) { return m_impl->render(progress); }
