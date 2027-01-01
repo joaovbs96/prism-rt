@@ -285,6 +285,28 @@ if(PRISM_BUILD_HYDRA)
             ENVIRONMENT "${_prism_python_test_env};PRISM_TEST_GPU_DEVICE=${_prism_memory_device};PRISM_GPU_STRICT=0"
             LABELS "python;gpu" TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
     endforeach()
+    # Single texels of an image over the texture budget, streamed and halved
+    # (the CPU device reads the whole image).
+    foreach(_prism_texel_device IN ITEMS cpu vulkan metal)
+        if(NOT _prism_texel_device STREQUAL "cpu")
+            string(TOUPPER "PRISM_ENABLE_${_prism_texel_device}" _prism_texel_enabled)
+            if(NOT ${_prism_texel_enabled})
+                continue()
+            endif()
+        endif()
+        set(_name prism_python_image_texels_${_prism_texel_device})
+        add_test(NAME ${_name}
+            COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_image_texels.py")
+        set(_env ${_prism_python_test_env} "PRISM_TEST_DEVICE=${_prism_texel_device}")
+        if(_prism_texel_device STREQUAL "cpu")
+            list(APPEND _env "PRISM_DISABLE_VULKAN=1")
+        endif()
+        set_tests_properties(${_name} PROPERTIES ENVIRONMENT "${_env}" LABELS python TIMEOUT 600)
+        if(NOT _prism_texel_device STREQUAL "cpu")
+            set_tests_properties(${_name} PROPERTIES LABELS "python;gpu" RESOURCE_LOCK gpu)
+        endif()
+    endforeach()
     # Again through OpenUSD's glTF and OBJ plugins (cmake/PrismSceneLoaderTests.cmake).
     set(_prism_python_plugin_tests "")
     string(REPLACE "/python_tests" "/python_plugin_tests" _prism_python_plugin_env "${_prism_python_test_env}")

@@ -569,10 +569,12 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
         VkPhysicalDeviceFeatures supported{};
         vkGetPhysicalDeviceFeatures(physical, &supported);
         // The finest level of a texture lookup; without it the shaders widen the
-        // footprint instead (gpu_image_sample_unbounded). PRISM_VULKAN_SAMPLER_MIN_LEVEL=0
-        // leaves it out (tests).
+        // footprint instead (gpu_image_sample_unbounded). So they do on software
+        // drivers, whose lookups with a finest level show seams where a texture
+        // repeats. PRISM_VULKAN_SAMPLER_MIN_LEVEL=0 or 1 chooses (tests).
         const char* minLevel = std::getenv("PRISM_VULKAN_SAMPLER_MIN_LEVEL");
-        samplerMinLevel = supported.shaderResourceMinLod && !(minLevel && std::string_view(minLevel) == "0");
+        const bool wanted = minLevel && *minLevel ? std::string_view(minLevel) != "0" : !softwareDevice;
+        samplerMinLevel = supported.shaderResourceMinLod && wanted;
         features.features.shaderResourceMinLod = samplerMinLevel ? VK_TRUE : VK_FALSE;
         // The preview filter's 64-bit integers
         // (shaders/gpu/vulkan/preview_filter.hlsl); without them the host filters.
