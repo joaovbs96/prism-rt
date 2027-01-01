@@ -386,6 +386,13 @@ target_link_libraries(prism_progressive_preview_stop_test PRIVATE prism)
 add_test(NAME prism_progressive_preview_stop_test COMMAND prism_progressive_preview_stop_test)
 set_tests_properties(prism_progressive_preview_stop_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 
+add_executable(prism_preview_footprint_test tests/unit/devices/preview_footprint_test.cpp)
+target_include_directories(prism_preview_footprint_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(prism_preview_footprint_test PRIVATE prism)
+add_test(NAME prism_preview_footprint_test COMMAND prism_preview_footprint_test
+    "${CMAKE_BINARY_DIR}/preview_footprint.ppm")
+set_tests_properties(prism_preview_footprint_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
 add_executable(prism_ray_footprint_test tests/unit/camera/ray_footprint.cpp)
 target_link_libraries(prism_ray_footprint_test PRIVATE PrismRT::core)
 add_test(NAME prism_ray_footprint_test COMMAND prism_ray_footprint_test)

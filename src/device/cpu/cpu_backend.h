@@ -653,6 +653,9 @@ struct CpuBackend {
     int depthLimit = 0;
     int maxDepth() { return depthLimit > 0 ? std::min(depthLimit, scene->max_depth) : scene->max_depth; }
     int rouletteDepth() { return scene->rr_min_depth; }
+    // The distance between two camera rays in pixels of the full image (TraceOverrides::pixelStep).
+    float2 previewStep = float2(1.0f, 1.0f);
+    float2 pixelStep() { return previewStep; }
     bool environmentMis() { return scene->environmentSampling; }
 
 #if PRISM_FEATURE_VOLUMES
