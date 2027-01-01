@@ -569,33 +569,6 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         ResetDenoise(static_cast<size_t>(width) * height, keepScratch);
     CameraRayParameters const &cameraParameters = run.view.rays;
     DumpCameraRayDiagnostics(cameraParameters, width, height, settings.seed, run.diagnosticsLabel);
-    // A device that streams textures loads the levels this view asks for and
-    // keeps them for the rest of the accumulation from the pass of `sample`.
-    auto settleTextures = [&](int sample) {
-        device::PassRequest settle;
-        settle.camera = cameraParameters;
-        settle.width = width;
-        settle.height = height;
-        settle.seed = static_cast<unsigned int>(settings.seed);
-        settle.sample = sample;
-        settle.shading.sampleClamp = settings.sampleClamp;
-        settle.shading.directClamp = settings.directClamp;
-        settle.shading.indirectClamp = settings.indirectClamp;
-        settle.shading.pixelCenters = settings.pixelCenters;
-        settle.shading.pixelFilter = settings.pixelFilter;
-        settle.shading.nee = settings.nee;
-        settle.shading.exposureScale = run.view.exposureScale;
-        settle.shading.transparentEscapes = settings.transparentEscapes;
-        settle.abandoned = [&] { return target.StopRequested(); };
-        load_profile::Scope settleProfile("frame.texture_settle");
-        activeDevice->SettleTextures(scene, settle);
-    };
-    // Offline renders settle before the first sample (deterministic images).
-    if (firstSample == 0 && firstSample < sampleCount && hasColor && !previewingGpu &&
-        settings.textureStreamingPrepass) {
-        settleTextures(0);
-        if (target.StopRequested()) return Outcome::Stopped;
-    }
     struct ResolvedOutput { bool bound; AovKind kind; size_t plane; };
     struct AovPlane {
         size_t output;
@@ -796,12 +769,12 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         const BackgroundTint after = TintOf(m_throughSums[pixel] + passThrough[pixel], m_backgroundLight);
         return BackgroundTint{after.color - before.color, 1.0f + after.alpha - before.alpha};
     };
-    // Set once texture streaming restarted the accumulation: the geometric
-    // outputs of the first pass are already published.
+    // Set once the accumulation started again after its first pass: the
+    // geometric outputs are already published.
     bool restarted = false;
     // The time limit: the wall-clock time the render thread spends on the
-    // accumulation's full-resolution passes (preview, refinement delay,
-    // texture settling and time between Runs excluded; pauses included).
+    // accumulation's full-resolution passes (preview, refinement delay and
+    // time between Runs excluded; pauses included).
     // Checked at pass boundaries, so every pixel has at least one sample; a
     // resumed accumulation keeps the time it spent.
     if (firstSample == 0) m_accumulationSeconds = 0.0;
@@ -897,33 +870,10 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                 EndGpuPreview(*renderDevice, run.preference);
                 // Last: who waits for this count reads the device next.
                 gpuPreviewHandovers.fetch_add(1);
-                // The GPU continues the CPU's accumulation: it settles its
-                // streamed textures for this view first, as an offline
-                // render does before its first sample, instead of tracing
-                // the rest with the coarse levels its first passes find.
-                // If that fails, its passes load them as they go.
-                if (hasColor) {
-                    if (!loadTextures()) return Outcome::Stopped;
-                    try {
-                        settleTextures(sample);
-                    } catch (std::exception const &failure) {
-                        m_renderer->logger().warning("device", failure.what());
-                    }
-                    if (target.StopRequested()) return Outcome::Stopped;
-                }
+                if (hasColor && !loadTextures()) return Outcome::Stopped;
             } else {
                 gpuPreviewSamples.fetch_add(1);
             }
-        }
-        // Texture streaming: once the levels the first samples asked for are
-        // resident, the accumulation starts again (the device bounds how
-        // often). Geometric outputs are kept: they do not sample textures.
-        if (!previewingGpu && sample > 0 && hasColor && activeDevice->AccumulationOutdated(scene)) {
-            restartAccumulation();
-            textureStreamingRestarts.fetch_add(1);
-            load_profile::Mark("frame.texture_restart", "sample=" + std::to_string(sample));
-            restarted = true;
-            sample = 0;
         }
         if (sample != 0)
             std::copy(m_committedRngStates.begin(), m_committedRngStates.end(), rngStates.begin());

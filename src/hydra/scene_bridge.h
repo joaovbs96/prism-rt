@@ -206,10 +206,10 @@ struct RenderSettings {
     int hiddenGeometryBudgetMiB = 0;
     prism::TextureFiltering textureFiltering =
         prism::TextureFiltering::Filtered;
-    // GPU texture streaming (Vulkan): load the mip levels shading asks for
-    // (prism:materials:textureStreaming), and settle them before an accumulation
-    // starts so all of its samples see the same levels
-    // (prism:materials:textureStreamingPrepass; offline renders).
+    // GPU textures that do not fit the budget whole load the mip levels the
+    // camera needs (prism:materials:textureStreaming). Offline renders
+    // (prism:materials:textureStreamingPrepass) wait for the GPU and its
+    // textures and show no preview.
     bool textureStreaming = prism::defaults::FromEnvironment().textureStreaming;
     bool textureStreamingPrepass = false;
     enum class EnvironmentSampling { Mis, Bsdf } environmentSampling =

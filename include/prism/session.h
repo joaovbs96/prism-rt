@@ -128,8 +128,9 @@ struct RenderSettings {
         settings.causticPass = EnvironmentDefaults().causticPass;
         return settings;
     }();
-    // GPU devices that stream textures load the mip levels shading asks for;
-    // false uploads whole textures. PRISM_GPU_TEXTURE_STREAMING=0 is the default.
+    // GPU devices: textures that do not fit the budget load the mip levels that
+    // the camera needs; false halves the largest ones until they fit. Default:
+    // true unless PRISM_GPU_TEXTURE_STREAMING=0.
     bool textureStreaming = EnvironmentDefaults().textureStreaming;
     // GPU texture budget in MiB (0: 45% of device memory).
     int gpuTextureBudgetMiB = EnvironmentDefaults().gpuTextureBudgetMiB;

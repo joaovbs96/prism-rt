@@ -2,13 +2,9 @@
 # colour management and the CLI-vs-Hydra parity fixtures.
 # Included from the top-level CMakeLists.txt, in its scope.
 
-# GPU texture streaming converges to the image of whole textures: a textured
-# plane rendered with streamed mip levels from an empty cache (textures
-# prepared during the run) and again from the warm cache, against whole
-# textures. Exact requests (threshold 0) and settled residency make the
-# streamed renders deterministic; they match the whole-texture image within
-# the comparison's 1% (only lookups the feedback did not see read a coarser
-# level). On the CPU device all three are the same render.
+# Textures prepared during the render: a textured plane rendered from an empty
+# cache and again from the warm cache is the same image, and the image with
+# texture streaming off is within the comparison's 1%.
 if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     set(_prism_streaming "${CMAKE_BINARY_DIR}/hydra/streaming")
     add_test(NAME prism_hydra_streaming_fixture
@@ -18,8 +14,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_prism_streaming}/cache")
     set_tests_properties(prism_hydra_streaming_fixture prism_hydra_streaming_clear_cache PROPERTIES
         FIXTURES_SETUP prism_streaming_fixture)
-    set(_prism_streaming_env ${_prism_test_environment} "PRISM_CACHE_DIR=${_prism_streaming}/cache"
-        "PRISM_GPU_STREAMING_THRESHOLD=0")
+    set(_prism_streaming_env ${_prism_test_environment} "PRISM_CACHE_DIR=${_prism_streaming}/cache")
     add_test(NAME prism_hydra_streaming_cold
         COMMAND prism_hydra_render "${_prism_streaming}/streaming.usda" /World/Camera
             "${_prism_streaming}/cold.exr" 160 120 16 ${_prism_fixed_sampling})
@@ -52,6 +47,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     set(_prism_plan_devices)
     if(PRISM_ENABLE_METAL)
         list(APPEND _prism_plan_devices metal)
+    endif()
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_plan_devices vulkan)
     endif()
     if(_prism_plan_devices)
         set(_prism_plan "${CMAKE_BINARY_DIR}/hydra/texture_plan")
@@ -88,9 +86,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # An offline Hydra render is deterministic while the GPU prepares: the
     # same streamed-texture render twice, each from an empty cache (kernel,
     # materials and textures prepared during the run), with the CPU preview
-    # allowed at once, gives the same image. prism_hydra_render settles its
-    # textures (the prepass), so it never previews: both renders run on the
-    # GPU alone. The CPU device's pair is the same check without preparation.
+    # allowed at once, gives the same image. prism_hydra_render waits for the
+    # GPU (textureStreamingPrepass), so it never previews: both renders run on
+    # the GPU alone. The CPU device's pair is the same check without preparation.
     set(_prism_determinism "${CMAKE_BINARY_DIR}/hydra/determinism")
     add_test(NAME prism_hydra_determinism_fixture
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/make_streaming_fixture.py"

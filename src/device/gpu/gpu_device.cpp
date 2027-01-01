@@ -161,7 +161,6 @@ bool GpuRenderDevice::TraceCausticRound(GpuFrame const& frame, uint32_t sample, 
         const size_t blocks = sizes.Next((size_t(paths - first) + PartSizes::kBlock - 1) / PartSizes::kBlock);
         f.work.x = uint32_t(std::min<size_t>(paths - first, blocks * PartSizes::kBlock));
         f.work.y = first;
-        if (first + f.work.x < paths) KeepFeedback();
         if (!DispatchPart(f, f.work.x, sizes, gpuSeconds, error)) return false;
     }
     sizes.End();
@@ -352,20 +351,12 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     const bool blurs = request.camera.motion.active;
     if (!ApplyMotion(scene, request.camera, 0, request.seed, frame, &error))
         ThrowRenderFailure(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " + error, error);
-    // Streamed textures settle first, so every sample sees the same levels.
-    if (StreamsTextures()) {
-        if (!SettleWithFrame(scene, frame, kModeImage, count, &error))
-            ThrowRenderFailure(std::string(LogPrefix()) + "cannot settle the streamed textures: " + error + "." +
-                                   FailureHint(error), error);
-        sync(ClearRenderBuffer(kSlotAccumulation, accumulationBytes, &error), "clear");
-    }
     if (lightAovs) frame.settings.z |= kFrameLightAovs;
     if (guidesOnly) frame.settings.z |= kFrameGuidesOnly;
-    BeginCostProfile(count); // after settling: the samples' cost only
-    BeginWork(kModeImage, 0);
+    BeginCostProfile(count);
     double gpuSeconds = 0.0;
-    // The time limit counts from here: scene preparation and texture
-    // settling are excluded, as on the CPU device.
+    // The time limit counts from here: scene preparation is excluded, as on
+    // the CPU device.
     const auto start = std::chrono::steady_clock::now();
     if (request.timeLimitReached) *request.timeLimitReached = false;
     ImageProgress* const progress = request.progress;
@@ -596,7 +587,7 @@ PartSizes GpuRenderDevice::NewParts(SceneManager const& scene, GpuFrame const& f
     view.settings.z &= ~uint32_t(kFrameSeedRng | kFrameLightAovs | kFrameGuidesOnly);
     view.settings.w = 0;
     view.counts.z = 0;
-    view.work = view.streaming = view.dispatch = {};
+    view.work = view.dispatch = {};
     view.motion = {frame.motion.x, 0.0f, 0.0f, 0.0f};
     view.clamps.z = view.clamps.w = 0.0f;
     ViewCost& known = m_viewCosts[mode];
@@ -661,7 +652,6 @@ bool GpuRenderDevice::DispatchParts(GpuFrame frame, uint32_t const* list, size_t
         }
         frame.work.x = uint32_t(size * size_t(replicas));
         if (replicas > 1 || (!list && !whole)) frame.work.y = uint32_t(size);
-        if (first + taken < blocks) KeepFeedback();
         if (!DispatchPart(frame, size * paths, sizes, gpuSeconds, error)) return false;
         if (replicas > 1) addReplicas(whole ? list : replicated.data(), size);
     }
@@ -772,7 +762,6 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
             m_restartAccumulation.store(true);
             return;
         }
-        if (traceColor) BeginWork(kModePass, request.sample);
         if (caustic) {
             if (passSize > 0) {
                 // A sample index may be split between passes over different
@@ -1125,7 +1114,6 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
         std::cerr << LogPrefix() << error << '\n';
         return false;
     }
-    BeginWork(kModePreview, 0);
     // Hosts move the camera about as often as a preview takes: one that has
     // begun is shown, unless it is slow.
     m_stopRequested = StopAfter(0.1, std::move(m_stopRequested));
@@ -1183,97 +1171,6 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
             std::chrono::steady_clock::now() - traceStart).count();
     // Every pixel is written: a stop that came while the preview traced does
     // not discard it (the caller decides whether to show it).
-    return true;
-}
-
-bool GpuRenderDevice::SettleWithFrame(SceneManager const& scene, GpuFrame const& frame, uint32_t mode, uint32_t pixels,
-                                      std::string* error, int holdSample, std::function<bool()> const& abandoned)
-{
-    // The rounds trace the first samples of the accumulation that follows,
-    // in its mode (its seeds and random numbers), so the feedback covers the
-    // paths it will trace; their results are discarded.
-    std::vector<uint32_t> list(pixels);
-    for (uint32_t p = 0; p < pixels; ++p) list[p] = p;
-    std::memcpy(RenderBuffer(kSlotPixels, size_t(pixels) * 4), list.data(), size_t(pixels) * 4);
-    RenderBuffer(kSlotRng, size_t(pixels) * 4);
-    const size_t throughBytes = Data().transparentBackground ? 16 : 0;
-    RenderBuffer(kSlotAccumulation, size_t(pixels) * (32 + throughBytes));
-    if (mode == kModePass) RenderBuffer(kSlotOutput, size_t(pixels) * (16 + throughBytes));
-    FullFeedback(true);
-    BeginWork(mode, 0);
-    PartSizes parts = NewParts(scene, frame, mode);
-    const auto start = std::chrono::steady_clock::now();
-    int rounds = 0;
-    // Each round's levels can change what later lookups ask for (paths
-    // through sharper textures); a few rounds settle it.
-    // Rounds stop once one changes nothing: requests leave out levels only
-    // negligible paths ask for (PRISM_GPU_STREAMING_THRESHOLD), so they
-    // settle; the cap bounds the time.
-    static const int maxRounds = [] {
-        const char* value = std::getenv("PRISM_GPU_STREAMING_SETTLE_ROUNDS");
-        return value && *value ? std::max(1, std::atoi(value)) : 8;
-    }();
-    bool stopped = false;
-    for (; rounds < maxRounds; ++rounds) {
-        // A host stop (a camera move during an interactive settle) ends it.
-        if (abandoned && abandoned()) {
-            stopped = true;
-            break;
-        }
-        GpuFrame f = frame;
-        f.work = {pixels, 0, mode, 0};
-        f.counts.z = uint32_t(rounds);
-        if (rounds == 0) f.settings.z |= kFrameSeedRng;
-        if (!DispatchParts(f, list.data(), pixels, 1, parts, nullptr, error)) {
-            stopped = m_dispatchStopped;
-            if (stopped) break;
-            FullFeedback(false);
-            return false;
-        }
-        KeepCost(mode, parts);
-        // PRISM_GPU_STREAMING_SETTLE_MIN_ROUNDS (diagnostics): rounds even without changes.
-        static const int minRounds = [] {
-            const char* value = std::getenv("PRISM_GPU_STREAMING_SETTLE_MIN_ROUNDS");
-            return value && *value ? std::atoi(value) : 0;
-        }();
-        if (!SettleResidency() && rounds + 1 >= minRounds) break;
-    }
-    FullFeedback(false);
-    if (stopped) return true;
-    HoldResidency(holdSample);
-    if (GpuVerbose())
-        std::cerr << LogPrefix() << std::format("textures settled in {} feedback round{}, {:.2f} s\n",
-                                                std::min(rounds + 1, maxRounds), rounds ? "s" : "",
-                                                std::chrono::duration<double>(std::chrono::steady_clock::now() -
-                                                                              start).count());
-    return true;
-}
-
-bool GpuRenderDevice::SettleTextures(SceneManager& scene, PassRequest const& request)
-{
-    std::lock_guard lock(m_renderMutex);
-    const StopRequest stopRequest(*this, request.abandoned);
-    std::string error;
-    if (!PrepareScene(scene, &error) || !StreamsTextures()) return false;
-    GpuFrame frame = BaseFrame(request.camera, request.width, request.height);
-    frame.shading = {request.shading.sampleClamp, request.shading.exposureScale,
-                     request.shading.nee.probabilityMin, float(request.shading.nee.fromDepth)};
-    frame.clamps = {request.shading.directClamp, request.shading.indirectClamp, 0.0f, 0.0f};
-    if (request.shading.nee.spatialLights) frame.settings.z |= kFrameSpatialLights;
-    if (request.shading.nee.allLights) frame.settings.z |= kFrameAllLights;
-    if (GpuMediumGuiding(request.shading.nee.mediumGuiding)) frame.settings.z |= kFrameMediumGuiding;
-    if (request.shading.nee.separateDome) frame.settings.z |= kFrameSeparateDome;
-    if (request.shading.nee.domeFolding) frame.settings.z |= kFrameDomeFolding;
-    if (request.shading.nee.rouletteMode == 1) frame.settings.z |= kFrameRouletteUnclamped;
-    if (request.shading.nee.sobolGroups > 4) frame.lights.w = uint32_t(request.shading.nee.sobolGroups);
-    if (request.shading.transparentEscapes) frame.settings.z |= kFrameTransparentEscapes;
-    if (request.shading.pixelCenters) frame.settings.z |= kFramePixelCenters;
-    if (request.shading.pixelFilter == prism::PixelFilter::BlackmanHarris) frame.settings.z |= kFrameBlackmanHarris;
-    frame.settings.w = request.seed;
-    if (!ApplyMotion(scene, request.camera, request.sample, request.seed, frame, &error)) return false;
-    if (!SettleWithFrame(scene, frame, kModePass, request.width * request.height, &error, request.sample,
-                         request.abandoned))
-        FailPass(request, std::string(LogPrefix()) + "cannot settle the streamed textures: " + error);
     return true;
 }
 

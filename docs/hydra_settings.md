@@ -140,11 +140,11 @@ These settings change the noise and speed, not the converged image, except `maxD
 | `prism:materials:untaggedColors` | `lin_rec709` (`PRISM_UNTAGGED_COLORS`) | | `--untagged-colors` | Scene | How [colours without a colour space](color_management.md#untagged-colours) are read: `lin_rec709` or `working` |
 | `prism:materials:mediaUnits` | `scene` (`PRISM_MEDIA_UNITS`) | | `--media-units` | Materials | [Units of media](site/media_units.md) lengths: `scene` units, or `auto` for each specification's unit |
 | `prism:materials:metersPerUnit` | 0 | 0 and up | `--meters-per-unit` | Scene | Metres per scene unit, for `auto` media units. 0: the CLI reads the file; a Hydra host must set it, else it is 0.01 |
-| `prism:materials:gpuTextureBudgetMiB` | 0 (`PRISM_GPU_TEXTURE_BUDGET_MIB`) | 0 and up | `--gpu-texture-budget-mib` | Textures | GPU memory for textures, at least 64; 0 is 45% of the device's memory. Textures above it lose resolution |
+| `prism:materials:gpuTextureBudgetMiB` | 0 (`PRISM_GPU_TEXTURE_BUDGET_MIB`) | 0 and up | `--gpu-texture-budget-mib` | Textures | GPU memory for textures, at least 64; 0 is 45% of the device's memory. Textures above it load the levels that the camera needs, or lose resolution |
 | `prism:materials:gpuTextureFilter` | `hardware` (`PRISM_GPU_TEXTURE_FILTER`) | | `--gpu-texture-filter` | Textures | `hardware`: the GPU's sampler. `reference`: the CPU's filter, slower, for comparisons |
 | `prism:materials:gpuTexturePrecision` | 8 (`PRISM_GPU_TEXTURE_PRECISION`) | 8 or 16 | `--gpu-texture-precision` | Textures | Bits per channel of 8-bit textures with mip levels: 8 or 16. 16 matches the CPU and uses twice the memory |
-| `prism:materials:textureStreaming` | true (`PRISM_GPU_TEXTURE_STREAMING=0` turns it off) | | `--texture-streaming` | Textures | Vulkan: loads only the mip levels that the image needs |
-| `prism:materials:textureStreamingPrepass` | false (the CLI always does it) | | Hydra | Restart | Loads the streamed textures before the first sample, for repeatable final frames |
+| `prism:materials:textureStreaming` | true (`PRISM_GPU_TEXTURE_STREAMING=0` turns it off) | | `--texture-streaming` | Textures | GPU devices: textures above the budget load only the mip levels that the camera needs. Off: the largest are halved until they fit |
+| `prism:materials:textureStreamingPrepass` | false (the CLI always does it) | | Hydra | Restart | Final frames: waits for the GPU instead of showing a preview, so that they are repeatable |
 | `prism:materials:refoldDelay` | 2 | 0 and up | Hydra | None | Seconds after the last edit before edited materials are optimised again; 0 never does it |
 | `prism:materials:resourceRevision` | 0 | | Hydra | Materials | Increase it to reload all material files and domes. To reload one texture, see [Third-party hosts](hydra_internals.md#third-party-hosts) |
 

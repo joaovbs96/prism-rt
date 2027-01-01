@@ -3,7 +3,7 @@
 // The progressive render loop of a session: the device preparation (with the CPU preview that covers a GPU
 // device's preparation), the low-resolution preview, the refinement delay,
 // the full-resolution passes over refinement tiles with adaptive sampling
-// and its publication, the time limit, texture-streaming restarts and the
+// and its publication, the time limit, the restart after a lost device and the
 // denoise interval. It is shared by the Hydra delegate's render
 // thread and the public session. Sessions own it (src/session/session_impl.h): the public
 // prism::Session drives it with host films, and hdPrism's hosted session
@@ -119,8 +119,6 @@ public:
     std::atomic<uint64_t> gpuPreviewSamples{0};
     std::atomic<uint64_t> gpuPreviewHandovers{0};
     std::atomic<uint64_t> gpuPreviewHandoverSample{0};
-    // Accumulation restarts after texture streaming made textures finer.
-    std::atomic<uint64_t> textureStreamingRestarts{0};
     std::atomic<uint64_t> devicePreparationsInterrupted{0};
     std::atomic<uint64_t> devicePreparations{0};
     // Embree memory of the scene (the GPU preparation preview is skipped

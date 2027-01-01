@@ -46,7 +46,6 @@ public:
                      unsigned height) override;
     bool ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
                       unsigned height) override;
-    bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
 
 protected:
     // The view whose textures the device holds or is to load. PrepareScene serves
@@ -71,24 +70,6 @@ protected:
     };
     TextureView m_textureView; // m_renderMutex held
     void SetView(SceneManager const& scene, prism::CameraRayParameters const& camera, unsigned width, unsigned height);
-
-    // Texture streaming (Vulkan; the defaults stream nothing, as on Metal).
-    // BeginWork precedes the dispatches of each pass, image or preview
-    // (`mode` kMode*, `sample` its first sample index).
-    virtual void BeginWork(uint32_t mode, int sample) { (void)mode; (void)sample; }
-    virtual bool StreamsTextures() const { return false; }
-    // Waits until the feedback recorded so far is processed and what it asks
-    // for is resident; true when residency changed.
-    virtual bool SettleResidency() { return false; }
-    // Feedback from every pixel (settling) or the usual subset.
-    virtual void FullFeedback(bool full) { (void)full; }
-    // The dispatch after the next one continues it: it keeps its texture
-    // levels, and the feedback of both is processed together.
-    virtual void KeepFeedback() {}
-    // The accumulation's next pass keeps residency unchanged from there on,
-    // if it has sample index `sample` (its first sample, or the sample a CPU
-    // preview handed over at); a pass of another index starts a new one.
-    virtual void HoldResidency(int sample) { (void)sample; }
 
     // The GPU takes no more work (lost, or a submission that timed out): the
     // scene renders on the CPU, or the device that was asked for throws.
@@ -292,12 +273,6 @@ private:
     // placed there (SetInstant); otherwise the scene at its static instant.
     bool ApplyMotion(SceneManager& scene, prism::CameraRayParameters const& camera, int sample, unsigned seed,
                      GpuFrame& frame, std::string* error);
-    // Feedback passes of `frame` over every pixel, then SettleResidency, until
-    // residency is stable (at most a few rounds), held for the pass of
-    // `holdSample`; m_renderMutex held. An `abandoned` settle stops between
-    // rounds and holds nothing; nor does one that fails (false, with the reason).
-    bool SettleWithFrame(SceneManager const& scene, GpuFrame const& frame, uint32_t mode, uint32_t pixels,
-                         std::string* error, int holdSample = 0, std::function<bool()> const& abandoned = {});
     // The parts of the next dispatches of kernel mode `mode` (dispatch_parts.h):
     // sized from what `frame`'s view cost in that mode before (KeepCost), or
     // for the worst when the view, the size or the scene is another.

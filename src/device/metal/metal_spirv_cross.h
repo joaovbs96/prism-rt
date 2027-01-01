@@ -44,8 +44,8 @@ PRISM_INTERNAL_API bool SpirvBuffersToMsl(std::vector<uint32_t> const& spirv, ui
 std::string SpirvToMslSignature();
 
 // The argument buffer entry of the material functions' visible function table
-// (kSlotTextureFeedback: Metal has no texture streaming, so the device never
-// binds a buffer there; it checks that before writing the table).
+// (kSlotMaterialCalls: the device never binds a buffer there; it checks that
+// before writing the table).
 PRISM_INTERNAL_API uint32_t MaterialFunctionTableSlot();
 
 // The material-calling kernel's MSL (kernel.hlsl with PRISM_CALL_MATERIALS and

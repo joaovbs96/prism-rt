@@ -575,11 +575,10 @@ def phase_lines(stats):
 
 
 def texture_line(stats):
-    """(text, kind) for GPU texture streaming, or None when it is off.
+    """(text, kind) for textures loaded for the view, or None when all are whole.
 
-    "Texture: 412 / 5355 MiB, 12 pending" while the levels shading asks for
-    are being loaded (busy), then the resident memory alone; textures the
-    budget keeps below the requested resolution are a warning.
+    "Texture: 412 / 5355 MiB", the resident memory and the budget; textures
+    the budget keeps below the resolution the view needs are a warning.
     """
     if not stats.get("prismTextureStreaming"):
         return None
@@ -587,11 +586,7 @@ def texture_line(stats):
     budget = float(stats.get("prismTextureBudgetMiB") or 0.0)
     text = "Texture".rjust(7) + ": %d / %d MiB" % (round(resident), round(budget))
     kind = "normal"
-    pending = int(stats.get("prismTexturesPending") or 0)
     below = int(stats.get("prismTexturesBelowRequested") or 0)
-    if pending:
-        text += ", %d pending" % pending
-        kind = "busy"
     if below:
         text += ", %d below requested" % below
         kind = "warning"

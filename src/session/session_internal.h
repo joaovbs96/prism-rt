@@ -68,7 +68,6 @@ struct HostedCounters {
     uint64_t gpuPreviewSamples = 0;
     uint64_t gpuPreviewHandovers = 0;
     uint64_t gpuPreviewHandoverSample = 0;
-    uint64_t textureStreamingRestarts = 0;
     uint64_t devicePreparations = 0;
     uint64_t devicePreparationsInterrupted = 0;
     // PRISM_PROFILE_BUFFERS: per-output write timing.

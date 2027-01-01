@@ -982,11 +982,12 @@ VtDictionary SceneBridge::GetStats() const
         result["prismDeviceMemoryMiB"] = VtValue(double(streaming.deviceBytes) * mib);
         result["prismTexturesStreamed"] = VtValue(static_cast<int>(streaming.images));
         result["prismTexturesRequested"] = VtValue(static_cast<int>(streaming.requested));
-        result["prismTexturesPending"] = VtValue(static_cast<int>(streaming.pending));
+        // Zero: the levels are in place before the first sample (kept for their readers).
+        result["prismTexturesPending"] = VtValue(0);
         result["prismTexturesBelowRequested"] = VtValue(static_cast<int>(streaming.belowRequested));
         result["textureStreamingUploads"] = VtValue(static_cast<int64_t>(streaming.uploads));
         result["textureStreamingUploadedMiB"] = VtValue(double(streaming.uploadedBytes) * mib);
-        result["textureStreamingFeedbackRounds"] = VtValue(static_cast<int64_t>(streaming.feedbackRounds));
+        result["textureStreamingFeedbackRounds"] = VtValue(int64_t(0));
         // Bottom-level acceleration structures kept and built over the GPU
         // device's scene builds (zero on the CPU device).
         const prism::device::AccelerationStats acceleration = renderDevice->Acceleration();
@@ -1014,7 +1015,7 @@ VtDictionary SceneBridge::GetStats() const
         result["prismMaterialPlanSets"] = VtValue(static_cast<int64_t>(plan.sets));
         result["prismMaterialPlanSpeculationMisses"] = VtValue(static_cast<int64_t>(plan.speculationMisses));
     }
-    result["textureStreamingRestarts"] = VtValue(static_cast<int64_t>(counters.textureStreamingRestarts));
+    result["textureStreamingRestarts"] = VtValue(int64_t(0));
     result["firstPassPrimaryScratchBytes"] = VtValue(static_cast<int64_t>(engineStats.firstPassPrimaryScratchBytes));
     result["colorTracedPixels"] = VtValue(static_cast<int64_t>(counters.colorTracedPixels));
     result["geometricOnlyPixels"] = VtValue(static_cast<int64_t>(counters.geometricOnlyPixels));

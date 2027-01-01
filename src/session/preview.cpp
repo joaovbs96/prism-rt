@@ -788,8 +788,8 @@ ProgressiveEngine::PreparationOutcome ProgressiveEngine::PrepareOrPreview(
     const auto kind = device->Info().kind;
     const int64_t limit = int64_t(settings.gpuPreparationPreviewMaxMiB) << 20;
     const int64_t live = embreeLiveBytes ? embreeLiveBytes->load(std::memory_order_relaxed) : 0;
-    // Offline renders (the texture streaming prepass: prism_hydra_render, a
-    // batch host's RenderSettings) wait for the GPU instead: a preview hands
+    // Offline renders (textureStreamingPrepass: prism_hydra_render, a batch
+    // host's RenderSettings) wait for the GPU instead: a preview hands
     // over at a sample that depends on timing, so its images would differ
     // from run to run.
     const bool eligible = settings.gpuPreparationPreview && !settings.textureStreamingPrepass &&
