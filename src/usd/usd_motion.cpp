@@ -4,6 +4,7 @@
 #include <prism/usd.h>
 
 #include "motion/motion.h"
+#include "usd/loaded_prims.h"
 
 #include <pxr/base/gf/interval.h>
 #include <pxr/usd/usd/primRange.h>
@@ -35,7 +36,8 @@ std::vector<double> MotionSampleTimes(pxr::UsdStageRefPtr const& stage, pxr::Usd
     auto authored = [&](pxr::UsdAttribute const& attribute) {
         return attribute && attribute.HasAuthoredValue();
     };
-    for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(stage->GetPseudoRoot(), pxr::UsdTraverseInstanceProxies())) {
+    const auto predicate = pxr::UsdTraverseInstanceProxies(usd_detail::LoadedPrims());
+    for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(stage->GetPseudoRoot(), predicate)) {
         // Cameras have their own steps (LoadCamera); domes stay at one
         // instant (docs/motion_blur.md), other lights move by
         // their transforms.

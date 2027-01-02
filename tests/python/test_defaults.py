@@ -36,6 +36,8 @@ def test_structs_match_the_shared_defaults():
     assert settings.exposure == d["exposure"]
     assert settings.texture_streaming == d["texture_streaming"]
     assert settings.gpu_texture_precision == d["gpu_texture_precision"]
+    if not os.environ.get("PRISM_PIXEL_FILTER"):
+        assert settings.pixel_filter == prism.RenderSettings(pixel_filter=d["pixel_filter"]).pixel_filter
     session = prism.SessionOptions()
     assert (session.width, session.height) == (d["width"], d["height"])
     scene = prism.SceneOptions()
@@ -48,6 +50,8 @@ def test_structs_match_the_shared_defaults():
     assert d["compile_mode"] == "auto"
     assert d["bvh_quality"] == "auto"
     assert prism.SceneOptions.built_in().bvh_quality.name.lower() == d["bvh_quality"]
+    assert d["curve_acceleration"] == "balanced"
+    assert prism.SceneOptions.built_in().curve_acceleration.name.lower() == d["curve_acceleration"]
     assert prism.RendererOptions().materials.compile_mode == prism.CompileMode.Auto
     # Media units: scene units by default; the metres per unit is the scene's (0).
     assert d["media_units"] == "scene"
@@ -91,10 +95,17 @@ def test_environment_defaults_match_the_option_structures():
     settings = prism.RenderSettings()
     assert settings.texture_streaming == e["texture_streaming"]
     assert settings.gpu_texture_budget_mib == e["gpu_texture_budget_mib"]
+    assert settings.texture_size_limit == e["texture_size_limit"]
     assert settings.gpu_texture_precision == e["gpu_texture_precision"]
     assert prism.SceneOptions().subdivision_level == e["subdivision_level"]
     assert prism.SceneOptions().bvh_quality == e["bvh_quality"]
+    assert prism.SceneOptions().curve_acceleration == e["curve_acceleration"]
     assert prism.SessionOptions().device == e["device"]
+    progressive = prism.ProgressiveOptions()
+    assert progressive.cpu_reserved_threads == e["cpu_reserved_threads"]
+    assert progressive.cpu_worker_priority == e["cpu_worker_priority"]
+    assert progressive.keep_pass_scratch == e["keep_pass_scratch"]
+    assert prism.DenoiseSettings().memory_budget_mib == e["denoise_memory_budget_mib"]
     # The built-in structs ignore the environment.
     built_in = prism.RenderSettings.built_in()
     assert built_in.texture_streaming == prism.defaults()["texture_streaming"]
@@ -217,3 +228,17 @@ def test_a_named_device_that_is_missing_raises(renderer):
         renderer.create_session(scene, device="vulkan", camera="camera")
     session = renderer.create_session(scene, device="vulkan", allow_fallback=True, camera="camera")
     assert session.device.kind == prism.DeviceKind.Cpu and "vulkan" in session.device_note
+
+
+def test_prepare_device_reports_at_the_session(renderer):
+    renderer.prepare_device("vulkan", samples=4)
+    scene = quad_scene(renderer)
+    scene.commit()
+    with pytest.raises(prism.UnsupportedError, match="the vulkan device was requested"):
+        renderer.create_session(scene, device="vulkan", camera="camera")
+    renderer.prepare_device("vulkan")
+    session = renderer.create_session(scene, device="vulkan", allow_fallback=True, camera="camera")
+    assert session.device.kind == prism.DeviceKind.Cpu and "vulkan" in session.device_note
+    renderer.prepare_device("cpu")
+    with pytest.raises(TypeError):
+        renderer.prepare_device("cpu", no_such_setting=1)

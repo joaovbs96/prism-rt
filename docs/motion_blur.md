@@ -41,10 +41,10 @@ To turn motion blur off, use `--motion-blur false` on the command line, `prism:g
 | Deforming meshes | Time samples of `points`, also for subdivision surfaces and displaced meshes |
 | Velocities | `velocities` and `accelerations`, scaled by `motion:blurScale`. They take precedence over time samples |
 | Point instancers | Time samples, velocities and angular velocities |
-| Skeletons | UsdSkel animation |
-| Lights and emissive meshes | Their transform or deformation |
+| Skeletons | UsdSkel animation: the points, and the authored normals except in Hydra |
+| Lights and emissive meshes | Their transform or deformation, and that of the instances they lie in |
 
-These stay at the frame time: domes, other light attributes such as colour, and the camera's lens. glTF and OBJ files have no motion.
+These stay at the frame time: the deformation of curves, domes, other light attributes such as colour, and the camera's lens. `BasisCurves` blur with their transforms; when their points or `velocities` move them over the shutter, PrismRT warns once. glTF and OBJ files have no motion.
 
 <figure class="pr-compare" markdown="span">
   ![A wobbling teapot, sharp](images/guides/motion_sharp.jpg){ loading=lazy data-label="No shutter" }
@@ -118,6 +118,7 @@ Pass a list of time samples where a transform, mesh points or sphere centres are
 
 - Times are in time codes from the frame time, sorted and distinct.
 - Every sample of a mesh must have the same number of points.
+- `MeshDesc::normalSamples` (`normal_samples` in Python) gives the normals at the times of the points. Without it, `normals` hold at every time.
 - Velocities are per second and use `SceneOptions::timeCodesPerSecond`.
 
 ## Limitations
@@ -126,4 +127,5 @@ Pass a list of time samples where a transform, mesh points or sphere centres are
 - On Vulkan and Metal, all pixels of a pass share one time. With few samples, a fast object shows as separate copies. They merge as samples accumulate.
 - Depth, normal, position, id and material AOVs are not blurred. They show one instant.
 - The denoiser does not know about motion.
+- [Volumes](site/usd_support.md#volumes) are not blurred. One that moves while the shutter is open renders at the frame time, with a warning.
 - [UV layouts](sdk.md#uv-layouts-for-baking) do not support an open shutter.

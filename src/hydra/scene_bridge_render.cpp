@@ -1,8 +1,11 @@
 // SceneBridge::Render and the queries the delegate polls: prim and instancer paths, the
 // bound render buffers, progress and the statistics (GetStats).
 #include "scene_bridge_impl.h"
+#include "card_presentation.h"
+#include "stock_output.h"
 #include "camera/camera_ray_diagnostics.h"
 #include "camera/camera_rays.h"
+#include "core/frame_timeline.h"
 #include "core/resource_limits.h"
 #include "material/materialx/resolved_resource.h"
 #include "usd/gf_convert.h"
@@ -65,13 +68,10 @@ public:
         if(raw.hit.geomID==RTC_INVALID_GEOMETRY_ID) return false;
         const unsigned int placementId=raw.hit.instID[0]!=RTC_INVALID_GEOMETRY_ID
             ? raw.hit.instID[0] : raw.hit.geomID;
-        auto geometry=snapshot->scene->geometry.find(placementId);
-        if(geometry==snapshot->scene->geometry.end()) return false;
-        Geometry* geom=geometry->second;
+        Geometry* geom=snapshot->scene->placedGeometry(int(placementId));
+        if(!geom) return false;
         RTCGeometry interpolation=geom->geom;
-        if(auto leaf=snapshot->scene->intersection_geometry.find(placementId);
-           leaf!=snapshot->scene->intersection_geometry.end()) interpolation=leaf->second;
-        const auto placement=snapshot->scene->placement_transforms.find(placementId);
+        auto const* placement=snapshot->scene->placementTransform(int(placementId));
         Float3 localAnalyticNormal;
         Float3 const* analyticNormal=nullptr;
         const auto transform=[](Float3 const& v,std::array<float,9> const& m) {
@@ -79,19 +79,19 @@ public:
                           v.x()*m[1]+v.y()*m[4]+v.z()*m[7],
                           v.x()*m[2]+v.y()*m[5]+v.z()*m[8]);
         };
-        if(placement!=snapshot->scene->placement_transforms.end()) {
+        if(placement) {
             Float3 normal(raw.hit.Ng_x,raw.hit.Ng_y,raw.hit.Ng_z);
             if(geom->type==RTC_GEOMETRY_TYPE_SPHERE_POINT) {
                 localAnalyticNormal=normal; analyticNormal=&localAnalyticNormal;
             }
-            normal=transform(normal,placement->second.normal);
+            normal=transform(normal,placement->normal);
             raw.hit.Ng_x=normal.x(); raw.hit.Ng_y=normal.y(); raw.hit.Ng_z=normal.z();
         }
         RayHit hit(raw,&interpolation,geom->type,analyticNormal);
         hit.geomid=static_cast<int>(placementId);
-        if(placement!=snapshot->scene->placement_transforms.end()) {
+        if(placement) {
             if(geom->type==RTC_GEOMETRY_TYPE_TRIANGLE)
-                hit.n=transform(hit.n,placement->second.normal).normalize();
+                hit.n=transform(hit.n,placement->normal).normalize();
         }
         result->primId=_PrimIdForHit(snapshot.get(),hit);
         result->instanceId=-1; result->elementId=-1;
@@ -147,9 +147,42 @@ void _PublishNoImage(HdRenderPassAovBindingVector const &bindings)
 
 void SceneBridge::Render()
 {
+    // The exit of the process waits for a run, which it stops with the device's
+    // preparation, and none begins after it (core/exit_guard.h).
+    const prism::exit_guard::Work work;
+    struct CancelAtExit {
+        prism::Session &session;
+        ~CancelAtExit() { if (prism::exit_guard::Exiting()) SessionAccess::cancelJobs(session); }
+    } cancelAtExit{_impl->session};
+    if (prism::exit_guard::Exiting()) return;
+    // A converged render lowers the host thread back (NoteHostExecute).
+    struct HostThreadRestore {
+        SceneBridge &bridge;
+        ~HostThreadRestore()
+        {
+            if (bridge._converged.load()) bridge._impl->hostBoost.Restore();
+        }
+    } hostThreadRestore{*this};
     // The delegate's diagnostics and progress on the render thread.
     prism::logging::Bind logBinding(&_impl->renderer->logger());
     prism::progress::Bind progressBinding(&_impl->progress);
+    // Every way out of the run ends the host's wait for its preview. The
+    // camera changes only while no run is active.
+    struct RunEnd {
+        Impl &impl;
+        uint64_t cameraRevision = 0;
+        ~RunEnd()
+        {
+            {
+                std::lock_guard lock(impl.mutex);
+                impl.endedCameraRevision = cameraRevision;
+                // Ended without a picture: a later run of this camera starts
+                // later, so its time is not that of a preview.
+                if (impl.previewTimedCamera == cameraRevision) impl.previewTimedCamera = 0;
+            }
+            impl.previewWake.notify_all();
+        }
+    } runEnd{*_impl};
     std::shared_ptr<Snapshot> snapshot;
     CameraState camera;
     HdRenderPassAovBindingVector bindings;
@@ -164,21 +197,21 @@ void SceneBridge::Render()
     {
         std::lock_guard lock(_impl->mutex);
         settings = _impl->settings;
+        runEnd.cameraRevision = _impl->cameraRevision;
     }
     // Device creation runs outside the bridge mutex, which Hydra's Execute
     // and render statistics take on the host thread.
     renderDevice = _impl->AcquireRenderDevice(settings.device);
     if (!renderDevice) return;
+    if (_impl->cardPresentation)
+        _impl->cardPresentation->SetDeviceReason(
+            renderDevice->Info().kind == prism::device::DeviceKind::Cpu ? "the CPU device renders" : "");
     {
         std::lock_guard lock(_impl->mutex);
         snapshot = _impl->snapshot; camera = _impl->camera;
         bindings = _impl->bindings; settings = _impl->settings;
         output = _impl->output;
         timeCodesPerSecond = _impl->timeCodesPerSecond;
-        // Published edits replace the snapshot or advance its generation;
-        // camera changes do neither.
-        if (snapshot && snapshot->scene)
-            SessionAccess::noteScene(_impl->session, *snapshot->scene, _impl->activeGeneration);
         width = _impl->width; height = _impl->height;
         generation = _impl->activeGeneration;
         cameraRevision = _impl->cameraRevision;
@@ -186,6 +219,11 @@ void SceneBridge::Render()
         preparing = _impl->sceneDirty || _impl->captureActive ||
             (_impl->buildFuture.valid() && !_impl->buildIsSpare);
     }
+    // Published edits replace the snapshot or advance its generation; camera
+    // changes do neither. Outside the bridge mutex, as the device may wait
+    // for a superseded preparation.
+    if (snapshot && snapshot->scene)
+        SessionAccess::noteScene(_impl->session, *snapshot->scene, generation);
     // A host can bind one destination more than once. Each physical output
     // must be accumulated and published once: a second Publish would swap in
     // recycled old pixels. Distinct destinations still share AOV staging.
@@ -209,6 +247,7 @@ void SceneBridge::Render()
                 buffer->SetConverged(!preparing);
         {
             std::lock_guard lock(_impl->mutex);
+            _impl->lastRunWithoutImage = true;
             _impl->renderSeconds = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - _impl->startTime).count();
         }
@@ -239,6 +278,10 @@ void SceneBridge::Render()
         // were published; 0 or less: never.
         int failAfterFrames = 0;
         int framesPublished = 0;
+        // The programs of the bound material AOVs, by output.
+        std::vector<ShaderAovOutputs> shaderAovs;
+        std::shared_ptr<prism::device::RenderDevice> cardDevice; // makes the previews that stay on the card
+        std::string refusal; // why it did not keep the next one
         // Working space to output space (empty: none), for the traced AOVs.
         PrismRenderBuffer::OutputTransform transform;
 
@@ -258,6 +301,21 @@ void SceneBridge::Render()
                         ? this->transform : PrismRenderBuffer::OutputTransform{});
             }
         }
+        // Compiles what the bound material AOVs show; false when a stop came first.
+        bool ResolveShaderAovs(RenderSettings const &settings)
+        {
+            ShaderAovCompiler::Inputs inputs{impl.renderer, {}, static_cast<uint64_t>(settings.resourceRevision)};
+            {
+                std::lock_guard lock(impl.mutex);
+                inputs.resolverContext = impl.jobResolverContext;
+            }
+            std::vector<std::string> sources(bindings.size());
+            for (size_t i = 0; i < bindings.size(); ++i)
+                if (buffers[i]) sources[i] = _ShaderAovSource(bindings[i].aovName);
+            auto resolved = impl.shaderAovs.Resolve(sources, *snapshot, inputs, [this] { return StopRequested(); });
+            if (resolved) shaderAovs = std::move(*resolved);
+            return resolved.has_value();
+        }
         // Converts `rgb` in place to the output space.
         void ToOutput(float *rgb) const
         {
@@ -273,25 +331,37 @@ void SceneBridge::Render()
             return std::static_pointer_cast<const PublishedFrame>(frame);
         }
 
-        bool StopRequested() const override { return impl.renderThread->IsStopRequested(); }
+        bool StopRequested() const override { return impl.RenderStopRequested(); }
         bool PauseRequested() const override { return impl.renderThread->IsPauseRequested(); }
+        // Gives back the memory of previews on the card, at once when none are made any more; false
+        // to ask again. Short stops of a move keep it.
+        bool TrimPreviews() const
+        {
+            if (!impl.cardPresentation || impl.cardPresentation->published.load() == 0) return true;
+            return cardDevice->TrimPreviews(std::chrono::milliseconds(impl.cardPresentation->Usable() ? 1000 : 0));
+        }
+        void PassBoundary() override { (void)TrimPreviews(); }
         Frame CurrentFrame(bool resumed, std::shared_ptr<prism::device::RenderDevice> const &device) override
         {
             std::shared_ptr<const PublishedFrame> frame;
             if (resumed) {
                 std::lock_guard lock(impl.mutex);
                 frame = impl.lastPublishedFrame;
+                // A run stopped before it published left an older frame.
+                if (frame && (frame->generation != generation || frame->cameraRevision != cameraRevision))
+                    frame.reset();
             }
             if (!frame) {
                 auto initialFrame = std::make_shared<PublishedFrame>();
                 initialFrame->generation = generation;
                 initialFrame->cameraRevision = cameraRevision;
                 initialFrame->picking = snapshot->picking;
-                initialFrame->pickScene = std::make_shared<PublishedSnapshotPickScene>(
-                    snapshot, camera, width, height, device);
                 initialFrame->camera = camera;
                 initialFrame->width = width;
                 initialFrame->height = height;
+                initialFrame->withoutScene = std::make_shared<PublishedFrame>(*initialFrame);
+                initialFrame->pickScene = std::make_shared<PublishedSnapshotPickScene>(
+                    snapshot, camera, width, height, device);
                 frame = std::move(initialFrame);
             }
             currentFrame = frame;
@@ -302,7 +372,16 @@ void SceneBridge::Render()
             {
                 std::lock_guard lock(impl.mutex);
                 impl.lastPublishedFrame = Published(frame);
+                impl.lastRunWithoutImage = false;
+                // A run that publishes succeeds: an earlier run's failure
+                // no longer describes what is shown.
+                impl.ClearRenderFailureLocked();
+                if (impl.previewTimedCamera != 0 && impl.previewTimedCamera == cameraRevision) {
+                    impl.previewWait.Measured(std::chrono::steady_clock::now() - impl.previewTimedStart);
+                    impl.previewTimedCamera = 0;
+                }
             }
+            impl.previewWake.notify_all();
             if (failAfterFrames > 0 && ++framesPublished >= failAfterFrames)
                 throw std::runtime_error("PRISM_TEST_RENDER_FAILURE: forced render failure");
         }
@@ -311,7 +390,11 @@ void SceneBridge::Render()
             std::lock_guard lock(impl.mutex);
             // Lighting held back during camera motion was published after
             // the camera came to rest: the quiet interval started then.
-            if (impl.refinedCameraKnown && impl.refinedCameraRevision == cameraRevision) return 0;
+            // Material values edited faster than the delay (a slider drag)
+            // wait for it as camera moves do.
+            if (impl.refinedCameraKnown && impl.refinedCameraRevision == cameraRevision &&
+                !(impl.rapidMaterialGeneration != 0 && impl.rapidMaterialGeneration == generation))
+                return 0;
             if (impl.refineFromCameraChange) start = std::min(start, impl.lastCameraChange);
             return impl.settings.refinementDelayMs;
         }
@@ -359,8 +442,20 @@ void SceneBridge::Render()
         }
         void Publish(size_t output, Frame const &frame) override { buffers[output]->Publish(Published(frame)); }
         void SetConverged(size_t output, bool converged) override { buffers[output]->SetConverged(converged); }
+        // The id outputs a task controller binds next to the displayed one
+        // for picking and selection: their previews are magnified only when
+        // something reads them (a pick, a selection highlight, a host that
+        // displays them). Every other output publishes its preview at once.
+        bool DeferPreview(size_t output) const
+        {
+            const AovKind kind = _AovKind(bindings[output].aovName);
+            return kind == AovKind::PrimId || kind == AovKind::InstanceId || kind == AovKind::ElementId;
+        }
+        // The bytes a preview publishes at the view's size (none for a
+        // deferred one).
         uint64_t PublishedBytes(size_t output) const override
         {
+            if (DeferPreview(output)) return 0;
             return static_cast<uint64_t>(width) * height * HdDataSizeOfFormat(buffers[output]->GetFormat());
         }
         void PublishPreviewFloat(size_t output, unsigned previewWidth, unsigned previewHeight,
@@ -368,12 +463,100 @@ void SceneBridge::Render()
                                  bool smooth) override
         {
             buffers[output]->PublishPreviewFloat(previewWidth, previewHeight, values, components,
-                                                 Published(frame), smooth);
+                                                 Published(frame), smooth, DeferPreview(output));
+            if (impl.cardPresentation && _AovKind(bindings[output].aovName) == AovKind::Color)
+                impl.cardPresentation->NotePreview(false, std::exchange(refusal, {}));
         }
+        void CardPreviewRefused(std::string const &reason) override { refusal = reason; }
         void PublishPreviewInt(size_t output, unsigned previewWidth, unsigned previewHeight,
                                std::vector<int> const &values, size_t components, Frame const &frame) override
         {
-            buffers[output]->PublishPreviewInt(previewWidth, previewHeight, values, components, Published(frame));
+            buffers[output]->PublishPreviewInt(previewWidth, previewHeight, values, components, Published(frame),
+                                               DeferPreview(output));
+        }
+        bool PrepareCardPreview(prism::device::CardPreview &preview) override
+        {
+            // Other outputs and formats go through host memory.
+            auto refuse = [&](size_t output, char const *what) {
+                if (impl.cardPresentation && impl.cardPresentation->Usable())
+                    refusal = std::string(what) + bindings[output].aovName.GetString() + " needs host memory";
+                return false;
+            };
+            bool color = false;
+            for (size_t i = 0; i < bindings.size(); ++i) {
+                PrismRenderBuffer const *buffer = buffers[i];
+                if (!buffer) continue;
+                const AovKind kind = _AovKind(bindings[i].aovName);
+                const HdFormat format = kind == AovKind::Color ? HdFormatFloat32Vec4
+                    : kind == AovKind::Depth ? HdFormatFloat32
+                    : DeferPreview(i) ? HdFormatInt32 : HdFormatInvalid;
+                if (format == HdFormatInvalid) return refuse(i, "the output ");
+                if (buffer->GetFormat() != format) return refuse(i, "the format of the output ");
+                if (buffer->GetWidth() != width || buffer->GetHeight() != height)
+                    return refuse(i, "the size of the output ");
+                color = color || kind == AovKind::Color;
+            }
+            if (!color || !impl.cardPresentation || !impl.cardPresentation->NextPreview()) return false;
+            // The projection's constant part of z / w is taken out, which leaves the shader's
+            // single precision enough for the depth.
+            const GfMatrix4d clip = camera.worldToView * camera.projection;
+            const double k = camera.projection[2][3] != 0.0 ? camera.projection[2][2] / camera.projection[2][3] : 0.0;
+            for (int row = 0; row < 4; ++row) {
+                preview.depthZ[row] = float(0.5 * (clip[row][2] - k * clip[row][3]));
+                preview.depthW[row] = float(clip[row][3]);
+            }
+            preview.depthBias = float(0.5 * k + 0.5);
+            preview.transform = transform.has_value();
+            if (transform) std::copy(transform->begin(), transform->end(), preview.matrix);
+            return true;
+        }
+        void PublishCardPreview(std::shared_ptr<prism::device::CardPicture> const &picture, Frame const &frame) override
+        {
+            using Pixels = prism::device::CardPixels;
+            using Role = PrismRenderBuffer::CardRole;
+            auto publication = std::make_shared<CardPublication>();
+            publication->serial = impl.cardPresentation->NextSerial();
+            publication->frame = Published(frame);
+            publication->geometry = picture->Geometry();
+            publication->presentation = impl.cardPresentation;
+            for (size_t i : prism::session::PublicationOrder(bindings.size(),
+                     [&](size_t output) { return _AovKind(bindings[output].aovName); })) {
+                if (!buffers[i]) continue;
+                const AovKind kind = _AovKind(bindings[i].aovName);
+                PrismRenderBuffer::CardValues values;
+                Role role = Role::Id;
+                if (kind == AovKind::Color) {
+                    role = Role::Colour;
+                    publication->colour = buffers[i]->GetStockOutput();
+                    values = [](Pixels const &pixels, std::vector<float> *floats, std::vector<int> *) {
+                        *floats = pixels.colour;
+                    };
+                } else if (kind == AovKind::Depth) {
+                    role = Role::Depth;
+                    values = [](Pixels const &pixels, std::vector<float> *floats, std::vector<int> *) {
+                        *floats = pixels.depth;
+                    };
+                } else {
+                    values = [kind, camera = camera, snapshot = snapshot](Pixels const &pixels, std::vector<float> *,
+                                                                          std::vector<int> *ints) {
+                        RTCRayHit miss{};
+                        miss.hit.geomID = RTC_INVALID_GEOMETRY_ID;
+                        ints->resize(pixels.hits.size() / 2);
+                        tbb::parallel_for(size_t(0), ints->size(), [&](size_t pixel) {
+                            RayHit hit(miss);
+                            hit.geomid = static_cast<int>(pixels.hits[2 * pixel]);
+                            hit.primid = static_cast<int>(pixels.hits[2 * pixel + 1]);
+                            _ResolvePrimaryAov(kind, hit, camera, snapshot.get(), nullptr, &(*ints)[pixel]);
+                        });
+                    };
+                }
+                publication->outputs.push_back({buffers[i], role, std::move(values)});
+            }
+            for (CardPublication::Output const &output : publication->outputs)
+                output.buffer->JoinCard(*publication);
+            for (CardPublication::Output const &output : publication->outputs)
+                output.buffer->PublishCard(picture, publication);
+            impl.cardPresentation->NotePreview(true);
         }
         void PublishDenoised(size_t output, std::vector<float> const &rgba, unsigned width, unsigned height,
                              Frame const &frame) override
@@ -402,14 +585,24 @@ void SceneBridge::Render()
                     [&](size_t pixel) { ToOutput(pixels + pixel * 4); });
             }
             std::shared_ptr<const std::vector<uint8_t>> shown = std::move(bytes);
-            for (size_t i = 0; i < bindings.size(); ++i)
-                if (_AovKind(bindings[i].aovName) == AovKind::Color && buffers[i] &&
-                    buffers[i]->GetFormat() == HdFormatFloat32Vec4)
+            // A colour buffer of another format (Float16Vec4, for example) gets
+            // the same pixels in its own encoding, so Map() hands every host
+            // the denoised colour.
+            for (size_t i = 0; i < bindings.size(); ++i) {
+                if (_AovKind(bindings[i].aovName) != AovKind::Color || !buffers[i]) continue;
+                if (buffers[i]->GetFormat() == HdFormatFloat32Vec4)
                     buffers[i]->SetDenoisedPresentation(shown, Published(frame));
+                else
+                    buffers[i]->SetDenoisedPresentation(
+                        buffers[i]->EncodeRgba(reinterpret_cast<float const *>(shown->data()),
+                                               static_cast<size_t>(width) * height),
+                        Published(frame));
+            }
         }
-        void ResolvePrimary(AovKind kind, RayHit const &hit, float *values, int *id) const override
+        void ResolvePrimary(size_t output, AovKind kind, RayHit const &hit, float *values, int *id) const override
         {
-            _ResolvePrimaryAov(kind, hit, camera, snapshot.get(), values, id);
+            if (kind == AovKind::Material) _ResolveShaderAov(shaderAovs[output], *snapshot, hit, values);
+            else _ResolvePrimaryAov(kind, hit, camera, snapshot.get(), values, id);
         }
         bool BeginPresentation(Frame const &frame, size_t tileCount) override
         {
@@ -443,8 +636,9 @@ void SceneBridge::Render()
                             const size_t pixel = static_cast<size_t>(tile.y + y) * width + tile.x + x;
                             const size_t offset = (static_cast<size_t>(height - 1 - tile.y - y) * width + tile.x + x) * 4;
                             float *dst = payload->rgba.data() + (static_cast<size_t>(tile.height - 1 - y) * tile.width + x) * 4;
-                            auto const &c = pass.colors[pixel];
-                            float values[4] = {c.x(), c.y(), c.z(), pass.coverage[pixel]};
+                            const auto tint = pass.tint ? pass.tint(pixel) : prism::session::BackgroundTint{};
+                            const Color3 c = pass.colors[pixel] + tint.color;
+                            float values[4] = {c.x(), c.y(), c.z(), pass.tint ? tint.alpha : pass.coverage[pixel]};
                             ToOutput(values);
                             const bool fresh = pass.traced(pixel);
                             for (size_t component = 0; component < 4; ++component)
@@ -482,6 +676,7 @@ void SceneBridge::Render()
             displays.clear();
         }
     } target(*_impl, bindings, snapshot, camera, width, height, generation, cameraRevision, output.transform);
+    target.cardDevice = renderDevice;
 
     prism::detail::HostedRun run;
     run.preference = settings.device;
@@ -497,6 +692,7 @@ void SceneBridge::Render()
     progressive.directClamp = settings.directClamp;
     progressive.indirectClamp = settings.indirectClamp;
     progressive.pixelCenters = settings.pixelCenters;
+    progressive.pixelFilter = settings.pixelFilter;
     progressive.adaptiveThreshold = settings.adaptiveThreshold;
     progressive.adaptiveMinSamples = settings.adaptiveMinSamples;
     progressive.timeLimitSeconds = settings.timeLimitSeconds;
@@ -505,6 +701,16 @@ void SceneBridge::Render()
                        settings.rouletteMode, settings.sobolGroups, settings.domeFolding,
                        settings.mnee, settings.causticPass};
     progressive.transparentEscapes = snapshot->domeCount == 0 || !settings.domeLightCameraVisibility;
+    progressive.previewEnabled = settings.previewEnabled && settings.enableInteractive;
+    progressive.previewMode = settings.previewMode == RenderSettings::PreviewMode::Filtered
+                                  ? prism::session::PreviewMode::Filtered
+                                  : prism::session::PreviewMode::PathTraced;
+    progressive.previewMinScale = settings.previewMinScale;
+    progressive.previewHoldSamples = settings.previewHoldSamples;
+    progressive.previewHoldMs = settings.previewHoldMs;
+    progressive.cpuReservedThreads = settings.cpuReservedThreads;
+    progressive.cpuWorkerPriority = settings.cpuWorkerPriority;
+    progressive.keepPassScratch = settings.keepPassScratch;
     progressive.adaptivePreview = settings.adaptivePreview;
     progressive.previewTargetMs = settings.previewTargetMs;
     progressive.previewMaxDimension = settings.previewMaxDimension;
@@ -526,6 +732,8 @@ void SceneBridge::Render()
                                                         : camera.linearExposureScale;
     run.view.width = width;
     run.view.height = height;
+    run.view.textures = settings.textureStreamingPrepass ? prism::device::ViewTextures::Final
+                                                         : prism::device::ViewTextures::Interactive;
     run.generation = generation;
     run.diagnosticsLabel = "hydra";
     // A run that fails (an image over the GPU's buffer limits, a device that
@@ -537,28 +745,44 @@ void SceneBridge::Render()
     // Test hook: PRISM_TEST_RENDER_FAILURE=N fails the run once it has
     // published N frames (0: before it starts).
     bool finished = false;
+    std::string failure;
     try {
-        if (const char *failure = std::getenv("PRISM_TEST_RENDER_FAILURE"); failure && *failure) {
-            target.failAfterFrames = std::atoi(failure);
+        if (const char *forced = std::getenv("PRISM_TEST_RENDER_FAILURE"); forced && *forced) {
+            target.failAfterFrames = std::atoi(forced);
             if (target.failAfterFrames <= 0)
                 throw std::runtime_error("PRISM_TEST_RENDER_FAILURE: forced render failure");
         }
+        if (!target.ResolveShaderAovs(settings)) return;
+        const frame_timeline::LabelScope labels({0, static_cast<uint32_t>(cameraRevision)});
         finished = SessionAccess::runHosted(_impl->session, run, target);
         std::lock_guard lock(_impl->mutex);
-        if (finished) _impl->renderFailure.clear();
+        if (finished) _impl->ClearRenderFailureLocked();
+    } catch (std::bad_alloc const &) {
+        failure = "out of memory while rendering the scene";
     } catch (std::exception const &error) {
-        TF_WARN("PrismRT: the render failed: %s", error.what());
-        _impl->progress.SetError(std::string("render failed: ") + error.what());
+        failure = *error.what() ? error.what() : "the render failed";
+    } catch (...) {
+        // A render device's exception of no standard type.
+        failure = "the render device failed with an unknown exception";
+    }
+    if (!failure.empty()) {
+        TF_WARN("PrismRT: the render failed: %s", failure.c_str());
+        // The statistics report the failure before the buffers are cleared: a
+        // host that maps them empty reads why.
+        {
+            std::lock_guard lock(_impl->mutex);
+            _impl->renderFailure = failure;
+            _impl->renderFailureGeneration = generation;
+            _impl->renderFailureCameraRevision = cameraRevision;
+            _impl->lastRunWithoutImage = true;
+            _impl->PublishErrorLocked();
+            _impl->renderSeconds = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - _impl->startTime).count();
+        }
         _PublishNoImage(bindings);
         // The cleared buffers hold no accumulation (nor the geometric AOVs
         // that only the first sample writes): the next run starts over.
         SessionAccess::restartAccumulation(_impl->session);
-        {
-            std::lock_guard lock(_impl->mutex);
-            _impl->renderFailure = error.what();
-            _impl->renderSeconds = std::chrono::duration<double>(
-                std::chrono::steady_clock::now() - _impl->startTime).count();
-        }
         for (HdRenderPassAovBinding const &binding : bindings)
             if (auto *buffer = dynamic_cast<PrismRenderBuffer *>(binding.renderBuffer))
                 buffer->SetConverged(!preparing);
@@ -575,6 +799,23 @@ void SceneBridge::Render()
             std::chrono::steady_clock::now() - _impl->startTime).count();
     }
     _converged.store(!preparing);
+    // The view rests: no pass boundary comes any more.
+    if (_converged.load()) _impl->hostBoost.Restore();
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!target.StopRequested() && !target.TrimPreviews() && std::chrono::steady_clock::now() < limit)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+}
+
+bool SceneBridge::IsConverged() const
+{
+    if (!_converged.load()) return false;
+    std::lock_guard lock(_impl->mutex);
+    if (_impl->lastRunWithoutImage) return true;
+    if (_impl->PreparationFailedLocked()) return true;
+    const uint64_t displayedCameraRevision = _impl->lastPublishedFrame
+        ? _impl->lastPublishedFrame->cameraRevision : 0;
+    return !_impl->DisplayedScenePredatesEditsLocked() && displayedCameraRevision != 0 &&
+        displayedCameraRevision == _impl->cameraRevision;
 }
 
 SdfPath SceneBridge::GetPrimPath(int primId) const
@@ -675,15 +916,17 @@ VtDictionary SceneBridge::GetStats() const
     // Progress first and lock-free: it must stay current while the bridge
     // mutex below is busy.
     VtDictionary result = GetProgressStats();
+    std::lock_guard lock(_impl->mutex);
+    // The flag first, under the mutex that a restart holds: once it is true,
+    // every value read after it is the finished render's.
+    const bool converged = _converged.load();
     const prism::detail::HostedCounters counters = SessionAccess::counters(_impl->session);
     const int64_t completed = static_cast<int64_t>(counters.samples);
-    const bool converged = _converged.load();
     result["completedSamples"] = VtValue(completed);
     result["converged"] = VtValue(converged);
     // The progressive loop's statistics (under its own mutex, which may be
     // taken inside the bridge mutex but never around it).
     const prism::session::ProgressiveStats engineStats = SessionAccess::stats(_impl->session);
-    std::lock_guard lock(_impl->mutex);
     // Standard Hydra progress keys that hosts such as usdview read:
     // numCompletedSamples (int) and percentDone (double, 0-100). A converged
     // pass reports 100 even below the target (adaptive early-out, time
@@ -714,6 +957,10 @@ VtDictionary SceneBridge::GetStats() const
     // Denoising (docs/denoising.md): denoises shown and the last one's time.
     result["denoises"] = VtValue(static_cast<int64_t>(counters.denoisesPublished));
     result["denoiseMilliseconds"] = VtValue(counters.lastDenoiseMilliseconds);
+    // The passes the denoised colour and AOV stand for: 0 until this
+    // accumulation has a denoise, and after a restart that has not run yet.
+    result["denoisedSamples"] = VtValue(static_cast<int64_t>(
+        counters.denoisedSamples <= counters.samples ? counters.denoisedSamples : 0));
     result["denoiser"] = VtValue(engineStats.denoiserName);
     result["refinementPublishes"] = VtValue(static_cast<int64_t>(engineStats.refinementPublishes));
     result["devicePreparing"] = VtValue(engineStats.devicePreparing);
@@ -737,16 +984,27 @@ VtDictionary SceneBridge::GetStats() const
         result["prismDeviceMemoryMiB"] = VtValue(double(streaming.deviceBytes) * mib);
         result["prismTexturesStreamed"] = VtValue(static_cast<int>(streaming.images));
         result["prismTexturesRequested"] = VtValue(static_cast<int>(streaming.requested));
-        result["prismTexturesPending"] = VtValue(static_cast<int>(streaming.pending));
+        // Zero: the levels are in place before the first sample (kept for their readers).
+        result["prismTexturesPending"] = VtValue(0);
         result["prismTexturesBelowRequested"] = VtValue(static_cast<int>(streaming.belowRequested));
         result["textureStreamingUploads"] = VtValue(static_cast<int64_t>(streaming.uploads));
         result["textureStreamingUploadedMiB"] = VtValue(double(streaming.uploadedBytes) * mib);
-        result["textureStreamingFeedbackRounds"] = VtValue(static_cast<int64_t>(streaming.feedbackRounds));
+        result["textureStreamingFeedbackRounds"] = VtValue(int64_t(0));
         // Bottom-level acceleration structures kept and built over the GPU
         // device's scene builds (zero on the CPU device).
         const prism::device::AccelerationStats acceleration = renderDevice->Acceleration();
         result["prismStructuresKept"] = VtValue(static_cast<int64_t>(acceleration.structuresKept));
         result["prismStructuresBuilt"] = VtValue(static_cast<int64_t>(acceleration.structuresBuilt));
+        // The top level and the scene buffers over the same builds: an edit
+        // of lights only keeps the top level and uploads only lighting.
+        result["prismTopLevelBuilt"] = VtValue(static_cast<int64_t>(acceleration.topLevelBuilt));
+        result["prismTopLevelKept"] = VtValue(static_cast<int64_t>(acceleration.topLevelKept));
+        result["prismScenePreparations"] = VtValue(static_cast<int64_t>(acceleration.scenePreparations));
+        result["prismGeometryUploads"] = VtValue(static_cast<int64_t>(acceleration.geometryUploads));
+        result["prismSceneBufferUploads"] = VtValue(static_cast<int64_t>(acceleration.bufferUploads));
+        result["prismLightingBufferUploads"] = VtValue(static_cast<int64_t>(acceleration.lightingUploads));
+        result["prismEnvironmentTableUploads"] = VtValue(static_cast<int64_t>(acceleration.environmentTableUploads));
+        result["prismSceneBuffersKept"] = VtValue(static_cast<int64_t>(acceleration.buffersKept));
     }
     // The device's material plan (src/material/program/planner.h): zero until a GPU device plans.
     {
@@ -759,10 +1017,11 @@ VtDictionary SceneBridge::GetStats() const
         result["prismMaterialPlanSets"] = VtValue(static_cast<int64_t>(plan.sets));
         result["prismMaterialPlanSpeculationMisses"] = VtValue(static_cast<int64_t>(plan.speculationMisses));
     }
-    result["textureStreamingRestarts"] = VtValue(static_cast<int64_t>(counters.textureStreamingRestarts));
+    result["textureStreamingRestarts"] = VtValue(int64_t(0));
     result["firstPassPrimaryScratchBytes"] = VtValue(static_cast<int64_t>(engineStats.firstPassPrimaryScratchBytes));
     result["colorTracedPixels"] = VtValue(static_cast<int64_t>(counters.colorTracedPixels));
     result["geometricOnlyPixels"] = VtValue(static_cast<int64_t>(counters.geometricOnlyPixels));
+    result["passScratchBytes"] = VtValue(static_cast<int64_t>(engineStats.passScratchBytes));
     result["colorPassScratchBytes"] = VtValue(static_cast<int64_t>(engineStats.colorPassScratchBytes));
     result["colorRngStorageBytes"] = VtValue(static_cast<int64_t>(engineStats.colorRngStorageBytes));
     result["lastPassTraceMilliseconds"] = VtValue(engineStats.lastPassTraceMilliseconds);
@@ -918,18 +1177,27 @@ VtDictionary SceneBridge::GetStats() const
     // Process-wide: conversion jobs teardowns left to finish on their own.
     result["detachedBuildJobs"] = VtValue(static_cast<int64_t>(gDetachedBuilds.load()));
     result["detachedBuildJobsRunning"] = VtValue(static_cast<int64_t>(gDetachedBuildsRunning.load()));
+    // The materials compiled for material AOVs, and (process-wide) the jobs that compile some now.
+    result["materialAovCompiles"] = VtValue(_impl->shaderAovs.Compiles());
+    result["materialAovJobsRunning"] = VtValue(ShaderAovCompiler::JobsRunning());
     result["preparationGeneration"] = VtValue(static_cast<int64_t>(
         _impl->requestedGeneration));
     result["displayedGeneration"] = VtValue(static_cast<int64_t>(
         _impl->activeGeneration));
-    result["displayedScenePredatesEdits"] = VtValue(
-        bool(_impl->snapshot) &&
-        _impl->activeGeneration < _impl->requestedGeneration);
+    const bool displayedScenePredatesEdits = _impl->DisplayedScenePredatesEditsLocked();
+    const uint64_t displayedCameraRevision = _impl->lastPublishedFrame
+        ? _impl->lastPublishedFrame->cameraRevision : 0;
+    result["displayedScenePredatesEdits"] = VtValue(displayedScenePredatesEdits);
     result["requestedCameraRevision"] = VtValue(static_cast<int64_t>(
         _impl->cameraRevision));
     result["displayedCameraRevision"] = VtValue(static_cast<int64_t>(
-        _impl->lastPublishedFrame
-            ? _impl->lastPublishedFrame->cameraRevision : 0));
+        displayedCameraRevision));
+    // The image on show is of the current scene and camera: the checks
+    // above, and no failed run has emptied the buffers since.
+    result["displayedFrameCurrent"] = VtValue(
+        !_impl->lastRunWithoutImage &&
+        !displayedScenePredatesEdits && displayedCameraRevision != 0 &&
+        displayedCameraRevision == _impl->cameraRevision);
     result["buildingGeneration"] = VtValue(static_cast<int64_t>(
         _impl->buildingGeneration));
     result["capturedPrims"] = VtValue(static_cast<int64_t>(
@@ -965,8 +1233,18 @@ VtDictionary SceneBridge::GetStats() const
     result["prepareMilliseconds"] = VtValue(_impl->prepareMilliseconds);
     result["stopRenderMilliseconds"] = VtValue(
         _impl->stopRenderMilliseconds);
+    // Waits of Execute for the preview of a new camera, those that reached
+    // the limit, and the duration of the last one.
+    result["previewWaits"] = VtValue(static_cast<int64_t>(_impl->previewWaits));
+    result["previewWaitTimeouts"] = VtValue(static_cast<int64_t>(_impl->previewWaitTimeouts));
+    result["previewWaitMilliseconds"] = VtValue(_impl->previewWaitMilliseconds);
     result["previewWidth"] = VtValue(static_cast<int64_t>(engineStats.previewWidth));
     result["previewHeight"] = VtValue(static_cast<int64_t>(engineStats.previewHeight));
+    // The last preview's mode (session::PreviewMode), filtered previews over
+    // prism:preview:targetMs, and passes held back after one.
+    result["previewMode"] = VtValue(int64_t(engineStats.previewMode));
+    result["previewOverTarget"] = VtValue(static_cast<int64_t>(engineStats.previewOverTarget));
+    result["previewHeldPasses"] = VtValue(static_cast<int64_t>(engineStats.previewHeldPasses));
     result["instanceCount"] = VtValue(static_cast<int64_t>(
         _impl->snapshot ? _impl->snapshot->instanceCount : 0));
     result["prototypeCount"] = VtValue(static_cast<int64_t>(
@@ -994,6 +1272,8 @@ VtDictionary SceneBridge::GetStats() const
         _impl->snapshot ? _impl->snapshot->sphereBatchRebuilds : 0));
     result["sphereBatchEntriesUpdated"] = VtValue(static_cast<int64_t>(
         _impl->snapshot ? _impl->snapshot->sphereBatchEntriesUpdated : 0));
+    result["sphereBatchMaterialBytes"] = VtValue(static_cast<int64_t>(
+        _impl->snapshot ? _impl->snapshot->sphereBatchMaterialBytes : 0));
     result["sphereBatchConservativeFallbacks"] = VtValue(
         static_cast<int64_t>(_impl->sphereBatchFallbacks));
     result["materialPrototypesVisited"] = VtValue(static_cast<int64_t>(
@@ -1073,6 +1353,7 @@ VtDictionary SceneBridge::GetStats() const
         _impl->prototypePool->environmentCache.LiveImportanceBytes()));
     result["conservativeRebuilds"] = VtValue(static_cast<int64_t>(_impl->conservativeRebuilds));
     result["pinnedSnapshotFallbacks"] = VtValue(static_cast<int64_t>(_impl->pinnedSnapshotFallbacks));
+    result["heldBankWaits"] = VtValue(static_cast<int64_t>(_impl->heldBankWaits));
     result["visibilityRecoveryRebuilds"] = VtValue(static_cast<int64_t>(
         _impl->visibilityRecoveryRebuilds));
     result["lastRebuildReason"] = VtValue(_impl->lastRebuildReason);
@@ -1080,8 +1361,13 @@ VtDictionary SceneBridge::GetStats() const
     result["snapshotError"] = VtValue(
         _impl->failedGeneration == _impl->requestedGeneration
             ? _impl->generationFailure : std::string());
-    // Why the last render run failed; empty while runs succeed.
-    result["renderError"] = VtValue(_impl->renderFailure);
+    // Why the render of the requested scene generation and camera failed;
+    // empty while it has not, and once the host asks for another camera or
+    // edits the scene.
+    result["renderError"] = VtValue(
+        _impl->renderFailureGeneration == _impl->requestedGeneration &&
+        _impl->renderFailureCameraRevision == _impl->cameraRevision
+            ? _impl->renderFailure : std::string());
     uint64_t writeNs = 0, publishNs = 0, mapNs = 0, presentationCopyBytes = 0;
     std::unordered_set<PrismRenderBuffer *> measuredBuffers;
     for (auto const &binding : _impl->bindings) {

@@ -1,5 +1,6 @@
 #include "document_textures.h"
 
+#include "core/utf8_path.h"
 #include "material/materialx/material_udim.h"
 
 #include <MaterialXFormat/File.h>
@@ -30,7 +31,7 @@ std::vector<fs::path> Candidates(std::string const& name, std::string const& sou
                                  std::vector<fs::path> const& searchPaths)
 {
     std::vector<fs::path> result;
-    const fs::path path(name);
+    const fs::path path = Utf8Path(name);
     if (path.is_absolute()) result.push_back(path.lexically_normal());
     const fs::path below = path.relative_path();
     auto add = [&](fs::path const& directory) {
@@ -39,10 +40,11 @@ std::vector<fs::path> Candidates(std::string const& name, std::string const& sou
         if (std::find(result.begin(), result.end(), candidate) == result.end()) result.push_back(std::move(candidate));
     };
     if (path.has_root_name() && !path.is_absolute()) return result;
-    if (!source.empty()) add(fs::path(source).parent_path());
-    add(fs::path(document).parent_path());
+    if (!source.empty()) add(Utf8Path(source).parent_path());
+    add(Utf8Path(document).parent_path());
     for (auto const& directory : searchPaths) add(directory);
-    for (auto const& directory : MaterialX::getEnvironmentPath()) add(directory.asString());
+    if (const char* environment = Utf8Getenv("MATERIALX_SEARCH_PATH"))
+        for (auto const& directory : MaterialX::FileSearchPath(environment)) add(Utf8Path(directory.asString()));
     return result;
 }
 
@@ -63,21 +65,21 @@ ResolvedMaterialTexture Missing(std::string reason)
 ResolvedMaterialTexture ResolveUdim(std::vector<fs::path> const& candidates, fs::path const& cache)
 {
     for (auto const& pattern : candidates) {
-        const auto tiles = materialx::FindUdimFiles(pattern.string());
+        const auto tiles = materialx::FindUdimFiles(Utf8(pattern));
         if (tiles.empty()) continue;
         if (Inside(pattern.parent_path(), cache)) return {.keep = true};
         std::vector<std::pair<int, std::shared_ptr<const materialx::ResolvedMaterialResource>>> prepared;
         for (auto const& [tile, file] : tiles) {
             auto resource = materialx::PrepareMaterialResource(materialx::FileResourceReader(file), "", cache,
-                                                               pattern.extension().string()).resource;
-            if (!resource) return Missing("cannot read the UDIM tile " + file.string());
+                                                               Utf8(pattern.extension())).resource;
+            if (!resource) return Missing("cannot read the UDIM tile " + Utf8(file));
             prepared.emplace_back(tile, std::move(resource));
         }
         const auto family = materialx::PublishMaterialUdim(std::move(prepared), cache);
-        if (family.mdlPath.empty()) return Missing("cannot publish the UDIM tiles of " + pattern.string());
+        if (family.mdlPath.empty()) return Missing("cannot publish the UDIM tiles of " + Utf8(pattern));
         return {.file = family.mdlPath.substr(1)};
     }
-    return Missing("no UDIM tiles found; the texture is skipped (looked for " + candidates.front().string() + ")");
+    return Missing("no UDIM tiles found; the texture is skipped (looked for " + Utf8(candidates.front()) + ")");
 }
 
 } // namespace
@@ -101,15 +103,15 @@ MaterialTextureResolver DocumentTextureResolver(fs::path cache, std::vector<fs::
                 if (!fs::is_regular_file(file, error)) continue;
                 if (Inside(file, cache)) return {.keep = true};
                 const auto resource = materialx::PrepareMaterialResource(
-                    materialx::FileResourceReader(file), "", cache, file.extension().string()).resource;
-                if (!resource) return Missing("cannot read the file " + file.string());
-                return {.file = resource->path.filename().generic_string()};
+                    materialx::FileResourceReader(file), "", cache, Utf8(file.extension())).resource;
+                if (!resource) return Missing("cannot read the file " + Utf8(file));
+                return {.file = Utf8Generic(resource->path.filename())};
             }
         } catch (std::exception const& error) {
             return Missing(std::string("cannot read the file: ") + error.what());
         }
         std::string tried;
-        for (auto const& file : candidates) tried += (tried.empty() ? "" : ", ") + file.string();
+        for (auto const& file : candidates) tried += (tried.empty() ? "" : ", ") + Utf8(file);
         return Missing("texture file not found (looked for " + tried + ")");
     };
 }

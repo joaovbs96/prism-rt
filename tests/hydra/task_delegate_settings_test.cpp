@@ -21,11 +21,14 @@
 #include <prism/scene.h>
 #include <prism/session.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -156,7 +159,7 @@ public:
 // transport filter over the source scene. The mock's render settings prims
 // carry their own `active` flag, which the plugin's settings filter computes
 // from the scene globals, so the filters stay out (a plain terminal scene index
-// gets them, PrismAppendSceneFilters).
+// gets them, PrismAppendMissingSceneFilters).
 HdSceneIndexBaseRefPtr AsPlugin(HdSceneIndexBaseRefPtr const &source)
 {
     return PrismTransportFilter::New(source, std::make_shared<prism::hydra::TaskContext>());
@@ -281,6 +284,18 @@ int RunAuthoredSettingsTests()
             delegate.SetRenderSetting(interval, VtValue(16));
             delegate.SetRenderSetting(quality, VtValue(std::string("high")));
             delegate.SetRenderSetting(prefilter, VtValue(true));
+            // The denoiser's memory: 0 is no limit, a smaller limit than 512 is 512.
+            const TfToken memory("prism:denoise:memoryBudgetMiB");
+            const VtValue previousMemory = delegate.GetRenderSetting(memory);
+            for (auto const &[given, held] : {std::pair(2048, 2048), std::pair(0, 0), std::pair(512, 512), std::pair(1, 512)}) {
+                delegate.SetRenderSetting(memory, VtValue(given));
+                Require(delegate.GetRenderSetting(memory).UncheckedGet<int>() == held,
+                        "The denoiser memory " + std::to_string(given) + " is not held as " + std::to_string(held));
+            }
+            delegate.SetRenderSetting(memory, VtValue(-1));
+            Require(delegate.GetRenderSetting(memory).UncheckedGet<int>() == 512,
+                    "A negative denoiser memory replaced the previous value");
+            delegate.SetRenderSetting(memory, previousMemory);
             const HdAovDescriptor aov = delegate.GetDefaultAovDescriptor(TfToken("denoised"));
             Require(aov.format == HdFormatFloat32Vec4 && aov.clearValue.IsHolding<GfVec4f>(),
                     "The denoised AOV is not float RGBA");
@@ -294,6 +309,152 @@ int RunAuthoredSettingsTests()
         Require(delegate.GetRenderSetting(hiddenBudget).UncheckedGet<int>() == 12,
                 "Invalid hidden geometry budget replaced the previous value");
         delegate.SetRenderSetting(hiddenBudget, VtValue(0));
+        {
+            // Hydra's enableInteractive: true by default, a host's false
+            // sticks, an empty value restores the default; prism:preview:enabled
+            // is a separate switch.
+            const TfToken interactive = HdRenderSettingsTokens->enableInteractive;
+            const TfToken preview("prism:preview:enabled");
+            Require(delegate.GetRenderSetting(interactive) == VtValue(true), "enableInteractive is not true by default");
+            delegate.SetRenderSetting(interactive, VtValue(false));
+            Require(delegate.GetRenderSetting(interactive) == VtValue(false), "enableInteractive false was not applied");
+            Require(delegate.GetRenderSetting(preview) == VtValue(true),
+                    "enableInteractive changed prism:preview:enabled");
+            delegate.SetRenderSetting(interactive, VtValue());
+            Require(delegate.GetRenderSetting(interactive) == VtValue(true), "an empty enableInteractive did not reset");
+            delegate.SetRenderSetting(preview, VtValue(false));
+            Require(delegate.GetRenderSetting(preview) == VtValue(false), "prism:preview:enabled false was not applied");
+            delegate.SetRenderSetting(preview, VtValue());
+            Require(delegate.GetRenderSetting(preview) == VtValue(true), "an empty prism:preview:enabled did not reset");
+        }
+        {
+            // prism:denoise:enabled follows enableInteractive unless the host
+            // or a prim sets it: on in an interactive host, off in a batch one.
+            const TfToken interactive = HdRenderSettingsTokens->enableInteractive;
+            const TfToken denoise("prism:denoise:enabled");
+            const bool viewport = prism::defaults::ViewportDenoise();
+            auto denoised = [&](PrismTaskDelegate const &d) { return d.GetRenderSetting(denoise) == VtValue(true); };
+            PrismTaskDelegate host;
+            host.SetTerminalSceneIndex(AsPlugin(index));
+            Require(denoised(host) == viewport, "an interactive host does not get the viewport denoise default");
+            host.SetRenderSetting(interactive, VtValue(false));
+            Require(!denoised(host), "a batch host (enableInteractive false) is denoised by default");
+            host.SetRenderSetting(interactive, VtValue(true));
+            Require(denoised(host) == viewport, "enableInteractive true did not restore the viewport denoise");
+            // Explicit host values win both ways, set before or after.
+            host.SetRenderSetting(denoise, VtValue(true));
+            host.SetRenderSetting(interactive, VtValue(false));
+            Require(denoised(host), "an explicit denoise true was dropped by enableInteractive false");
+            host.SetRenderSetting(denoise, VtValue(false));
+            host.SetRenderSetting(interactive, VtValue(true));
+            Require(!denoised(host), "an explicit denoise false was dropped by enableInteractive true");
+            // Unset: the default for the current mode.
+            host.SetRenderSetting(interactive, VtValue(false));
+            host.SetRenderSetting(denoise, VtValue());
+            Require(!denoised(host), "an unset denoise in a batch host is on");
+            host.SetRenderSetting(interactive, VtValue(true));
+            Require(denoised(host) == viewport, "an unset denoise in an interactive host is not the default");
+
+            // A prim's value also wins over the mode's default.
+            auto prims = TfCreateRefPtr(new CountingSceneIndex());
+            prims->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+            HdRenderSettingsSchema::Builder builder;
+            builder.SetNamespacedSettings(HdRetainedContainerDataSource::New(
+                       denoise, HdRetainedTypedSampledDataSource<bool>::New(true)))
+                .SetActive(HdRetainedTypedSampledDataSource<bool>::New(true));
+            prims->Add(SdfPath("/Settings"), HdPrimTypeTokens->renderSettings,
+                       HdRetainedContainerDataSource::New(HdRenderSettingsSchema::GetSchemaToken(), builder.Build()));
+            PrismTaskDelegate authored;
+            authored.SetTerminalSceneIndex(AsPlugin(prims));
+            authored.Update();
+            authored.SetRenderSetting(interactive, VtValue(false));
+            Require(denoised(authored), "a prim's denoise true was dropped by enableInteractive false");
+        }
+        {
+            // prism:preview:mode follows enableInteractive like the denoise
+            // default: filtered in an interactive host, pathTraced in a batch one;
+            // a host or prim value wins, a value that is not a mode is ignored.
+            const TfToken interactive = HdRenderSettingsTokens->enableInteractive;
+            const TfToken mode("prism:preview:mode");
+            auto pathTraced = [&](PrismTaskDelegate const &d) {
+                return d.GetRenderSetting(mode) == VtValue(std::string("pathTraced"));
+            };
+            auto filtered = [&](PrismTaskDelegate const &d) {
+                return d.GetRenderSetting(mode) == VtValue(std::string("filtered"));
+            };
+            PrismTaskDelegate host;
+            host.SetTerminalSceneIndex(AsPlugin(index));
+            Require(filtered(host), "an interactive host's preview is not filtered by default");
+            host.SetRenderSetting(interactive, VtValue(false));
+            Require(pathTraced(host), "a batch host's preview mode is not pathTraced");
+            host.SetRenderSetting(interactive, VtValue(true));
+            Require(filtered(host), "enableInteractive true did not restore the filtered preview");
+            for (char const *unknown : {"nonsense", "direct", "approximate"}) {
+                WarningCatcher warnings;
+                host.SetRenderSetting(mode, VtValue(std::string(unknown)));
+                Require(warnings.messages == std::vector<std::string>{"PrismRT: prism:preview:mode takes filtered or "
+                                                                      "pathTraced; retaining the previous value"},
+                        std::string("no message for the unknown preview mode ") + unknown);
+                Require(filtered(host), std::string("an unknown preview mode replaced the mode: ") + unknown);
+                host.SetRenderSetting(interactive, VtValue(false));
+                Require(pathTraced(host), std::string("an unknown preview mode was taken as explicit: ") + unknown);
+                host.SetRenderSetting(interactive, VtValue(true));
+            }
+            // Explicit host values win both ways, even at the current value.
+            host.SetRenderSetting(mode, VtValue(TfToken("pathTraced")));
+            host.SetRenderSetting(interactive, VtValue(true));
+            Require(pathTraced(host), "an explicit pathTraced preview was dropped by enableInteractive true");
+            host.SetRenderSetting(mode, VtValue(std::string("filtered")));
+            host.SetRenderSetting(interactive, VtValue(false));
+            Require(filtered(host), "an explicit filtered preview was dropped by enableInteractive false");
+            host.SetRenderSetting(interactive, VtValue(true));
+            host.SetRenderSetting(mode, VtValue());
+            Require(filtered(host), "an unset preview mode in an interactive host is not filtered");
+            host.SetRenderSetting(interactive, VtValue(false));
+            Require(pathTraced(host), "an unset preview mode in a batch host is not pathTraced");
+            host.SetRenderSetting(interactive, VtValue(true));
+
+            // The filtered preview's size and hold.
+            const TfToken minScale("prism:preview:minScale"), holdSamples("prism:preview:holdSamples");
+            // A tenth of the view in an interactive host, half of it in a
+            // batch host, unless the host sets it.
+            Require(host.GetRenderSetting(minScale) == VtValue(0.1f),
+                    "the interactive preview's floor is not a tenth of the view");
+            host.SetRenderSetting(interactive, VtValue(false));
+            Require(host.GetRenderSetting(minScale) == VtValue(0.5f), "a batch host's preview floor is not half the view");
+            host.SetRenderSetting(interactive, VtValue(true));
+            Require(host.GetRenderSetting(minScale) == VtValue(0.1f), "enableInteractive true did not restore 0.1");
+            host.SetRenderSetting(minScale, VtValue(0.3f));
+            host.SetRenderSetting(interactive, VtValue(false));
+            Require(host.GetRenderSetting(minScale) == VtValue(0.3f), "enableInteractive changed the host's minScale");
+            host.SetRenderSetting(interactive, VtValue(true));
+            host.SetRenderSetting(minScale, VtValue());
+            Require(host.GetRenderSetting(minScale) == VtValue(0.1f), "an unset minScale is not the interactive default");
+            host.SetRenderSetting(minScale, VtValue(0.01f));
+            Require(host.GetRenderSetting(minScale) == VtValue(0.1f), "prism:preview:minScale is not clamped to 0.1");
+            host.SetRenderSetting(minScale, VtValue(4.0));
+            Require(host.GetRenderSetting(minScale) == VtValue(1.0f), "prism:preview:minScale is not clamped to 1");
+            Require(host.GetRenderSetting(holdSamples) == VtValue(0), "previews are held by default");
+            host.SetRenderSetting(holdSamples, VtValue(-3));
+            Require(host.GetRenderSetting(holdSamples) == VtValue(0), "a negative hold was kept");
+            host.SetRenderSetting(holdSamples, VtValue(4));
+            Require(host.GetRenderSetting(holdSamples) == VtValue(4), "prism:preview:holdSamples was not applied");
+
+            // A prim's mode also wins over the default.
+            auto prims = TfCreateRefPtr(new CountingSceneIndex());
+            prims->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+            HdRenderSettingsSchema::Builder builder;
+            builder.SetNamespacedSettings(HdRetainedContainerDataSource::New(
+                       mode, HdRetainedTypedSampledDataSource<TfToken>::New(TfToken("filtered"))))
+                .SetActive(HdRetainedTypedSampledDataSource<bool>::New(true));
+            prims->Add(SdfPath("/Settings"), HdPrimTypeTokens->renderSettings,
+                       HdRetainedContainerDataSource::New(HdRenderSettingsSchema::GetSchemaToken(), builder.Build()));
+            PrismTaskDelegate authored;
+            authored.SetTerminalSceneIndex(AsPlugin(prims));
+            authored.Update();
+            authored.SetRenderSetting(interactive, VtValue(false));
+            Require(filtered(authored), "a prim's filtered preview was dropped by enableInteractive false");
+        }
         delegate.Update();
         Require(delegate.GetRenderSetting(TfToken("prism:sampling:samples"))
                     .UncheckedGet<int>() == 23,
@@ -382,6 +543,90 @@ int RunAuthoredSettingsTests()
                         std::string("The JSON list lacks ") + entry.key);
             Require(text.find("\"choices\": [\"auto\", \"on\", \"off\"]") != std::string::npos,
                     "The JSON list lacks the table's choices");
+            // The numeric ranges: each listed setting is numeric, its default
+            // lies inside its range (the soft one too), the JSON carries the
+            // bounds, and the values the setting clamps to are the range's.
+            // A value outside is refused (the previous value stays) by the
+            // settings below; every other setting clamps.
+            const std::set<std::string> refusesBelow = {
+                prism::settings::key::hiddenGeometryBudgetMiB, prism::settings::key::gpuTexturePrecision,
+                prism::settings::key::cacheBudgetGB, prism::settings::key::shaderCacheBudgetGB,
+                prism::settings::key::sessionCacheGB, prism::settings::key::cacheMinFreeGB,
+                prism::settings::key::cacheMaxAgeDays, prism::settings::key::shaderCacheMaxAgeDays,
+                prism::settings::key::cacheRecentUseHours, prism::settings::key::cpuReservedThreads,
+                prism::settings::key::denoiseMemoryBudgetMiB, prism::settings::key::textureSizeLimit,
+                prism::settings::key::viewportTextureSizeLimit};
+            WarningCatcher refusals;
+            for (prism::settings::Range const &range : prism::settings::kRanges) {
+                const std::string name = range.key;
+                const TfToken token(range.key);
+                const VtValue before = delegate.GetRenderSetting(token);
+                const bool isInt = before.IsHolding<int>();
+                Require(isInt || before.IsHolding<float>(), name + " has a range but is not an int or float");
+                const double value = isInt ? before.UncheckedGet<int>() : before.UncheckedGet<float>();
+                const auto bound = [](double b) { return !std::isnan(b); };
+                if (bound(range.min)) Require(value >= range.min, name + ": the default is below min");
+                if (bound(range.max)) Require(value <= range.max, name + ": the default is above max");
+                if (bound(range.softMin)) Require(value >= range.softMin, name + ": the default is below softMin");
+                if (bound(range.softMax)) Require(value <= range.softMax, name + ": the default is above softMax");
+                if (bound(range.min) && bound(range.max)) Require(range.min <= range.max, name + ": min above max");
+                if (bound(range.softMin) && bound(range.min))
+                    Require(range.softMin >= range.min, name + ": softMin below min");
+                if (bound(range.softMax) && bound(range.max))
+                    Require(range.softMax <= range.max, name + ": softMax above max");
+                if (bound(range.softMin) && bound(range.softMax))
+                    Require(range.softMin < range.softMax, name + ": softMin not below softMax");
+                if (bound(range.step)) Require(range.step > 0, name + ": step is not positive");
+                Require(bound(range.min) || bound(range.max) || bound(range.softMin) || bound(range.softMax) ||
+                            bound(range.step), name + ": a range without a bound");
+                const std::string::size_type at = text.find("{\"key\": \"" + name + "\"");
+                const std::string::size_type end = text.find('}', at);
+                Require(at != std::string::npos, name + ": not in the JSON list");
+                const std::string entry = text.substr(at, end - at);
+                for (const char *field : {"min", "max", "softMin", "softMax", "step"}) {
+                    const double b = std::string(field) == "min" ? range.min
+                        : std::string(field) == "max" ? range.max
+                        : std::string(field) == "softMin" ? range.softMin
+                        : std::string(field) == "softMax" ? range.softMax : range.step;
+                    Require((entry.find(std::string("\"") + field + "\": ") != std::string::npos) == bound(b),
+                            name + ": the JSON's " + field + " does not follow the table");
+                }
+                const auto make = [&](double v) { return isInt ? VtValue(int(v)) : VtValue(float(v)); };
+                // A float setting holds its bounds as floats (0.1 is not exact).
+                const auto held = [&](double b) { return isInt ? b : double(float(b)); };
+                const auto read = [&] {
+                    const VtValue v = delegate.GetRenderSetting(token);
+                    return isInt ? double(v.UncheckedGet<int>()) : double(v.UncheckedGet<float>());
+                };
+                if (bound(range.min)) {
+                    delegate.SetRenderSetting(token, make(range.min));
+                    Require(read() == held(range.min), name + ": min is not accepted");
+                    delegate.SetRenderSetting(token, before);
+                    delegate.SetRenderSetting(token, make(range.min - 1));
+                    Require(read() == (refusesBelow.count(name) ? value : held(range.min)),
+                            name + ": a value below min is not clamped (or refused) as the range says");
+                }
+                if (bound(range.max)) {
+                    delegate.SetRenderSetting(token, before);
+                    delegate.SetRenderSetting(token, make(range.max));
+                    Require(read() == held(range.max), name + ": max is not accepted");
+                    if (range.max < prism::settings::kIntMax) {
+                        delegate.SetRenderSetting(token, before);
+                        delegate.SetRenderSetting(token, make(range.max + 1));
+                        const bool refused = name == prism::settings::key::gpuTexturePrecision ||
+                                             name == prism::settings::key::cpuReservedThreads;
+                        Require(read() == (refused ? value : held(range.max)),
+                                name + ": a value above max is not clamped (or refused) as the range says");
+                    }
+                }
+                delegate.SetRenderSetting(token, before);
+                Require(read() == value, name + ": did not return to its default");
+            }
+            // Settings the delegate leaves unbounded have no entry, and
+            // strings and booleans never do.
+            for (prism::settings::Range const &range : prism::settings::kRanges)
+                Require(prism::settings::Find(range.key), std::string("A range for an unlisted setting ") + range.key);
+            Require(text.find("\"min\": ") != std::string::npos, "The JSON list has no ranges");
         }
         // A prism: attribute of the active settings prim that no setting uses
         // (an old name) warns once, naming it; the settings next to it apply.
@@ -447,6 +692,41 @@ int RunAuthoredSettingsTests()
                     "An unknown backdrop shape changed the shape");
             Require(catcher.messages.size() == 1 && catcher.messages[0].find("backdropShape") != std::string::npos,
                     "An unknown backdrop shape did not warn once");
+        }
+
+        // The curve acceleration: compact applies; an unknown name warns and keeps it.
+        {
+            WarningCatcher catcher;
+            PrismTaskDelegate curveDelegate;
+            TfToken const curveKey("prism:geometry:curveAcceleration");
+            curveDelegate.SetRenderSetting(curveKey, VtValue(std::string("compact")));
+            Require(curveDelegate.GetRenderSetting(curveKey).UncheckedGet<std::string>() == "compact",
+                    "prism:geometry:curveAcceleration compact was not applied");
+            Require(catcher.messages.empty(), "A valid curve acceleration warned");
+            curveDelegate.SetRenderSetting(curveKey, VtValue(std::string("exact")));
+            Require(curveDelegate.GetRenderSetting(curveKey).UncheckedGet<std::string>() == "compact",
+                    "An unknown curve acceleration changed the setting");
+            Require(catcher.messages.size() == 1 && catcher.messages[0].find("prism:geometry:curveAcceleration") != std::string::npos,
+                    "An unknown curve acceleration did not warn once");
+        }
+
+        // The backdrop's light bounce, as its shape.
+        {
+            WarningCatcher catcher;
+            PrismTaskDelegate bounceDelegate;
+            TfToken const bounceKey("prism:geometry:backdropLightBounce");
+            auto bounce = [&] { return bounceDelegate.GetRenderSetting(bounceKey).UncheckedGet<std::string>(); };
+            Require(bounce() == prism::BackdropLightBounceName(prism::BackdropOptions{}.lightBounce),
+                    "The backdrop's light bounce has another default than the SDK's");
+            for (std::string const value : {"neutral", "color"}) {
+                bounceDelegate.SetRenderSetting(bounceKey, VtValue(value));
+                Require(bounce() == value, "prism:geometry:backdropLightBounce " + value + " was not applied");
+            }
+            Require(catcher.messages.empty(), "A valid light bounce warned");
+            bounceDelegate.SetRenderSetting(bounceKey, VtValue(std::string("grey")));
+            Require(bounce() == "color" && catcher.messages.size() == 1 &&
+                        catcher.messages[0].find("backdropLightBounce") != std::string::npos,
+                    "An unknown light bounce was applied or did not warn once");
         }
 
         auto dirtyIndex = TfCreateRefPtr(new CountingSceneIndex());
@@ -642,6 +922,268 @@ int RunMediaUnitsSettingTests()
         authoredDelegate.Update();
         Require(current(authoredDelegate) == other,
                 "The authored prism:materials:mediaUnits did not take precedence over the environment");
+
+        {
+            // A value a setting cannot take keeps the previous one, warned once.
+            const TfToken width("prism:geometry:defaultCurveWidth");
+            const TfToken threads("prism:device:cpuReservedThreads");
+            PrismTaskDelegate host;
+            host.SetRenderSetting(width, VtValue(2.0f));
+            host.SetRenderSetting(threads, VtValue(3));
+            WarningCatcher warnings;
+            for (int i = 0; i < 2; ++i) {
+                host.SetRenderSetting(width, VtValue(0.0f));
+                host.SetRenderSetting(threads, VtValue(-1));
+            }
+            Require(host.GetRenderSetting(width).UncheckedGet<float>() == 2.0f, "A zero curve width was applied");
+            Require(host.GetRenderSetting(threads).UncheckedGet<int>() == 3, "Negative reserved threads were applied");
+            Require(warnings.messages.size() == 2, "An invalid value was not warned exactly once");
+            host.SetRenderSetting(threads, VtValue(int64_t(3000000000)));
+            host.SetRenderSetting(threads, VtValue(std::numeric_limits<double>::infinity()));
+            Require(host.GetRenderSetting(threads).UncheckedGet<int>() == 3, "Reserved threads above the range applied");
+            Require(warnings.messages.size() == 4, "Reserved threads above the range were not warned");
+
+            // A bad value is not explicit: a RenderSettings prim still applies.
+            auto prims = TfCreateRefPtr(new CountingSceneIndex());
+            prims->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+            HdRenderSettingsSchema::Builder values;
+            values.SetNamespacedSettings(HdRetainedContainerDataSource::New(
+                      threads, HdRetainedTypedSampledDataSource<int>::New(5)))
+                .SetActive(HdRetainedTypedSampledDataSource<bool>::New(true));
+            prims->Add(SdfPath("/Settings"), HdPrimTypeTokens->renderSettings,
+                       HdRetainedContainerDataSource::New(HdRenderSettingsSchema::GetSchemaToken(), values.Build()));
+            PrismTaskDelegate primDelegate;
+            primDelegate.SetRenderSetting(threads, VtValue(-2));
+            primDelegate.SetTerminalSceneIndex(AsPlugin(prims));
+            primDelegate.Update();
+            Require(primDelegate.GetRenderSetting(threads).UncheckedGet<int>() == 5,
+                    "An invalid host value pinned the setting over the prim");
+        }
+    } catch (std::exception const &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
+
+// prism:hydra:gpuPresentation: on unless PRISM_HYDRA_GPU_PRESENTATION turns it off, an authored
+// value takes precedence over the variable and the host's over both. Run with the variable unset
+// and set (CTest).
+int RunGpuPresentationSettingTests()
+{
+    try {
+        const TfToken key(prism::settings::key::gpuPresentation);
+        auto current = [&key](PrismTaskDelegate const &delegate) {
+            return delegate.GetRenderSetting(key).UncheckedGet<bool>();
+        };
+        const char *variable = std::getenv("PRISM_HYDRA_GPU_PRESENTATION");
+        const bool fromEnvironment = !variable || std::string(variable) != "0";
+        const std::string environmentName = fromEnvironment ? "on" : "off";
+
+        PrismTaskDelegate delegate;
+        Require(current(delegate) == fromEnvironment, "The default of the GPU presentation is not " + environmentName);
+        bool described = false;
+        for (auto const &descriptor : delegate.AllRenderSettingDescriptors())
+            if (descriptor.key == key) {
+                described = true;
+                Require(descriptor.defaultValue.IsHolding<bool>() &&
+                            descriptor.defaultValue.UncheckedGet<bool>() == fromEnvironment,
+                        "The GPU presentation descriptor's default is not " + environmentName);
+            }
+        Require(described, "prism:hydra:gpuPresentation has no descriptor");
+
+        // The prim's value, then the host's, set before and after the render index exists.
+        auto authored = TfCreateRefPtr(new CountingSceneIndex());
+        authored->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+        HdRenderSettingsSchema::Builder builder;
+        builder.SetNamespacedSettings(HdRetainedContainerDataSource::New(
+                   key, HdRetainedTypedSampledDataSource<bool>::New(!fromEnvironment)))
+            .SetActive(HdRetainedTypedSampledDataSource<bool>::New(true));
+        authored->Add(SdfPath("/Settings"), HdPrimTypeTokens->renderSettings,
+                      HdRetainedContainerDataSource::New(HdRenderSettingsSchema::GetSchemaToken(), builder.Build()));
+        delegate.SetTerminalSceneIndex(AsPlugin(authored));
+        delegate.Update();
+        Require(current(delegate) != fromEnvironment, "The authored GPU presentation does not replace the variable's");
+        delegate.SetRenderSetting(key, VtValue(fromEnvironment));
+        Require(current(delegate) == fromEnvironment, "The host's GPU presentation does not replace the authored one");
+        delegate.SetRenderSetting(key, VtValue(std::string("on")));
+        Require(current(delegate) == fromEnvironment, "A text replaced the GPU presentation");
+
+        PrismTaskDelegate early;
+        early.SetRenderSetting(key, VtValue(!fromEnvironment));
+        auto empty = TfCreateRefPtr(new CountingSceneIndex());
+        empty->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+        early.SetTerminalSceneIndex(AsPlugin(empty));
+        Require(current(early) != fromEnvironment, "A GPU presentation set before the render index is lost");
+        early.SetRenderSetting(key, VtValue());
+        Require(current(early) == fromEnvironment, "An empty value does not bring the default back");
+
+        // The statistics: no preview lies on the GPU yet, with a reason only while it is on.
+        for (bool on : {true, false}) {
+            early.SetRenderSetting(key, VtValue(on));
+            const VtDictionary stats = early.GetRenderStats();
+            auto text = [&stats](const char *name) { return VtDictionaryGet<std::string>(stats, name); };
+            Require(text("presentationPath") == "host", "A preview is said to lie on the GPU");
+            Require(text("presentationFallbackReason").empty() != on, "The fallback's reason does not follow the setting");
+        }
+    } catch (std::exception const &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
+
+// prism:denoise:memoryBudgetMiB: the environment variable replaces the built-in default, an authored
+// value takes precedence over the variable and the host's over both. Run with the variable unset
+// and set (CTest).
+int RunDenoiseMemorySettingTests()
+{
+    try {
+        const TfToken key(prism::settings::key::denoiseMemoryBudgetMiB);
+        auto current = [&key](PrismTaskDelegate const &delegate) {
+            return delegate.GetRenderSetting(key).UncheckedGet<int>();
+        };
+        const char *variable = std::getenv("PRISM_DENOISE_MEMORY_BUDGET_MIB");
+        const int fromEnvironment = variable ? std::atoi(variable) : prism::defaults::kDenoiseMemoryBudgetMiB;
+
+        // The prim's value, then the host's.
+        auto authored = TfCreateRefPtr(new CountingSceneIndex());
+        authored->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+        HdRenderSettingsSchema::Builder builder;
+        builder.SetNamespacedSettings(HdRetainedContainerDataSource::New(
+                   key, HdRetainedTypedSampledDataSource<int>::New(1536)))
+            .SetActive(HdRetainedTypedSampledDataSource<bool>::New(true));
+        authored->Add(SdfPath("/Settings"), HdPrimTypeTokens->renderSettings,
+                      HdRetainedContainerDataSource::New(HdRenderSettingsSchema::GetSchemaToken(), builder.Build()));
+        PrismTaskDelegate delegate;
+        Require(current(delegate) == fromEnvironment, "The denoiser's memory limit does not start from the default");
+        delegate.SetTerminalSceneIndex(AsPlugin(authored));
+        delegate.Update();
+        Require(current(delegate) == 1536, "The authored memory limit does not replace the default");
+        delegate.SetRenderSetting(key, VtValue(768));
+        Require(current(delegate) == 768, "The host's memory limit does not replace the authored one");
+        delegate.SetRenderSetting(key, VtValue(-1));
+        Require(current(delegate) == 768, "A negative memory limit replaced the previous one");
+
+        // The CLI: the flag, then the prim's value, then the variable, then the built-in default.
+        auto commandLine = [&key](std::vector<std::string> flags, bool prim) {
+            std::vector<std::string> storage{"PrismRT", "--scene", "scene.usda", "--camera", "/Camera"};
+            storage.insert(storage.end(), flags.begin(), flags.end());
+            std::vector<char *> argv;
+            for (auto &argument : storage) argv.push_back(argument.data());
+            cli::Options options = cli::parse(int(argv.size()), argv.data());
+            VtDictionary settings;
+            if (prim) settings[key.GetString()] = VtValue(1536);
+            cli::applyRenderSettings(settings, options);
+            cli::validate(options);
+            return options.denoiseSettings.memoryBudgetMiB;
+        };
+        const std::string flag = "--denoise-memory-budget-mib";
+        Require(commandLine({}, false) == fromEnvironment, "The CLI's memory limit does not start from the default");
+        Require(commandLine({}, true) == 1536, "The CLI does not take the authored memory limit");
+        Require(commandLine({flag, "768"}, true) == 768, "The flag does not replace the authored memory limit");
+        Require(commandLine({flag, "0"}, true) == 0, "The flag cannot turn the memory limit off");
+        bool refused = false;
+        try {
+            commandLine({flag, "-1"}, false);
+        } catch (std::exception const &) {
+            refused = true;
+        }
+        Require(refused, "The CLI takes a negative memory limit");
+    } catch (std::exception const &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
+
+// prism:materials:textureSizeLimit and viewportTextureSizeLimit: the environment variable replaces
+// the built-in default (no limit), an authored value takes precedence over the variable and the
+// host's over both; an interactive host renders with the viewport's limit where one is set. Run
+// with the variables unset and set (CTest).
+int RunTextureSizeLimitSettingTests()
+{
+    try {
+        const TfToken limit(prism::settings::key::textureSizeLimit);
+        const TfToken viewport(prism::settings::key::viewportTextureSizeLimit);
+        auto fromEnvironment = [](char const *name) {
+            const char *variable = std::getenv(name);
+            return variable ? std::atoi(variable) : 0;
+        };
+        const std::pair<TfToken, int> defaults[] = {
+            {limit, fromEnvironment("PRISM_TEXTURE_SIZE_LIMIT")},
+            {viewport, fromEnvironment("PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT")}};
+        for (auto const &[key, value] : defaults) {
+            const std::string name = key.GetString();
+            auto current = [&key = key](PrismTaskDelegate const &delegate) {
+                return delegate.GetRenderSetting(key).UncheckedGet<int>();
+            };
+            // The prim's value, then the host's.
+            auto authored = TfCreateRefPtr(new CountingSceneIndex());
+            authored->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+            HdRenderSettingsSchema::Builder builder;
+            builder.SetNamespacedSettings(HdRetainedContainerDataSource::New(
+                       key, HdRetainedTypedSampledDataSource<int>::New(2048)))
+                .SetActive(HdRetainedTypedSampledDataSource<bool>::New(true));
+            authored->Add(SdfPath("/Settings"), HdPrimTypeTokens->renderSettings,
+                          HdRetainedContainerDataSource::New(HdRenderSettingsSchema::GetSchemaToken(), builder.Build()));
+            PrismTaskDelegate delegate;
+            Require(current(delegate) == value, name + " does not start from the default");
+            delegate.SetTerminalSceneIndex(AsPlugin(authored));
+            delegate.Update();
+            Require(current(delegate) == 2048, "The authored " + name + " does not replace the default");
+            delegate.SetRenderSetting(key, VtValue(300));
+            Require(current(delegate) == 300, "The host's " + name + " does not replace the authored one");
+            delegate.SetRenderSetting(key, VtValue(-1));
+            Require(current(delegate) == 300, "A negative " + name + " replaced the previous one");
+            delegate.SetRenderSetting(key, VtValue(0));
+            Require(current(delegate) == 0, name + " cannot be turned off");
+        }
+
+        // The limit a host's renders have.
+        prism::hydra::RenderSettings settings;
+        auto effective = [&settings](int all, int inViewport, bool interactive) {
+            settings.textureSizeLimit = all;
+            settings.viewportTextureSizeLimit = inViewport;
+            settings.enableInteractive = interactive;
+            return settings.EffectiveTextureSizeLimit();
+        };
+        Require(effective(0, 0, true) == 0 && effective(0, 0, false) == 0, "No limits limit");
+        Require(effective(2048, 0, true) == 2048 && effective(2048, 0, false) == 2048,
+                "The viewport does not take the limit of all renders");
+        Require(effective(2048, 512, true) == 512 && effective(2048, 512, false) == 2048,
+                "The viewport's limit is not the interactive host's alone");
+        Require(effective(0, 512, true) == 512 && effective(0, 512, false) == 0,
+                "A batch host takes the viewport's limit");
+        Require(effective(512, 2048, true) == 2048, "The viewport's limit cannot be the larger one");
+
+        // The CLI: the flag, then the prim's value, then the variable, then the built-in default. The
+        // viewport's limit is not the command line's.
+        auto commandLine = [&](std::vector<std::string> flags, bool prim) {
+            std::vector<std::string> storage{"PrismRT", "--scene", "scene.usda", "--camera", "/Camera"};
+            storage.insert(storage.end(), flags.begin(), flags.end());
+            std::vector<char *> argv;
+            for (auto &argument : storage) argv.push_back(argument.data());
+            cli::Options options = cli::parse(int(argv.size()), argv.data());
+            VtDictionary values;
+            values[viewport.GetString()] = VtValue(64);
+            if (prim) values[limit.GetString()] = VtValue(2048);
+            cli::applyRenderSettings(values, options);
+            cli::validate(options);
+            return options.textureSizeLimit;
+        };
+        const std::string flag = "--texture-size-limit";
+        Require(commandLine({}, false) == defaults[0].second, "The CLI's texture size limit does not start from the default");
+        Require(commandLine({}, true) == 2048, "The CLI does not take the authored texture size limit");
+        Require(commandLine({flag, "300"}, true) == 300, "The flag does not replace the authored texture size limit");
+        Require(commandLine({flag, "0"}, true) == 0, "The flag cannot turn the texture size limit off");
+        bool refused = false;
+        try {
+            commandLine({flag, "-1"}, false);
+        } catch (std::exception const &) {
+            refused = true;
+        }
+        Require(refused, "The CLI takes a negative texture size limit");
     } catch (std::exception const &error) {
         std::cerr << error.what() << '\n';
         return 1;
@@ -727,6 +1269,10 @@ int RunDefaultsDriftTests()
             same(blur, d::kMotionBlur, "motion blur");
         same(api.shutter.open == 0.0 && api.shutter.close == 0.0, true, "the API's shutter (closed)");
         same(cli.honorDoubleSided, hydra.honorDoubleSided, "honorDoubleSided");
+        for (bool preview : {hydra.previewEnabled, session.progressive.previewEnabled,
+                             prism::ProgressiveOptions{}.previewEnabled,
+                             descriptor(key::previewEnabled).UncheckedGet<bool>()})
+            same(preview, true, "preview enabled");
         same(cli.honorDoubleSided, api.honorDoubleSided, "honorDoubleSided");
         same(cli.defaultDome, d::kDefaultDome, "default dome (CLI)");
         same(plainScene.defaultDome, d::kDefaultDome, "default dome (API)");
@@ -739,6 +1285,11 @@ int RunDefaultsDriftTests()
                            api.pixelSampling == prism::PixelSampling::Center,
                            descriptor(key::pixelCenters).UncheckedGet<bool>()})
             same(value, centers, "pixel centres (PRISM_PIXEL_CENTERS)");
+        for (prism::PixelFilter value : {cli.pixelFilter, hydra.pixelFilter, api.pixelFilter})
+            same(value, environment.pixelFilter, "pixel filter (PRISM_PIXEL_FILTER)");
+        same(descriptor(key::pixelFilter).UncheckedGet<std::string>(),
+             std::string(prism::defaults::PixelFilterName(environment.pixelFilter)),
+             "pixel filter descriptor (PRISM_PIXEL_FILTER)");
         for (int value : {cli.subdivisionLevel, hydra.subdivisionLevel, scene.subdivisionLevel,
                           descriptor(key::subdivisionLevel).UncheckedGet<int>()})
             same(value, environment.subdivisionLevel, "subdivision level (PRISM_SUBDIVISION_LEVEL)");
@@ -765,6 +1316,28 @@ int RunDefaultsDriftTests()
              std::string(prism::CausticPassModeName(environment.causticPass)), "caustic pass descriptor (PRISM_CAUSTIC_PASS)");
         for (int value : {cli.gpuTextureBudgetMiB, hydra.gpuTextureBudgetMiB, api.gpuTextureBudgetMiB})
             same(value, environment.gpuTextureBudgetMiB, "GPU texture budget");
+        for (int value : {cli.textureSizeLimit, hydra.textureSizeLimit, api.textureSizeLimit,
+                          prism::EnvironmentDefaults().textureSizeLimit,
+                          descriptor(key::textureSizeLimit).UncheckedGet<int>()})
+            same(value, environment.textureSizeLimit, "texture size limit (PRISM_TEXTURE_SIZE_LIMIT)");
+        for (int value : {hydra.viewportTextureSizeLimit, descriptor(key::viewportTextureSizeLimit).UncheckedGet<int>()})
+            same(value, environment.viewportTextureSizeLimit,
+                 "viewport texture size limit (PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT)");
+        for (auto const &[name, value] : {std::pair("PRISM_TEXTURE_SIZE_LIMIT", environment.textureSizeLimit),
+                                          std::pair("PRISM_VIEWPORT_TEXTURE_SIZE_LIMIT",
+                                                    environment.viewportTextureSizeLimit)}) {
+            const char *set = std::getenv(name);
+            same(value, set ? std::atoi(set) : 0, std::string(name) + " is read");
+        }
+        for (int value : {cli.denoiseSettings.memoryBudgetMiB, hydra.denoiseSettings.memoryBudgetMiB,
+                          prism::DenoiseSettings{}.memoryBudgetMiB,
+                          descriptor(key::denoiseMemoryBudgetMiB).UncheckedGet<int>()})
+            same(value, environment.denoiseMemoryBudgetMiB, "denoiser memory (PRISM_DENOISE_MEMORY_BUDGET_MIB)");
+        if (const char *set = std::getenv("PRISM_DENOISE_MEMORY_BUDGET_MIB"))
+            same(environment.denoiseMemoryBudgetMiB, prism::defaults::ClampDenoiseMemoryBudgetMiB(std::atoll(set)),
+                 "PRISM_DENOISE_MEMORY_BUDGET_MIB is read");
+        else
+            same(environment.denoiseMemoryBudgetMiB, 1024, "denoiser memory without the variable");
         for (int value : {cli.gpuTexturePrecision, hydra.gpuTexturePrecision, api.gpuTexturePrecision})
             same(value, environment.gpuTexturePrecision, "GPU texture precision");
         prism::GpuTextureFilter cliFilter = prism::GpuTextureFilter::Hardware;
@@ -779,6 +1352,29 @@ int RunDefaultsDriftTests()
             same(value, environment.device, "device (PRISM_DEVICE)");
         same(descriptor(key::deviceType).UncheckedGet<std::string>(),
              std::string(prism::device::ToString(environment.device)), "device descriptor (PRISM_DEVICE)");
+        // CPU render threads: priority and reserved threads everywhere; the
+        // delegate's host thread priority, preview hold and scratch storage.
+        for (prism::CpuWorkerPriority value : {cli.cpuWorkerPriority, hydra.cpuWorkerPriority,
+                                               session.progressive.cpuWorkerPriority})
+            same(value, environment.cpuWorkerPriority, "CPU worker priority (PRISM_CPU_WORKER_PRIORITY)");
+        same(descriptor(key::cpuWorkerPriority).UncheckedGet<std::string>(),
+             std::string(prism::CpuWorkerPriorityName(environment.cpuWorkerPriority)), "CPU worker priority descriptor");
+        for (int value : {cli.cpuReservedThreads, hydra.cpuReservedThreads, session.progressive.cpuReservedThreads,
+                          descriptor(key::cpuReservedThreads).UncheckedGet<int>()})
+            same(value, environment.cpuReservedThreads, "CPU reserved threads (PRISM_CPU_RESERVED_THREADS)");
+        same(prism::SessionOptions::BuiltIn().progressive.cpuReservedThreads, d::kCpuReservedThreads,
+             "CPU reserved threads (API built-in default)");
+        same(hydra.previewHoldMs, environment.previewHoldMs, "preview hold (PRISM_PREVIEW_HOLD_MS)");
+        same(descriptor(key::previewHoldMs).UncheckedGet<int>(), std::max(0, environment.previewHoldMs),
+             "preview hold descriptor");
+        same(descriptor(key::hostThreadPriority).UncheckedGet<std::string>(),
+             std::string(prism::hydra::HostThreadPriorityName(prism::hydra::HostThreadPriorityFromEnvironment())),
+             "host thread priority descriptor (PRISM_HYDRA_HOST_THREAD_PRIORITY)");
+        // Interactive hosts (the delegate's default) keep the pass storage unless
+        // the variable turns it off; the API keeps it only when the variable asks.
+        for (bool value : {hydra.keepPassScratch, descriptor(key::keepPassScratch).UncheckedGet<bool>()})
+            same(value, environment.keepPassScratch != 0, "keep pass scratch (PRISM_KEEP_PASS_SCRATCH)");
+        same(session.progressive.keepPassScratch, environment.keepPassScratch == 1, "keep pass scratch (API)");
         same(cli.sssFallback, hydra.sssFallback, "SSS fallback");
         same(cli.materialxRepairs, hydra.materialxRepairs, "MaterialX repairs");
         same(cli.untaggedColors, hydra.untaggedColors, "untagged colours");
@@ -828,6 +1424,17 @@ int RunDefaultsDriftTests()
             same(prism::ParseBvhQuality(d::kBvhQuality, &builtIn), true, "BVH quality default parses");
             same(prism::SceneOptions::BuiltIn().bvhQuality, builtIn, "BVH quality (built-in scene options)");
             if (!std::getenv("PRISM_BVH_QUALITY")) same(environment.bvhQuality, builtIn, "BVH quality");
+        }
+        // The curve acceleration: equal everywhere, the variable's value when it is set, else balanced.
+        {
+            for (prism::CurveAcceleration value : {cli.curveAcceleration, hydra.curveAcceleration, scene.curveAcceleration})
+                same(value, environment.curveAcceleration, "curve acceleration (PRISM_CURVE_ACCELERATION)");
+            same(descriptor(key::curveAcceleration).UncheckedGet<std::string>(),
+                 std::string(prism::CurveAccelerationName(environment.curveAcceleration)), "curve acceleration descriptor");
+            prism::CurveAcceleration builtIn;
+            same(prism::ParseCurveAcceleration(d::kCurveAcceleration, &builtIn), true, "curve acceleration default parses");
+            same(prism::SceneOptions::BuiltIn().curveAcceleration, builtIn, "curve acceleration (built-in scene options)");
+            if (!std::getenv("PRISM_CURVE_ACCELERATION")) same(environment.curveAcceleration, builtIn, "curve acceleration");
         }
         if (!std::getenv("PRISM_DF_TABLE_FILTER"))
             same(environment.dfTableSdkFilter, d::kDfTableSdkFilter, "BSDF data table filter");
@@ -941,10 +1548,15 @@ int RunDefaultsDriftTests()
                  "C++ session without the environment: device");
             same(isolatedSession.options().settings.pixelSampling, prism::PixelSampling::Random,
                  "C++ session without the environment: pixel sampling");
+            same(std::string(prism::defaults::PixelFilterName(isolatedSession.options().settings.pixelFilter)),
+                 std::string(d::kPixelFilter), "C++ session without the environment: pixel filter");
             same(isolatedSession.options().settings.gpuTextureBudgetMiB, d::kGpuTextureBudgetMiB,
                  "C++ session without the environment: GPU texture budget");
         }
         if (!std::getenv("PRISM_PIXEL_CENTERS")) same(centers, d::kPixelCenters, "pixel centres");
+        if (!std::getenv("PRISM_PIXEL_FILTER"))
+            same(std::string(prism::defaults::PixelFilterName(environment.pixelFilter)), std::string(d::kPixelFilter),
+                 "pixel filter");
         if (!std::getenv("PRISM_SUBDIVISION_LEVEL"))
             same(environment.subdivisionLevel, d::kSubdivisionLevel, "subdivision level");
         if (!std::getenv("PRISM_GPU_TEXTURE_PRECISION"))

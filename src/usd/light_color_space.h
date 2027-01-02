@@ -6,7 +6,7 @@
 // colorSpace metadata, else with UsdColorSpaceAPI on the prim or an ancestor
 // (UsdColorSpaceAPI::ComputeColorSpaceName); material and display colours
 // follow the same rule. The Hydra delegate's light data sources carry no
-// such metadata, so the standalone loader and hdPrism's API schema adapter
+// such metadata, so the standalone loader and hdPrismImaging's API schema adapter
 // read the tags from the UsdPrim the same way (this header), and publish them
 // for the delegate as the prim data source `prismLightColorSpaces`
 // (src/hydra/light_color_space_adapter.cpp). A tag the colour management

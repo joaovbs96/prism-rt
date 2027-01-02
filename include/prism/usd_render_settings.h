@@ -100,9 +100,11 @@ struct ResolvedRenderSettings {
     std::optional<int> adaptiveMinSamples;               // prism:sampling:adaptiveMinSamples
     std::optional<double> timeLimitSeconds;              // prism:sampling:timeLimitSeconds
     std::optional<bool> pixelCenters;                    // prism:sampling:pixelCenters
+    std::optional<PixelFilter> pixelFilter;              // prism:sampling:pixelFilter
     std::optional<int> sobolGroups;                      // prism:sampling:sobolGroups (at least 4 applied)
     std::optional<int> maxDepth;                         // prism:paths:maxDepth
     std::optional<int> rouletteDepth;                    // prism:paths:rouletteDepth
+    std::optional<int> maxVolumeDepth;                   // prism:paths:maxVolumeDepth
     std::optional<float> neeMinProbability;              // prism:paths:neeMinProbability
     std::optional<int> neeFromDepth;                     // prism:paths:neeFromDepth
     std::optional<std::string> lightSelection;           // prism:paths:lightSelection: all, spatial, power
@@ -127,6 +129,9 @@ struct ResolvedRenderSettings {
     std::optional<bool> denoise;                         // prism:denoise:enabled: the colour is denoised
     std::optional<DenoiseQuality> denoiseQuality;        // prism:denoise:quality
     std::optional<bool> denoisePrefilter;                // prism:denoise:prefilter
+    std::optional<int> denoiseMemoryBudgetMiB;           // prism:denoise:memoryBudgetMiB
+    std::optional<CpuWorkerPriority> cpuWorkerPriority;  // prism:device:cpuWorkerPriority
+    std::optional<int> cpuReservedThreads;               // prism:device:cpuReservedThreads
 
     // Scene: SceneOptions.
     std::optional<int> subdivisionLevel;                 // prism:geometry:subdivisionLevel
@@ -156,6 +161,7 @@ struct ResolvedRenderSettings {
     std::optional<BackdropShape> backdropShape;          // prism:geometry:backdropShape
     std::optional<UpAxis> backdropUpAxis;                // prism:geometry:backdropUpAxis
     std::optional<double> backdropAzimuth;               // prism:geometry:backdropAzimuth
+    std::optional<BackdropLightBounce> backdropLightBounce;  // prism:geometry:backdropLightBounce
 
     // Authored cache policy settings, which a scene cannot set (the cache
     // policy is the host's; docs/caches.md): ignored.
@@ -163,6 +169,13 @@ struct ResolvedRenderSettings {
     // Unsupported products and vars, and attributes no setting uses (old
     // names); with ResolveRenderSettingsOptions::strict the latter throw instead.
     std::vector<std::string> warnings;
+
+    // Scene: SceneOptions (last: the fields above keep their offsets).
+    std::optional<double> defaultCurveWidth;             // prism:geometry:defaultCurveWidth
+    std::optional<CurveAcceleration> curveAcceleration;  // prism:geometry:curveAcceleration
+
+    // Session: RenderSettings.
+    std::optional<int> textureSizeLimit;                 // prism:materials:textureSizeLimit
 
     // Writes the set fields into the options. RendererOptions: colour
     // (renderingColorSpace when authored), materials and cacheEnabled.
@@ -173,8 +186,8 @@ struct ResolvedRenderSettings {
     // (denoise true: the colour is the denoised colour, with denoiseQuality
     // and denoisePrefilter) and the view's resolution, data window, pixel
     // aspect ratio and conform policy (not its camera: load it with
-    // LoadCamera(stage, view.camera)). BackdropOptions: shape, up axis and
-    // azimuth (style too, but backdrop None means no backdrop at all).
+    // LoadCamera(stage, view.camera)). BackdropOptions: shape, up axis, azimuth
+    // and light bounce (style too, but backdrop None means no backdrop at all).
     // LoadOptions (prism/usd.h): the purposes, and with the view's
     // disableMotionBlur no motion (a closed shutter, no camera shutters).
     PRISM_USD_API void ApplyTo(RendererOptions& options) const;

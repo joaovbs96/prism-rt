@@ -59,8 +59,10 @@ GpuMotion::GpuMotion(SceneManager& scene, GpuSceneData const& data, std::shared_
         prism::motion::MovingPlacement const& moving = m_layer->moving.at(id);
         GpuPrototype const& prototype = data.prototypes[instances[found->second].info.x];
         const bool spheres = prototype.info.x == kProtoSpheres;
-        if (!moving.transform.empty()) m_instances.push_back({found->second, id, !spheres});
-        if (moving.deformed && moving.deformed->steps > 0) {
+        if (!moving.transform.empty())
+            m_instances.push_back({found->second, id, prototype.info.x == kProtoTriangles});
+        // Curves render their frame-time shape (no deformed steps).
+        if (moving.deformed && moving.deformed->steps > 0 && prototype.info.x != kProtoCurves) {
             const uint32_t index = instances[found->second].info.x;
             if (std::none_of(m_deforming.begin(), m_deforming.end(),
                              [&](DeformingPrototype const& d) { return d.prototype == index; }) &&

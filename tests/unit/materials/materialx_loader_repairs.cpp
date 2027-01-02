@@ -8,11 +8,13 @@
 
 #include "material/materialx/loader.h"
 #include <MaterialXCore/Node.h>
+#include <MaterialXCore/Util.h>
 #include <MaterialXFormat/Util.h>
 #include <MaterialXFormat/XmlIo.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -20,6 +22,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -220,7 +223,31 @@ struct Case {
     // The document has the repaired form.
     std::function<bool(const MaterialX::DocumentPtr&)> repaired;
     Options options;
+    // The MaterialX version whose libraries have the repaired form
+    // themselves, or empty: from it on, the form is there without the repair,
+    // and the repair changes nothing.
+    std::string fixedIn = {};
 };
+
+// The linked MaterialX is older than `version` ("1.39.6").
+bool MaterialXOlderThan(const std::string& version)
+{
+    int major = 0, minor = 0, patch = 0;
+    std::sscanf(version.c_str(), "%d.%d.%d", &major, &minor, &patch);
+    const auto [linkedMajor, linkedMinor, linkedPatch] = MaterialX::getVersionIntegers();
+    return std::tuple(linkedMajor, linkedMinor, linkedPatch) < std::tuple(major, minor, patch);
+}
+
+// A volume material over the VDF node `vdf`, and the VDF V0.
+std::string VolumeOf(const std::string& vdf)
+{
+    return "  <anisotropic_vdf name=\"V0\" type=\"VDF\">\n" + Input("anisotropy", "float", "0.5") +
+           "  </anisotropic_vdf>\n"
+           "  <volume name=\"V\" type=\"volumeshader\">\n"
+           "    <input name=\"vdf\" type=\"VDF\" nodename=\"" + vdf + "\" />\n  </volume>\n"
+           "  <volumematerial name=\"VM\" type=\"material\">\n"
+           "    <input name=\"volumeshader\" type=\"volumeshader\" nodename=\"V\" />\n  </volumematerial>\n";
+}
 
 std::vector<Case> Cases()
 {
@@ -247,6 +274,33 @@ std::vector<Case> Cases()
              auto out = doc->getNodeGraph("G2")->getOutput("out");
              return doc->getNodeGraph("G1")->getNode("N") && out && out->getNodeName() != "N" &&
                  doc->getNodeGraph("G2")->getNode(out->getNodeName());
+         }},
+        // One new name is taken; an identifier and a node with one output
+        // keep their names, and a graph's input follows a top-level node.
+        {"multi-output-node-names",
+         "  <separate2 name=\"_Tex\" type=\"multioutput\" />\n"
+         "  <separate2 name=\"2nd\" type=\"multioutput\" />\n"
+         "  <separate2 name=\"color\" type=\"multioutput\" />\n"
+         "  <constant name=\"n_Tex\" type=\"float\" />\n"
+         "  <constant name=\"_one\" type=\"float\" />\n"
+         "  <output name=\"o\" type=\"float\" nodename=\"_Tex\" output=\"outy\" />\n"
+         "  <nodegraph name=\"G\">\n"
+         "    <input name=\"x\" type=\"float\" nodename=\"2nd\" output=\"outx\" />\n"
+         "    <separate2 name=\"_Graph\" type=\"multioutput\" />\n"
+         "    <add name=\"_sum\" type=\"float\">\n"
+         "      <input name=\"in1\" type=\"float\" nodename=\"_Graph\" output=\"outx\" />\n"
+         "    </add>\n"
+         "    <output name=\"out\" type=\"float\" nodename=\"_sum\" />\n"
+         "  </nodegraph>\n",
+         [](auto const& doc) {
+             auto graph = doc->getNodeGraph("G");
+             require(doc->getNode("color") && doc->getNode("n_Tex")->getCategory() == "constant" &&
+                         doc->getNode("_one") && graph->getNode("_sum") &&
+                         graph->getOutput("out")->getNodeName() == "_sum",
+                     "multi-output-node-names renamed a node the generator can use");
+             return doc->getOutput("o")->getNodeName() == "n_Tex_" && doc->getNode("n_Tex_") &&
+                 graph->getInput("x")->getNodeName() == "n2nd" && doc->getNode("n2nd") &&
+                 graph->getNode("_sum")->getInput("in1")->getNodeName() == "n_Graph" && graph->getNode("n_Graph");
          }},
         {"one-output-color-transform",
          "  <triplanarprojection name=\"T\" type=\"color3\">\n"
@@ -329,6 +383,11 @@ std::vector<Case> Cases()
          }},
         {"thin-walled", Shader("open_pbr_surface", Input("geometry_thin_walled", "boolean", "true")),
          [](auto const& doc) { return bool(doc->getNode("M")->getInput("backsurfaceshader")); }},
+        {"gltf-pbr-unit-ior-specular", Shader("gltf_pbr", Input("ior", "float", "1")),
+         [](auto const& doc) {
+             auto specular = doc->getNode("S")->getInput("specular");
+             return specular && specular->getValueString() == "0";
+         }},
         {"gltf-pbr-volume",
          Shader("gltf_pbr", Input("roughness", "float", "0") + Input("transmission", "float", "1") +
                                 Input("thickness", "float", "1") + Input("attenuation_distance", "float", "1") +
@@ -394,7 +453,9 @@ std::vector<Case> Cases()
              auto fg = Upstream(mix, "fg"), bg = Upstream(mix, "bg"), weight = Upstream(mix, "mix");
              return fg && bg && weight && fg->getName() == "subsurface_thin_walled_transmission_bsdf" &&
                     bg->getName() == "subsurface_thin_walled_reflection_bsdf" && weight->getCategory() == "add";
-         }},
+         },
+         {},
+         "1.39.6"},
         {"oren-nayar-energy",
          "  <oren_nayar_diffuse_bsdf name=\"On\" type=\"BSDF\">\n" + Input("roughness", "float", "1") +
              Input("energy_compensation", "boolean", "true") + "  </oren_nayar_diffuse_bsdf>\n",
@@ -453,6 +514,38 @@ std::vector<Case> Cases()
                     (uv ? uv->getInput("value")->getValueString() : v->getInput("in")->getValueString()) ==
                         "0.2, 0.8";
          }},
+        // A surface over a hair BSDF keeps the hair slot: prism_hair_surface.
+        {"hair-slot",
+         "  <chiang_hair_bsdf name=\"H\" type=\"BSDF\" />\n"
+         "  <surface name=\"S\" type=\"surfaceshader\">\n"
+         "    <input name=\"bsdf\" type=\"BSDF\" nodename=\"H\" />\n  </surface>\n",
+         [](auto const& doc) {
+             auto s = doc->getNode("S");
+             return s->getCategory() == "prism_hair_surface" && s->getNodeDefString() == "ND_prism_hair_surface" &&
+                    doc->getNodeDef("ND_prism_hair_surface");
+         }},
+        // The hair BSDF remaps its cuticle angle to radians: prism_chiang_hair_bsdf.
+        {"hair-cuticle-angle",
+         "  <chiang_hair_bsdf name=\"H\" type=\"BSDF\">\n" + Input("cuticle_angle", "float", "0.6") +
+             "  </chiang_hair_bsdf>\n",
+         [](auto const& doc) {
+             auto h = doc->getNode("H");
+             auto def = doc->getNodeDef("ND_prism_chiang_hair_bsdf");
+             return h->getCategory() == "prism_chiang_hair_bsdf" && def && def->getInput("roughness_TRT") &&
+                    h->getInput("cuticle_angle")->getValueString() == "0.6";
+         }},
+        // The volume and its material become a surface pair that generates MDL.
+        {"volume-shader", VolumeOf("V0"),
+         [](auto const& doc) {
+             return doc->getNode("V")->getCategory() == "prism_volume" && doc->getNodeDef("ND_prism_volume") &&
+                    doc->getNode("VM")->getCategory() == "surfacematerial" && doc->getNode("VM")->getInput("surfaceshader");
+         }},
+        // A weighted VDF weighs both coefficients.
+        {"volume-vdf-multiply",
+         VolumeOf("W") + "  <multiply name=\"W\" type=\"VDF\">\n"
+                         "    <input name=\"in1\" type=\"VDF\" nodename=\"V0\" />\n" +
+             Input("in2", "float", "2") + "  </multiply>\n",
+         [](auto const& doc) { return doc->getNode("W")->getCategory() == "prism_multiply_vdf_float"; }},
         // The library's open_pbr_surface layers its reflection, a mix of two
         // lobes, over its substrate.
         {"old-mdl-layers-over-mixes", Shader("open_pbr_surface", ""),
@@ -570,6 +663,16 @@ void Repairs()
             without.set("layer-split", false);
             without.set("rough-dielectric-reflection", false);
             without.set("specular-layering", false);
+        }
+        if (!c.fixedIn.empty() && !MaterialXOlderThan(c.fixedIn)) {
+            MaterialXRepairs with = all;
+            with.set(c.repair, true);
+            auto off = Load(c.repair, c.body, c.options, &without);
+            require(c.repaired(off), c.repair + ": MaterialX " + MaterialX::getVersionString() +
+                                         " lacks the form its libraries have since " + c.fixedIn);
+            require(Text(Load(c.repair, c.body, c.options, &with)) == Text(off),
+                    c.repair + ": changes the document although MaterialX " + c.fixedIn + " has its form");
+            continue;
         }
         MaterialXRepairs alone = MaterialXRepairs::None();
         alone.set(c.repair, true);
@@ -937,9 +1040,61 @@ void GltfUnitIorRule()
             "gltf_pbr unit IOR: a thin wall unchanged");
     require(!edited("gltf_unit_ior_opaque", Input("thickness", "float", "1") + Input("ior", "float", "1")),
             "gltf_pbr unit IOR: an opaque surface unchanged");
-    require(!edited("gltf_unit_ior_coupled",
-                    Input("transmission", "float", "1") + Input("thickness", "float", "1") + Input("ior", "float", "1")),
+    require(!edited("gltf_unit_ior_coupled", Input("transmission", "float", "1") + Input("thickness", "float", "1") +
+                                                 Input("ior", "float", "1") + Input("specular", "float", "1")),
             "gltf_pbr unit IOR: coupled glass (specular 1) unchanged");
+    // Without a specular input, IOR 1 has specular 0 (gltf-pbr-unit-ior-specular).
+    require(edited("gltf_unit_ior_no_specular",
+                   Input("transmission", "float", "1") + Input("thickness", "float", "1") + Input("ior", "float", "1")),
+            "gltf_pbr unit IOR: solid glass of IOR 1 without a specular input");
+}
+// gltf-pbr-unit-ior-specular gives specular 0 to gltf_pbr of a constant IOR of
+// at most 1 without a specular input, right after its ior input (as the glTF
+// loader wrote it); an IOR above 1, a connected IOR and an authored specular
+// stay as they are.
+void GltfUnitIorSpecularRule()
+{
+    const std::string image = "  <image name=\"Tex\" type=\"float\">\n" + Input("file", "filename", "t.png") +
+                              "  </image>\n";
+    auto specular = [](const std::string& name, const std::string& body) {
+        auto input = Load(name, body, Options{}, nullptr)->getNode("S")->getInput("specular");
+        return input ? (input->hasNodeName() ? std::string("connected") : input->getValueString()) : std::string();
+    };
+    const std::string base = Input("base_color", "color3", "0.8, 0.2, 0.1") + Input("roughness", "float", "0.4");
+    require(specular("gltf_ior_1", Shader("gltf_pbr", base + Input("ior", "float", "1"))) == "0",
+            "gltf_pbr IOR 1 specular: IOR 1 without specular gets specular 0");
+    require(specular("gltf_ior_below_1", Shader("gltf_pbr", base + Input("ior", "float", "0.9"))) == "0",
+            "gltf_pbr IOR 1 specular: an IOR below 1 gets specular 0");
+    require(specular("gltf_ior_1_5", Shader("gltf_pbr", base + Input("ior", "float", "1.5"))).empty(),
+            "gltf_pbr IOR 1 specular: IOR 1.5 unchanged");
+    require(specular("gltf_ior_default", Shader("gltf_pbr", base)).empty(),
+            "gltf_pbr IOR 1 specular: the default IOR unchanged");
+    require(specular("gltf_ior_1_specular", Shader("gltf_pbr", base + Input("ior", "float", "1") +
+                                                                  Input("specular", "float", "0.5"))) == "0.5",
+            "gltf_pbr IOR 1 specular: an authored specular is kept");
+    require(specular("gltf_ior_1_specular_map",
+                     image + Shader("gltf_pbr", base + Input("ior", "float", "1") +
+                                                    "    <input name=\"specular\" type=\"float\" nodename=\"Tex\" />\n")) ==
+                "connected",
+            "gltf_pbr IOR 1 specular: a connected specular is kept");
+    require(specular("gltf_ior_connected",
+                     image + Shader("gltf_pbr", base + "    <input name=\"ior\" type=\"float\" nodename=\"Tex\" />\n"))
+                .empty(),
+            "gltf_pbr IOR 1 specular: a connected IOR unchanged");
+    // The input order of the glTF loader's documents: specular right after ior.
+    auto doc = Load("gltf_ior_order", Shader("gltf_pbr", base + Input("ior", "float", "1") +
+                                                             Input("transmission", "float", "0.5")),
+                    Options{}, nullptr);
+    auto node = doc->getNode("S");
+    require(node->getChildIndex("specular") == node->getChildIndex("ior") + 1,
+            "gltf_pbr IOR 1 specular: specular follows ior");
+    // Disabled, the document keeps no specular input.
+    MaterialXRepairs without;
+    without.set("gltf-pbr-unit-ior-specular", false);
+    require(!Load("gltf_ior_1_off", Shader("gltf_pbr", base + Input("ior", "float", "1")), Options{}, &without)
+                 ->getNode("S")
+                 ->getInput("specular"),
+            "gltf_pbr IOR 1 specular: written although disabled");
 }
 } // namespace
 
@@ -967,6 +1122,7 @@ int main()
         LayersOverVdfBases();
         DispersionRule();
         GltfUnitIorRule();
+        GltfUnitIorSpecularRule();
         std::cout << "materialx_loader_repairs passed\n";
         return 0;
 #endif

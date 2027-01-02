@@ -1,0 +1,113 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# Concave polygon faces over a coloured background: a filled notch hides the background. Each face
+# starts at a corner whose fan leaves the outline. The arrow is mirrored, the star leftHanded, and
+# the lower of the two darts is a material subset.
+def Xform "World"
+{
+    def Mesh "L"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [6]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 5]
+        point3f[] points = [(1, -1, 0), (1, 0, 0), (0, 0, 0), (0, 1, 0), (-1, 1, 0), (-1, -1, 0)]
+        color3f[] primvars:displayColor = [(0.9, 0.1, 0.1), (0.9, 0.8, 0.1), (0.1, 0.8, 0.2), (0.9, 0.4, 0.8), (0.2, 0.2, 0.9), (0.9, 0.9, 0.9)] (interpolation = "faceVarying")
+        double3 xformOp:translate = (-1.2, 1.2, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "Arrow"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [7]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6]
+        point3f[] points = [(-1, -0.35, 0), (0, -0.35, 0), (0, -1, 0), (1, 0, 0), (0, 1, 0), (0, 0.35, 0), (-1, 0.35, 0)]
+        color3f[] primvars:displayColor = [(0.9, 0.1, 0.1), (0.9, 0.8, 0.1), (0.1, 0.8, 0.2), (0.9, 0.4, 0.8), (0.2, 0.2, 0.9), (0.9, 0.9, 0.9), (0.9, 0.1, 0.1)] (interpolation = "faceVarying")
+        double3 xformOp:translate = (1.2, 1.2, 0)
+        float3 xformOp:scale = (-1, 1, 1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Mesh "Star"
+    {
+        uniform token subdivisionScheme = "none"
+        uniform token orientation = "leftHanded"
+        int[] faceVertexCounts = [10]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        point3f[] points = [(0.9511, 0.309, 0), (0.3994, -0.1298, 0), (0.5878, -0.809, 0), (-7.715e-17, -0.42, 0), (-0.5878, -0.809, 0), (-0.3994, -0.1298, 0), (-0.9511, 0.309, 0), (-0.2469, 0.3398, 0), (6.123e-17, 1, 0), (0.2469, 0.3398, 0)]
+        color3f[] primvars:displayColor = [(0.9, 0.1, 0.1), (0.9, 0.8, 0.1), (0.1, 0.8, 0.2), (0.9, 0.4, 0.8), (0.2, 0.2, 0.9), (0.9, 0.9, 0.9), (0.9, 0.1, 0.1), (0.9, 0.8, 0.1), (0.1, 0.8, 0.2), (0.9, 0.4, 0.8)] (interpolation = "faceVarying")
+        double3 xformOp:translate = (-1.2, -1.2, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "Darts" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7]
+        point3f[] points = [(-1, 0.1, 0), (0, 0.55, 0), (1, 0.1, 0), (0, 1, 0), (-1, -1.4, 0), (0, -0.95, 0), (1, -1.4, 0), (0, -0.5, 0)]
+        double3 xformOp:translate = (1.2, -0.9, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/Red>
+        uniform token subsetFamily:materialBind:familyType = "nonOverlapping"
+
+        def GeomSubset "Lower" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [1]
+            rel material:binding = </World/Looks/Green>
+        }
+    }
+
+    def DomeLight "Sky"
+    {
+        color3f inputs:color = (0.1, 0.45, 0.8)
+    }
+
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.1, 1000)
+        float focalLength = 50
+        float horizontalAperture = 24
+        float verticalAperture = 24
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Red"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Red/S.outputs:out>
+
+            def Shader "S"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.7, 0.05, 0.05)
+                token outputs:out
+            }
+        }
+
+        def Material "Green"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Green/S.outputs:out>
+
+            def Shader "S"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.05, 0.6, 0.1)
+                token outputs:out
+            }
+        }
+    }
+}

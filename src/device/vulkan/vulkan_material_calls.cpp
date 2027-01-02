@@ -4,17 +4,21 @@
 #include "vulkan_cost_profile.h"
 #include "shared_compiles.h"
 
+#include "device/gpu/acceleration_budget.h"
 #include "device/gpu/gpu_device.h"
 #include "device/gpu/program_set_code.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/kernel_features.h"
+#include "device/gpu/shader_pack.h"
 #include "device/gpu/shader_sources.h"
 #include "device/gpu/shader_failure.h"
 #include "material/program/program_producers.h"
 #include "material/program/texcoord_sets.h"
+#include "core/exit_guard.h"
 #include "core/load_profile.h"
 #include "core/progress.h"
 #include "core/numeric_locale.h"
+#include "core/utf8_path.h"
 
 #include <tbb/parallel_for.h>
 #include <tbb/task_arena.h>
@@ -140,17 +144,18 @@ std::string PartDefine(MaterialCallPart part)
     }
 }
 
-// The second light sample's payload words (kFeatureFusedLights).
-std::string FusedLightsDefine(bool fused)
+// What a callable takes from the raygen shader's features: the second light
+// sample's payload words, the reference texture filter, which only scenes that
+// use it carry, and a finest level in its texture lookups, where the device's
+// sampler takes one.
+std::string CallableFeatureDefines(uint32_t kernelFeatures)
 {
-    return fused ? "#define PRISM_FUSED_LIGHTS 1\n" : "";
-}
-
-// Callables carry the reference texture filter only for scenes that use it
-// (kFeatureReferenceTextures), as the raygen shader does.
-std::string ReferenceTexturesDefine(bool reference)
-{
-    return reference ? "" : "#define PRISM_FEATURE_REFERENCE_TEXTURES 0\n";
+    std::string defines;
+    if ((kernelFeatures & gpu::kFeatureFusedLights) != 0u) defines += "#define PRISM_FUSED_LIGHTS 1\n";
+    if ((kernelFeatures & gpu::kFeatureReferenceTextures) == 0u)
+        defines += "#define PRISM_FEATURE_REFERENCE_TEXTURES 0\n";
+    if ((kernelFeatures & gpu::kFeatureMinLevel) == 0u) defines += "#define PRISM_FEATURE_MIN_LEVEL 0\n";
+    return defines;
 }
 
 // A callable builds the state of its own program: it fills the texture
@@ -196,7 +201,7 @@ bool RaygenSource(ReorderMode reorder, uint32_t programs, bool varyingEmitters, 
     // The cost profile (vulkan_cost_profile.h) is the raygen shader's: the callables
     // never contain it, and their time is seen from here.
     if (!gpu::AssembleShader("gpu/kernel.hlsl", {"gpu/vulkan"}, std::string(), source, error,
-                             CostProfileActive()))
+                             CostProfileActive(), (kernelFeatures & gpu::kFeatureVolumes) != 0u))
         return false;
     *source = defines + *source;
     return true;
@@ -241,17 +246,16 @@ std::vector<uint32_t> CallableSlots(std::vector<std::string> const& sources)
     return slots;
 }
 
-bool ProgramCallableSource(gpu::MdlProgramCode const& program, MaterialCallPart part, bool fusedLights,
-                           std::string* source, std::string* error, bool referenceTextures)
+bool ProgramCallableSource(gpu::MdlProgramCode const& program, MaterialCallPart part, uint32_t kernelFeatures,
+                           std::string* source, std::string* error)
 {
     if (!gpu::AssembleShader("gpu/vulkan/material_callable.hlsl", {"gpu/vulkan"}, program.code, source, error))
         return false;
     *source = std::format("// MDL program {} {}\n", program.digest.substr(0, 12), PartName(part)) +
         ShaderSaltDefine() + "#define PRISM_MDL_PROGRAM_TABLES 1\n" + PartDefine(part) +
-        FusedLightsDefine(fusedLights) + ReferenceTexturesDefine(referenceTextures) +
-        TextureSpacesDefine(program.textureSpaces) + *source;
-    if (const char* dir = std::getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
-        std::ofstream(std::filesystem::path(dir) /
+        CallableFeatureDefines(kernelFeatures) + TextureSpacesDefine(program.textureSpaces) + *source;
+    if (const char* dir = Utf8Getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
+        std::ofstream(Utf8Path(dir) /
                           std::format("program_{}_{}.hlsl", program.digest.substr(0, 12), PartName(part)),
                       std::ios::binary)
             << *source;
@@ -262,8 +266,6 @@ bool MaterialCallSources(gpu::MdlShaderCode const& code, ReorderMode reorder, st
                          std::string* error, bool trim, std::vector<ProgramForm>* forms,
                          std::vector<uint32_t>* programOf)
 {
-    const bool fusedLights = (code.kernelFeatures & gpu::kFeatureFusedLights) != 0u;
-    const bool referenceTextures = (code.kernelFeatures & gpu::kFeatureReferenceTextures) != 0u;
     sources->assign(1, std::string());
     if (forms) forms->assign(1, ProgramForm::HlslSource);
     if (programOf) programOf->assign(1, ~0u);
@@ -277,8 +279,7 @@ bool MaterialCallSources(gpu::MdlShaderCode const& code, ReorderMode reorder, st
                 sources->emplace_back();
                 if (forms) forms->push_back(code.programs[p]->form);
                 if (programOf) programOf->push_back(p);
-                if (!ProgramCallableSource(*code.programs[p], part, fusedLights, &sources->back(), error,
-                                           referenceTextures))
+                if (!ProgramCallableSource(*code.programs[p], part, code.kernelFeatures, &sources->back(), error))
                     return false;
             }
         return true;
@@ -314,13 +315,12 @@ bool MaterialCallSources(gpu::MdlShaderCode const& code, ReorderMode reorder, st
         if (!gpu::AssembleShader("gpu/vulkan/material_callable.hlsl", {"gpu/vulkan"}, mdl, &assembled, error))
             return false;
         for (MaterialCallPart part : ProgramParts(programBytes)) {
-            sources->push_back(salt + PartDefine(part) + FusedLightsDefine(fusedLights) +
-                               ReferenceTexturesDefine(referenceTextures) + TextureSpacesDefine(code.textureSpaces) +
-                               assembled);
+            sources->push_back(salt + PartDefine(part) + CallableFeatureDefines(code.kernelFeatures) +
+                               TextureSpacesDefine(code.textureSpaces) + assembled);
             if (forms) forms->push_back(ProgramForm::HlslSource);
             if (programOf) programOf->push_back(p);
-            if (const char* dir = std::getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
-                std::ofstream(std::filesystem::path(dir) / std::format("callable{}_{}.hlsl", p, PartName(part)),
+            if (const char* dir = Utf8Getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
+                std::ofstream(Utf8Path(dir) / std::format("callable{}_{}.hlsl", p, PartName(part)),
                               std::ios::binary)
                     << sources->back();
         }
@@ -351,6 +351,21 @@ std::string FenceTimeoutError()
     return std::format("the GPU did not finish a submission within {:g} s (PRISM_GPU_TIMEOUT_SECONDS); "
                        "the device is not used again",
                        FenceTimeoutSeconds());
+}
+
+std::string DeviceLostError()
+{
+    return "the Vulkan device was lost earlier (device lost) and is not used again";
+}
+
+std::string DeviceLostAdvice()
+{
+    return "the GPU device was lost (VK_ERROR_DEVICE_LOST). The likely causes: the GPU ran out of memory (the "
+           "driver paged the scene out and could not keep a submission resident), or a submission ran past the "
+           "driver's timeout (on Windows a TDR: look for nvlddmkm or Display events in Event Viewer > Windows "
+           "Logs > System). The device is not used again: scenes render on the CPU, or fail if the Vulkan device "
+           "was requested. To keep the GPU, lower the texture budget (--gpu-texture-budget-mib), close other "
+           "programs that use the GPU, or render with --device cpu";
 }
 
 // PRISM_VULKAN_SHADER_SALT=<n> changes every module's code, so DXC and the
@@ -649,7 +664,9 @@ void MaterialCallShaders::predictRaygen(std::vector<std::string> sources)
         if (prism::load_profile::Enabled())
             prism::load_profile::Mark("vulkan.raygen_prediction",
                                       std::format("start={} key={}", index, keys[i].substr(0, 12)));
-        auto job = std::async(std::launch::async, [this, source = std::move(sources[i]), cancel, index] {
+        auto job = std::async(std::launch::async, [this, source = std::move(sources[i]), cancel, index,
+                                                   work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+            const exit_guard::Work running = std::move(work);
             prism::progress::Bind progressBinding(m_progress);
             prism::logging::Bind logBinding(m_logger ? m_logger : &prism::logging::Default());
 #ifdef _WIN32
@@ -687,7 +704,8 @@ void MaterialCallShaders::prefetch(std::string source, ProgramForm form)
     m_queueReady.notify_one();
 }
 
-std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warmRaygen(std::string source)
+std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warmRaygen(std::string source,
+                                                                                       bool lightAovs)
 {
     if (!m_libraries) return {};
     std::lock_guard lock(m_requestMutex);
@@ -696,11 +714,16 @@ std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warm
         return request.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     });
     // No progress binding: the compile runs while the device renders, and
-    // its line stays on the render. The destructor waits for it.
-    auto result = std::async(std::launch::async, [this, source = std::move(source),
-                                                  log = &prism::logging::Current()] {
+    // its line stays on the render, unless passes wait for it (the light
+    // AOVs). The destructor waits for it.
+    auto result = std::async(std::launch::async, [this, source = std::move(source), lightAovs,
+                                                  log = &prism::logging::Current(),
+                                                  work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+        const exit_guard::Work running = std::move(work);
         prism::logging::Bind logBinding(log);
-        return request(source, true, ProgramForm::HlslSource, &m_cancel);
+        prism::progress::Scope phase(lightAovs ? m_progress : nullptr, Phase::Kernel);
+        if (lightAovs && m_progress) m_progress->SetDetail(Phase::Kernel, "light AOV shader");
+        return request(source, true, ProgramForm::HlslSource, m_cancel.flag());
     }).share();
     m_requests.push_back(result);
     return result;
@@ -722,6 +745,9 @@ void MaterialCallShaders::prefetchWorker()
             m_queue.pop_front();
             ++m_busy;
         }
+        // The exit of a host waits for a compile, and none begins after it (core/exit_guard.h).
+        const exit_guard::Work work(exit_guard::Hosted());
+        if (exit_guard::HostExiting()) return;
         {
             // A compile for a scene that is still loading: reported with the
             // kernel phase, which the material phase outranks meanwhile.
@@ -740,7 +766,7 @@ std::shared_ptr<const ShaderBuild> MaterialCallShaders::shader(std::string const
                                                                ProgramForm form)
 {
     // Without libraries nothing reaches the driver here, and DXC stops when cancelled.
-    if (!m_libraries) return request(source, raygen, form, &m_cancel);
+    if (!m_libraries) return request(source, raygen, form, m_cancel.flag());
     auto cancelled = [] {
         auto built = std::make_shared<ShaderBuild>();
         built->error = "preparation cancelled";
@@ -755,10 +781,13 @@ std::shared_ptr<const ShaderBuild> MaterialCallShaders::shader(std::string const
             return request.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
         });
         result = std::async(std::launch::async, [this, source, raygen, form, model = prism::Progress::Current(),
-                                                 log = &prism::logging::Current()] {
+                                                 log = &prism::logging::Current(),
+                                                 work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+            // The exit of a host waits for a request nobody waits for too (core/exit_guard.h).
+            const exit_guard::Work running = std::move(work);
             prism::progress::Bind progressBinding(model);
             prism::logging::Bind logBinding(log);
-            return request(source, raygen, form, &m_cancel);
+            return request(source, raygen, form, m_cancel.flag());
         }).share();
         m_requests.push_back(result);
     }
@@ -822,7 +851,10 @@ std::shared_ptr<ShaderBuild> MaterialCallShaders::compile(std::string const& sou
     (void)form; // every program form compiles as HLSL
     const auto cached = directory /
         (gpu::SourceDigest(source + gpu::HlslCompilerSignature(gpu::HlslTarget::Spirv, kLibraryStage)) + ".spv");
-    std::vector<char> bytes = ReadCacheFile(cached);
+    std::vector<char> bytes;
+    // The pack first: it needs no compile and no cache file.
+    if (!raygen || !gpu::PackedShader(source, gpu::HlslTarget::Spirv, kLibraryStage, &bytes) || !PlausibleSpirv(bytes))
+        bytes = ReadCacheFile(cached);
     if (!PlausibleSpirv(bytes)) {
         if (cancel->load()) {
             built->error = "cancelled";
@@ -841,14 +873,14 @@ std::shared_ptr<ShaderBuild> MaterialCallShaders::compile(std::string const& sou
         bool shared = false;
         const auto waitStart = Clock::now();
         std::optional<Spirv> spirv = spirvCompiles.run(
-            cached.string(),
+            Utf8(cached),
             [&] {
                 Spirv result;
                 {
                     // DXC's process counts against the same memory as the driver's
                     // compiles: the budget first, then a DXC job.
-                    CompileMemorySlot memory(DxcCompileBytes(source.size(), raygen ? MaterialCallPart::Whole
-                                                                                   : CallablePart(source)));
+                    CompileMemorySlot memory(raygen ? DxcKernelBytes(source)
+                                                    : DxcCompileBytes(source.size(), CallablePart(source)));
                     Dxc().acquire();
                     result.ok = gpu::CompileHlsl(source, gpu::HlslTarget::Spirv, directory, &result.bytes,
                                                  &result.reason, kLibraryStage, &result.stats, cancel);
@@ -898,7 +930,7 @@ std::shared_ptr<ShaderBuild> MaterialCallShaders::compile(std::string const& sou
     }
     if (!m_libraries) return built;
     // Nobody waits for the library of a cancelled device (or an abandoned prediction).
-    if (cancel->load()) {
+    if (cancel->load() || exit_guard::HostExiting()) {
         built->error = "cancelled";
         built->abandoned = true;
         return built;
@@ -1032,7 +1064,10 @@ MaterialCallPipeline::~MaterialCallPipeline()
 {
     if (m_pipeline) vkDestroyPipeline(m_device, m_pipeline, nullptr);
     if (m_table) vkDestroyBuffer(m_device, m_table, nullptr);
-    if (m_tableMemory) vkFreeMemory(m_device, m_tableMemory, nullptr);
+    if (m_tableMemory) {
+        vkFreeMemory(m_device, m_tableMemory, nullptr);
+        if (m_allocations) m_allocations->release();
+    }
 }
 
 bool MaterialCallPipeline::build(gpu::MdlShaderCode const& code, VkPipelineLayout layout, ReorderMode reorder,
@@ -1310,8 +1345,15 @@ bool MaterialCallPipeline::createBindingTable(uint32_t groups, std::string* erro
     allocation.pNext = &flags;
     allocation.allocationSize = requirements.size;
     allocation.memoryTypeIndex = type;
-    if (type == ~0u || vkAllocateMemory(m_device, &allocation, nullptr, &m_tableMemory) != VK_SUCCESS) {
-        if (error) *error = "cannot allocate the shader binding table";
+    if (m_allocations && !m_allocations->acquire()) {
+        if (error) *error = m_allocations->limitError();
+        return false;
+    }
+    if (type == ~0u || gpu::SimulateAllocationFailure() ||
+        vkAllocateMemory(m_device, &allocation, nullptr, &m_tableMemory) != VK_SUCCESS) {
+        m_tableMemory = VK_NULL_HANDLE;
+        if (m_allocations) m_allocations->release();
+        if (error) *error = gpu::AllocationError("cannot allocate the shader binding table", allocation.allocationSize);
         return false;
     }
     vkBindBufferMemory(m_device, m_table, m_tableMemory, 0);

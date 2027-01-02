@@ -7,11 +7,16 @@ How to build the `prismrt` module with PrismRT, use it from the build tree and m
 Requirements, besides those of [Build PrismRT](building.md):
 
 - CPython 3.12 or newer with its development files, including the stable ABI library (CMake's `Development.SABIModule`), and NumPy.
-- nanobind 3.1.0, installed in its own folder:
+- nanobind 3.1.0, installed in its own folder. On Windows:
 
+```powershell
+py -3.12 -m pip install --no-deps --target <deps>\nanobind-3.1.0 nanobind==3.1.0
 ```
-py -3.12 -m pip install --no-deps --target <deps>\nanobind-3.1.0 nanobind==3.1.0    # Windows
-python3.12 -m pip install --no-deps --target <deps>/nanobind-3.1.0 nanobind==3.1.0  # macOS, Linux
+
+On macOS and Linux:
+
+```sh
+python3.12 -m pip install --no-deps --target <deps>/nanobind-3.1.0 nanobind==3.1.0
 ```
 
 Pass `-Dnanobind_DIR=<deps>/nanobind-3.1.0/nanobind/cmake`, or set `PRISM_NANOBIND_ROOT`, which `cmake/PrismLocalDependencies.cmake` reads. Otherwise CMake asks `python -m nanobind --cmake_dir`.
@@ -63,7 +68,7 @@ python tools/build_wheel.py --build-dir <build> [--config RelWithDebInfo] [--out
 | `--no-usd` | Leave out USD and `prismrt.usd` |
 | `--split` | Write four wheels instead of one |
 
-The wheel holds every library it needs, the MaterialX libraries, the OpenUSD libraries that `prismrt.usd` needs (without the `pxr` Python modules), and the licences. It needs no build tree, `PATH` entry or `PRISM_*` variable. The script fails when a library cannot be found. Running the script twice on the same build gives byte-identical wheels.
+The wheel holds every library it needs, the MaterialX libraries, the OpenUSD libraries that `prismrt.usd` needs (without the `pxr` Python modules) with USD's default dome texture, and the licences. It needs no build tree, `PATH` entry or `PRISM_*` variable. A USD build without GPU imaging has no default dome texture: the script then downloads it from OpenUSD's repository and checks its checksum. `--build-dir <dir> --fetch-default-dome` does only this download, before the build, so the wheel needs no network later. The script fails when a library cannot be found. Running the script twice on the same build gives byte-identical wheels.
 
 The version comes from `project(... VERSION)` and `PRISM_VERSION_SUFFIX` in `CMakeLists.txt`.
 
@@ -73,7 +78,7 @@ The single wheel is larger than PyPI's 100 MiB file limit. `--split`, or the CMa
 
 | Wheel | Contents |
 | --- | --- |
-| `prismrt` | The package, the extension modules, `prism`, `prism_usd` and the material preview scene |
+| `prismrt` | The package, the extension modules, `prism`, `prism_usd`, the material preview scene and, from a build with `-DPRISM_SHADER_PACK=ON`, the compiled Vulkan shaders |
 | `prismrt-core` | The other libraries, DXC, OpenUSD and the MaterialX libraries |
 | `prismrt-mdl` | The MDL SDK |
 | `prismrt-denoiser` | Open Image Denoise and the Vulkan denoiser's weights |
@@ -112,6 +117,7 @@ The three sources are checkouts of the [scene plugin](scene_plugins.md) reposito
 - The scene plugin checkouts must be clean and at the commits that `scene_plugins` in `tools/deps.json` pins.
 - The wheels go to `<out dir>/wheelhouse/` after the tests pass.
 - Each stage is a cached image layer. Run the script again to resume after a failure. Logs are in `<logs>/<stage>.log`.
+- `--bundle` takes the dependencies from the [dependency bundle](dependency_bundle.md) that `tools/deps.lock.json` names. The stage `deps-bundle` then replaces `image` to `dxc` and `openvdb`. `--bundle-assets <dir>` takes an unreleased one from its archives.
 - `podman rmi` (or `docker rmi`) on the `prismrt-manylinux:<stage>` images frees the space.
 
 The stages of `tools/ci/manylinux/Containerfile`, in order:
@@ -125,12 +131,13 @@ The stages of `tools/ci/manylinux/Containerfile`, in order:
 | `mdl` | Builds the MDL SDK | `tools/fetch_clang_linux.sh`, `tools/build_mdl_sdk.sh` |
 | `dxc` | Builds DXC; the Vulkan SDK's needs a newer glibc | `tools/build_dxc_linux.sh` |
 | `python` | Installs nanobind, NumPy and the Vulkan and OpenGL headers | |
+| `openvdb` | Builds OpenVDB, from the `cpu` stage: a new OpenVDB rebuilds no other dependency | `tools/build_openvdb.sh` |
 | `plugins` | Builds the pbrt-v4 and Mitsuba 3 scene plugins | `tools/build_scene_plugins.py` |
 | `prism` | Builds PrismRT and the wheels | |
 | `wheels` | Checks the wheels with `auditwheel` and `abi3audit` | `tools/ci/manylinux/repair_wheels.py` |
 | `test` | Installs the wheels in a clean image and tests them with every CPython from 3.12 on | `tools/ci/manylinux/test_wheels.sh` |
-| `package` | With `--package`: builds the [command-line package](deployment.md#command-line-package-manylinux) | `tools/package_linux.py --no-usdview` |
-| `package-test` | With `--package`: tests the package in a clean image without OpenGL, X11 or a Vulkan loader | `tools/ci/package_no_gpu_test.sh` |
+
+With `--package`, the stages after `plugins` (with `--bundle`, after `python`) build and test the [packages](deployment.md#manylinux-container) of PrismRT and PrismRT Viewer instead.
 
 Only x86_64 is supported.
 
@@ -156,6 +163,7 @@ ctest --test-dir <build> -C RelWithDebInfo -L python -LE gpu --output-on-failure
 | `prism_python_progress` | Callbacks, cancellation, progressive sessions |
 | `prism_python_exit` | Exit with running sessions |
 | `prism_python_usd` | USD files and stages; skipped without `pxr` |
+| `prism_python_non_ascii_folder` | Scenes, images and caches in a folder with characters outside ASCII |
 | `prism_python_preview` | The material preview against `PrismRT --material` |
 | `prism_python_wheel_install`, `prism_python_wheel_install_split` | The wheels, installed in a clean environment |
 

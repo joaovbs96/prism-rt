@@ -15,6 +15,15 @@
 #ifndef PRISM_FEATURE_SPHERES
 #define PRISM_FEATURE_SPHERES 1
 #endif
+// Round linear curves (procedural primitives).
+#ifndef PRISM_FEATURE_CURVES
+#define PRISM_FEATURE_CURVES 1
+#endif
+// Curves traced as cubic segments (round_cubic.h). Off unless the host defines
+// it: only the kernels of scenes with such curves have it.
+#ifndef PRISM_FEATURE_CUBIC_CURVES
+#define PRISM_FEATURE_CUBIC_CURVES 0
+#endif
 // prism:geometry:honorDoubleSided back-face culling of triangles.
 #ifndef PRISM_FEATURE_CULLING
 #define PRISM_FEATURE_CULLING 1
@@ -86,6 +95,16 @@
 #ifndef PRISM_FEATURE_MEDIUM_GUIDING
 #define PRISM_FEATURE_MEDIUM_GUIDING 1
 #endif
+// Heterogeneous volumes (volumes.h): delta and ratio tracking through density
+// grids. Off unless the host defines it 1: the code needs the backend's volume
+// buffers and NanoVDB's headers, which not every device and build has.
+#ifndef PRISM_FEATURE_VOLUMES
+#define PRISM_FEATURE_VOLUMES 0
+#endif
+// Volume materials: coefficient tables and emission. Off unless the host defines it 1.
+#ifndef PRISM_FEATURE_VOLUME_MATERIALS
+#define PRISM_FEATURE_VOLUME_MATERIALS 0
+#endif
 // Each needs the one before it.
 #if !PRISM_FEATURE_MEDIA
 #undef PRISM_FEATURE_MEDIUM_SCATTERING
@@ -105,9 +124,12 @@
 #ifndef PRISM_FEATURE_REFERENCE_TEXTURES
 #define PRISM_FEATURE_REFERENCE_TEXTURES 1
 #endif
-// Texture streaming feedback (Vulkan).
-#ifndef PRISM_FEATURE_TEXTURE_FEEDBACK
-#define PRISM_FEATURE_TEXTURE_FEEDBACK 1
+// Texture lookups pass the sampler the finest level it may read
+// (gpu_image_min_level in gpu/accessors.hlsl). Off on a device whose sampler
+// does not take one: shaders that name it do not load there, whether they run
+// the lookup or not.
+#ifndef PRISM_FEATURE_MIN_LEVEL
+#define PRISM_FEATURE_MIN_LEVEL 1
 #endif
 // Motion blur: MDL's animation_time is the pass's instant (GpuFrame::motion);
 // scenes without motion data keep the constant 0.
@@ -142,6 +164,20 @@
 // path tracer (the kernel's kModeCaustic dispatches on the GPU devices).
 #ifndef PRISM_FEATURE_CAUSTIC_PASS
 #define PRISM_FEATURE_CAUSTIC_PASS 1
+#endif
+// A backdrop that keeps light bounced to it neutral
+// (PathTracer::neutralBounce).
+#ifndef PRISM_FEATURE_NEUTRAL_BACKDROP
+#define PRISM_FEATURE_NEUTRAL_BACKDROP 1
+#endif
+// Objects marked as shadow catchers (PathTracer::crossCatcher).
+#ifndef PRISM_FEATURE_SHADOW_CATCHER
+#define PRISM_FEATURE_SHADOW_CATCHER 1
+#endif
+// The background seen through glass as transparency
+// (SampleSettings::transparentBackground).
+#ifndef PRISM_FEATURE_TRANSPARENT_BACKGROUND
+#define PRISM_FEATURE_TRANSPARENT_BACKGROUND 1
 #endif
 // Texture coordinate sets the GPU state fills (a count, 1 .. kMdlTextureSpaces,
 // not a switch): the most any program of the scene reads (a callable: its

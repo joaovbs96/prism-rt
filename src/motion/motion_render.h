@@ -1,8 +1,9 @@
 #pragma once
 
 // Whether a render blurs (docs/motion_blur.md): the session's and the Hydra
-// delegate's one rule for CameraMotion::active, and the core's one warning
-// per scene for a device that renders one instant.
+// delegate's one rule for CameraMotion::active, the core's one warning per
+// scene for a device that renders one instant, and the front ends' warning
+// about deforming curves.
 
 #include "camera/camera_rays.h"
 #include "renderer/logger.h"
@@ -30,6 +31,18 @@ inline void ResolveRender(CameraRayParameters& rays, SceneManager const& scene, 
         logging::Current().warnOnce("motion", "device:" + std::to_string(reinterpret_cast<uintptr_t>(sceneKey)),
                                     "the " + device.name + " device does not render motion blur: the scene renders "
                                     "at the frame time (the CPU device blurs)");
+}
+
+// Curves blur by their transforms, not by their deformation: warns once per
+// renderer, naming the first such curves (`path`; empty: they have no name),
+// and returns the message.
+inline std::string WarnDeformingCurves(std::string const& path = {})
+{
+    std::string message = "the deformation of curves is not motion-blurred: curves with animated points render at the "
+                          "frame time";
+    if (!path.empty()) message += " (first: " + path + ")";
+    logging::Current().warnOnce("motion", "deformingCurves", message);
+    return message;
 }
 
 } // namespace prism::motion

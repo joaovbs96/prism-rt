@@ -37,6 +37,15 @@ enum class BackdropShape { Cyclorama, Wall };
 // for other names.
 PRISM_API const char* BackdropShapeName(BackdropShape shape);
 PRISM_API bool ParseBackdropShape(std::string_view name, BackdropShape* shape);
+// Light the subject bounces to the backdrop: Color, in the subject's colour
+// (physically correct); Neutral, as bright, in the colour the backdrop has
+// without the subject. Light the subject emits keeps its colour.
+enum class BackdropLightBounce { Color, Neutral };
+
+// "color", "neutral"; Parse also takes them in any case and returns false
+// for other names.
+PRISM_API const char* BackdropLightBounceName(BackdropLightBounce bounce);
+PRISM_API bool ParseBackdropLightBounce(std::string_view name, BackdropLightBounce* bounce);
 // "y", "z" (Parse: either case).
 PRISM_API const char* UpAxisName(UpAxis axis);
 PRISM_API bool ParseUpAxis(std::string_view name, UpAxis* axis);
@@ -49,11 +58,13 @@ struct Bounds {
 };
 
 // The world bounds of the scene's visible instances (meshes from their
-// points, spheres from their centres and radii) as last edited, not yet
-// committed: at the sample nearest to time 0 of points and transforms, the
-// frame's instant. Subdivision and displacement are not applied (with them
-// off, the default, the points are the rendered surface). The instance of a
-// backdrop (AddBackdrop) is left out. Empty for a scene without geometry.
+// points, spheres from their centres and radii, curves from their control
+// points and widest radius) as last edited, not yet committed: at the sample
+// nearest to time 0 of points and transforms, the frame's instant.
+// Subdivision and displacement are not applied (with them off, the default,
+// the points are the rendered surface). Volumes, shadow catchers and the
+// instance of a backdrop (AddBackdrop) are left out. Empty for a scene
+// without geometry.
 PRISM_API Bounds SceneBounds(Scene const& scene);
 
 struct BackdropOptions {
@@ -81,6 +92,7 @@ struct BackdropOptions {
     // The backdrop's ambient dome; false keeps the scene's environments
     // instead (the CLI's --env and --env-color).
     bool dome = true;
+    BackdropLightBounce lightBounce = BackdropLightBounce::Color;
 };
 
 struct Backdrop {
@@ -99,13 +111,15 @@ struct Backdrop {
     // Frames the bounds from the front, slightly from the side and above,
     // for BackdropOptions::aspectRatio. Not added to the scene.
     CameraDesc camera;
+    BackdropLightBounce lightBounce = BackdropLightBounce::Color;
 };
 
 // Adds the backdrop for the scene's geometry: its mesh (a matte Diffuse
 // material), its key light and its dome. While it is on, commits light the
 // scene with the backdrop's lights only: the scene's own lights, and its
 // environments unless BackdropOptions::dome is false, stay in the scene but
-// do not render (lights added later neither); emissive surfaces still emit.
+// do not render (lights added later neither), nor do its shadow catchers,
+// whose place the backdrop takes; emissive surfaces still emit.
 // Call it once the scene is complete. Throws Error(InvalidArgument) when the
 // style is None, the bounds are empty or not finite, the azimuth or the
 // facing point is not finite, or the scene has a backdrop already.

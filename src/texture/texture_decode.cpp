@@ -3,40 +3,23 @@
 // native storage, and the GPU copy written from them.
 #include "texture_service_impl.h"
 
+#include <limits>
+#include <new>
+
 namespace prism {
 using namespace texture_detail;
 
 namespace {
 
-// The sRGB EOTF (IEC 61966-2-1) of the 256 values an 8-bit source decodes
-// to (code k as k * (1/255.f), as OIIO converts it), correctly rounded:
-// libm's powf is not correctly rounded on every platform, so prepared 8-bit
-// textures would differ in the last place between platforms. The power is
-// taken in double precision, whose error is far below half a float ulp.
-std::array<float, 256> const &Srgb8ToLinear()
-{
-    static const std::array<float, 256> table = [] {
-        std::array<float, 256> values{};
-        for (int k = 0; k < 256; ++k) {
-            const float a = static_cast<float>(k) * (1.0f / 255.0f);
-            values[size_t(k)] = a <= 0.04045f
-                ? a / 12.92f
-                : static_cast<float>(std::pow(static_cast<double>((a + 0.055f) / 1.055f),
-                                              static_cast<double>(2.4f)));
-        }
-        return values;
-    }();
-    return table;
-}
-
-// The sRGB EOTF, odd-extended below zero; 8-bit values come from the table.
+// The sRGB EOTF, odd-extended below zero; the values of 8-bit sources
+// (code k as k * (1/255.f), as OIIO converts it) are those of their codes.
 float SrgbToLinear(float v)
 {
     const float a = std::abs(v);
     if (a <= 1.0f) {
         const int code = static_cast<int>(a * 255.0f + 0.5f);
         if (static_cast<float>(code) * (1.0f / 255.0f) == a) {
-            const float linear = Srgb8ToLinear()[size_t(code)];
+            const float linear = gpu_texture::Srgb8ToLinear(uint8_t(code));
             return v < 0.0f ? -linear : linear;
         }
     }
@@ -77,28 +60,64 @@ std::vector<unsigned char> jpegWithoutApp13(std::filesystem::path const &path)
 
 } // namespace
 
+void RequireImageFits(std::string const &name, OIIO::ImageSpec const &spec)
+{
+    if (spec.width < 1 || spec.height < 1 || spec.nchannels < 1)
+        throw ImageTooLarge(name, "its header claims " + std::to_string(spec.width) + " x " + std::to_string(spec.height) +
+                                      " pixels in " + std::to_string(spec.nchannels) + " channels");
+    // In double: a header's width * height * channels can exceed 64 bits.
+    const bool display = double(spec.full_width) * spec.full_height > double(spec.width) * spec.height;
+    const int width = display ? spec.full_width : spec.width, height = display ? spec.full_height : spec.height;
+    const double needed = double(width) * height * spec.nchannels * sizeof(float);
+    double limit = std::numeric_limits<double>::infinity();
+    if (const uint64_t physical = physicalMemoryMB()) limit = double(physical << 20) / 2;
+    // OpenImageIO's limit counts the values as the file stores them.
+    int stored = 0;
+    if (OIIO::getattribute("limits:imagesize_MB", stored) && stored > 0 && spec.format.size() > 0)
+        limit = std::min(limit, double(stored) * (1 << 20) * sizeof(float) / double(spec.format.size()));
+    if (needed <= limit) return;
+    char text[160];
+    std::snprintf(text, sizeof(text), "its header claims %d x %d pixels, which need %.1f GB of memory (the limit here is %.1f GB)",
+                  width, height, needed / (1 << 30), limit / (1 << 30));
+    throw ImageTooLarge(name, text);
+}
+
 namespace texture_detail {
 
 SourceImage OpenSource(std::filesystem::path const &absolute)
 {
     SourceImage source;
-    source.input = OIIO::ImageInput::open(absolute.string());
+    source.input = OIIO::ImageInput::open(Utf8(absolute));
     if (!source.input) {
         const std::string inspectError = OIIO::geterror();
         source.strippedJpeg = jpegWithoutApp13(absolute);
         if (!source.strippedJpeg.empty()) {
             source.strippedReader = std::make_unique<OIIO::Filesystem::IOMemReader>(
                 source.strippedJpeg.data(), source.strippedJpeg.size());
-            source.input = OIIO::ImageInput::open(absolute.string(), nullptr, source.strippedReader.get());
+            source.input = OIIO::ImageInput::open(Utf8(absolute), nullptr, source.strippedReader.get());
             if (!source.input) (void)OIIO::geterror();
         }
         if (!source.input)
-            throw std::runtime_error("cannot inspect texture " + absolute.string() + ": " + inspectError);
+            throw std::runtime_error("cannot inspect texture " + Utf8(absolute) + ": " + inspectError);
     }
     source.spec = source.input->spec();
     source.format = source.input->format_name();
     return source;
 }
+
+} // namespace texture_detail
+
+std::string TextureFileProblem(std::filesystem::path const &path)
+{
+    try {
+        (void)OpenSource(path);
+        return {};
+    } catch (std::exception const &error) {
+        return error.what();
+    }
+}
+
+namespace texture_detail {
 
 uint64_t PreparationBytes(OIIO::ImageSpec const &spec)
 {
@@ -109,9 +128,10 @@ uint64_t PreparationBytes(OIIO::ImageSpec const &spec)
 
 DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareOptions const &options,
                           SourceImage &source)
-{
+try {
     DecodedImage result;
     OIIO::ImageSpec const &spec = source.spec;
+    RequireImageFits(Utf8(absolute), spec);
     auto stageStart = std::chrono::steady_clock::now();
     std::unique_ptr<OIIO::ImageInput> decodeInput;
     if (source.input) {
@@ -123,18 +143,18 @@ DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareO
         OIIO::Filesystem::IOProxy *proxy = source.strippedReader.get();
         config.attribute("oiio:ioproxy", OIIO::TypeDesc::PTR, &proxy);
         source.strippedReader->seek(0);
-        decodeInput = OIIO::ImageInput::open(absolute.string(), &config, source.strippedReader.get());
+        decodeInput = OIIO::ImageInput::open(Utf8(absolute), &config, source.strippedReader.get());
         if (!decodeInput)
-            throw std::runtime_error("cannot read texture " + absolute.string() + ": " + OIIO::geterror());
+            throw std::runtime_error("cannot read texture " + Utf8(absolute) + ": " + OIIO::geterror());
     } else {
         // Exactly what an image-cache backed ImageBuf read passes to the
         // reader: the cache's unassociatedalpha setting as an explicit
         // hint. Reading directly skips the cache's own header parse.
         OIIO::ImageSpec config;
         config.attribute("oiio:UnassociatedAlpha", options.unassociateAlpha ? 1 : 0);
-        decodeInput = OIIO::ImageInput::open(absolute.string(), &config);
+        decodeInput = OIIO::ImageInput::open(Utf8(absolute), &config);
         if (!decodeInput)
-            throw std::runtime_error("cannot read texture " + absolute.string() + ": " + OIIO::geterror());
+            throw std::runtime_error("cannot read texture " + Utf8(absolute) + ": " + OIIO::geterror());
     }
     // Decoded in the source's own storage when the GPU copy can keep it.
     // read_image converts to float with OIIO's convert_pixel_values after
@@ -150,7 +170,7 @@ DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareO
     void *decodeBuffer = keepNative ? static_cast<void *>(native.data()) : sourcePixels.data();
     if (!decodeInput->read_image(0, 0, 0, spec.nchannels, decodeType, decodeBuffer)) {
         const std::string error = decodeInput->geterror();
-        throw std::runtime_error("cannot decode texture pixels: " + error);
+        throw std::runtime_error("cannot decode texture " + Utf8(absolute) + ": " + error);
     }
     decodeInput->close();
     if (keepNative) {
@@ -199,11 +219,11 @@ DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareO
         conversion = options.colorManagement;
         if (!conversion || conversion->identity() != options.workingSpace)
             throw std::runtime_error("texture working space has no matching colour management: " +
-                                     absolute.string());
+                                     Utf8(absolute));
         if (!conversion->NeedsConversion(options.colorSpace)) {
             if (conversion->Resolve(options.colorSpace).empty())
                 throw std::runtime_error("unknown texture colour space '" + options.colorSpace + "': " +
-                                         absolute.string());
+                                         Utf8(absolute));
             conversion.reset();
         }
     }
@@ -274,9 +294,17 @@ DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareO
     // The GPU copy: unchanged 8- and 16-bit integer and half texels keep
     // their storage. 16-bit texels that are all multiples of 257 hold 8-bit
     // values (k * 257 / 65535 == k / 255), which 8 bits store exactly.
-    if (identity && keepNative && decodeType == OIIO::TypeDesc::UINT16) {
+    // 8-bit colours decoded from sRGB and changed in no other way keep their
+    // codes too, which the devices' sRGB formats decode; an alpha must be the
+    // fourth channel, the one those formats leave linear.
+    const bool srgbCodes = srgb && keepNative && !conversion && !unassociateAlpha && options.gamma == 1.0f &&
+        options.exposure == 0.0f && options.firstChannel == 0 && outChannels == spec.nchannels &&
+        (outChannels == 3 || outChannels == 4) && (outputAlpha < 0 || outputAlpha == 3) && originX == 0 &&
+        originY == 0 && spec.width == displayWidth && spec.height == displayHeight;
+    bool eightBit = keepNative && decodeType == OIIO::TypeDesc::UINT8;
+    if ((identity || srgbCodes) && keepNative && decodeType == OIIO::TypeDesc::UINT16) {
         auto const *words = reinterpret_cast<uint16_t const *>(native.data());
-        const bool eightBit = tbb::parallel_reduce(
+        eightBit = tbb::parallel_reduce(
             tbb::blocked_range<size_t>(0, values, size_t(1) << 16), true,
             [&](tbb::blocked_range<size_t> const &range, bool all) {
                 for (size_t i = range.begin(); all && i != range.end(); ++i) all = words[i] % 257 == 0;
@@ -287,34 +315,37 @@ DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareO
             std::vector<uint8_t> bytes(values);
             tbb::parallel_for(size_t(0), values, [&](size_t i) { bytes[i] = uint8_t(words[i] / 257); });
             native = std::move(bytes);
-            result.component = gpu_texture::Component::Unorm8;
-        } else {
-            result.component = gpu_texture::Component::Unorm16;
         }
+    }
+    if (eightBit && (identity || srgbCodes)) {
+        result.component = identity ? gpu_texture::Component::Unorm8 : gpu_texture::Component::Srgb8;
         result.gpuNative = std::move(native);
-    } else if (identity && keepNative && decodeType == OIIO::TypeDesc::UINT8) {
-        result.component = gpu_texture::Component::Unorm8;
+    } else if (identity && keepNative && decodeType == OIIO::TypeDesc::UINT16) {
+        result.component = gpu_texture::Component::Unorm16;
         result.gpuNative = std::move(native);
     } else if (identity && keepNative && decodeType == OIIO::TypeDesc::HALF) {
         result.component = gpu_texture::Component::Float16;
         result.gpuNative = std::move(native);
     } else if (srgb && keepNative && !conversion) {
-        // Decoded sRGB texels need more than 8 bits near black (the first
-        // 8-bit step is 0.0003); half floats keep their precision at half the
-        // size of float. LevelZeroFromPrepared encodes the .tx.exr's floats
+        // Other decoded sRGB texels (16-bit sources, one or two channels,
+        // whose 8-bit sRGB formats not every device has or which would decode
+        // the alpha) need more than 8 linear bits near black (the first 8-bit
+        // step is 0.0003); half floats keep their precision at half the size
+        // of float. LevelZeroFromPrepared encodes the .tx.exr's floats
         // the same way, so both GPU copies agree.
         result.component = gpu_texture::Component::Float16;
         result.gpuNative.resize(result.pixels.size() * 2);
-        constexpr size_t chunk = size_t(1) << 18;
+        const size_t chunk = (size_t(1) << 16) * size_t(outChannels); // whole texels
         const size_t count = result.pixels.size();
         tbb::parallel_for(size_t(0), (count + chunk - 1) / chunk, [&](size_t c) {
             const size_t begin = c * chunk, n = std::min(chunk, count - begin);
             gpu_texture::EncodeExact(gpu_texture::Component::Float16, result.pixels.data() + begin, n,
-                                     result.gpuNative.data() + begin * 2);
+                                     result.gpuNative.data() + begin * 2, uint32_t(outChannels));
         });
     }
     if (result.component == gpu_texture::Component::Float16 || result.component == gpu_texture::Component::Float32)
         gpu_texture::FloatStatistics(result.pixels.data(), result.pixels.size(), &result.gpuFlags, &result.gpuPeak);
+    if (options.alphaWeightedLevels) result.gpuFlags |= gpu_texture::kAlphaWeighted;
     result.width = displayWidth;
     result.height = displayHeight;
     result.channels = outChannels;
@@ -322,6 +353,10 @@ DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareO
     result.unassociateAlpha = unassociateAlpha;
     result.pixelNanoseconds = elapsedNanoseconds(stageStart);
     return result;
+} catch (std::exception const &failure) {
+    if (!dynamic_cast<std::bad_alloc const *>(&failure) && !dynamic_cast<std::length_error const *>(&failure)) throw;
+    throw ImageTooLarge(Utf8(absolute), "not enough memory for its " + std::to_string(source.spec.width) + " x " +
+                                            std::to_string(source.spec.height) + " pixels");
 }
 
 bool WriteGpuFile(std::filesystem::path const &path, DecodedImage const &decoded, std::string *error,
@@ -335,7 +370,8 @@ bool WriteGpuFile(std::filesystem::path const &path, DecodedImage const &decoded
     const void *level0 = decoded.component == gpu_texture::Component::Float32
         ? static_cast<const void *>(decoded.pixels.data()) : static_cast<const void *>(decoded.gpuNative.data());
     const std::vector<uint8_t> payload = gpu_texture::BuildMipChain(level0, width, height, channels,
-                                                                    decoded.component);
+                                                                    decoded.component,
+                                                                    decoded.gpuFlags & gpu_texture::kAlphaWeighted);
     return gpu_texture::Write(path, header, payload.data(), error, fileBytes);
 }
 

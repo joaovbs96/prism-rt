@@ -4,6 +4,7 @@
 #include "gpu_file.h"
 
 #include "cache/disk_guard.h"
+#include "core/utf8_path.h"
 
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
@@ -32,7 +33,7 @@ namespace prism::gpu_texture {
 namespace {
 
 constexpr char kMagic[8] = {'P', 'R', 'I', 'S', 'M', 'G', 'T', '1'};
-constexpr uint32_t kVersion = 5;
+constexpr uint32_t kVersion = 7;
 constexpr size_t kDigestBlock = size_t(1) << 20;
 
 constexpr uint64_t P1 = 0x9E3779B185EBCA87ull, P2 = 0xC2B2AE3D27D4EB4Full, P3 = 0x165667B19E3779F9ull;
@@ -233,7 +234,8 @@ bool ValidLayout(Header const &h, std::string *error)
     if (h.version != kVersion || h.headerBytes != sizeof(Header)) return fail("GPU texture file version");
     if (h.width == 0 || h.height == 0 || h.channels < 1 || h.channels > 4) return fail("GPU texture size");
     if (h.component != Component::Unorm8 && h.component != Component::Unorm16 &&
-        h.component != Component::Float16 && h.component != Component::Float32)
+        h.component != Component::Float16 && h.component != Component::Float32 &&
+        (h.component != Component::Srgb8 || h.channels < 3))
         return fail("GPU texture component");
     if (h.levelCount < 1 || h.levelCount > kMaxLevels || h.levelCount > FullChainLevels(h.width, h.height))
         return fail("GPU texture levels");
@@ -534,14 +536,14 @@ bool Write(std::filesystem::path const &path, Header header, void const *payload
 #else
     const auto process = uint64_t(getpid());
 #endif
-    const auto temporary = std::filesystem::path(path.string() + "." + std::to_string(process) + "." +
-                                                 std::to_string(++serial) + ".tmp");
+    const auto temporary = Utf8Path(Utf8(path) + "." + std::to_string(process) + "." +
+                                    std::to_string(++serial) + ".tmp");
     std::error_code ignored;
     if (!WriteDurably(temporary, {{&header, sizeof(header)},
                                   {table.data(), uint64_t(table.size()) * sizeof(uint32_t)},
                                   {packed.get(), at}})) {
         std::filesystem::remove(temporary, ignored);
-        if (error) *error = "cannot write " + temporary.string();
+        if (error) *error = "cannot write " + Utf8(temporary);
         return false;
     }
     std::error_code renameError;
@@ -553,7 +555,7 @@ bool Write(std::filesystem::path const &path, Header header, void const *payload
             if (fileBytes) *fileBytes = 0;
             return true;
         }
-        if (error) *error = "cannot publish " + path.string() + ": " + renameError.message();
+        if (error) *error = "cannot publish " + Utf8(path) + ": " + renameError.message();
         return false;
     }
     ticket.Written(header.fileBytes);
@@ -565,7 +567,7 @@ bool Read(std::filesystem::path const &path, Header *header, std::vector<uint8_t
 {
     InputFile file(path);
     if (!file.open()) {
-        if (error) *error = "cannot read " + path.string();
+        if (error) *error = "cannot read " + Utf8(path);
         return false;
     }
     Header h{};
@@ -602,7 +604,7 @@ bool ReadLevels(std::filesystem::path const &path, Header const &header, uint32_
     Header h{};
     std::vector<uint32_t> table;
     if (!ReadTable(file, &h, &table, &header, error)) {
-        if (error) *error += ": " + path.string();
+        if (error) *error += ": " + Utf8(path);
         return false;
     }
     return DecodeLevels(file, h, table, first, count, destination, error);

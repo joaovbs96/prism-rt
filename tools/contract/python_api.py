@@ -23,7 +23,7 @@ import sys
 import types
 
 ROOT = "prismrt"
-SUBMODULES = ["backdrop", "errors", "gltf", "io", "obj", "scene_dict", "transforms", "usd"]
+SUBMODULES = ["backdrop", "errors", "gltf", "io", "obj", "scene_dict", "self_test", "transforms", "usd"]
 # Dunder methods that are part of an object's interface.
 DUNDERS = {"__init__", "__call__", "__getitem__", "__setitem__", "__len__", "__iter__", "__contains__",
            "__enter__", "__exit__", "__array__"}

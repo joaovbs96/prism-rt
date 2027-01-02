@@ -1,8 +1,8 @@
 // prism:geometry:sharedTangents on the polygon conversion of the SDK and the CLI (BuildPolygonMesh):
-// a mesh with face-varying UVs has one vertex per face corner. With `on` its corners merge
-// as ConvertMesh merges them; with `auto` only the meshes whose materials are free of the
-// tangent frame merge (tests/hydra/fixtures/shared_tangents_facevarying.usda: Plain and
-// Other are free, Mapped has a normal map); `off` keeps one vertex per corner.
+// a mesh with face-varying UVs has one vertex per face corner. With `on` and `auto` its corners
+// merge as ConvertMesh merges them, whatever its material reads
+// (tests/hydra/fixtures/shared_tangents_facevarying.usda: Mapped has a normal map); `off` keeps
+// one vertex per corner.
 #include "../scene_api_test_util.h"
 
 #include <iostream>
@@ -41,7 +41,7 @@ int main(int argc, char** argv)
         expect(meshesOff == 3 && meshesAuto == 3 && meshesOn == 3, "three meshes in every mode");
         expect(off == 3 * 36, "off keeps one vertex per face corner");
         expect(on == 3 * 16, "on merges the corners of every mesh");
-        expect(autoMode == 16 + 36 + 16, "auto merges the free meshes and leaves the normal-mapped one");
+        expect(autoMode == on, "auto merges as on does");
         return failures ? 1 : 0;
     } catch (std::exception const& error) {
         std::cerr << error.what() << "\n";

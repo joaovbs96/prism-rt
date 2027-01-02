@@ -1,0 +1,130 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+# The albedo AOV of the hair BSDF: two thick fibres across the image, white (left) and
+# absorbing (right), under a uniform white dome, lit after one scattering. The albedo AOV is the
+# fibre's directional albedo and matches the colour: 1 for the white fibre, about 0.315 for the other.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 36
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 1
+    }
+
+    def BasisCurves "WhiteFibre" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [2]
+        point3f[] points = [(-0.55, -5, 0), (-0.55, 5, 0)]
+        float[] widths = [1] (interpolation = "constant")
+        rel material:binding = </World/Looks/White>
+    }
+    def BasisCurves "TintedFibre" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [2]
+        point3f[] points = [(0.55, -5, 0), (0.55, 5, 0)]
+        float[] widths = [1] (interpolation = "constant")
+        rel material:binding = </World/Looks/Tinted>
+    }
+    def Scope "Looks"
+    {
+        def Material "White"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/White/Surface.outputs:out>
+
+            def Shader "Hair"
+            {
+                uniform token info:id = "ND_chiang_hair_bsdf"
+                float2 inputs:roughness_R = (0.3, 0.3)
+                float2 inputs:roughness_TT = (0.3, 0.3)
+                float2 inputs:roughness_TRT = (0.4, 0.4)
+                float3 inputs:absorption_coefficient = (0, 0, 0)
+                token outputs:out
+            }
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_surface"
+                token inputs:bsdf.connect = </World/Looks/White/Hair.outputs:out>
+                token outputs:out
+            }
+        }
+        def Material "Tinted"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Tinted/Surface.outputs:out>
+
+            def Shader "Hair"
+            {
+                uniform token info:id = "ND_chiang_hair_bsdf"
+                float2 inputs:roughness_R = (0.3, 0.3)
+                float2 inputs:roughness_TT = (0.3, 0.3)
+                float2 inputs:roughness_TRT = (0.4, 0.4)
+                float3 inputs:absorption_coefficient = (0.2, 0.8, 2)
+                token outputs:out
+            }
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_surface"
+                token inputs:bsdf.connect = </World/Looks/Tinted/Hair.outputs:out>
+                token outputs:out
+            }
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </World/Camera>
+        uniform int2 resolution = (64, 64)
+        rel products = [</Render/Products/Albedo>]
+        int prism:sampling:samples = 256
+        int prism:paths:maxDepth = 2
+    }
+
+    def Scope "Products"
+    {
+        def RenderProduct "Albedo"
+        {
+            uniform token productName = "curves_hair_albedo.exr"
+            rel orderedVars = [</Render/Vars/Color>, </Render/Vars/Albedo>]
+        }
+    }
+
+    def Scope "Vars"
+    {
+        def RenderVar "Color"
+        {
+            uniform token dataType = "color3f"
+            uniform string sourceName = "color"
+        }
+
+        def RenderVar "Albedo"
+        {
+            uniform token dataType = "color3f"
+            uniform string sourceName = "albedo"
+        }
+    }
+}

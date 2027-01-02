@@ -8,14 +8,15 @@ The macOS counterpart of tools/package_windows.ps1, with the same layout and
 launchers (tools/package/macos): installs PrismRT from an existing build
 (the PrismRT command line, libprism, libprism_usd, the Hydra delegate and its
 usdview plug-in, the prismrt Python module on the same libraries), copies
-OpenUSD with usdview and the pbrt-v4 and Mitsuba 3 scene plugins
-(build_wheel.SCENE_PLUGINS), the MaterialX libraries, the MDL SDK, DXC, a private
-Python (a relocatable python-build-standalone
-install, ``--python``) with PySide6, PyOpenGL, NumPy and OpenColorIO
-(``--site-packages``, the versions tools/deps.json names), writes the
-launchers, README, VERSION.txt and the licences, and archives the folder as
-``prismrt-<version>-macos-arm64.tar.gz``, whose top-level folder is
+OpenUSD with usdview and the pbrt-v4 and Mitsuba 3 plugins, and the glTF and
+OBJ ones where tools/deps.json ships them (build_wheel.SCENE_PLUGINS), the
+MaterialX libraries, the MDL SDK, DXC, a private Python (a relocatable
+python-build-standalone install, ``--python``) with PySide6, PyOpenGL, NumPy
+and OpenColorIO (``--site-packages``, the versions tools/deps.json names),
+writes the launchers, README, VERSION.txt and the licences, and archives the
+folder as ``prismrt-<version>-macos-arm64.tar.gz``, whose top-level folder is
 ``prismrt-<version>`` (the version as tools/ci/package_version.py gives it).
+tools/package_viewer.py makes PrismRT Viewer's package from the folder.
 
 Every Mach-O file outside the private Python is made relocatable as in the
 wheel (tools/wheel_macos.py): the libraries they need are found by walking
@@ -34,6 +35,7 @@ prism-runtime.json and CMake cache.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -44,29 +46,19 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_wheel import (check_no_embedded_build_paths, check_no_local_paths, check_scene_plugins,  # noqa: E402
-                         license_name, remove_bytecode, scene_plugin_licenses, scene_plugins, usdview_licenses)
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "ci")]
+import fetch_samples  # noqa: E402
+from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, LicenseFolder, check_file_formats,  # noqa: E402
+                         check_no_embedded_build_paths, check_no_local_paths, check_scene_plugins, dependency_bundle,
+                         embree_root, installed_license, nanobind_licenses, oidn_licenses, onetbb_root, openvdb_licenses,
+                         python_entries, python_library_licenses, python_license, remove_bytecode,
+                         scene_plugin_library_folders, scene_plugin_licenses, scene_plugins, ships_file_formats, usd_library_entries,
+                         usdview_licenses)
 from wheel_macos import (CONVERTER, DXC_LIBRARY, MDL_LIBRARIES, LoadCommands, Walker, check, install_name, is_macho,  # noqa: E402
-                         relink, strip_and_sign)
+                         is_program, relink, strip_and_sign)
+from package_version import package_label, version_at  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def package_label(commit: str, given: str | None) -> tuple[str, str]:
-    """(version, label). The label names the archive and its top-level folder: the version for a
-    release build, else <version>-dev-g<sha> (tools/ci/package_version.py). CI passes it
-    (--package-version, from the workflow's ref: a shallow clone or a container cannot see the
-    tags); a local build takes it from the tags. VERSION.txt names the version only."""
-    sys.path.insert(0, str(ROOT / "tools/ci"))
-    import package_version
-    version = package_version.version_at(commit)
-    if given is None:
-        return version, package_version.label(commit, None)
-    sha = package_version.git("rev-parse", "--short=7", f"{commit}^{{commit}}").strip()
-    if given not in (version, f"{version}-dev-g{sha}"):
-        raise SystemExit(f"--package-version {given} is neither {version} nor {version}-dev-g{sha}")
-    return version, given
 TEMPLATES = ROOT / "tools/package/macos"
 LAUNCHERS = ("env_setup.sh", "usdview.sh", "prism_render.sh", "list_devices.sh", "python.sh", "README.txt")
 # The site-packages distributions usdview needs (PySide6's Essentials only).
@@ -77,7 +69,7 @@ DISTRIBUTIONS = ("PySide6", "PySide6_Essentials", "shiboken6", "PyOpenGL", "nump
 # and the rest), the other modules, translations and build metadata stay out.
 QT_MODULES = ("QtCore", "QtGui", "QtWidgets", "QtOpenGL", "QtOpenGLWidgets")
 QT_PLUGINS = ("platforms", "styles", "iconengines", "imageformats")
-SKIP_FILES = re.compile(r"(\.a|\.pyc|\.pdb|\.cmake)$")
+SKIP_FILES = re.compile(r"(\.a|\.o|\.pyc|\.pdb|\.cmake)$")
 # In data trees a directory name says nothing: MaterialX's libraries keep shader
 # sources in stdlib/genosl/include.
 SKIP_DIRS = {"__pycache__", "cmake", "pkgconfig"}
@@ -94,17 +86,30 @@ def copy_tree(source: Path, destination: Path, copied: dict[Path, Path], skip_di
             continue
         if path.is_dir() and not path.is_symlink():
             continue
-        if SKIP_FILES.search(path.name):
-            continue
-        target = destination / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if path.is_symlink():
-            if target.is_symlink() or target.exists():
-                target.unlink()
-            target.symlink_to(path.readlink())
-            continue
-        shutil.copy2(path, target)
-        copied[path.resolve()] = target
+        copy_tree_entry(path, destination / relative, copied)
+
+
+def copy_entries(entries: list[Path], destination: Path, copied: dict[Path, Path], skip_dirs=SKIP_DIRS) -> None:
+    """The files and trees `entries` into a folder, as copy_tree copies them."""
+    for entry in entries:
+        if not entry.is_dir() or entry.is_symlink():
+            copy_tree_entry(entry, destination / entry.name, copied)
+        elif entry.name not in skip_dirs:
+            copy_tree(entry, destination / entry.name, copied, skip_dirs)
+
+
+def copy_tree_entry(path: Path, target: Path, copied: dict[Path, Path]) -> None:
+    """One file or symlink of a tree, as copy_tree copies it."""
+    if SKIP_FILES.search(path.name):
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        if target.is_symlink() or target.exists():
+            target.unlink()
+        target.symlink_to(path.readlink())
+        return
+    shutil.copy2(path, target)
+    copied[path.resolve()] = target
 
 
 def copy_file(source: Path, target: Path, copied: dict[Path, Path], thin: bool = False) -> None:
@@ -259,6 +264,7 @@ def main() -> int:
             shutil.rmtree(directory)
     print(f"Packaging PrismRT {sha} into {package}")
     subprocess.run(["cmake", "--install", str(build), "--prefix", str(stage)], check=True, capture_output=True)
+    fetch_samples.require_installed(stage / "bin/assets")
     copied: dict[Path, Path] = {}
 
     # 1. PrismRT: the command line, its libraries, resources and assets, the
@@ -269,6 +275,13 @@ def main() -> int:
         copy_file(stage / "lib" / name, package / "lib" / name, copied)
     copy_tree(stage / "lib/resources", package / "lib/resources", copied)
     copy_tree(stage / "lib/usd/plugins", package / "lib/usd/plugins", copied)
+    # The C++ SDK (docs/sdk.md): the public headers and the CMake package (find_package(Prism CONFIG))
+    # of libprism and libprism_usd, which name the libraries in lib.
+    subprocess.run(["cmake", "--install", str(build), "--component", "prism_sdk", "--prefix", str(package)],
+                   check=True, capture_output=True)
+    for sdk_file in ("include/prism/renderer.h", "lib/cmake/Prism/PrismConfig.cmake", "lib/cmake/Prism/PrismTargets.cmake"):
+        if not (package / sdk_file).is_file():
+            raise SystemExit(f"the SDK install has no {sdk_file}")
     # The prismrt Python package in lib/python, for the private Python. Its
     # extension modules find libprism and libprism_usd through the build
     # tree's rpath: in the stage that rpath names the stage's lib/, so the
@@ -300,15 +313,15 @@ def main() -> int:
         copy_file(source, package / "lib/python/prismrt" / path.name, copied)
 
     # 2. OpenUSD (libraries, Python modules, plug-in resources, usdview),
-    #    with the pbrt-v4 and Mitsuba 3 scene plugins beside USD's own
-    #    plug-ins (USD's plugin/usd/plugInfo.json includes */resources/).
-    copy_tree(usd_root / "lib", package / "usd/lib", copied)
+    #    with the scene plugins beside USD's own plug-ins (USD's
+    #    plugin/usd/plugInfo.json includes */resources/).
+    copy_entries(usd_library_entries(usd_root, [mdl_root, Path(runtime["materialXRoot"])]), package / "usd/lib", copied)
     if (usd_root / "plugin").is_dir():
         copy_tree(usd_root / "plugin", package / "usd/plugin", copied)
     scene = scene_plugins(cache, ".dylib")
-    for name, prefix in scene:
-        copy_file(prefix / "plugin/usd" / f"{name}.dylib", package / "usd/plugin/usd" / f"{name}.dylib", copied)
-        copy_tree(prefix / "plugin/usd" / name, package / "usd/plugin/usd" / name, copied)
+    for name, library in scene:
+        copy_file(library, package / "usd/plugin/usd" / library.name, copied)
+        copy_tree(library.parent / name, package / "usd/plugin/usd" / name, copied)
     copy_file(usd_root / "bin/usdview", package / "usd/bin/usdview", copied)
     # The script's interpreter line names the build's Python; the launchers run
     # it with the package's.
@@ -327,9 +340,8 @@ def main() -> int:
     copy_file(dxc, package / "dxc/dxc", copied, thin=True)
 
     # 4. The private Python and the packages usdview needs.
-    for name in ("bin", "lib"):
-        copy_tree(python_root / name, package / "python" / name, copied,
-                  skip_dirs=PYTHON_SKIP_DIRS)
+    for entry in python_entries(python_root, [usd_root]):
+        copy_entries([entry], package / "python" / entry.parent.name, copied, PYTHON_SKIP_DIRS)
     python_dirs = sorted((package / "python/lib").glob("python3.*"))
     if len(python_dirs) != 1:
         raise SystemExit(f"expected one python3.x library directory in {python_root / 'lib'}")
@@ -359,12 +371,13 @@ def main() -> int:
     # Installed binaries carry no absolute rpaths: their dependencies are
     # looked up in the directories the binaries link against, as prism_env.sh
     # puts them on DYLD_LIBRARY_PATH (prism-runtime.json's libraryDirs).
-    walker = Walker([d for d in runtime.get("libraryDirs", "").split(":") if d])
+    walker = Walker([d for d in runtime.get("libraryDirs", "").split(":") if d] +
+                    [str(folder) for folder in scene_plugin_library_folders(scene)])
     python_package = package / "python"
     roots = [source for source, target in copied.items()
              if not target.is_relative_to(python_package) and is_macho(target)]
     for source in roots:
-        walker.walk(source, executable=source in (dxc,) or target_is_executable(copied[source]))
+        walker.walk(source, executable=source in (dxc,) or is_program(copied[source]))
     if oidn:
         for module in sorted(oidn.glob("libOpenImageDenoise_device_*.dylib")):
             if not module.is_symlink():
@@ -418,7 +431,8 @@ def main() -> int:
         f"  OpenUSD {version_of('openusd')}, MaterialX {version_of('materialx')}, "
         f"OpenSubdiv {version_of('opensubdiv')}",
         f"  oneTBB {version_of('onetbb')}, Embree {version_of('embree')}, MDL SDK {version_of('mdl_sdk')}"
-        + (f", Open Image Denoise {version_of('oidn')}" if oidn else ""),
+        + (f", Open Image Denoise {version_of('oidn')}" if oidn else "")
+        + (f", OpenVDB {version_of('openvdb')}" if runtime.get("openvdbRuntime") else ""),
         f"  Python {python_dir[len('python'):]}, PySide6 {distribution_version(venv_python, 'PySide6')}"))
     if "{" in versions or "'" in versions:
         raise SystemExit("the README's dependency versions are not plain versions:\n" + versions)
@@ -428,13 +442,16 @@ def main() -> int:
         (package / name).chmod(0o755 if name.endswith(".sh") and name != "env_setup.sh" else 0o644)
     (package / "VERSION.txt").write_text(f"{sha}\nversion {version}\n", encoding="ascii")
     # VERSION.txt names CMakeLists.txt's version, never another value held in `version`.
-    sys.path.insert(0, str(ROOT / "tools/ci"))
-    import package_version
-    if version != package_version.version_at(args.commit):
-        raise SystemExit(f"VERSION.txt would name {version!r}, not {package_version.version_at(args.commit)}")
+    if version != version_at(args.commit):
+        raise SystemExit(f"VERSION.txt would name {version!r}, not {version_at(args.commit)}")
     # prismrt's configuration: paths relative to lib/python/prismrt
     # (prismrt/_dll.py); env_setup.sh sets the same variables first.
-    usd_version = tuple(int(v) for v in re.findall(r"\d+", f"0.{deps['openusd']['version']}"))
+    # The version pxr reports, from the build: tools/deps.json's may have a
+    # part more (26.11.1 reports 26.11).
+    usd_version = re.search(r"^USD_VERSION = (.*)$", (python_build / "_build_config.py").read_text(encoding="utf-8"), re.M)
+    if not usd_version:
+        raise SystemExit(f"{python_build / '_build_config.py'} names no USD_VERSION")
+    usd_version = ast.literal_eval(usd_version.group(1))
     (package / "lib/python/prismrt/_build_config.py").write_text(f'''"""Written by tools/package_macos.py: paths relative to the package
 (prismrt/_dll.py). The libraries are found through their rpaths."""
 PACKAGED = True
@@ -445,7 +462,7 @@ ENVIRONMENT = {{
     "PXR_MTLX_STDLIB_SEARCH_PATHS": "../../../materialx/libraries",
     "PRISM_MATERIALX_MDL": "../../../materialx/libraries/mdl",
     "MDL_SDK_ROOT": "../../../mdl",
-    "PRISM_DXC": "../../../dxc/dxc",
+    "PRISM_DXC_DEFAULT": "../../../dxc/dxc",
 }}
 PRELOAD = []
 USD_DLL_DIRECTORIES = []
@@ -455,51 +472,34 @@ MSVC_RUNTIME_MINIMUM = None
 ''', encoding="utf-8")
 
     # 7. Licences where the dependencies ship them.
-    licenses = package / "licenses"
-    absent = []
-
-    def take(component: str, *candidates) -> None:
-        for candidate in candidates:
-            if candidate and Path(candidate).is_file():
-                licenses.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(candidate, licenses / license_name(component, Path(candidate)))
-                return
-        absent.append(component)
-
+    folder = LicenseFolder(package / "licenses")
+    licenses, absent, take = folder.out, folder.absent, folder.take
+    licenses.mkdir(parents=True, exist_ok=True)
     take("PrismRT", ROOT / "LICENSE")
     if (ROOT / "NOTICE").is_file():
         take("PrismRT-NOTICE", ROOT / "NOTICE")
     take("THIRD_PARTY_NOTICES", ROOT / "THIRD_PARTY_NOTICES.md")
     take("StandardShaderBall", ROOT / "resources/shaderball/LICENCE")
-    take("OpenUSD", usd_root / "LICENSE.txt")
-    take("OpenUSD-NOTICE", usd_root / "NOTICE.txt")
-    licenses.mkdir(parents=True, exist_ok=True)
+    take("OpenUSD", *installed_license(usd_root, "openusd", "LICENSE.txt"))
+    take("OpenUSD-NOTICE", *installed_license(usd_root, "openusd", "NOTICE.txt"))
     absent += scene_plugin_licenses(scene, licenses)
     materialx = Path(runtime["materialXRoot"])
-    take("MaterialX", materialx / "LICENSE")
-    if (materialx / "THIRD-PARTY.md").is_file():
-        shutil.copy2(materialx / "THIRD-PARTY.md", licenses / "MaterialX-THIRD-PARTY.md")
+    take("MaterialX", *installed_license(materialx, "materialx", "LICENSE"))
+    take("MaterialX", *installed_license(materialx, "materialx", "THIRD-PARTY.md"), required=False)
     for name in ("LICENSE.md", "LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md"):
-        take(f"MDL-SDK-{Path(name).stem}", mdl_root / name)
-    subdiv = Path(runtime.get("openSubdivRoot") or "")
-    take("OpenSubdiv", subdiv / "LICENSE.txt", ROOT / "tools/licenses/OpenSubdiv-LICENSE.txt")
-    for component, key, names in (("oneTBB", "TBB_DIR", ("LICENSE.txt", "share/doc/TBB/LICENSE.txt")),
-                                  ("Embree", "embree_DIR", ("doc/LICENSE.txt", "LICENSE.txt",
-                                                            "share/doc/embree4/LICENSE.txt"))):
-        root = Path(cache.get(key, "/"))
-        while root != root.parent and not (root / "lib").is_dir():
-            root = root.parent
-        take(component, *(root / name for name in names))
-        for name in ("third-party-programs.txt", "doc/third-party-programs.txt"):
-            if (root / name).is_file():
-                shutil.copy2(root / name, licenses / f"{component}-third-party-programs.txt")
-                break
+        take(f"MDL-SDK-{Path(name).stem}", *installed_license(mdl_root, "mdl-sdk", name))
+    subdiv = Path(runtime["openSubdivRoot"]) if runtime.get("openSubdivRoot") else None
+    take("OpenSubdiv", *installed_license(subdiv, "opensubdiv", "LICENSE.txt"),
+         ROOT / "tools/licenses/OpenSubdiv-LICENSE.txt")
+    onetbb, embree = onetbb_root(runtime, cache), embree_root(runtime, cache)
+    take("oneTBB", *installed_license(onetbb, "onetbb", "LICENSE.txt", *ONETBB_LICENSE_FOLDERS))
+    take("oneTBB", *installed_license(onetbb, "onetbb", "third-party-programs.txt", "", "doc"), required=False)
+    take("Embree", *installed_license(embree, "embree", "LICENSE.txt", *EMBREE_LICENSE_FOLDERS))
+    take("Embree", *installed_license(embree, "embree", "third-party-programs.txt", "", "doc"), required=False)
     if oidn:
-        doc = oidn.parent / "share/doc/OpenImageDenoise"
-        take("OpenImageDenoise", doc / "LICENSE.txt")
-        for name in ("third-party-programs.txt", "third-party-programs-oneTBB.txt"):
-            if (doc / name).is_file():
-                shutil.copy2(doc / name, licenses / f"OpenImageDenoise-{name}")
+        oidn_licenses(folder, oidn.parent)
+    for candidates in openvdb_licenses(runtime):
+        take("OpenVDB", *candidates)
     take("DXC", ROOT / "tools/licenses/DXC-LICENSE.txt")
     if cache.get("PRISM_METAL_SPIRV_CROSS", "OFF").upper() in ("ON", "1", "TRUE", "YES"):
         take("SPIRV-Cross", ROOT / "tools/licenses/SPIRV-Cross-LICENSE.txt")
@@ -517,9 +517,15 @@ MSVC_RUNTIME_MINIMUM = None
     take("NVIDIA-OptiX-samples", ROOT / "tools/licenses/NVIDIA-OptiX-samples-LICENSE.txt")
     take("embree-tinyobj-example", ROOT / "tools/licenses/embree-tinyobj-example-LICENSE.txt")
     # Compiled into prismrt's extension modules.
-    nanobind = Path(cache.get("nanobind_DIR", "")).parent.parent
-    take("nanobind", *sorted(nanobind.glob("nanobind-*.dist-info/licenses/LICENSE")), nanobind / "LICENSE")
-    take("Python", python_root / "lib" / python_dir / "LICENSE.txt", python_root / "LICENSE.txt")
+    take("nanobind", *nanobind_licenses(cache))
+    take("Python", *python_license(python_root, python_dir), name="Python-LICENSE.txt")
+    python_texts = dependency_bundle(cache)
+    if not python_texts:
+        python_texts = stage / "python-licences"
+        subprocess.run(["bash", str(ROOT / "external/prism-rt-deps/scripts/macos/fetch_python_licences_macos.sh"),
+                        str(python_texts)], check=True)
+    for text in python_library_licenses(python_texts):
+        take("Python", text, name=f"Python-{text.name}")
     # Qt, PySide6 and shiboken6 (LGPL-3.0; their wheels carry no licence
     # files), Qt's third-party code and PyOpenGL (whose wheel has no licence
     # file). Qt on macOS does not use ICU.
@@ -531,9 +537,8 @@ MSVC_RUNTIME_MINIMUM = None
                      "and is signed again ad hoc; load commands are not rewritten. A replacement library must "
                      "be signed too (an ad hoc signature, codesign -s -, is enough).", None)
     prefix = Path(cache.get("CMAKE_PREFIX_PATH", "").split(";")[0] or "/nonexistent")
-    # The image libraries' build script installs each package's licences to share/licenses/<name>.
-    if (prefix / "share/licenses").is_dir():
-        shutil.copytree(prefix / "share/licenses", licenses / "image-libraries", dirs_exist_ok=True)
+    folder.image_libraries(prefix)
+    folder.check()
     shutil.rmtree(stage)
     # The checks run the package's own Python, which would write __pycache__ folders naming the
     # staging folder into the package: none from Python run directly, and any the launchers'
@@ -541,6 +546,7 @@ MSVC_RUNTIME_MINIMUM = None
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     check_render(package)
     check_scene_plugins(package / "python.sh", package / "prism_render.sh")
+    check_file_formats(package / "python.sh", package / "prism_render.sh", ships_file_formats())
     remove_bytecode(package)
     check_no_local_paths(package, (package, build), "package")
 
@@ -552,21 +558,20 @@ MSVC_RUNTIME_MINIMUM = None
         with tarfile.open(archive, "w:gz", compresslevel=6) as tar:
             tar.add(package, arcname=f"prismrt-{label}")
         print(f"archive: {archive} ({archive.stat().st_size / 2**20:.0f} MiB)")
-    if absent:
-        print("licences not found: " + ", ".join(absent), file=sys.stderr)
-        return 1
     return 0
 
 
 def check_render(package: Path) -> None:
     """Renders the bundled Cornell box on the CPU with the package's launcher
     and an empty cache: it must succeed without the warning that the MaterialX
-    libraries differ from the ones the build's repairs were checked against."""
+    libraries differ from the ones the build's repairs were checked against, and
+    the picture must show the box: without its materials it is magenta."""
+    from check_package_pictures import judge, read_png
     with tempfile.TemporaryDirectory() as directory:
-        image = Path(directory) / "check.exr"
+        image = Path(directory) / "check.png"
         result = subprocess.run(
-            [str(package / "prism_render.sh"), "--scene", str(package / "bin/assets/scenes/CornellBox.usda"),
-             "--camera", "/World/Camera", "--device", "cpu", "--width", "32", "--height", "32", "--spp", "1",
+            [str(package / "prism_render.sh"), "--scene", str(package / "bin/assets/scenes/CornellBox/CornellBox.usda"),
+             "--camera", "/World/Camera", "--device", "cpu", "--width", "128", "--height", "128", "--spp", "16",
              "--denoise", "none", "--output", str(image)],
             env={**os.environ, "PRISM_CACHE_DIR": str(Path(directory) / "cache")},
             capture_output=True, text=True, errors="replace", timeout=300)
@@ -576,16 +581,9 @@ def check_render(package: Path) -> None:
         warnings = [line for line in log.splitlines() if "MaterialX libraries" in line]
         if warnings:
             raise SystemExit("the packaged command line warns:\n  " + "\n  ".join(warnings))
-
-
-def target_is_executable(path: Path) -> bool:
-    """Main executables (MH_EXECUTE) resolve @executable_path against themselves."""
-    try:
-        with open(path, "rb") as f:
-            header = f.read(16)
-    except OSError:
-        return False
-    return len(header) == 16 and header[:4] == b"\xcf\xfa\xed\xfe" and int.from_bytes(header[12:16], "little") == 2
+        wrong, _ = judge(read_png(image), None)
+        if wrong:
+            raise SystemExit("the packaged command line renders a wrong picture:\n  " + "\n  ".join(wrong) + f"\n{log}")
 
 
 def distribution_version(python: Path, name: str) -> str:

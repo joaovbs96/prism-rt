@@ -60,10 +60,13 @@ public:
     static std::shared_ptr<const ColorManagement> Create(Options const &options, bool view = true);
     // Never throws: Create(options, view), else with the built-in config
     // (kDefaultConfig) and the same working space, else the built-in config's
-    // defaults, else PassThrough(options). Each failure goes to `warn`.
+    // defaults, else PassThrough(options). Each failure goes to `warn`; the
+    // fallback of kDefaultConfig to a versioned built-in config is not a
+    // failure and goes to `info` (standard error when empty).
     // requested() is `options` whichever succeeded.
     static std::shared_ptr<const ColorManagement> CreateOrFallback(
-        Options const &options, bool view, std::function<void(std::string const &)> const &warn);
+        Options const &options, bool view, std::function<void(std::string const &)> const &warn,
+        std::function<void(std::string const &)> const &info = {});
     // Linear Rec.709 working space without a config: nothing converts,
     // every colour space name resolves to itself, ApplyView only clamps.
     static std::shared_ptr<const ColorManagement> PassThrough(Options const &requested);
@@ -106,8 +109,12 @@ public:
     float Luminance(Float3 const &c) const;
 
     // The config's name for `space` (OCIO names, aliases and the MaterialX
-    // names its aliases cover), or empty when the config has none.
+    // names its aliases cover), or empty when the config has none. A USD name
+    // the config lacks (lin_ap1_scene) resolves through the same space's older
+    // name (lin_ap1) when the config has that.
     std::string Resolve(std::string const &space) const;
+    // Reports, once per name, a colour-space tag that Resolve does not know.
+    void WarnUnknownTag(std::string const &tag) const;
     // Pixels in `space` differ from the working space: `space` resolves, is
     // not data (Raw) and is not the working space itself.
     bool NeedsConversion(std::string const &space) const;
@@ -206,11 +213,14 @@ inline Matrix3 ColorToWorkingSpaceMatrix(ColorManagement const &color, std::stri
 
 // The space a colour of `input` with colour-space tag `tag` (MaterialX or
 // USD metadata; empty: none) is read in: the tag when `color` knows it, else
-// the untagged space of `input` under `policy`.
+// the untagged space of `input` under `policy`, with a warning naming the tag.
 inline std::string TaggedOrUntaggedColorSpace(ColorManagement const *color, std::string const &tag,
                                               UntaggedColorInput input, UntaggedColorPolicy policy)
 {
-    if (!tag.empty() && color && !color->Resolve(tag).empty()) return tag;
+    if (!tag.empty() && color) {
+        if (!color->Resolve(tag).empty()) return tag;
+        color->WarnUnknownTag(tag);
+    }
     return UntaggedColorSpaceName(input, policy);
 }
 

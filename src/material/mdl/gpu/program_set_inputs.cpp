@@ -75,6 +75,7 @@ ProgramSetMaterial ProgramSetMaterialOf(Material const* material)
     result.owner = program->owner_identity;
     result.constantCutout = mdl->constant_cutout();
     result.reflectionOnly = mdl->reflectionOnly();
+    result.refractionOnly = program->refraction_only;
     result.setsNormals = program->sets_normals;
     result.dispersive = mdl->dispersive();
     result.thinWall = mdl->thinTransmissive();
@@ -140,8 +141,10 @@ ProgramArguments ProgramArgumentsOf(Material const* material)
                               resource.index < runtime->resourceCount();
             if (resource.usable) {
                 auto [found, inserted] = prepared.try_emplace(resource.index);
-                if (inserted) found->second = TextureRefOf(runtime->resource(resource.index));
+                const auto view = runtime->resource(resource.index);
+                if (inserted) found->second = TextureRefOf(view);
                 resource.ref = found->second;
+                if (view.invalid()) resource.index = 0;
             }
             result.resources.push_back(std::move(resource));
         });

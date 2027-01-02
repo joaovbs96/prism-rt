@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <format>
 #include <iostream>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -47,7 +48,9 @@ size_t Count(std::string const& text, std::string const& pattern)
 }
 
 // The most driver compiles of `spirvBytes` holding a CompileMemorySlot at once, of `threads` started together.
-int MostAtOnce(size_t spirvBytes, int threads)
+// With `together`, each holds its slot until all hold one (or a minute passes), so late threads count too;
+// otherwise for 150 ms.
+int MostAtOnce(size_t spirvBytes, int threads, bool together = false)
 {
     std::atomic<int> running{0}, most{0};
     std::vector<std::thread> workers;
@@ -57,7 +60,13 @@ int MostAtOnce(size_t spirvBytes, int threads)
             const int now = ++running;
             int seen = most.load();
             while (now > seen && !most.compare_exchange_weak(seen, now)) {}
-            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            if (together) {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                while (most.load() < threads && std::chrono::steady_clock::now() < deadline)
+                    std::this_thread::yield();
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            }
             --running;
         });
     for (auto& worker : workers) worker.join();
@@ -83,6 +92,15 @@ int main(int argc, char** argv)
     check(vk::DxcCompileBytes(2659 * 1024, vk::MaterialCallPart::Sample) >= (uint64_t(1027) << 20) &&
               vk::DxcCompileBytes(2659 * 1024, vk::MaterialCallPart::Evaluate) >= (uint64_t(724) << 20),
           "DXC estimates cover the parts' measured peaks");
+    // Kernels: the volume ones peaked at up to 1434 MiB (844 KB of source), the others at 725 MiB (640 KB).
+    const std::string plain = "#define PRISM_FEATURE_VOLUMES 0\n" + std::string(640 * 1024, ' ');
+    const std::string volumes = "#define PRISM_FEATURE_VOLUMES 1\n" + std::string(844 * 1024, ' ');
+    check(vk::DxcKernelBytes(plain) >= 725 * MiB && vk::DxcKernelBytes(plain) <= 768 * MiB,
+          "DXC estimate of a kernel without volumes");
+    check(vk::DxcKernelBytes(volumes) >= 1434 * MiB && vk::DxcKernelBytes(volumes) <= 1536 * MiB,
+          "DXC estimate of a volume kernel");
+    const std::string large(2671 * 1024, ' ');
+    check(vk::DxcKernelBytes(large) == vk::DxcCompileBytes(large.size()), "a large kernel source keeps the size fit");
     check(vk::DriverSpirvLimitError(size_t(vk::kDefaultMaxDriverSpirvMib) * MiB, "callable").empty() ||
               vk::DriverSpirvLimitError(size_t(vk::kDefaultMaxDriverSpirvMib) * MiB, "callable")
                   .find("needs about") != std::string::npos,
@@ -98,7 +116,7 @@ int main(int argc, char** argv)
     check(vk::DriverMemoryBudget() == 1000 * MiB, "PRISM_VULKAN_DRIVER_MEMORY_MIB sets the budget");
     check(MostAtOnce(4 * MiB, 2) == 1, "two 640 MiB compiles in a 1000 MiB budget run one at a time");
     check(MostAtOnce(8 * MiB, 1) == 1, "a compile larger than the budget still runs");
-    check(MostAtOnce(MiB / 4, 3) == 3, "three small compiles run together");
+    check(MostAtOnce(MiB / 4, 3, true) == 3, "three small compiles run together");
     SetVariable("PRISM_VULKAN_DRIVER_MEMORY_MIB", nullptr);
 
     if (argc < 2) {

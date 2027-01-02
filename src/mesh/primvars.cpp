@@ -62,6 +62,7 @@ std::vector<NamedPrimvar> NamedPrimvars(MeshSource const &source, size_t points,
         NamedPrimvar extra;
         extra.name = text;
         extra.interpolation = data.interpolation;
+        extra.interpolable = data.type == PrimvarView::Type::Float || data.type == PrimvarView::Type::Double;
         if (!PrimvarFloats(data, &extra.values, &extra.components)) continue;
         const size_t count = extra.values.size() / size_t(extra.components);
         size_t expected = 0;

@@ -1,15 +1,15 @@
 name: Release
 
-# Publishes a release: the Windows, macOS and Linux packages and the four split
-# prismrt wheels of each platform. It checks the twelve wheels, publishes them
-# to PyPI and attaches the packages and wheels to a draft GitHub release of the
-# tag.
+# Publishes a release: the packages of PrismRT and of PrismRT Viewer for
+# Windows, macOS and Linux and the four split prismrt wheels of each platform.
+# It checks the twelve wheels, attaches the packages and wheels to a draft GitHub
+# release of the tag and, in a later run, publishes the wheels to PyPI.
 #
 # Started by hand on a release tag (vX.Y.Z, the version of CMakeLists.txt).
 # It does not build: it takes the files of the CI run (ci.yml) that built and
 # tested the tag's commit on main. The commit must be on main, and a run of
 # ci.yml for a push of exactly that commit must have succeeded, with all
-# seven artifacts (the four packages and the wheels of the three platforms)
+# six artifacts (the packages and the wheels of the three platforms)
 # still kept (90 days on main). Before anything is published, every file is
 # checked against its build provenance: it must have been attested by the
 # platform workflow (windows.yml, linux.yml, macos.yml) of that run, on that
@@ -22,12 +22,27 @@ name: Release
 # tag: dispatch this workflow on main with the commit, and tag it once the
 # run is green.
 #
+# A release takes two publishing runs on the tag:
+# 1. github-release only: attaches the checked files to a draft release. Compare
+#    them, add the notes and publish the release.
+# 2. github-release and publish-pypi: checks that the release is published with
+#    the same files, then uploads the wheels to PyPI. It stops before the upload,
+#    and attaches nothing, when the release is missing, a draft or has other files.
+# Nothing waits between the two jobs of the second run: the environment "pypi"
+# asks for no approval. PyPI never replaces a file.
+#
+# If an upload to PyPI fails half way, rerun the failed job of that run: it
+# uploads the same wheels again. There is no skip-existing: it would also pass
+# over a wheel that PyPI has with other contents. If the rerun stops at a wheel
+# that is already on PyPI, or a file there is wrong, the way out is a new version.
+#
 # The upload to PyPI uses trusted publishing: it must run in this file, in
 # the environment "pypi", with an OIDC token (no API token is stored), and it
 # uploads the wheels with attestations. The companions go first, since
 # prismrt pins them.
 #
-# The assets are named prismrt-<version>-<os>-<arch>[-<variant>]: the four
+# The assets are named prismrt-<version>-<os>-<arch> and, for the viewer,
+# prismrt-viewer-<version>-<os>-<arch>: the seven
 # packages as main's run built them (a build of main or of the tag is named by
 # the version, top-level folder included; tools/ci/package_version.py), the
 # four wheels of each platform in one zip, prismrt-<version>-python-<os>-<arch>
@@ -46,7 +61,7 @@ on:
   workflow_dispatch:
     inputs:
       publish-pypi:
-        description: Upload the wheels to PyPI (the run must be on a vX.Y.Z tag)
+        description: Upload the wheels to PyPI (needs github-release and the published release of the vX.Y.Z tag)
         type: boolean
         default: false
       github-release:
@@ -84,6 +99,7 @@ jobs:
     permissions:
       contents: read
       actions: read # reading the runs and their artifacts
+      checks: read # the warnings of the run's jobs
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
       sha: ${{ steps.mode.outputs.sha }}
@@ -147,7 +163,12 @@ jobs:
         if: inputs.publish-pypi || inputs.github-release
         env:
           REF: ${{ github.ref }}
+          PUBLISH_PYPI: ${{ inputs.publish-pypi }}
+          GITHUB_RELEASE: ${{ inputs.github-release }}
         run: |
+          # The GitHub release comes before PyPI: PyPI alone is refused.
+          [ "$PUBLISH_PYPI" != true ] || [ "$GITHUB_RELEASE" = true ] ||
+            { echo "::error::publish-pypi needs github-release: the published release is checked first"; exit 1; }
           case $REF in
           refs/tags/v*) ;;
           *) echo "::error::publishing needs a run on a vX.Y.Z tag, not $REF"; exit 1 ;;
@@ -179,12 +200,34 @@ jobs:
           names=$(gh api --paginate "repos/$GH_REPO/actions/runs/$run/artifacts?per_page=100" \
             --jq '.artifacts[] | select(.expired == false) | .name')
           missing=
-          for name in package-windows package-linux-cli package-linux-usdview package-macos wheels-windows wheels-linux wheels-macos; do
+          for name in package-windows package-linux package-macos wheels-windows wheels-linux wheels-macos; do
             grep -qx "$name" <<< "$names" || missing="$missing $name"
           done
           [ -z "$missing" ] || { echo "::error::run $run lacks these artifacts, missing or expired:$missing. Run ci.yml again for the commit, or use rebuild: true."; exit 1; }
           echo "run-id=$run" >> "$GITHUB_OUTPUT"
           echo "CI run: https://github.com/$GH_REPO/actions/runs/$run" >> "$GITHUB_STEP_SUMMARY"
+      # From the run's "Flaky test" warnings (GitHub keeps ten of a step). A
+      # job has its check run's ID. Every attempt is read, because jobs copied
+      # into a later one lose their warnings.
+      - name: Flaky tests of the main CI run
+        if: steps.main.outputs.run-id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ steps.main.outputs.run-id }}
+        run: |
+          jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/jobs?filter=all&per_page=100" --jq '.jobs[].id')
+          for job in $jobs; do
+            gh api "repos/$GH_REPO/check-runs/$job/annotations?per_page=100" \
+              --jq '.[] | select(.title == "Flaky test") | "- " + .message'
+          done > "$RUNNER_TEMP/warnings.txt"
+          sort -u "$RUNNER_TEMP/warnings.txt" > "$RUNNER_TEMP/flaky.txt"
+          if [ -s "$RUNNER_TEMP/flaky.txt" ]; then
+            printf '\nFlaky tests of that run:\n\n' | cat - "$RUNNER_TEMP/flaky.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Flaky tests of the CI run::$(wc -l < "$RUNNER_TEMP/flaky.txt") test(s) passed only on the retry (see the summary)"
+          else
+            echo "No flaky tests in run $RUN"
+          fi
 
   windows:
     needs: [version]
@@ -270,10 +313,10 @@ jobs:
           merge-multiple: true
           run-id: ${{ needs.version.outputs.run-id }}
           github-token: ${{ github.token }}
-      - name: Four packages
+      - name: Seven packages
         run: |
           ls -l packages
-          [ "$(find packages -type f | wc -l)" -eq 4 ] || { echo "::error::expected 4 packages"; exit 1; }
+          [ "$(find packages -type f | wc -l)" -eq 7 ] || { echo "::error::expected 7 packages"; exit 1; }
       - name: Build provenance of the packages and wheels
         env:
           GH_TOKEN: ${{ github.token }}
@@ -293,74 +336,13 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/twine"
           "$RUNNER_TEMP/twine/bin/python" -m pip install --disable-pip-version-check "twine==$twine"
           "$RUNNER_TEMP/twine/bin/twine" check --strict dist/*.whl
-      # The release's assets, made as the release job makes them: the packages
-      # named by the commit's version, the wheel zips and the checksums.
-      - name: Release assets
+      # The release job's own script, without the gh calls: the assets are
+      # made the same way (the packages named by the commit's version, the
+      # wheel zips and the checksums, in a folder under RUNNER_TEMP).
+      - name: Release assets (rehearsal of the attach job)
         run: |
           version=$(python3 -I -c "import sys; sys.path.insert(0, 'tools'); from build_wheel import read_version; print(read_version())")
-          python3 -I tools/ci/release_assets.py --version "$version" --packages packages --wheels dist \
-            --out "$RUNNER_TEMP/assets"
-
-  pypi:
-    name: Publish to PyPI
-    needs: [version, dists]
-    if: >-
-      !cancelled() && needs.dists.result == 'success' &&
-      needs.version.outputs.mode != 'check' &&
-      inputs.publish-pypi && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    environment:
-      name: pypi
-      url: https://pypi.org/project/prismrt/
-    permissions:
-      contents: read # the checkout of the verification script
-      id-token: write # trusted publishing and attestations
-      actions: read # the artifacts of the run
-      attestations: read # the provenance of the wheels
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.version.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.version.outputs.run-id == ''
-        with:
-          pattern: wheels-*
-          path: dist
-          merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.version.outputs.run-id != ''
-        with:
-          pattern: wheels-*
-          path: dist
-          merge-multiple: true
-          run-id: ${{ needs.version.outputs.run-id }}
-          github-token: ${{ github.token }}
-      # The files downloaded again are the ones that were checked.
-      - name: Build provenance of the wheels
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ needs.version.outputs.sha }}
-          SOURCE_REF: ${{ needs.version.outputs.source-ref }}
-        run: sh tools/ci/verify_attestations.sh "$GITHUB_REPOSITORY" "$SHA" "$SOURCE_REF" dist
-      - name: Companions first, then prismrt
-        run: |
-          mkdir -p companions main
-          mv dist/prismrt_core-*.whl dist/prismrt_mdl-*.whl dist/prismrt_denoiser-*.whl companions/
-          mv dist/prismrt-*.whl main/
-          [ -z "$(ls dist)" ] || { echo "::error::unexpected files: $(ls dist)"; exit 1; }
-          ls -l companions main
-      - name: Upload prismrt-core, prismrt-mdl and prismrt-denoiser
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          packages-dir: companions/
-          attestations: true
-      - name: Upload prismrt
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          packages-dir: main/
-          attestations: true
+          sh tools/ci/attach_release.sh --version "$version" --tag "v$version" --packages packages --wheels dist
 
   github-release:
     name: Attach to the GitHub release
@@ -416,19 +398,81 @@ jobs:
           SOURCE_REF: ${{ needs.version.outputs.source-ref }}
         run: sh tools/ci/verify_attestations.sh "$GITHUB_REPOSITORY" "$SHA" "$SOURCE_REF" packages wheels
       # The packages as built (named by the tag's version), the wheels of each
-      # platform in one zip and the checksums of every asset.
-      - name: Release assets
-        env:
-          TAG: ${{ github.ref_name }}
-        run: python3 -I tools/ci/release_assets.py --version "${TAG#v}" --packages packages --wheels wheels --out assets
-      - name: Draft release with the assets
+      # platform in one zip and the checksums of every asset, attached to the
+      # draft release. The same script as the rehearsal in the dists job. A run
+      # that goes on to PyPI attaches nothing: the release must be published
+      # with these files.
+      - name: Draft release with the assets, or the published one before PyPI
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          PUBLISH_PYPI: ${{ inputs.publish-pypi }}
         run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" assets/* --clobber
-          else
-            gh release create "$TAG" assets/* --draft --verify-tag --title "PrismRT ${TAG#v}" --notes ""
-          fi
+          options=(--publish)
+          [ "$PUBLISH_PYPI" != true ] || options+=(--require-published)
+          sh tools/ci/attach_release.sh --version "${TAG#v}" --tag "$TAG" --packages packages --wheels wheels "${options[@]}"
+
+  pypi:
+    name: Publish to PyPI
+    # After the release job, which passes only when the release is published with
+    # the same files. No approval comes in between: see the two runs above.
+    needs: [version, dists, github-release]
+    if: >-
+      !cancelled() && needs.dists.result == 'success' &&
+      needs.github-release.result == 'success' &&
+      needs.version.outputs.mode != 'check' &&
+      inputs.publish-pypi && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: pypi
+      url: https://pypi.org/project/prismrt/
+    permissions:
+      contents: read # the checkout of the verification script
+      id-token: write # trusted publishing and attestations
+      actions: read # the artifacts of the run
+      attestations: read # the provenance of the wheels
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.version.outputs.run-id == ''
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.version.outputs.run-id != ''
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+          run-id: ${{ needs.version.outputs.run-id }}
+          github-token: ${{ github.token }}
+      # The files downloaded again are the ones that were checked.
+      - name: Build provenance of the wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.version.outputs.sha }}
+          SOURCE_REF: ${{ needs.version.outputs.source-ref }}
+        run: sh tools/ci/verify_attestations.sh "$GITHUB_REPOSITORY" "$SHA" "$SOURCE_REF" dist
+      - name: Companions first, then prismrt
+        run: |
+          mkdir -p companions main
+          mv dist/prismrt_core-*.whl dist/prismrt_mdl-*.whl dist/prismrt_denoiser-*.whl companions/
+          mv dist/prismrt-*.whl main/
+          [ -z "$(ls dist)" ] || { echo "::error::unexpected files: $(ls dist)"; exit 1; }
+          ls -l companions main
+      - name: Upload prismrt-core, prismrt-mdl and prismrt-denoiser
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: companions/
+          attestations: true
+      - name: Upload prismrt
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: main/
+          attestations: true

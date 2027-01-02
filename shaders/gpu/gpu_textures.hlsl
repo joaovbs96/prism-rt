@@ -6,7 +6,7 @@
 // ImageTexture::sample without a footprint: the nearest texel.
 float4 gpu_image_nearest(uint image, float u, float v)
 {
-    GpuImage img = gpu_image(image);
+    GpuImage img = gpu_image_loaded(image);
     int i = int(abs(u - trunc(u)) * float(img.info.x - 1u));
     int j = int(abs(v - trunc(v)) * float(img.info.y - 1u));
     return gpu_image_texel(image, i, j);
@@ -15,7 +15,7 @@ float4 gpu_image_nearest(uint image, float u, float v)
 // OIIO bilinear lookup at (s, t) with black outside the image.
 float4 gpu_image_bilinear_black(uint image, float s, float t)
 {
-    GpuImage img = gpu_image(image);
+    GpuImage img = gpu_image_loaded(image);
     float x = s * float(img.info.x) - 0.5f;
     float y = t * float(img.info.y) - 0.5f;
     float fx = floor(x);

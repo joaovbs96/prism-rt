@@ -4,6 +4,8 @@
 // logger and MaterialCompiler::print_context_messages), kept free of SDK
 // includes so tests can check the rules directly.
 
+#include "core/utf8_path.h"
+
 #include <array>
 #include <filesystem>
 #include <optional>
@@ -40,7 +42,7 @@ inline bool HasSearchPathTexture(std::vector<std::string> const& paths)
         const bool drive = path.size() >= 2 && path[1] == ':' &&
                            ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'));
         if (drive) continue;
-        if (!std::filesystem::path(path).has_root_name() && !std::filesystem::path(path).is_absolute()) return true;
+        if (!prism::Utf8Path(path).has_root_name() && !prism::Utf8Path(path).is_absolute()) return true;
     }
     return false;
 }

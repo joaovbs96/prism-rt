@@ -63,6 +63,7 @@ MdlShaderCode GenerateProgramShaderCode(std::vector<Material const*> const& mate
         record.valid = true;
         record.constantCutout = material.constantCutout;
         record.reflectionOnly = material.reflectionOnly;
+        record.refractionOnly = material.refractionOnly;
         record.setsNormals = material.setsNormals;
         record.dispersive = material.dispersive;
         record.thinWall = material.thinWall;
@@ -261,6 +262,9 @@ const char* DispatchFallback(std::string_view name)
         {"prism_mdl_bsdf_pdf", "return false;"},
         {"prism_mdl_edf_evaluate", "return false;"},
         {"prism_mdl_edf_evaluate_emitter", "return false;"},
+        {"prism_mdl_has_hair", "return false;"},
+        {"prism_mdl_hair_sample", "return false;"},
+        {"prism_mdl_hair_evaluate", "return false;"},
         {"prism_scene_data_is_texcoord", "return false;"},
         {"prism_scene_data_is_camera_position", "return false;"},
         {"prism_scene_data_outgoing_direction", "value = (float3)0.0; return false;"},

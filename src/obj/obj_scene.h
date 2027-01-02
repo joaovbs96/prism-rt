@@ -31,6 +31,7 @@
 #include <filesystem>
 #include "renderer/logger.h"
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -45,6 +46,7 @@
 #include "scene/geometry.h"
 #include "core/math_types.h"
 #include "core/transforms.h"
+#include "core/utf8_path.h"
 #include "material/builtin_materials.h"
 #include "material/mdl/mdl_material.h"
 #include "core/resource_limits.h"
@@ -77,10 +79,10 @@ class ObjMesh : public Mesh {
         {
             if (!m_materials.color) throw std::invalid_argument("ObjMesh needs a colour management");
             // The face loop below: see the licence at the top of this file.
-            std::cout << "Loading File: " << file_path << std::endl;
+            std::cout << "Loading File: " << std::quoted(prism::Utf8(file_path)) << std::endl;
             std::ifstream stream(file_path, std::ios::binary);
             if (!stream) {
-                std::cout << "Unable to open OBJ file (" << file_path.filename() << ")" << std::endl;
+                std::cout << "Unable to open OBJ file (" << std::quoted(prism::Utf8(file_path.filename())) << ")" << std::endl;
                 return;
             }
             prism::obj::MaterialFiles reader(file_path.parent_path());
@@ -90,9 +92,9 @@ class ObjMesh : public Mesh {
             std::string warn, err;
             const bool loaded = tinyobj::LoadObj(&attrib, &shapes, &obj_materials, &warn, &err, &stream, &reader,
                                                  /*triangulate*/ true, /*default_vcols_fallback*/ true);
-            if (!warn.empty()) std::cout << "Warning during OBJ load: " << warn << std::endl;
+            if (!warn.empty()) std::cout << "Warning during OBJ load: " << prism::Utf8Text(warn) << std::endl;
             if (!loaded) {
-                std::cout << "Unable to load OBJ file (" << file_path.filename() << "): " << err << std::endl;
+                std::cout << "Unable to load OBJ file (" << std::quoted(prism::Utf8(file_path.filename())) << "): " << err << std::endl;
                 return;
             }
 
@@ -221,7 +223,7 @@ class ObjMesh : public Mesh {
                     auto conversion = converter.convert(material, files.statementsOf(material.name),
                                                         {directory, m_path.parent_path()});
                     for (auto const& warning : conversion.warnings)
-                        if (warned.insert(warning).second) std::cerr << "PrismRT OBJ: " << warning << "\n";
+                        if (warned.insert(warning).second) std::cerr << "PrismRT OBJ: " << prism::Utf8Text(warning) << "\n";
                     for (auto const& statement : conversion.unsupported) unsupported.emplace(statement, material.name);
                     // Equal documents publish to one file, which the loader
                     // adds once.

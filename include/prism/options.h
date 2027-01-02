@@ -4,7 +4,8 @@
 // was read from process-wide environment variables at each use is one struct
 // that hosts fill, by default from the environment (FromEnvironment), and
 // hand to a prism::Renderer. Nothing below the front ends reads these
-// environment variables. Standard library types only.
+// environment variables. Standard library types only. File names in
+// std::string are UTF-8 on every platform, here and in the other headers.
 
 #include <cstdint>
 #include <filesystem>

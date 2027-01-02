@@ -74,7 +74,7 @@ fs::path ConfiguredRoot()
         const std::string raw = match[1].str();
         for (size_t i = 0; i < raw.size(); ++i) value += (raw[i] == '\\' && i + 1 < raw.size()) ? raw[++i] : raw[i];
         // An installed prism-runtime.json names its roots relative to its directory.
-        const fs::path root(value);
+        const fs::path root = Utf8Path(value);
         return value.empty() || root.is_absolute() ? root : (dir / root).lexically_normal();
     }
     return {};
@@ -86,7 +86,7 @@ std::vector<std::string> ListedFixes(fs::path const& root)
     std::vector<std::string> names;
     std::error_code error;
     for (fs::directory_iterator it(root / "patches", error), end; !error && it != end; it.increment(error)) {
-        const std::string file = it->path().filename().string();
+        const std::string file = Utf8(it->path().filename());
         const std::string prefix = "mdl-sdk-", suffix = ".patch";
         if (file.size() <= prefix.size() + suffix.size() || file.rfind(prefix, 0) != 0 ||
             file.compare(file.size() - suffix.size(), suffix.size(), suffix) != 0)
@@ -150,29 +150,29 @@ MdlSdkDescription Describe()
     }
 
     // The install root: the directory above lib or bin, else the library's own.
-    fs::path root = fs::path(sdk.path).parent_path();
-    const std::string dir = root.filename().string();
+    fs::path root = Utf8Path(sdk.path).parent_path();
+    const std::string dir = Utf8(root.filename());
     if (dir == "lib" || dir == "lib64" || dir == "bin") root = root.parent_path();
     std::error_code error;
     sdk.fixesKnown = !sdk.path.empty() &&
         (fs::is_directory(root / "patches", error) || fs::exists(root / "include" / "mi" / "mdl_sdk.h", error));
     if (sdk.fixesKnown) sdk.fixes = ListedFixes(root);
     sdk.identity = (sdk.version.empty() ? std::string("unknown") : sdk.version) + "|fixes:" +
-        (sdk.fixesKnown ? JoinNames(sdk.fixes) : std::string("unknown")) + "|lib:" + FileDigest(sdk.path);
+        (sdk.fixesKnown ? JoinNames(sdk.fixes) : std::string("unknown")) + "|lib:" + FileDigest(Utf8Path(sdk.path));
 
     // Compared with the SDK this build was configured with, where it exists
     // on this machine (a package's build machine is elsewhere).
     const fs::path buildRoot = ConfiguredRoot();
     if (buildRoot.empty() || !fs::is_directory(buildRoot, error)) return sdk;
-    const char* overrideRoot = std::getenv("PRISM_MDL_SDK_ROOT");
-    if (overrideRoot && overrideRoot[0] != '\0' && !SamePath(overrideRoot, buildRoot))
+    const char* overrideRoot = Utf8Getenv("PRISM_MDL_SDK_ROOT");
+    if (overrideRoot && overrideRoot[0] != '\0' && !SamePath(Utf8Path(overrideRoot), buildRoot))
         sdk.warnings.push_back("PRISM_MDL_SDK_ROOT (" + std::string(overrideRoot) +
-                               ") overrides the MDL SDK this build was configured with (" + buildRoot.string() + ")");
+                               ") overrides the MDL SDK this build was configured with (" + Utf8(buildRoot) + ")");
     const std::vector<std::string> buildFixes = ListedFixes(buildRoot);
     if (sdk.fixesKnown && sdk.fixes != buildFixes)
         sdk.warnings.push_back("the loaded MDL SDK (" + sdk.path + ") lists fixes " + JoinNames(sdk.fixes) +
                                ", this build was configured with " + JoinNames(buildFixes) + " (" +
-                               buildRoot.string() + "): materials may render differently");
+                               Utf8(buildRoot) + "): materials may render differently");
     return sdk;
 }
 
@@ -189,7 +189,7 @@ std::string MdlSdkLine()
     const MdlSdkDescription sdk = MdlSdk();
     if (!sdk.found) return "MDL SDK: not loaded (" + sdk.error + ")";
     return "MDL SDK " + (sdk.version.empty() ? std::string("(unknown version)") : sdk.version) + ": " +
-        (sdk.path.empty() ? std::string("(unknown file)") : std::filesystem::path(sdk.path).filename().string()) +
+        (sdk.path.empty() ? std::string("(unknown file)") : Utf8(Utf8Path(sdk.path).filename())) +
         " | fixes: " + (sdk.fixesKnown ? JoinNames(sdk.fixes) : std::string("n/a (no SDK install around the library)"));
 }
 

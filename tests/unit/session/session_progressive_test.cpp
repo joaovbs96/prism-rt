@@ -430,6 +430,93 @@ void timing(prism::Renderer const& renderer)
           "the restarted render completes with no time left");
 }
 
+// True when every aligned 2x2 block of the colour holds one value: the
+// nearest-pixel upscale of a 16x12 preview to 32x24.
+bool blocky(prism::Image const& color)
+{
+    const unsigned width = color.width(), height = color.height(), channels = color.channels();
+    float const* pixels = color.floats();
+    for (unsigned y = 0; y < height; ++y)
+        for (unsigned x = 0; x < width; ++x)
+            for (unsigned c = 0; c < channels; ++c)
+                if (pixels[(size_t(y) * width + x) * channels + c] !=
+                    pixels[(size_t(y & ~1u) * width + (x & ~1u)) * channels + c])
+                    return false;
+    return true;
+}
+
+// ProgressiveOptions::previewEnabled: on (the default), the first image is the
+// reduced-resolution preview, held by the refinement delay; off, the first
+// image is a full-resolution pass and there is no delay.
+void previewEnabled(prism::Renderer const& renderer)
+{
+    check(prism::ProgressiveOptions{}.previewEnabled, "previews are on by default");
+    TestScene test = build(renderer);
+    for (bool enabled : {true, false}) {
+        prism::SessionOptions options = sessionOptions(test.camera, 1000000);
+        options.progressive.adaptivePreview = false;
+        options.progressive.previewMaxDimension = 16;
+        options.progressive.refinementDelayMs = 2000;
+        options.progressive.previewEnabled = enabled;
+        prism::Session session = renderer.createSession(test.scene, options);
+        session.start();
+        prism::Image first;
+        check(eventually([&] { first = session.aov(prism::Aov::Color); return !first.empty(); }),
+              "the colour is published");
+        const std::string which = enabled ? "with the preview" : "without the preview";
+        check(!first.empty() && blocky(first) == enabled,
+              "the first image " + which + (enabled ? " is not the preview" : " is the preview"));
+        check(eventually([&] { return session.status().samples >= 2; }), "passes complete " + which);
+        check(!blocky(session.aov(prism::Aov::Color)), "the passes " + which + " are at full resolution");
+        session.cancel();
+        within(60, "cancel (preview)", [&] { session.wait(); });
+    }
+}
+
+// ProgressiveOptions::keepPassScratch: storage kept between accumulations
+// renders the same images as fresh storage, with adaptive sampling and after
+// an accumulation of other settings.
+void keptScratch(prism::Renderer const& renderer)
+{
+    check(!prism::SessionOptions::BuiltIn().progressive.keepPassScratch, "scratch is freed by default");
+    TestScene test = build(renderer);
+    for (float threshold : {0.0f, 0.05f}) {
+        auto render = [&](bool keep) {
+            prism::SessionOptions options = sessionOptions(test.camera, 48);
+            options.settings.adaptiveThreshold = threshold;
+            options.settings.adaptiveMinSamples = 8;
+            options.progressive.keepPassScratch = keep;
+            options.progressive.previewEnabled = false;
+            return renderer.createSession(test.scene, options);
+        };
+        const std::string what = threshold > 0.0f ? " (adaptive)" : "";
+        prism::Session fresh = render(false);
+        fresh.start();
+        within(120, "wait (fresh scratch)", [&] { fresh.wait(); });
+        const prism::Image reference = fresh.aov(prism::Aov::Color);
+
+        prism::Session kept = render(true);
+        kept.start();
+        within(120, "wait (kept scratch)", [&] { kept.wait(); });
+        check(sameFloats(reference, kept.aov(prism::Aov::Color)), "kept scratch renders the same image" + what);
+        check(fresh.status().passScratchBytes == 0, "storage is held with keepPassScratch off" + what);
+        check(kept.status().passScratchBytes > 0, "no storage is held with keepPassScratch on" + what);
+        prism::RenderSettings settings = kept.options().settings;
+        const int depth = settings.maxDepth;
+        settings.maxDepth = 1;
+        kept.setSettings(settings);
+        within(120, "wait (kept scratch, other settings)", [&] { kept.wait(); });
+        settings.maxDepth = depth;
+        kept.setSettings(settings);
+        within(120, "wait (kept scratch, settings back)", [&] { kept.wait(); });
+        check(sameFloats(reference, kept.aov(prism::Aov::Color)),
+              "kept scratch renders the same image after other settings" + what);
+        kept.restart();
+        within(120, "wait (kept scratch, restart)", [&] { kept.wait(); });
+        check(sameFloats(reference, kept.aov(prism::Aov::Color)), "kept scratch renders the same image again" + what);
+    }
+}
+
 } // namespace
 
 int main()
@@ -449,6 +536,10 @@ int main()
         cancelAfterCommit(renderer);
         note("timing");
         timing(renderer);
+        note("preview enabled");
+        previewEnabled(renderer);
+        note("kept scratch");
+        keptScratch(renderer);
     } catch (std::exception const& error) {
         std::cerr << "FAILED: unexpected exception: " << error.what() << '\n';
         return 1;

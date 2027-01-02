@@ -10,6 +10,7 @@
 # -DEXPECT_OK=1 -DCOMPARE=<prism_compare_images>     (a scene with no failure)
 # -DSTRICT_ONLY=1 with EXPECT_MATERIAL and EXPECT_FILE: only --strict fails the scene (a dome or
 # light texture that is missing, a UDIM family without tiles); the default run exits 0.
+# -DEXPECT_PROBLEMS=<regex>: what the strict mode message counts (default: material problems).
 separate_arguments(camera NATIVE_COMMAND "${CAMERA}")
 set(common --scene "${SCENE}" ${camera} --width 32 --height 32 --spp 2 --adaptive-threshold 0 --device cpu
            --no-progress)
@@ -78,7 +79,10 @@ endif()
 if(EXISTS "${strict}")
     message(FATAL_ERROR "--strict wrote an image for a failing scene")
 endif()
-if(NOT strictErr MATCHES "strict mode: [0-9]+ material problem")
+if(NOT EXPECT_PROBLEMS)
+    set(EXPECT_PROBLEMS "material problem")
+endif()
+if(NOT strictErr MATCHES "strict mode: [0-9]+ ${EXPECT_PROBLEMS}")
     message(FATAL_ERROR "--strict gave no strict mode message:\n${strictErr}")
 endif()
 string(FIND "${strictErr}" "${EXPECT_MATERIAL}" materialAt)

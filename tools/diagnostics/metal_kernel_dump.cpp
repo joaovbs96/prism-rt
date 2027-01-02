@@ -51,7 +51,7 @@ int main(int argc, char** argv)
         std::cerr << "MDL code failed\n";
         return 1;
     }
-    const uint32_t features = SceneKernelFeatures(data, *code, /*textureFeedback=*/false) | ForcedKernelFeatures();
+    const uint32_t features = SceneKernelFeatures(data, *code, /*minLevel=*/true) | ForcedKernelFeatures();
     std::cerr << "kernel features: without " << AbsentKernelFeatures(features) << ", " << code->programCount
               << " programs\n";
     std::string mdlCode;
@@ -60,7 +60,9 @@ int main(int argc, char** argv)
         return 1;
     }
     auto assemble = [&](const char* folder, std::string* source) {
-        if (!AssembleShader("gpu/kernel.hlsl", {folder}, mdlCode, source, &error)) return false;
+        if (!AssembleShader("gpu/kernel.hlsl", {folder}, mdlCode, source, &error, /*costProfile=*/false,
+                            (features & kFeatureVolumes) != 0u))
+            return false;
         *source = KernelFeatureDefines(features) + *source;
         if (code->form != prism::material::ProgramForm::HlslSource)
             *source = "#define PRISM_MDL_PROGRAM_TABLES 1\n" + *source;

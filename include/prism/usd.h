@@ -51,6 +51,10 @@ struct LoadOptions {
     // at or under a prim path (all of their face subsets too; the longest
     // matching path wins). The material preview binds its material this way.
     std::vector<std::pair<pxr::SdfPath, MaterialId>> materialOverrides;
+    // The gprims at or under these prim paths are shadow catchers
+    // (InstanceDesc::shadowCatcher), as primvars:prism:shadowCatcher = true
+    // makes them. Error(NotFound) for a path without a prim.
+    std::vector<pxr::SdfPath> shadowCatchers;
     // The stage's cameras are added to the scene, each as LoadCamera reads it
     // (with the motion shutter, else its own authored one when
     // cameraShutters allows), and returned by prim path in
@@ -59,13 +63,19 @@ struct LoadOptions {
 };
 
 struct LoadResult {
-    size_t meshPlacements = 0, spheres = 0;  // placements that render
-    size_t lights = 0, domes = 0;
+    size_t meshPlacements = 0, spheres = 0;  // placements that render (curves count as meshes)
+    size_t volumes = 0;                      // volumes that render
+    size_t lights = 0, domes = 0;            // a light counts once per instance
     size_t materials = 0;                    // compiled MaterialX materials
     // The cameras added to the scene (LoadOptions::cameras), by prim path.
     std::map<std::string, CameraId> cameras;
-    size_t renderablePlacements() const { return meshPlacements + spheres; }
+    size_t renderablePlacements() const { return meshPlacements + spheres + volumes; }
 };
+
+// Lets prism::gltf::Load and prism::obj::Load open files through OpenUSD's file format plugins, as the
+// command line does (docs/gltf.md, "Loaders"). Every program that includes this header calls it.
+PRISM_USD_API bool EnableSceneFilePlugins();
+inline const bool kSceneFilePluginsEnabled = EnableSceneFilePlugins();
 
 // Adds the stage's gprims (meshes, implicit surfaces, analytic spheres; with
 // native and point instancing, UsdSkel skinning, GeomSubset materials,
@@ -86,6 +96,7 @@ PRISM_USD_API LoadResult Load(Scene& scene, pxr::UsdStageRefPtr const& stage, Lo
 // settingsPrim and nothing set. Throws Error(InvalidArgument) for a
 // settingsPrim that is not a RenderSettings prim and for an unusable value
 // of a setting, and Error(NotFound) for a file that cannot be opened.
+// `path` is UTF-8.
 PRISM_USD_API ResolvedRenderSettings ResolveRenderSettings(pxr::UsdStageRefPtr const& stage,
                                                            ResolveRenderSettingsOptions const& options = {});
 PRISM_USD_API ResolvedRenderSettings ResolveRenderSettings(std::string const& path,
@@ -158,7 +169,7 @@ PRISM_USD_API MaterialPreview LoadMaterialPreview(Scene& scene, MaterialDesc mat
 // caller commits and renders from the returned Backdrop::camera. glTF and OBJ
 // scenes: prism::gltf::Load or prism::obj::Load, then AddBackdrop (Y up).
 // Throws Error(NotFound) for a missing file, Error(InvalidArgument) for one
-// that cannot be read or has no geometry.
+// that cannot be read or has no geometry. `path` is UTF-8.
 struct BackdropLoadOptions {
     BackdropOptions backdrop;            // its upAxis is replaced by the file's unless upAxis is set
     std::optional<UpAxis> upAxis;

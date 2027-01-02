@@ -23,6 +23,7 @@ parser.add_argument("--frames", default=None, help="folder for a numbered copy o
 args = parser.parse_args()
 
 renderer = prism.Renderer()
+renderer.prepare_device(args.device)      # a GPU then compiles shaders while the scene loads
 scene = renderer.create_scene()
 loaded = prism.usd.load(scene, args.scene)
 

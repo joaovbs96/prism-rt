@@ -83,13 +83,14 @@ std::shared_ptr<const color::ColorManagement> RendererContext::setColor(color::O
 }
 
 std::shared_ptr<const color::ColorManagement> RendererContext::setColorOrFallback(
-    color::Options const& options, bool view, std::function<void(std::string const&)> const& warn)
+    color::Options const& options, bool view, std::function<void(std::string const&)> const& warn,
+    std::function<void(std::string const&)> const& info)
 {
     {
         std::lock_guard lock(m_mutex);
         if (m_color && m_color->requested() == options) return m_color;
     }
-    auto created = color::ColorManagement::CreateOrFallback(options, view, warn);
+    auto created = color::ColorManagement::CreateOrFallback(options, view, warn, info);
     std::lock_guard lock(m_mutex);
     m_color = std::move(created);
     return m_color;

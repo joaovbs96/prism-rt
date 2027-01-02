@@ -82,7 +82,7 @@ hide:
     <span data-k="Device">CPU, 2048 samples per pixel, denoised</span>
     <span data-k="Author">PrismRT</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
-    <span data-k="Source">In the repository, `assets/scenes/CornellBox.usda` (Apache 2.0)</span>
+    <span data-k="Source">[`CornellBox`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/CornellBox/README.md) in the samples repository</span>
   </figcaption>
 </figure>
 
@@ -113,7 +113,42 @@ hide:
     <span data-k="Device">CPU, 1024 samples per pixel, denoised</span>
     <span data-k="Author">PrismRT; created with AI assistance and reviewed and edited by the author</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
+    <span data-k="Source">[`GlassMugOfBeads`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/GlassMugOfBeads/README.md) in the samples repository</span>
     <span data-k="About">A glass mug of coloured absorbing beads in a dark room, with OpenPBR glass, a warm key light, a warm fill and a rim light linked to the mug and the beads only, seen through an 85 mm lens at f/16</span>
+  </figcaption>
+</figure>
+
+<figure markdown="span">
+  ![A valley between two walls of cloud in the evening sun](../images/gallery/cloud.jpg){ loading=lazy }
+  <figcaption markdown="span">**Clouds in the evening sun**
+    <span data-k="Device">CPU, 128 samples per pixel, denoised</span>
+    <span data-k="Author">PrismRT; created with AI assistance and reviewed and edited by the author</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), copyright 2026 João Vítor Silva</span>
+    <span data-k="Source">[`Cloud`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/Cloud/README.md) in the samples repository</span>
+    <span data-k="About">[OpenVDB volumes](../volumes.md) with a MaterialX volume material and up to 256 volume bounces, lit by a low sun and an evening sky. The [sample scenes page](samples.md#cloud) has more views</span>
+  </figcaption>
+</figure>
+
+<figure class="pr-compare" markdown="span">
+  ![A ball of striped yarn around a hole, filling the picture](../images/gallery/yarn_spiral.jpg){ loading=lazy data-label="Wide" }
+  ![A close view of the hole, with single fibres](../images/gallery/yarn_spiral_closeup.jpg){ loading=lazy data-label="Close-up" }
+  <figcaption markdown="span">**Ball of yarn**
+    <span data-k="Author">PrismRT; scene created with AI assistance and reviewed and edited by the author. The thread was settled with [YarnBall](https://github.com/jerry060599/YarnBall), a yarn solver by Jerry Hsu</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), copyright 2026 João Vítor Silva</span>
+    <span data-k="Source">In the samples repository, `scenes/YarnSpiral` ([how it was made and credits](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/YarnSpiral/README.md))</span>
+    <span data-k="About">Instanced [hair curves](../curves.md) with the MaterialX hair material and depth of field</span>
+  </figcaption>
+</figure>
+
+<figure markdown="span">
+  ![White dandelion seed heads before green grass](../images/samples/Dandelions/Main.jpg){ loading=lazy }
+  <figcaption markdown="span">**Dandelions**
+    <span data-k="Device">CPU, 512 samples per pixel, denoised</span>
+    <span data-k="Author">PrismRT; scene created with AI assistance and reviewed and edited by the author</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), copyright 2026 João Vítor Silva</span>
+    <span data-k="Source">[`Dandelions`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/Dandelions/README.md) in the samples repository</span>
+    <span data-k="Environment">Changed from "Rustig Koppie (Pure Sky)" by Greg Zaal, sky edits by Jarod Guest ([Poly Haven](https://polyhaven.com/a/rustig_koppie_puresky), CC0)</span>
+    <span data-k="About">Seed heads made of [hair curves](../curves.md), instanced on a hill, with the MaterialX hair material and depth of field. The [sample scenes page](samples.md#dandelions) has more views</span>
   </figcaption>
 </figure>
 
@@ -134,8 +169,8 @@ hide:
     <span data-k="Device">Vulkan, 1024 samples per pixel, denoised</span>
     <span data-k="Author">PrismRT, after Peter Shirley</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
-    <span data-k="Source">In the repository, `assets/scenes/InOneWeekend.usda` (Apache 2.0)</span>
-    <span data-k="About">After the final scene of [_Ray Tracing in One Weekend_](https://raytracing.github.io/) by Peter Shirley, with analytic spheres and depth of field</span>
+    <span data-k="Source">[`InOneWeekend`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/InOneWeekend/README.md) in the samples repository</span>
+    <span data-k="About">After the final scene of [_Ray Tracing in One Weekend_](https://raytracing.github.io/) by Peter Shirley, Trevor David Black and Steve Hollasch, with analytic spheres and depth of field</span>
   </figcaption>
 </figure>
 
@@ -266,7 +301,7 @@ hide:
   <figcaption markdown="span">**Cornell box**
     <span data-k="Author">PrismRT</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
-    <span data-k="Source">`assets/scenes/CornellBox.usda` (Apache 2.0)</span>
+    <span data-k="Source">[`CornellBox`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/CornellBox/README.md) in the samples repository</span>
   </figcaption>
 </figure>
 
@@ -287,8 +322,8 @@ hide:
     <span data-k="Device">CPU and Metal, 1920 × 1080, 1024 samples per pixel, no denoiser</span>
     <span data-k="Author">PrismRT, after Peter Shirley</span>
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
-    <span data-k="Source">`assets/scenes/InOneWeekend.usda` (Apache 2.0)</span>
-    <span data-k="About">After [_Ray Tracing in One Weekend_](https://raytracing.github.io/) by Peter Shirley</span>
+    <span data-k="Source">[`InOneWeekend`](https://github.com/joaovbs96/prism-rt-samples/blob/main/scenes/InOneWeekend/README.md) in the samples repository</span>
+    <span data-k="About">After [_Ray Tracing in One Weekend_](https://raytracing.github.io/) by Peter Shirley, Trevor David Black and Steve Hollasch</span>
   </figcaption>
 </figure>
 
@@ -308,6 +343,17 @@ Pictures written by the [Python examples](python-examples.md), which render on t
     <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
     <span data-k="Device">CPU, 1920 × 1440, not denoised</span>
     <span data-k="About">sin(r) / r as a surface coloured by height</span>
+  </figcaption>
+</figure>
+
+<figure markdown="span">
+  ![A patch of thin straw-coloured blades on a grey ground](../images/examples/python/22_procedural_hair/hair.png){ loading=lazy }
+  <figcaption markdown="span">**Curves from NumPy**
+    <span data-k="Example">[22_procedural_hair](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/22_procedural_hair)</span>
+    <span data-k="Author">PrismRT</span>
+    <span data-k="Licence">[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)</span>
+    <span data-k="Device">CPU, 1920 × 1080, not denoised</span>
+    <span data-k="About">2000 curves with a diffuse material</span>
   </figcaption>
 </figure>
 

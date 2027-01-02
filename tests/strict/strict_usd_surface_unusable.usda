@@ -1,0 +1,231 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# Surface outputs that lead to no shader PrismRT can use, each on a quad: magenta, named with
+# their node, exit 1. Only --strict refuses Dangling, UniversalNoId and SourceAsset; UnknownDisplacement
+# keeps its surface. strict_usd_surface_unusable_reference.usda has the expected materials.
+
+class Mesh "Quad" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    uniform token subdivisionScheme = "none"
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 3, 2]
+    point3f[] points = [(-0.9, -0.9, 0), (0.9, -0.9, 0), (-0.9, 0.9, 0), (0.9, 0.9, 0)]
+    color3f[] primvars:displayColor = [(0.1, 0.7, 0.2)]
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 18
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 1
+    }
+
+    def Mesh "UnknownNode" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (-4, 1, 0)
+        rel material:binding = </World/Looks/UnknownNode>
+    }
+
+    def Mesh "SameNode" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (-2, 1, 0)
+        rel material:binding = </World/Looks/SameNode>
+    }
+
+    def Mesh "NoId" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (0, 1, 0)
+        rel material:binding = </World/Looks/NoId>
+    }
+
+    def Mesh "Universal" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (2, 1, 0)
+        rel material:binding = </World/Looks/Universal>
+    }
+
+    def Mesh "EmptyGraph" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (4, 1, 0)
+        rel material:binding = </World/Looks/EmptyGraph>
+    }
+
+    def Mesh "PreviewBeside" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (-4, -1, 0)
+        rel material:binding = </World/Looks/PreviewBeside>
+    }
+
+    def Mesh "Dangling" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (-2, -1, 0)
+        rel material:binding = </World/Looks/Dangling>
+    }
+
+    def Mesh "UnknownDisplacement" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (0, -1, 0)
+        rel material:binding = </World/Looks/UnknownDisplacement>
+    }
+
+    def Mesh "UniversalNoId" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (2, -1, 0)
+        rel material:binding = </World/Looks/UniversalNoId>
+    }
+
+    def Mesh "SourceAsset" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (4, -1, 0)
+        rel material:binding = </World/Looks/SourceAsset>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "UnknownNode"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/UnknownNode/Surface.outputs:out>
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_no_such_node"
+                token outputs:out
+            }
+        }
+
+        def Material "SameNode"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/SameNode/Surface.outputs:out>
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_no_such_node"
+                token outputs:out
+            }
+        }
+
+        def Material "NoId"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/NoId/Surface.outputs:out>
+            def Shader "Surface"
+            {
+                token outputs:out
+            }
+        }
+
+        def Material "Universal"
+        {
+            token outputs:surface.connect = </World/Looks/Universal/Surface.outputs:out>
+            def Shader "Surface"
+            {
+                uniform token info:id = "NoSuchSurface"
+                token outputs:out
+            }
+        }
+
+        def Material "EmptyGraph"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/EmptyGraph/Graph.outputs:out>
+            def NodeGraph "Graph"
+            {
+                token outputs:out
+            }
+        }
+
+        def Material "PreviewBeside"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/PreviewBeside/Surface.outputs:out>
+            token outputs:surface.connect = </World/Looks/PreviewBeside/Preview.outputs:surface>
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_no_such_node"
+                token outputs:out
+            }
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.8, 0.1)
+                token outputs:surface
+            }
+        }
+
+        def Material "Dangling"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Dangling/Gone.outputs:out>
+        }
+
+        def Material "UnknownDisplacement"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/UnknownDisplacement/Surface.outputs:out>
+            token outputs:mtlx:displacement.connect = </World/Looks/UnknownDisplacement/Displacement.outputs:out>
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color = (0.05, 0.1, 0.8)
+                float inputs:specular = 0
+                token outputs:out
+            }
+            def Shader "Displacement"
+            {
+                uniform token info:id = "ND_no_such_node"
+                token outputs:out
+            }
+        }
+
+        def Material "UniversalNoId"
+        {
+            token outputs:surface.connect = </World/Looks/UniversalNoId/Surface.outputs:out>
+            def Shader "Surface"
+            {
+                token outputs:out
+            }
+        }
+
+        def Material "SourceAsset"
+        {
+            token outputs:surface.connect = </World/Looks/SourceAsset/Surface.outputs:out>
+            def Shader "Surface"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:mdl:sourceAsset = @OmniPBR.mdl@
+                token outputs:out
+            }
+        }
+    }
+}

@@ -26,6 +26,7 @@ if output.suffix.lower() in {".exr", ".png", ".jpg", ".jpeg", ".tif", ".tiff", "
 
 # One renderer is enough for a program. It reads OCIO and the PRISM_* variables.
 renderer = prism.Renderer()
+renderer.prepare_device(args.device)      # a GPU then compiles shaders while the scene loads
 
 # Cameras keep their USD prim path as their name.
 scene = renderer.create_scene()

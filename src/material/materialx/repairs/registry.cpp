@@ -31,6 +31,10 @@ constexpr Repair kRegistry[] = {
     {"unique-graph-node-names",
      "nodes of one name in several node graphs are renamed apart (the MDL generator crashes on the repeat)",
      RepairStage::Authored, true, [](RepairContext& c) { MakeGraphNodeNamesUnique(c.doc); }},
+    {"multi-output-node-names",
+     "nodes with several outputs whose names are no MDL identifiers (_MainTex) are renamed (the MDL generator uses "
+     "those names as they are)",
+     RepairStage::Authored, true, [](RepairContext& c) { RenameMultiOutputNodes(c.doc); }},
     {"one-output-color-transform",
      "a node with several colour-tagged filename inputs keeps one output colour transform (the generator crashes "
      "on several)",
@@ -79,6 +83,22 @@ constexpr Repair kRegistry[] = {
     {"splittb-axis",
      "splittb splits on v, as the specification and MaterialX's GLSL do (MaterialX's MDL library splits on u)",
      RepairStage::Library, false, [](RepairContext& c) { SplitTopBottomOnV(c.doc); }},
+    {"hair-slot",
+     "surfaces over chiang_hair_bsdf keep the BSDF's hair slot (MaterialX's MDL library drops it from the surface "
+     "material for MDL 1.9 and later)",
+     RepairStage::Library, false, [](RepairContext& c) { KeepHairSlot(c.doc); }},
+    {"hair-cuticle-angle",
+     "chiang_hair_bsdf reads its cuticle_angle in [0, 1] (0.5 for no tilt), remapped to radians, as the specification "
+     "and MaterialX's GLSL do (MaterialX's MDL library passes it to MDL as radians)",
+     RepairStage::Library, false, [](RepairContext& c) { RemapHairCuticleAngle(c.doc); }},
+    {"volume-vdf-multiply",
+     "a VDF multiplied by a weight under a volume shader scales its absorption by the weight (MaterialX's MDL library "
+     "computes 1 - w (1 - a))",
+     RepairStage::Library, false, [](RepairContext& c) { ScaleVolumeAbsorption(c.doc); }},
+    {"volume-shader",
+     "volume shaders keep their VDF's phase function and emit their EDF's radiance per distance, and volumematerial "
+     "generates MDL (MaterialX's MDL library drops the phase function, emits pi times more and has no volumematerial)",
+     RepairStage::Library, false, [](RepairContext& c) { KeepVolumeShader(c.doc); }},
     {"uniform-colors",
      "colour-tagged constants on uniform inputs converted into the working space (MDL rejects their varying "
      "transform)",
@@ -98,6 +118,12 @@ constexpr Repair kRegistry[] = {
                     "backface (and no transmission depth)",
      RepairStage::Library, false,
      [](RepairContext& c) { ExpandThinWalledOpenPbr(c.doc, c.repairs.enabled(kTransmissionFresnel)); }},
+    // Before the extension table: its unit-IOR edit and the coupling read
+    // the specular weight.
+    {"gltf-pbr-unit-ior-specular",
+     "gltf_pbr with a constant IOR of at most 1 and no specular input gets specular 0 (the graph keeps the "
+     "Schlick reflectance at specular whatever the IOR, which darkens the base)",
+     RepairStage::Library, false, [](RepairContext& c) { ZeroUnitIorSpecular(c.doc); }},
     // gltf_pbr's extension table (gltf_pbr.cpp): one entry per extension.
     {"gltf-pbr-volume",
      "gltf_pbr's transmission layered over its KHR_materials_volume attenuation medium (the graph leaves it "

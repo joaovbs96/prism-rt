@@ -1,6 +1,6 @@
 # Author a material
 
-Write a MaterialX material, preview it, bind it in a USD scene and render the scene. In a package, run `prism_render.bat` (Windows) or `./prism_render.sh` instead of `PrismRT`.
+Write a MaterialX material, preview it, bind it in a USD scene and render the scene. In the PrismRT package, run `prism_render.bat` (Windows) or `./prism_render.sh` instead of `PrismRT`.
 
 ## 1. Write the material
 

@@ -1,11 +1,14 @@
 #include "texture/gpu_file.h"
+#include "texture/texture.h"
 #include "texture/texture_service.h"
 #include "core/resource_limits.h"
+#include "cache/store.h"
 #include "cache/trim_engine.h"
 
 #include <OpenImageIO/imagebuf.h>
 #include <OpenImageIO/imageio.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -540,6 +543,26 @@ int main()
                 "evicted texture was not prepared again on reload");
         reloaded.reset();
 
+#ifdef _WIN32
+        // The file another process publishes while this one still writes stays (here
+        // one with other texels): opens of a name fail while a rename replaces it.
+        {
+            auto other = serviceAt(root / "published-other");
+            const auto ourCache = root / "published-ours";
+            const auto prepared = ourCache / other->prepare(source)->preparedPath().filename();
+            const std::filesystem::path theirs = other->prepare(changedPath)->preparedPath();
+            std::atomic<int> uses{0};
+            prism::cache::testing::SetUseHook([&](std::filesystem::path const &path) {
+                // Listed before the look at the cache, then before the write.
+                if (path == prepared && ++uses == 2) std::filesystem::copy_file(theirs, prepared);
+            });
+            const auto ours = serviceAt(ourCache)->prepare(source);
+            const bool kept = bytes(ours->preparedPath()) == bytes(theirs);
+            prism::cache::testing::SetUseHook({});
+            require(uses >= 2 && kept, "a prepared texture replaced the one another process published first");
+        }
+#endif
+
         // OIIO refuses JPEGs whose first APP13 resource is not IPTC; the
         // service must still prepare them from a copy without that segment.
         auto jpegService = serviceAt(root / "jpeg-app13-cache", 10.0);
@@ -731,8 +754,80 @@ int main()
             const auto copy = srgbService->gpuImage(*decoded, &error);
             prism::gpu_texture::Header header{};
             require(!copy.empty() && prism::gpu_texture::Read(copy, &header, nullptr, &error) &&
-                        header.component == prism::gpu_texture::Component::Float16,
-                    "the GPU copy of a decoded 8-bit texture is not half floats");
+                        header.component == prism::gpu_texture::Component::Srgb8,
+                    "the GPU copy of a decoded 8-bit texture is not sRGB codes");
+        }
+
+        // Damaged headers that claim far more pixels than the file holds: the
+        // picture is refused before its size is allocated, and the message
+        // names the file. 1000000 x 1000000 floats fit in no machine.
+        {
+            auto refused = [&](std::filesystem::path const &file, std::string const &size) {
+                try {
+                    (void)service->prepare(file);
+                } catch (prism::ImageTooLarge const &error) {
+                    return std::string(error.what()).find(file.filename().string()) != std::string::npos &&
+                        error.reason.find(size + " pixels") != std::string::npos;
+                }
+                return false;
+            };
+            // OpenImageIO refuses such an .hdr file itself while it reads the
+            // header (since 3.1.16); older versions leave it to PrismRT. An error
+            // of any other step means that decoding had begun.
+            auto refusedByHeader = [&](std::filesystem::path const &file, int width, int height) {
+                const std::string w = std::to_string(width), h = std::to_string(height);
+                try {
+                    return refused(file, w + " x " + h);
+                } catch (std::exception const &error) {
+                    const std::string message = error.what();
+                    return message.starts_with("cannot inspect texture ") &&
+                        message.find(file.filename().string()) != std::string::npos &&
+                        message.find(w + "x" + h) != std::string::npos;
+                }
+            };
+            const auto hugeHdr = root / "claims_huge.hdr";
+            std::ofstream(hugeHdr, std::ios::binary)
+                << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1000000 +X 1000000\n" << std::string(64, '\x80');
+            require(refusedByHeader(hugeHdr, 1000000, 1000000), "an HDR header with a wrong size was not refused");
+            const auto negativeHdr = root / "claims_negative.hdr";
+            std::ofstream(negativeHdr, std::ios::binary)
+                << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 32 +X -1\n" << std::string(64, '\x80');
+            require(refusedByHeader(negativeHdr, -1, 32), "an HDR header with a negative size was not refused");
+            // Only the display window is wrong: the data window is the file's.
+            // OpenImageIO opens this file, so the refusal is PrismRT's.
+            std::vector<char> exr = original;
+            const std::string name("displayWindow\0box2i\0", 20);
+            const auto window = std::search(exr.begin(), exr.end(), name.begin(), name.end());
+            require(window != exr.end(), "the EXR fixture has no display window");
+            for (size_t i = 0; i < 2; ++i) // little-endian 999999, the last column and row
+                for (size_t b = 0; b < 4; ++b) window[ptrdiff_t(name.size() + 4 + 8 + i * 4 + b)] = char(999999 >> (8 * b));
+            const auto hugeExr = root / "claims_huge.exr";
+            std::ofstream(hugeExr, std::ios::binary).write(exr.data(), std::streamsize(exr.size()));
+            require(refused(hugeExr, "1000000 x 1000000"), "an EXR display window with a wrong size was not refused");
+            // PrismRT's own limit, for the sizes OpenImageIO may refuse first.
+            auto tooLarge = [](int width, int height) {
+                try {
+                    prism::RequireImageFits("claimed", OIIO::ImageSpec(width, height, 3, OIIO::TypeDesc::FLOAT));
+                } catch (prism::ImageTooLarge const &error) {
+                    return error.reason.find(std::to_string(width) + " x " + std::to_string(height) + " pixels") !=
+                        std::string::npos;
+                }
+                return false;
+            };
+            require(tooLarge(1000000, 1000000) && tooLarge(-1, 32), "an impossible size passes PrismRT's own limit");
+            // What fits stays allowed, whatever the channels' type.
+            prism::RequireImageFits("large", OIIO::ImageSpec(8192, 4096, 3, OIIO::TypeDesc::UINT8));
+        }
+
+        // A light and a material that read one file have an image each, so the
+        // texture size limit can leave the light's whole on every device
+        // (gpu::FullSizeImages) and lower the material's.
+        {
+            const ImageTexture<Color3> light(source);
+            const auto material = light.service->prepare(source, prism::MdlTexturePrepareOptions(1.0f));
+            require(light.resource && material && light.resource != material &&
+                        light.resource->preparedPath() != material->preparedPath(),
+                    "a light and a material share the image of one file");
         }
 
         for (auto &row : manyResults)

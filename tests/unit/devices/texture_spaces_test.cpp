@@ -70,7 +70,7 @@ int main()
           "the feature name");
     check(AbsentKernelFeatures(kAllKernelFeatures) == "none", "nothing absent");
     // The prediction fills one set; a scene's own features fill what its programs read.
-    check(KernelTextureSpaces(PredictedKernelFeatures(std::nullopt, false, false, false, false)) == 1u,
+    check(KernelTextureSpaces(PredictedKernelFeatures(std::nullopt, false, false, false)) == 1u,
           "the prediction");
 
     if (failures) return 1;

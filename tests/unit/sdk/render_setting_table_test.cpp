@@ -79,9 +79,10 @@ int main()
         Check(Find(name) && Find(name)->list == List::everyday, std::string(name) + ": not everyday");
 
     // Keys the code names that are not in the table: set by hosts, never listed.
-    Check(!Find(key::usdviewSelection) && !Find(key::aovColorSpace) && !Find(key::settingDescriptors),
-          "runtime keys are not listed");
+    Check(!Find(key::usdviewSelection) && !Find(key::aovColorSpace) && !Find(key::settingDescriptors) &&
+          !Find(key::imageRevision), "runtime keys are not listed");
     Check(UnknownSettingMessage(key::settingDescriptors).empty(), "the descriptor query is reported as unknown");
+    Check(UnknownSettingMessage(key::imageRevision).empty(), "the image revision is reported as unknown");
     Check(std::string_view(key::usdviewSelection).rfind("prism:selection:", 0) == 0, "usdviewSelection: wrong namespace");
     Check(std::string_view(key::aovColorSpace).rfind("prism:color:", 0) == 0, "aovColorSpace: wrong namespace");
 

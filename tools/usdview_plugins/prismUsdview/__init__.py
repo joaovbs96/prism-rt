@@ -20,28 +20,30 @@ It follows the HUD toggle and hides while the renderer is paused or stopped.
 
 Colour correction: PrismRT's colour AOV is linear in its output space (linear
 Rec.709 by default, docs/color_management.md "Output space"), which usdview's
-sRGB mode shows correctly. usdview starts in its openColorIO mode when $OCIO
-is set (the launchers set ocio://studio-config-latest), for the config's view
-(the launchers choose Un-tone-mapped, like the CLI's 8-bit images); the extension sets its OCIO input
-colour space to the colour space PrismRT reports for the AOV
-(prism:color:aovColorSpace) whenever that changes, so both modes are
-right. usdview saves the mode in its state file and starts in sRGB
-otherwise. Set PRISM_USDVIEW_COLOR_CORRECTION to sRGB, disabled or
-openColorIO to choose another start-up mode, or to "saved" to keep usdview's
-saved one. The view is the config's default (for the studio config ACES 2.0
-SDR on sRGB) unless PRISM_USDVIEW_OCIO_DISPLAY
-or PRISM_USDVIEW_OCIO_VIEW choose another (see startup_ocio_view).
+sRGB mode shows correctly. usdview saves the mode in its state file, and the
+extension leaves it alone unless PRISM_USDVIEW_COLOR_CORRECTION names a mode
+(openColorIO, sRGB or disabled) to start in; the extension also loads in
+sessions that never render with PrismRT. The PrismRT launchers set it to
+openColorIO (and $OCIO to ocio://studio-config-latest, with the Un-tone-mapped
+view, like the CLI's 8-bit images). The extension sets the OCIO input colour
+space to the colour space PrismRT reports for the AOV
+(prism:color:aovColorSpace) whenever that changes, so both modes are right.
+In openColorIO mode the view is the saved one; without one, the config's
+default (for the studio config ACES 2.0 SDR on sRGB) unless
+PRISM_USDVIEW_OCIO_DISPLAY or PRISM_USDVIEW_OCIO_VIEW choose another (see
+startup_ocio_view), or a launcher started usdview and OpenUSD cannot display
+that one (see displayable_ocio_view).
 
-Default dome light: usdview's Lights > "Enable Default Dome Light" starts
-enabled, because a stage without lights is otherwise black. usdview saves the
-toggle in its state file, so this sets it at each start-up only (the menu entry
-still turns it off for the session). PrismRT uses the default dome light only
-while the stage has no lights of its own. Set PRISM_USDVIEW_DEFAULT_DOME_LIGHT
-to off to start with it disabled, or to "saved" to keep usdview's saved state.
+Default dome light: usdview saves Lights > "Enable Default Dome Light" in its
+state file, and the extension leaves it alone unless
+PRISM_USDVIEW_DEFAULT_DOME_LIGHT is on or off. The PrismRT launchers set it to
+on, because a stage without lights is otherwise black; the menu entry still
+turns it off for the session. PrismRT adds the default dome to the stage's own
+lights.
 
 Environment: the Prism menu's "Environment..." entry authors an HDR dome light
-in the session layer (see environment.py); it replaces the default dome and, by
-default, the stage's own dome lights while it is on.
+in the session layer (see environment.py). While it is on, the default dome is
+off and, by default, the stage's own dome lights are deactivated.
 
 Render settings: usdview's Hydra Settings > More... dialog shows the delegate's
 descriptors, which the usdview launchers limit to PrismRT's everyday settings
@@ -63,6 +65,7 @@ stands on.
 """
 
 import os
+import re
 import time
 
 from pxr import Gf, Tf, UsdGeom, Vt
@@ -140,23 +143,26 @@ COLOR_CORRECTION_ENV = "PRISM_USDVIEW_COLOR_CORRECTION"
 def startup_color_correction(saved, environ=os.environ):
     """usdview's colour correction mode at start-up, given its saved mode.
 
-    openColorIO when $OCIO is set, unless PRISM_USDVIEW_COLOR_CORRECTION names
-    another mode or "saved". Without $OCIO usdview cannot use openColorIO (it
-    disables the menu entry but would keep a saved openColorIO mode, which
-    OpenColorIO then runs without a config), so that becomes sRGB.
+    Unset PRISM_USDVIEW_COLOR_CORRECTION leaves usdview's saved mode alone: the
+    extension also loads in sessions that never render with PrismRT, and the
+    mode is the user's preference. The launchers set it to openColorIO. A mode
+    it names (or "saved") is applied; without $OCIO usdview cannot use
+    openColorIO (it disables the menu entry but would keep a saved openColorIO
+    mode, which OpenColorIO then runs without a config), so that becomes sRGB.
+    An unknown value is warned about and leaves the saved mode alone.
     """
     choice = environ.get(COLOR_CORRECTION_ENV, "").strip()
-    has_ocio = bool(environ.get("OCIO"))
+    if not choice:
+        return saved
     if choice.lower() == "saved":
         mode = saved
     else:
         mode = next((m for m in _COLOR_MODES if m.lower() == choice.lower()), None)
         if mode is None:
-            if choice:
-                Tf.Warn("prismUsdview: %s=%s is not one of %s or saved" %
-                        (COLOR_CORRECTION_ENV, choice, ", ".join(_COLOR_MODES)))
-            mode = "openColorIO" if has_ocio else saved
-    if mode == "openColorIO" and not has_ocio:
+            Tf.Warn("prismUsdview: %s=%s is not one of %s or saved" %
+                    (COLOR_CORRECTION_ENV, choice, ", ".join(_COLOR_MODES)))
+            return saved
+    if mode == "openColorIO" and not environ.get("OCIO"):
         mode = "sRGB"
     return mode
 
@@ -167,18 +173,21 @@ DEFAULT_DOME_ENV = "PRISM_USDVIEW_DEFAULT_DOME_LIGHT"
 def startup_default_dome_light(saved, environ=os.environ):
     """Whether usdview's default dome light starts enabled, given its saved state.
 
-    On, unless PRISM_USDVIEW_DEFAULT_DOME_LIGHT is off (0, false, no) or
-    "saved" (keep usdview's saved state); on (1, true, yes) is the default.
+    PRISM_USDVIEW_DEFAULT_DOME_LIGHT on (1, true, yes) or off (0, false, no)
+    sets it; unset or "saved" keeps usdview's saved state, the user's
+    preference. The launchers set it to on. An unknown value is warned about
+    and keeps the saved state.
     """
     choice = environ.get(DEFAULT_DOME_ENV, "").strip().lower()
-    if choice == "saved":
+    if not choice or choice == "saved":
         return saved
     if choice in ("off", "0", "false", "no"):
         return False
-    if choice and choice not in ("on", "1", "true", "yes"):
-        Tf.Warn("prismUsdview: %s=%s is not on, off or saved" %
-                (DEFAULT_DOME_ENV, choice))
-    return True
+    if choice in ("on", "1", "true", "yes"):
+        return True
+    Tf.Warn("prismUsdview: %s=%s is not on, off or saved" %
+            (DEFAULT_DOME_ENV, choice))
+    return saved
 
 
 OCIO_DISPLAY_ENV = "PRISM_USDVIEW_OCIO_DISPLAY"
@@ -202,17 +211,93 @@ def startup_ocio_view(environ=os.environ):
     return (display or _STUDIO_DISPLAY, view)
 
 
+def _names_lookup_tables(uri):
+    """Whether an OpenColorIO config names lookup tables, read from its name or
+    text. An archive (.ocioz) counts as one that does."""
+    if uri.startswith("ocio://"):
+        return "aces-v1." not in uri
+    try:
+        with open(uri, "rb") as config:
+            text = config.read()
+    except OSError:  # usdview reports it.
+        return False
+    return text.startswith(b"PK") or bool(re.search(rb"FileTransform|ACES-OUTPUT[^,}\n]*_2\.\d", text))
+
+
+def displayable_ocio_view(environ=os.environ):
+    """(mode, view) for a start on the default view of the config in $OCIO.
+
+    OpenUSD's colour correction cannot display views with 1D or 2D LUT
+    textures, among them all ACES 2.0 views: they are black on OpenGL and
+    Vulkan and too dark on Metal. Such a view is replaced by Un-tone-mapped,
+    by the first other view of its display without them that is neither data
+    nor a log encoding, or else by the sRGB mode, except in usdview's saved
+    mode, which stays: usdview would save another one. View None keeps the
+    config's.
+    """
+    display, view = _STUDIO_DISPLAY, None
+    try:
+        import PyOpenColorIO as OCIO
+        config = OCIO.GetCurrentConfig()
+        display = config.getDefaultDisplay()
+
+        def has_luts(name):
+            shader = OCIO.GpuShaderDesc.CreateShaderDesc()
+            transform = OCIO.DisplayViewTransform(src=OCIO.ROLE_SCENE_LINEAR, display=display, view=name)
+            config.getProcessor(transform).getDefaultGPUProcessor().extractGpuShaderInfo(shader)
+            return any(True for _ in shader.getTextures())
+
+        def is_picture(name):
+            if name == "Un-tone-mapped":
+                return True
+            space = config.getDisplayViewColorSpaceName(display, name)
+            space = config.getColorSpace(display if space == "<USE_DISPLAY_NAME>" else space)
+            # Many configs give no encoding, so the names count too.
+            return bool(space) and not (space.isData() or space.getEncoding() in ("data", "log") or name == "Raw" or
+                                        "log" in (name + space.getName()).lower())
+
+        def is_shown(name):
+            try:
+                return is_picture(name) and not has_luts(name)
+            except Exception:  # A view the config cannot build.
+                return False
+
+        if not has_luts(config.getDefaultView(display)):
+            return ("openColorIO", None)
+        views = sorted(config.getViews(display), key=lambda v: v != "Un-tone-mapped")
+        view = next(filter(is_shown, views), None)
+    except ImportError:  # The Linux packages have no bindings.
+        uri = environ.get("OCIO", "")
+        if not _names_lookup_tables(uri):
+            return ("openColorIO", None)
+        if uri.startswith("ocio://"):
+            view = "Un-tone-mapped"
+    except Exception as error:  # A config that usdview reports itself.
+        Tf.Status("prismUsdview: the OpenColorIO view was not checked: %s" % error)
+        return ("openColorIO", None)
+    reason = "prismUsdview: this OpenColorIO config uses lookup tables, which OpenUSD cannot display; "
+    if not view and environ.get(COLOR_CORRECTION_ENV, "").strip().lower() != "opencolorio":
+        Tf.Warn(reason + "usdview keeps its saved openColorIO mode, and the viewport may be black. "
+                "Use Display > Color Management > sRGB.")
+        return ("openColorIO", None)
+    Tf.Warn(reason + "usdview starts with %s. %s=default keeps the config's default view." %
+            ("the view \"%s\"" % view if view else "the sRGB colour correction", OCIO_VIEW_ENV))
+    return ("openColorIO", (display, view)) if view else ("sRGB", None)
+
+
 def _apply_color_correction(api):
     # Plugins load before the stage and the viewport, so the first image already
     # uses this mode (usdview documents this order for global settings).
     settings = api.dataModel.viewSettings
     mode = startup_color_correction(settings.colorCorrectionMode)
+    view = startup_ocio_view()
+    if (mode == "openColorIO" and not settings.ocioSettings.view and os.environ.get(COLOR_CORRECTION_ENV)
+            and not os.environ.get(OCIO_VIEW_ENV)):
+        mode, view = displayable_ocio_view()
     if mode != settings.colorCorrectionMode:
         settings.colorCorrectionMode = mode
-    if mode == "openColorIO":
-        view = startup_ocio_view()
-        if view and not settings.ocioSettings.view:
-            settings.setOcioSettings(display=view[0], view=view[1])
+    if mode == "openColorIO" and view and not settings.ocioSettings.view:
+        settings.setOcioSettings(display=view[0], view=view[1])
 
 
 def _apply_default_dome_light(api):
@@ -244,6 +329,7 @@ class _SelectionBridge(QtCore.QObject):
         self._meters_warned = False
         self._up_axis_synced = {}
         self._up_axis_warned = False
+        self._dome_warned = False
         api.dataModel.selection.signalPrimSelectionChanged.connect(self.sync)
         # Plugins load before the viewport is constructed. This also discovers
         # a replacement viewport without retaining a renderer or patching it.
@@ -252,7 +338,19 @@ class _SelectionBridge(QtCore.QObject):
         self._timer.start(100)
         self.sync()
 
+    def _sync_default_dome(self):
+        # The environment can go without the dialog (Reopen Stage).
+        try:
+            stage = getattr(self._api, "stage", None)
+            if stage:
+                environment.default_dome.update(self._api.dataModel.viewSettings, stage)
+        except Exception as error:  # Never break the selection bridge.
+            if not self._dome_warned:
+                self._dome_warned = True
+                Tf.Warn("prismUsdview default dome light: %s" % error)
+
     def sync(self, *unused):
+        self._sync_default_dome()
         views = set(self._api.qMainWindow.findChildren(StageView))
         for view in views - self._views:
             view.installEventFilter(self)
@@ -477,11 +575,10 @@ def phase_lines(stats):
 
 
 def texture_line(stats):
-    """(text, kind) for GPU texture streaming, or None when it is off.
+    """(text, kind) for textures loaded for the view, or None when all are whole.
 
-    "Texture: 412 / 5355 MiB, 12 pending" while the levels shading asks for
-    are being loaded (busy), then the resident memory alone; textures the
-    budget keeps below the requested resolution are a warning.
+    "Texture: 412 / 5355 MiB", the resident memory and the budget; textures
+    the budget keeps below the resolution the view needs are a warning.
     """
     if not stats.get("prismTextureStreaming"):
         return None
@@ -489,11 +586,7 @@ def texture_line(stats):
     budget = float(stats.get("prismTextureBudgetMiB") or 0.0)
     text = "Texture".rjust(7) + ": %d / %d MiB" % (round(resident), round(budget))
     kind = "normal"
-    pending = int(stats.get("prismTexturesPending") or 0)
     below = int(stats.get("prismTexturesBelowRequested") or 0)
-    if pending:
-        text += ", %d pending" % pending
-        kind = "busy"
     if below:
         text += ", %d below requested" % below
         kind = "warning"

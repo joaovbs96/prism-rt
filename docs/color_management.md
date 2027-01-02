@@ -11,6 +11,7 @@ PrismRT --scene scene.usda --camera /World/Cam --view Un-tone-mapped --output ou
 - EXR files hold linear colour in the working space, without tone mapping.
 - PNG, JPEG and other 8-bit files, and 16-bit PNG and TIFF (`oiio:BitsPerSample=16`), use the sRGB display and the `Un-tone-mapped` view, as usdview does. For ACES 2.0 SDR, add `--view "ACES 2.0 - SDR 100 nits (Rec.709)"`.
 - A float TIFF (the default for `.tif` and `.tiff`, or `oiio:BitsPerSample=32`) holds the linear colour in the working space, like EXR, without the view.
+- A Radiance file (`.hdr`) holds the colour of an 8-bit file, through the view and clipped at 1, and a warning says so. For an environment map, write an EXR.
 
 <figure class="pr-compare" markdown="span">
   ![A sunlit Paris street through the ACES 2.0 SDR view](images/guides/view_aces.jpg){ loading=lazy data-label="ACES 2.0 SDR" }
@@ -38,7 +39,7 @@ PrismRT --scene scene.usda --camera /World/Cam --view Un-tone-mapped --output ou
 - Names are OCIO colour space names or aliases, and case does not matter: `acescg`, `lin_rec709`, `lin_displayp3`, `lin_rec2020`.
 - The working space must be scene-linear.
 - A display or view that the config does not have falls back to the config's default, with a warning.
-- OpenColorIO 2.2 has no `studio-config-latest`. PrismRT then uses the newest built-in studio config, with a warning.
+- OpenColorIO 2.2 has no `studio-config-latest`. PrismRT then uses the newest built-in studio config and says so in one informational line. That config lacks the `Gamma 2.2 Rec.709 - Display` display and the ACES 2.0 views. A request for one of them becomes the config's default, with a warning; a run that asks for none of them prints no warning. USD's colour space names that it lacks resolve through [older names of the same spaces](deployment.md#older-opencolorio).
 
 The built-in config has these displays and views, among others:
 
@@ -56,7 +57,7 @@ The working space comes from the first of these that is set:
 
 1. `--working-space`
 2. `prism:color:workingSpace` on the active RenderSettings prim, or set by the Hydra host
-3. `PRISM_WORKING_SPACE` (source builds and your own Python; the package launchers clear it)
+3. `PRISM_WORKING_SPACE`
 4. `renderingColorSpace`, the standard `UsdRenderSettings` attribute
 5. linear Rec.709
 
@@ -77,9 +78,11 @@ In Hydra, a new config or working space rebuilds the scene. Each hdPrism instanc
 
 sRGB images are decoded before filtering, so mip levels have the correct brightness. One exception: if a material reads a single channel (`r`, `g` or `b`) of an sRGB `UsdUVTexture`, that texture is not decoded.
 
+If the alpha of a texture is the opacity of its material, as on most leaves, the mip levels average the colours weighted by the alpha. If the colour and the opacity are in separate files, the colour is averaged without the opacity, so give the empty parts of the colour texture the colour of the leaf.
+
 ### Untagged colours
 
-A colour without a colour space follows the untagged colour policy. Set it with `--untagged-colors`, `prism:materials:untaggedColors`, `PRISM_UNTAGGED_COLORS` (cleared by the package launchers), or `Renderer(untagged_colors=...)` in Python.
+A colour without a colour space follows the untagged colour policy. Set it with `--untagged-colors`, `prism:materials:untaggedColors`, `PRISM_UNTAGGED_COLORS`, or `Renderer(untagged_colors=...)` in Python.
 
 | Input without a tag | `lin_rec709` (default) | `working` |
 | --- | --- | --- |
@@ -92,7 +95,7 @@ USD and MaterialX define untagged colours as linear Rec.709. Use `working` with 
 
 ### Light colours
 
-`inputs:color`, the focus tint and the texture files of UsdLux lights use their `colorSpace` metadata, then `UsdColorSpaceAPI`, then linear Rec.709. An unknown tag counts as untagged. An untagged 8-bit dome texture is not decoded from sRGB: tag it `srgb_rec709_scene` if it needs that.
+`inputs:color`, the focus tint and the texture files of UsdLux lights use their `colorSpace` metadata, then `UsdColorSpaceAPI`, then linear Rec.709. An unknown tag counts as untagged, and a warning names it. An untagged 8-bit dome texture is not decoded from sRGB: tag it `srgb_rec709_scene` if it needs that.
 
 <figure class="pr-compare" markdown="span">
   ![The tea set lit by a 2700 K light](images/guides/usd_temp_2700.jpg){ loading=lazy data-label="2700 K" }
@@ -114,6 +117,7 @@ USD and MaterialX define untagged colours as linear Rec.709. Use `working` with 
 | --- | --- |
 | EXR (CLI, C++, Python) | Linear, in the working space (or the output space), with `oiio:ColorSpace` and, for common primaries, `chromaticities` |
 | 8-bit files (CLI, C++, Python) | Through the display and view, clamped to [0, 1], then dithered (`oiio:dither=0` turns it off; [Product settings](hydra.md#product-settings)) |
+| Radiance files (`.hdr`) | As 8-bit files, without the dither |
 | C++ and Python images | Linear RGBA in the working space. Use `prism::io::ToDisplay` or `result.to_display()` for display values |
 | Hydra colour AOV | Linear, in the output space. The host applies the view |
 
@@ -152,6 +156,14 @@ The CLI stops with an error when a config you name does not load.
 
 The launchers set `OCIO` if it is unset and start usdview with the `openColorIO` colour correction and the `Un-tone-mapped` view. Change them under **Display > Color Management**.
 
+With your own `OCIO`, usdview starts on the default view of that config. If OpenUSD cannot display it (see the known problem below), usdview starts on another view of the same display, and says so: on `Un-tone-mapped` if the config has it, else on the first view that OpenUSD can display and that is neither data nor a log encoding. Without such a view it starts in the `sRGB` mode; with `PRISM_USDVIEW_COLOR_CORRECTION=saved` it keeps the saved mode and only warns that the viewport may be black. `PRISM_USDVIEW_OCIO_VIEW=default` keeps the config's view.
+
+The plugin finds this out with `PyOpenColorIO`. Without it, as in the Linux packages, it reads only the name or the text of the config:
+
+- A built-in config (`ocio://`) with ACES 1.x keeps its default view. Every other one starts on `Un-tone-mapped`.
+- A config file that names a lookup table (`FileTransform`) or an ACES 2.0 output transform starts in the `sRGB` mode. So does an `.ocioz` archive. This also happens when only an input colour space uses the table and the default view would display: set `PRISM_USDVIEW_OCIO_VIEW=default` then.
+- Any other config file keeps its default view.
+
 | Mode | Result |
 | --- | --- |
 | `openColorIO` | The config's display and view |
@@ -159,8 +171,8 @@ The launchers set `OCIO` if it is unset and start usdview with the `openColorIO`
 
 PrismRT's usdview plugin (`prismUsdview`) sets usdview's input colour space to the delegate's output space.
 
-`PRISM_USDVIEW_COLOR_CORRECTION`, `PRISM_USDVIEW_OCIO_DISPLAY` and `PRISM_USDVIEW_OCIO_VIEW` select the mode, display and view at start. See [Launcher variables](hydra.md#launcher-variables).
+`PRISM_USDVIEW_COLOR_CORRECTION`, `PRISM_USDVIEW_OCIO_DISPLAY` and `PRISM_USDVIEW_OCIO_VIEW` select the mode, display and view at start. Without them, as in a `usdview` not started by a launcher, usdview keeps its saved mode and view. See [Launcher variables](hydra.md#launcher-variables).
 
-Known problem: **ACES 2.0 views display wrongly in usdview and usdrecord** with OpenUSD 26.08, for every renderer: black on Windows and Linux, darker on macOS. OpenUSD's colour correction cannot display views that use lookup textures. The [FAQ](site/faq.md#why-does-usdview-look-wrong-with-an-aces-20-view) has the alternatives. usdrecord has no view option: to use another view with `usdrecord --colorCorrectionMode openColorIO`, set `OCIO_ACTIVE_VIEWS`, for example to `Un-tone-mapped`.
+Known problem: **ACES 2.0 views display wrongly in usdview and usdrecord** with OpenUSD 26.08 and 26.11.1, for every renderer: black on Windows and Linux, darker on macOS. OpenUSD's colour correction cannot display views that use lookup textures. The images PrismRT writes are not affected. PrismRT Viewer is not affected either: it shows the view that a file stores (`prism:color:view`), ACES 2.0 included, as the command line does. The [FAQ](site/faq.md#why-does-usdview-look-wrong-with-an-aces-20-view) has the alternatives. usdrecord has no view option: to use another view with `usdrecord --colorCorrectionMode openColorIO`, set `OCIO_ACTIVE_VIEWS`, for example to `Un-tone-mapped`.
 
 usdview's OCIO menu needs `PyOpenColorIO`. Import `pxr` before it, so that both use the same OpenColorIO library.

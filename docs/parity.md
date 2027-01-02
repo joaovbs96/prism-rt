@@ -18,7 +18,7 @@ All image comparisons render a fixed number of samples with a fixed seed (adapti
 
 The command line, the SDK and Python load USD, glTF and OBJ through the same loaders and render through the same code. With the same scene, settings, seed and sample count, they write identical images on the CPU.
 
-- **Python.** 48 scenes are rendered by the command line and through the Python API, and compared pixel for pixel. They cover the UsdLux lights, IES profiles, light and shadow linking, domes, UsdPreviewSurface and MaterialX materials, glTF and OBJ files, texture filtering, texture coordinate sets, UDIM tiles, instancing, subdivision, displacement, skinning, motion blur, camera exposure, clipping ranges, subsurface scattering, media, the studio backdrop, glTF cameras, render products (compared part by part) and the environment options (`--env`, `--env-color`). The Python side reads the file's render settings through `resolve_render_settings`.
+- **Python.** 57 scenes are rendered by the command line and through the Python API, and compared pixel for pixel. They cover the UsdLux lights, IES profiles, light and shadow linking, domes, UsdPreviewSurface and MaterialX materials, glTF and OBJ files, texture filtering, texture coordinate sets, UDIM tiles, instancing, subdivision, displacement, curves, volumes, skinning, motion blur, camera exposure, clipping ranges, subsurface scattering, media, the studio backdrop, shadow catchers, glTF cameras, render products (compared part by part) and the environment options (`--env`, `--env-color`). The Python side reads the file's render settings through `resolve_render_settings`.
 - **C++ SDK.** A program built against the installed SDK's public headers renders the Cornell box; the command line renders it with the same camera, size, samples and seed, and the two images are identical.
 
 `usd::Load` (Python `usd.load`) never reads a stage's `RenderSettings` prim. To render a USD file as the command line does, pass the prim's settings on with `ResolveRenderSettings` (Python `resolve_render_settings`): see [C++](sdk.md#render-settings-of-a-usd-file) and [Python](python.md#render-settings-of-a-usd-file).
@@ -72,11 +72,14 @@ The variables that set defaults are the class A variables of [Environment variab
 | GPUs filter textures with the hardware sampler; the CPU uses PrismRT's own filter. Textured surfaces differ slightly | The hardware sampler is much faster | `--gpu-texture-filter reference` (`prism:materials:gpuTextureFilter`) runs the CPU's filter on the GPU; `--gpu-texture-precision 16` keeps more precision in 8-bit textures |
 | Floating-point results differ between devices, and between the CPU and GPU compilers | Different hardware and compilers round differently | None: compare within the noise floor |
 | On Vulkan and Metal all pixels of a pass share one shutter time; on the CPU each sample has its own | How the GPU devices sample the shutter | More samples: both converge to the same blur ([Motion blur](motion_blur.md#limitations)) |
-| Vulkan streams textures, and lowers their resolution above the memory budget | GPU memory is limited | `--gpu-texture-budget-mib`, `--texture-streaming` |
+| GPU devices load only the texture levels that the camera needs above the memory budget, and in final images with more than 256 MiB of textures, and lower the resolution where these do not fit | GPU memory is limited | `--gpu-texture-budget-mib`, `--texture-streaming` |
 | On Metal, two renders with the same seed can differ where triangles coincide exactly; on the CPU they are identical | Coinciding triangles can be hit in either order | None |
+| The command line, C++ and Python open glTF and OBJ files, and Hydra hosts do not | Hydra only sees USD | [A file format plugin of your own](gltf.md#loaders) |
 | Inside a Hydra host, the host owns the camera, resolution, data window, purposes and frame time | Hydra hands these to the delegate | The command line and SDK take them from the `RenderSettings` prim or their options |
-| Inside a Hydra host, the host's default light decides whether an unlit scene gets the default dome; the command line, SDK, Python and `prism_hydra_render` add it themselves | The host owns its lights ([Default dome](site/usd_support.md#default-dome)) | `--default-dome false`, or the host's setting (usdview: **Lights > Enable Default Dome Light**) |
-| Denoising is on by default in Hydra and off elsewhere | The viewport shows a denoised preview | `prism:denoise:enabled`, `--denoise` |
+| Inside a Hydra host, the host's default light decides whether a scene gets the default dome, and it is applied to every scene, lit or not; the command line, SDK and Python add it themselves, to unlit scenes | The host owns its lights ([Default dome](site/usd_support.md#default-dome)) | `--default-dome false`, or the host's setting (usdview: **Lights > Enable Default Dome Light**) |
+| Denoising is on by default in interactive Hydra hosts and off elsewhere | The viewport shows a denoised preview | `prism:denoise:enabled`, `--denoise` |
+| After a camera move, interactive Hydra hosts wait 30 ms before the full render; C++ and Python sessions do not wait | A viewport lets camera input settle | `prism:preview:refinementDelayMs`; `ProgressiveOptions::refinementDelayMs` (`refinement_delay_ms`) |
+| Interactive Hydra hosts keep the render's working storage between camera moves; C++ and Python sessions do not | It trades memory for a faster restart | `prism:hydra:keepPassScratch`; `ProgressiveOptions::keepPassScratch` (`keep_pass_scratch`) |
 | A named device that cannot start is an error in the command line, SDK and Python, and falls back to the CPU in Hydra | A viewport should still show the scene ([Fallback](devices.md#fallback-to-the-cpu)) | `allowFallback` in C++, `allow_fallback=True` in Python |
 | Viewport-only settings (selection outline, live-edit timings) exist only in Hydra | They belong to the viewport, not to the image | None |
 
@@ -88,10 +91,10 @@ The CPU tests, including every CPU parity check above, run on Windows, Linux and
 
 The command line, the C++ SDK and the Python package render on the CPU on a machine with no GPU, GPU driver, Vulkan loader or OpenGL. The `auto` device falls back to the CPU and says why; a named GPU device is an error that names the missing loader.
 
-- **Linux.** Each package and wheel is tested in a clean image without a Vulkan loader or OpenGL: every library resolves, the Cornell box renders the same pixels twice, `--device vulkan` fails with the loader's message, and a program built against the public headers renders through the SDK.
+- **Linux.** The PrismRT package and each wheel are tested in a clean image without a Vulkan loader or OpenGL: every library resolves, the Cornell box renders the same pixels twice, `--device vulkan` fails with the loader's message, and a program built against the public headers renders through the SDK.
 - **Windows.** PrismRT loads the Vulkan loader and the denoiser's GPU libraries only when a device needs them; a test checks that they are not loaded at start-up.
 
-The usdview in the packages needs OpenGL for its own viewport.
+The usdview in the PrismRT package needs OpenGL for its own viewport.
 
 ## Check it yourself
 

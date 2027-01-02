@@ -503,16 +503,11 @@ MaterialConversion ConvertGltfMaterial(const tinygltf::Model& model, int materia
         shader->setInputValue("emissive_strength", float(Number(*ext, "emissiveStrength", 1.0)));
 
     if (!unlit) {
-        if (const tinygltf::Value* ext = Extension(material, "KHR_materials_ior")) {
-            const float ior = float(Number(*ext, "ior", 1.5));
-            shader->setInputValue("ior", ior);
-            // gltf_pbr keeps the dielectric's Schlick grazing reflectance at
-            // `specular` whatever the IOR, and libbsdf weights the diffuse
-            // base by one minus that curve at the exit direction, so an
-            // interface between equal media would still darken the base.
-            // Without a specular extension, IOR 1 reflects nothing.
-            if (ior <= 1.0f && !Extension(material, "KHR_materials_specular")) shader->setInputValue("specular", 0.0f);
-        }
+        // An IOR of 1 without a specular extension reflects nothing:
+        // DocumentLoader's gltf-pbr-unit-ior-specular repair gives such a
+        // node specular 0, for documents from USD too.
+        if (const tinygltf::Value* ext = Extension(material, "KHR_materials_ior"))
+            shader->setInputValue("ior", float(Number(*ext, "ior", 1.5)));
         if (const tinygltf::Value* ext = Extension(material, "KHR_materials_transmission"))
             b.floatInput(shader, "transmission", Number(*ext, "transmissionFactor", 0), Ref(*ext, "transmissionTexture"), 0,
                          "transmissionTexture");

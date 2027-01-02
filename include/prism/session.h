@@ -69,7 +69,7 @@ PRISM_API std::optional<Aov> AovFromName(std::string_view name);
 
 // Where in its pixel a camera sample goes.
 enum class PixelSampling {
-    Random,  // a random point of the pixel (a box filter): anti-aliased, the default
+    Random,  // a random point drawn from the pixel filter (pixelFilter): anti-aliased, the default
     Center,  // the pixel centre for every sample: no anti-aliasing, texel-exact
 };
 
@@ -85,6 +85,9 @@ struct RenderSettings {
     // preparation (0: none). Every pixel gets at least one sample.
     double timeLimitSeconds = defaults::kTimeLimitSeconds;
     int maxDepth = defaults::kMaxDepth, rouletteDepth = defaults::kRouletteDepth;
+    // Scattering events in volumes (density grids) per path, besides
+    // maxDepth (0: volumes only attenuate; 1: single scattering); at most 1024.
+    int maxVolumeDepth = defaults::kMaxVolumeDepth;
     uint32_t seed = defaults::kSeed;
     // Radiance clamps (0: off). Each light contribution reaching the camera
     // after two or more scattering events (indirect: through a bounce) or at
@@ -101,6 +104,8 @@ struct RenderSettings {
     // adaptiveThreshold to 0 for exact values. Geometric AOVs always use the
     // centre.
     PixelSampling pixelSampling = EnvironmentDefaults().pixelCenters ? PixelSampling::Center : PixelSampling::Random;
+    // How the samples of PixelSampling::Random are spread around the pixel.
+    PixelFilter pixelFilter = EnvironmentDefaults().pixelFilter;
     // Exposure in stops, on top of the camera's exposureScale; scales the
     // colour, the denoised colour and the radiance AOVs (not the albedo).
     float exposure = defaults::kExposure;
@@ -109,7 +114,8 @@ struct RenderSettings {
     bool environmentMis = true;
     // Domes seen by camera rays (Hydra's domeLightCameraVisibility); false:
     // camera rays that escape the scene give transparent black (alpha 0), as
-    // in a scene without an environment, while the domes still light it.
+    // in a scene without an environment, while the domes still light it. Glass
+    // is then see-through too: the alpha holds what it hides of the background.
     bool domeCameraVisibility = true;
     TextureFiltering textureFiltering = TextureFiltering::Filtered;
     // USD doubleSided: back faces of single-sided meshes are not hit, unless
@@ -122,8 +128,10 @@ struct RenderSettings {
         settings.causticPass = EnvironmentDefaults().causticPass;
         return settings;
     }();
-    // GPU devices that stream textures load the mip levels shading asks for;
-    // false uploads whole textures. PRISM_GPU_TEXTURE_STREAMING=0 is the default.
+    // GPU devices: textures that do not fit the budget, and in render() also more
+    // than 256 MiB of textures that fit, load the mip levels that the camera needs;
+    // false loads textures that fit whole and halves the largest ones until they fit.
+    // Default: true unless PRISM_GPU_TEXTURE_STREAMING=0.
     bool textureStreaming = EnvironmentDefaults().textureStreaming;
     // GPU texture budget in MiB (0: 45% of device memory).
     int gpuTextureBudgetMiB = EnvironmentDefaults().gpuTextureBudgetMiB;
@@ -142,11 +150,16 @@ struct RenderSettings {
     // overrides it. Closed (the default [0, 0]): no motion blur, the frame
     // time's instant renders.
     Shutter shutter;
+    // The most texels on the larger side of a material's textures (0: no
+    // limit): the mip levels above it are left out, on every device. Domes,
+    // light textures and displacement keep their full size. A program with a
+    // viewport can set a smaller limit in the viewport's session.
+    int textureSizeLimit = EnvironmentDefaults().textureSizeLimit;
 
-    // pixelSampling, nee.mnee, nee.causticPass, gpuTextureBudgetMiB, gpuTexturePrecision and
-    // gpuTextureFilter start from the environment variables every front end reads (PRISM_PIXEL_CENTERS,
-    // PRISM_MNEE, PRISM_CAUSTIC_PASS, PRISM_GPU_TEXTURE_BUDGET_MIB, PRISM_GPU_TEXTURE_PRECISION,
-    // PRISM_GPU_TEXTURE_FILTER; environment_defaults.h,
+    // pixelSampling, pixelFilter, nee.mnee, nee.causticPass, gpuTextureBudgetMiB, gpuTexturePrecision,
+    // gpuTextureFilter and textureSizeLimit start from the environment variables every front end reads (PRISM_PIXEL_CENTERS,
+    // PRISM_PIXEL_FILTER, PRISM_MNEE, PRISM_CAUSTIC_PASS, PRISM_GPU_TEXTURE_BUDGET_MIB, PRISM_GPU_TEXTURE_PRECISION,
+    // PRISM_GPU_TEXTURE_FILTER, PRISM_TEXTURE_SIZE_LIMIT; environment_defaults.h,
     // docs/sdk.md, "Defaults"); an invalid value keeps the default, with a
     // message on standard error. FromEnvironment() is the default-constructed
     // settings; BuiltIn() the built-in defaults alone.
@@ -183,6 +196,17 @@ struct ProgressiveOptions {
     // geometry takes more than gpuPreparationPreviewMaxMiB (0: any size).
     bool gpuPreparationPreview = true;
     int gpuPreparationPreviewMaxMiB = 8192;
+    // false: no preview; the first image is the first full-resolution pass
+    // (prism:preview:enabled).
+    bool previewEnabled = true;
+    // Hardware threads the CPU passes leave free, and their threads' priority
+    // (prism:device:cpuReservedThreads, prism:device:cpuWorkerPriority).
+    // For start() only: render() uses every thread that Limits::threads allows.
+    int cpuReservedThreads = EnvironmentDefaults().cpuReservedThreads;
+    CpuWorkerPriority cpuWorkerPriority = EnvironmentDefaults().cpuWorkerPriority;
+    // Keeps the pass storage between accumulations of the same size
+    // (prism:hydra:keepPassScratch); images are unchanged.
+    bool keepPassScratch = EnvironmentDefaults().keepPassScratch;
 };
 
 // A film of surface points instead of a camera (texture baking,
@@ -226,9 +250,9 @@ struct UvLayout {
 struct SessionOptions {
     DevicePreference device = EnvironmentDefaults().device;  // PRISM_DEVICE, else Auto
     // Auto without a GPU device renders on the CPU device (with a warning and
-    // a note, deviceNote()). A device chosen explicitly, here or by
-    // PRISM_DEVICE, that cannot be created is Error(Unsupported) unless this
-    // allows the CPU device instead.
+    // a note, deviceNote()); a software Vulkan device is no GPU. A device
+    // chosen explicitly, here or by PRISM_DEVICE, that cannot be created is
+    // Error(Unsupported) unless this allows the CPU device instead.
     bool allowFallback = false;
     // The display window; dataWindow (inside it) is the part rendered (a
     // crop); empty: all of it.
@@ -394,6 +418,13 @@ struct SessionStatus {
     uint64_t revision = 0;
     MaterialPlanStatus materialPlan;
     std::string error;
+    // Bytes of render storage held between runs (ProgressiveOptions::
+    // keepPassScratch); 0 when it is not kept.
+    uint64_t passScratchBytes = 0;
+    // Running, but the device still prepares the scene or compiles a shader
+    // its passes need. The CPU may render samples meanwhile
+    // (ProgressiveOptions::gpuPreparationPreview).
+    bool preparing = false;
 };
 
 namespace detail { struct SessionAccess; }
@@ -415,7 +446,8 @@ public:
     // A copy: the setters below may change the options from other threads.
     SessionOptions options() const;
     // Changes take effect at the next render; a progressive render restarts
-    // its accumulation with them.
+    // its accumulation with them. A setDenoise that changes only the memory
+    // limit keeps the accumulation: the next denoise uses it.
     void setSettings(RenderSettings const& settings);
     void setCamera(CameraId camera);
     void setCamera(CameraDesc const& camera);
@@ -429,7 +461,8 @@ public:
     void setDenoise(std::optional<DenoiseSettings> const& denoise, bool denoisedColor = false);
 
     // Device setup for the scene's committed revision (kernel compilation,
-    // upload, light tables). Optional: render() does it.
+    // upload, light tables). Optional: render() does it. Textures that fit are
+    // loaded whole, as start() shows them; render() keeps what its view needs.
     void prepare();
 
     // Renders the scene's last committed revision to completion. Blocking;

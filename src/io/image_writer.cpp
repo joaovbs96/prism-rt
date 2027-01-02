@@ -1,6 +1,9 @@
 #include "image_writer.h"
 
 #include "color/color_management.h"
+#include "core/utf8_path.h"
+
+#include <prism/types.h>
 
 #include <OpenImageIO/imagebuf.h>
 #include <OpenImageIO/imageio.h>
@@ -12,6 +15,7 @@
 #include <charconv>
 #include <cmath>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -94,17 +98,28 @@ void SetWindow(OIIO::ImageSpec &spec, Image const &image)
 // value writes none, so two renders of one scene give the same header.
 void OmitWriteTime(OIIO::ImageSpec &spec) { spec.attribute("DateTime", ""); }
 
+// The writer of the format the file's ending names, with the file's folder made.
+std::unique_ptr<OIIO::ImageOutput> OpenWriter(std::string const &path)
+{
+    auto output = OIIO::ImageOutput::create(path);
+    if (!output)
+        throw Error(ErrorCode::InvalidArgument, "Cannot write image " + path + ": " + OIIO::geterror());
+    const auto parent = Utf8Path(path).parent_path();
+    std::error_code error;
+    if (!parent.empty() && !std::filesystem::is_directory(parent, error)) {
+        std::filesystem::create_directories(parent, error);
+        if (std::error_code ignored; !std::filesystem::is_directory(parent, ignored))
+            throw Error(ErrorCode::NotFound, "Cannot write image " + path + ": its folder does not exist and cannot be "
+                                             "made" + (error ? " (" + error.message() + ")" : std::string()));
+    }
+    return output;
+}
+
 // Writes interleaved float pixels straight from `pixels` (no ImageBuf copy).
 void Write(std::string const &path, OIIO::ImageSpec spec, float const *pixels)
 {
     OmitWriteTime(spec);
-    const auto parent = std::filesystem::path(path).parent_path();
-    if (!parent.empty()) {
-        std::error_code ignored;
-        std::filesystem::create_directories(parent, ignored);
-    }
-    auto output = OIIO::ImageOutput::create(path);
-    if (!output) throw std::runtime_error("Cannot write image " + path + ": " + OIIO::geterror());
+    auto output = OpenWriter(path);
     if (!output->open(path, spec) || !output->write_image(OIIO::TypeDesc::FLOAT, pixels) || !output->close())
         throw std::runtime_error("Cannot write image " + path + ": " + output->geterror());
 }
@@ -145,13 +160,8 @@ void WriteParts(std::string const &path, Image const &image, prism::color::Color
         specs.back().attribute("oiio:subimagename", name); // the part name
         OmitWriteTime(specs.back());
     }
-    const auto parent = std::filesystem::path(path).parent_path();
-    if (!parent.empty()) {
-        std::error_code ignored;
-        std::filesystem::create_directories(parent, ignored);
-    }
-    auto output = OIIO::ImageOutput::create(path);
-    if (!output || !output->supports("multiimage"))
+    auto output = OpenWriter(path);
+    if (!output->supports("multiimage"))
         throw std::runtime_error("Cannot write a multi-part image " + path);
     if (!output->open(path, int(specs.size()), specs.data()))
         throw std::runtime_error("Cannot write image " + path + ": " + output->geterror());
@@ -246,9 +256,15 @@ std::vector<std::string> LayerChannels(std::string const &layer, AovKind kind,
     return names;
 }
 
+bool HoldsAlpha(std::string const &path)
+{
+    auto const output = OIIO::ImageOutput::create(path);
+    return !output || output->supports("alpha");
+}
+
 bool IsMultiChannelFormat(std::string const &path)
 {
-    return Lower(std::filesystem::path(path).extension().string()) == ".exr";
+    return Lower(Utf8(Utf8Path(path).extension())) == ".exr";
 }
 
 void WriteImage(std::string const &path, Image const &image,
@@ -293,7 +309,7 @@ void WriteImage(std::string const &path, Image const &image,
                                      [](ImageLayer const &layer) { return layer.color; });
     if (source == image.layers.end())
         throw std::runtime_error("No colour output for " + path + " (only EXR holds other AOVs)");
-    const int channels = int(source->channels.size());
+    int channels = int(source->channels.size());
     if (channels < 3) throw std::runtime_error("Colour output needs three channels: " + path);
     if (warnings)
         for (auto const &layer : image.layers)
@@ -301,6 +317,18 @@ void WriteImage(std::string const &path, Image const &image,
                 warnings->push_back("'" + layer.name + "' is not written to " + path +
                                     " (only EXR holds other AOVs)");
     std::vector<float> encoded = source->pixels;
+    if (channels == 4 && !HoldsAlpha(path)) {
+        // Premultiplied colour without its alpha is the image over black.
+        bool transparent = false;
+        for (size_t p = 0; p < pixels; ++p) {
+            transparent |= encoded[p * 4 + 3] < 1.0f;
+            for (int c = 0; c < 3; ++c) encoded[p * 3 + c] = encoded[p * 4 + c];
+        }
+        encoded.resize(pixels * 3);
+        channels = 3;
+        if (transparent && warnings)
+            warnings->push_back("transparent parts are black in " + path + " (EXR and PNG hold alpha)");
+    }
     // A float TIFF holds data like an EXR: scene-linear, no view. Only integer
     // files are display-encoded.
     const int fileBits = [&] {
@@ -310,9 +338,12 @@ void WriteImage(std::string const &path, Image const &image,
                 if (auto const *number = std::get_if<int>(&attribute.value)) bits = *number;
         return bits;
     }();
-    const std::string extension = Lower(std::filesystem::path(path).extension().string());
+    const std::string extension = Lower(Utf8(Utf8Path(path).extension()));
     const bool floatFile = (extension == ".tif" || extension == ".tiff") && (fileBits == 0 || fileBits == 32);
     if (!floatFile) EncodeForDisplay(encoded.data(), pixels, channels, color);
+    // Radiance files are usually read as scene-linear light, an environment's for example.
+    if ((extension == ".hdr" || extension == ".rgbe") && warnings)
+        warnings->push_back(path + " holds the display colours, clipped at 1, not scene-linear values (EXR and float TIFF do)");
     // 8-bit formats hold no data window: a crop is written as its pixels.
     OIIO::ImageSpec spec(image.width, image.height, channels, OIIO::TypeDesc::FLOAT);
     // OpenImageIO applies the dither only where it converts to 8 bits; a data

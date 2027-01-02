@@ -9,6 +9,7 @@
 #include "material/materialx/media_units.h"
 #include "renderer/render_defaults.h"
 #include "renderer/render_setting_table.h"
+#include "usd/open_stage.h"
 
 #include <prism/types.h>
 
@@ -104,6 +105,7 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
     integer(key::samples, &out.samples);
     integer(key::maxDepth, &out.maxDepth);
     integer(key::rouletteDepth, &out.rouletteDepth);
+    integer(key::maxVolumeDepth, &out.maxVolumeDepth);
     integer(key::seed, &out.seed);
     number(key::sampleClamp, &out.sampleClamp);
     if (number(key::exposure, &out.exposure); out.exposure && !std::isfinite(*out.exposure))
@@ -132,6 +134,12 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
     boolean(key::honorDoubleSided, &out.honorDoubleSided);
     boolean(key::domeCameraVisibilityAttribute, &out.domeCameraVisibility);
     boolean(key::pixelCenters, &out.pixelCenters);
+    if (auto name = text(key::pixelFilter); !name.empty()) {
+        PixelFilter parsed;
+        if (!prism::defaults::ParsePixelFilter(name, &parsed))
+            Invalid(std::string(key::pixelFilter) + " takes blackmanHarris or box");
+        out.pixelFilter = parsed;
+    }
     boolean(key::denoiseEnabled, &out.denoise);
     if (auto quality = text(key::denoiseQuality); !quality.empty()) {
         DenoiseQuality parsed;
@@ -140,8 +148,14 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
         out.denoiseQuality = parsed;
     }
     boolean(key::denoisePrefilter, &out.denoisePrefilter);
+    integer(key::denoiseMemoryBudgetMiB, &out.denoiseMemoryBudgetMiB);
+    if (out.denoiseMemoryBudgetMiB && *out.denoiseMemoryBudgetMiB < 0)
+        Invalid(std::string(key::denoiseMemoryBudgetMiB) + " must be nonnegative (0: no limit)");
     number(key::timeLimitSeconds, &out.timeLimitSeconds);
     boolean(key::textureStreaming, &out.textureStreaming);
+    integer(key::textureSizeLimit, &out.textureSizeLimit);
+    if (out.textureSizeLimit && *out.textureSizeLimit < 0)
+        Invalid(std::string(key::textureSizeLimit) + " must be nonnegative (0: no limit)");
     integer(key::gpuTextureBudgetMiB, &out.gpuTextureBudgetMiB);
     integer(key::gpuTexturePrecision, &out.gpuTexturePrecision);
     if (out.gpuTexturePrecision && !prism::defaults::ValidGpuTexturePrecision(*out.gpuTexturePrecision))
@@ -198,6 +212,12 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
         if (!ParseBackdropShape(shape, &parsed)) Invalid(std::string(key::backdropShape) + " takes cyclorama or wall");
         out.backdropShape = parsed;
     }
+    if (auto bounce = text(key::backdropLightBounce); !bounce.empty()) {
+        BackdropLightBounce parsed;
+        if (!ParseBackdropLightBounce(bounce, &parsed))
+            Invalid(std::string(key::backdropLightBounce) + " takes color or neutral");
+        out.backdropLightBounce = parsed;
+    }
     if (auto axis = text(key::backdropUpAxis); !axis.empty()) {
         UpAxis parsed;
         if (!ParseUpAxis(axis, &parsed)) Invalid(std::string(key::backdropUpAxis) + " takes y or z");
@@ -238,6 +258,17 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
     integer(key::subdivisionBudgetFaces, &out.subdivisionBudgetFaces);
     integer(key::displacementLevel, &out.displacementLevel);
     integer(key::displacementMaxFaces, &out.displacementMaxFaces);
+    number(key::defaultCurveWidth, &out.defaultCurveWidth);
+    if (out.defaultCurveWidth && !prism::defaults::ValidCurveWidth(*out.defaultCurveWidth)) {
+        out.warnings.push_back(std::string(key::defaultCurveWidth) + " must be positive; ignored");
+        out.defaultCurveWidth.reset();
+    }
+    if (auto acceleration = text(key::curveAcceleration); !acceleration.empty()) {
+        CurveAcceleration parsed;
+        if (!ParseCurveAcceleration(acceleration, &parsed))
+            Invalid(std::string(key::curveAcceleration) + " takes compact, balanced or fast");
+        out.curveAcceleration = parsed;
+    }
     if (auto name = text(key::deviceType); !name.empty()) {
         DevicePreference parsed;
         if (!prism::device::ParseDevicePreference(name, &parsed)) {
@@ -247,6 +278,15 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
         }
         out.device = parsed;
     }
+    if (auto name = text(key::cpuWorkerPriority); !name.empty()) {
+        CpuWorkerPriority parsed;
+        if (!ParseCpuWorkerPriority(name, &parsed))
+            Invalid(std::string(key::cpuWorkerPriority) + " takes normal or below");
+        out.cpuWorkerPriority = parsed;
+    }
+    integer(key::cpuReservedThreads, &out.cpuReservedThreads);
+    if (out.cpuReservedThreads && *out.cpuReservedThreads < 0)
+        Invalid(std::string(key::cpuReservedThreads) + " must be 0 or more");
     for (auto [name, field] : {std::tuple{key::colorConfig, &out.colorConfig},
                                std::tuple{key::colorWorkingSpace, &out.colorWorkingSpace},
                                std::tuple{key::colorDisplay, &out.colorDisplay},
@@ -305,7 +345,7 @@ ResolvedRenderSettings ResolveRenderSettings(UsdStageRefPtr const& stage, Resolv
 
 ResolvedRenderSettings ResolveRenderSettings(std::string const& path, ResolveRenderSettingsOptions const& options)
 {
-    const UsdStageRefPtr stage = UsdStage::Open(path);
+    const UsdStageRefPtr stage = OpenStage(path);
     if (!stage) throw prism::Error(ErrorCode::NotFound, "cannot open USD stage: " + path);
     return ResolveRenderSettings(stage, options);
 }
@@ -338,6 +378,8 @@ void ResolvedRenderSettings::ApplyTo(SceneOptions& options) const
     if (sharedTangents) options.sharedTangents = *sharedTangents;
     if (bvhQuality) options.bvhQuality = *bvhQuality;
     if (metersPerUnit) options.metersPerUnit = double(*metersPerUnit);
+    if (defaultCurveWidth) options.defaultCurveWidth = *defaultCurveWidth;
+    if (curveAcceleration) options.curveAcceleration = *curveAcceleration;
 }
 
 void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const
@@ -352,13 +394,16 @@ void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const
     if (adaptiveMinSamples) settings.adaptiveMinSamples = *adaptiveMinSamples;
     if (timeLimitSeconds) settings.timeLimitSeconds = *timeLimitSeconds;
     if (pixelCenters) settings.pixelSampling = *pixelCenters ? PixelSampling::Center : PixelSampling::Random;
+    if (pixelFilter) settings.pixelFilter = *pixelFilter;
     if (maxDepth) settings.maxDepth = *maxDepth;
     if (rouletteDepth) settings.rouletteDepth = *rouletteDepth;
+    if (maxVolumeDepth) settings.maxVolumeDepth = *maxVolumeDepth;
     if (environmentMis) settings.environmentMis = *environmentMis;
     if (domeCameraVisibility) settings.domeCameraVisibility = *domeCameraVisibility;
     if (honorDoubleSided) settings.honorDoubleSided = *honorDoubleSided;
     if (textureFiltering) settings.textureFiltering = *textureFiltering;
     if (textureStreaming) settings.textureStreaming = *textureStreaming;
+    if (textureSizeLimit) settings.textureSizeLimit = *textureSizeLimit;
     if (gpuTextureBudgetMiB) settings.gpuTextureBudgetMiB = *gpuTextureBudgetMiB;
     if (gpuTexturePrecision) settings.gpuTexturePrecision = *gpuTexturePrecision;
     if (gpuTextureFilter) settings.gpuTextureFilter = *gpuTextureFilter;
@@ -383,6 +428,8 @@ void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const
 void ResolvedRenderSettings::ApplyTo(SessionOptions& options) const
 {
     if (device) options.device = *device;
+    if (cpuWorkerPriority) options.progressive.cpuWorkerPriority = *cpuWorkerPriority;
+    if (cpuReservedThreads) options.progressive.cpuReservedThreads = *cpuReservedThreads;
     ApplyTo(options.settings);
     if (denoise) {
         if (*denoise && !options.denoise) options.denoise = DenoiseSettings{};
@@ -392,6 +439,7 @@ void ResolvedRenderSettings::ApplyTo(SessionOptions& options) const
     if (options.denoise) {
         if (denoiseQuality) options.denoise->quality = *denoiseQuality;
         if (denoisePrefilter) options.denoise->prefilter = *denoisePrefilter;
+        if (denoiseMemoryBudgetMiB) options.denoise->memoryBudgetMiB = *denoiseMemoryBudgetMiB;
     }
     if (settingsPrim.empty()) return;
     if (view.width > 0 && view.height > 0) {
@@ -409,6 +457,7 @@ void ResolvedRenderSettings::ApplyTo(BackdropOptions& options) const
     if (backdropShape) options.shape = *backdropShape;
     if (backdropUpAxis) options.upAxis = *backdropUpAxis;
     if (backdropAzimuth) options.azimuth = *backdropAzimuth;
+    if (backdropLightBounce) options.lightBounce = *backdropLightBounce;
 }
 
 void ResolvedRenderSettings::ApplyTo(LoadOptions& options) const

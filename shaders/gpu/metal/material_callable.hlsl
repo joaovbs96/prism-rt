@@ -5,8 +5,7 @@
 // (src/device/metal/metal_device.mm). The same shader as
 // gpu/vulkan/material_callable.hlsl, kept beside this directory's
 // resources.hlsl (includes resolve next to the including file); keep the two
-// in step. Metal has no texture streaming, so the texture feedback is left
-// out. The host inserts the program's own code (its prism_p_* entry
+// in step. The host inserts the program's own code (its prism_p_* entry
 // functions and dispatch), so the shader does not depend on the program's
 // index in the scene's set. Metal takes the whole part only
 // (PRISM_MATERIAL_CALL_WHOLE): both callable slots of a program call it.
@@ -40,10 +39,6 @@ void material(inout MaterialCall call)
 {
 #ifdef PRISM_SHADER_SALT
     if (call.material == PRISM_SHADER_SALT) return; // never: makes the code unique (cold-compile measurements)
-#endif
-#ifdef PRISM_TEXTURE_STREAMING
-    g_prism_feedback = (call.flags & kMaterialCallFeedback) != 0u ? 1u : 0u;
-    g_prism_feedback_weight = (call.flags >> kMaterialCallFeedbackWeightShift) & kMaterialCallFeedbackWeightMask;
 #endif
     const GpuMaterial material = gpu_material(call.material);
 #ifdef PRISM_DISPERSIVE_PROGRAMS

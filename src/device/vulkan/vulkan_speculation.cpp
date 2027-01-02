@@ -23,16 +23,15 @@ namespace prism::device {
 using prism::material::kEstimateMargin;
 
 RaygenPrediction PredictRaygen(prism::VaryingEmitterSignal::Outlook const& notes, uint32_t programs, bool media,
-                               bool scattering, bool images, bool reorderSupported)
+                               bool scattering, bool minLevel, bool reorderSupported)
 {
     RaygenPrediction prediction;
     prediction.reorder = vulkan::ResolveReorderMode(reorderSupported, programs);
     prediction.programs = programs;
     prediction.varyingEmitters = notes.varyingEmitters > 0;
     prediction.nestedDielectrics = notes.interiors;
-    // Scenes stream their textures unless a render setting says otherwise.
     prediction.kernelFeatures =
-        gpu::PredictedKernelFeatures(notes, media, images, StreamingExpected(), scattering) |
+        gpu::PredictedKernelFeatures(notes, media, minLevel, scattering) |
         gpu::ForcedKernelFeatures();
     return prediction;
 }
@@ -48,7 +47,7 @@ void ReportVulkanPrograms(SceneManager& scene, std::ostream& out,
                           prism::VaryingEmitterSignal const* varyingEmitters)
 {
     using namespace std::chrono;
-    const GpuSceneData data = gpu::BuildGpuScene(scene, /*causticPass=*/true);
+    const GpuSceneData data = gpu::BuildGpuScene(scene, /*causticPass=*/true, nullptr);
     size_t varying = 0;
     for (auto const* m : data.mdlMaterials) varying += m->variesEmission() ? 1 : 0;
     out << std::format("materials {} varying_emitters {}\n", data.mdlMaterials.size(), varying);
@@ -79,11 +78,10 @@ void ReportVulkanPrograms(SceneManager& scene, std::ostream& out,
     out << std::format("programs {} varying_define {} success {}\n", code.programCount, code.varyingEmitters,
                        code.success);
     // The kernel features of the scene's kernel or raygen shader (as
-    // prepareMaterials decides them).
+    // prepareMaterials decides them), on a device with shaderResourceMinLod.
     GpuSceneData applied = data;
     gpu::ApplyMdlShaderCode(applied, code);
-    const uint32_t features = gpu::SceneKernelFeatures(
-        applied, code, StreamingEnabled() && scene.textureStreaming && !applied.images.empty()) |
+    const uint32_t features = gpu::SceneKernelFeatures(applied, code, /*minLevel=*/true) |
         gpu::ForcedKernelFeatures();
     // The reorder mode of a device with VK_NV_ray_tracing_invocation_reorder.
     const vulkan::ReorderMode reorder = vulkan::ResolveReorderMode(true, code.programCount);
@@ -97,12 +95,9 @@ void ReportVulkanPrograms(SceneManager& scene, std::ostream& out,
     // device compiles last while the scene loads), and whether it is the
     // scene's raygen shader: the same source (the hint bits do not depend on
     // the count up to 64 programs).
-    bool media = code.media, images = false;
-    for (auto const& program : code.programs) images |= gpu::ProgramUsesImages(*program);
-    for (auto const& texture : code.textures) images |= texture.kind == gpu::MdlTexture::Kind::Image;
     const RaygenPrediction predicted =
         PredictRaygen(varyingEmitters ? varyingEmitters->Current() : prism::VaryingEmitterSignal::Outlook{},
-                      code.programCount, media, code.mediumScattering, images, true);
+                      code.programCount, code.media, code.mediumScattering, /*minLevel=*/true, true);
     std::string actualSource, predictedSource, sourceError;
     const bool covers =
         vulkan::RaygenSource(actual.reorder, actual.programs, actual.varyingEmitters, &actualSource, &sourceError,
@@ -176,7 +171,7 @@ void CallableSpeculation::predict()
     const auto outlook = notes ? notes->Current() : prism::VaryingEmitterSignal::Outlook{};
     const RaygenPrediction prediction =
         PredictRaygen(outlook, std::max(uint32_t(digests.size()), outlook.programs), programMedia,
-                      programScattering, programImages, reorderSupported);
+                      programScattering, minLevel, reorderSupported);
     // The same source as the last one (the hint bits cover up to 64 programs at once).
     if (predicted && prediction.reorder == predicted->reorder &&
         vulkan::ReorderHintBits(prediction.programs) == vulkan::ReorderHintBits(predicted->programs) &&
@@ -214,15 +209,15 @@ void CallableSpeculation::startCallables(std::vector<std::shared_ptr<const gpu::
 {
     // The scene's own features are not known yet: a wrong guess compiles the
     // callables again.
-    const bool fusedLights =
-        (gpu::PredictedKernelFeatures(notes ? notes->Current() : prism::VaryingEmitterSignal::Outlook{}, programMedia,
-                                      programImages, StreamingExpected(), programScattering) &
-         gpu::kFeatureFusedLights) != 0u;
+    const uint32_t features =
+        gpu::PredictedKernelFeatures(notes ? notes->Current() : prism::VaryingEmitterSignal::Outlook{}, programMedia,
+                                     minLevel, programScattering) &
+        ~uint32_t(gpu::kFeatureReferenceTextures);
     for (auto const& program : start) {
         started.push_back(prism::material::ProgramKeyOf(program->digest));
         for (auto part : vulkan::ProgramParts(program->code.size())) {
             std::string source, error;
-            if (vulkan::ProgramCallableSource(*program, part, fusedLights, &source, &error))
+            if (vulkan::ProgramCallableSource(*program, part, features, &source, &error))
                 shaders->prefetch(std::move(source), program->form);
         }
     }
@@ -237,7 +232,6 @@ void CallableSpeculation::program(std::shared_ptr<const gpu::MdlProgramCode> con
         if (digests.insert(code->digest).second) {
             programMedia = programMedia || gpu::ProgramUsesMedium(*code);
             programScattering = programScattering || gpu::ProgramUsesScattering(*code);
-            programImages = programImages || gpu::ProgramUsesImages(*code);
             if (gpu::ProgramUsesImages(*code)) ++imagePrograms;
         }
         // The planner's early rule (PlanEarly): what has come so far.

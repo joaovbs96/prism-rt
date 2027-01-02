@@ -1,0 +1,65 @@
+name: Fetch the dependency stack
+description: Extracts a profile of the stack the submodule pins, checked against tools/deps.lock.json, and exports PRISM_DEPS_PREFIX. A job may fetch several profiles; their common archives are downloaded once.
+
+inputs:
+  profile:
+    description: full, wheel or usd-plugins
+    default: full
+  run-id:
+    description: A CI run of the deps repository to take the candidate from instead of the release (needs a token with Actions read access)
+    default: ""
+  token:
+    description: Token for gh when run-id is used
+    default: ""
+
+outputs:
+  prefix:
+    description: The extracted prefix
+    value: ${{ steps.fetch.outputs.prefix }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.12"
+
+    - name: Cache key
+      id: key
+      shell: bash
+      run: |
+        echo "commit=$(git -C external/prism-rt-deps rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        echo "dir=${RUNNER_TEMP}/deps-stack" >> "$GITHUB_OUTPUT"
+
+    # Content is immutable per submodule commit: no restore-keys, a miss downloads from the release.
+    # Only the profile's prefix is cached, not the archives beside it.
+    - name: Restore the extracted prefix
+      id: cache
+      if: inputs.run-id == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.key.outputs.dir }}/*-${{ inputs.profile }}
+        key: deps-stack-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ steps.key.outputs.commit }}
+
+    - name: Fetch
+      id: fetch
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+        RUN_ID: ${{ inputs.run-id }}
+        GH_TOKEN: ${{ inputs.token }}
+        PRISM_DEPS_DIR: ${{ steps.key.outputs.dir }}
+      run: |
+        # Only the release's archives have the attestation of its workflow.
+        args=(--profile "$PROFILE")
+        if [ -n "$RUN_ID" ]; then args+=(--run "$RUN_ID"); else args+=(--verify-attestations); fi
+        prefix=$(python tools/fetch_deps.py "${args[@]}" | tail -n 1)
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+        echo "PRISM_DEPS_PREFIX=$prefix" >> "$GITHUB_ENV"
+
+    - name: Save the extracted prefix
+      if: inputs.run-id == '' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.key.outputs.dir }}/*-${{ inputs.profile }}
+        key: deps-stack-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ steps.key.outputs.commit }}

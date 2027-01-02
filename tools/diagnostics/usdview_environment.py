@@ -4,7 +4,8 @@ Run with stock testusdview's --testScript option, a stage such as
 tests/hydra/fixtures/unlit.usda (no lights of its own, camera /World/Camera) and
 PRISM_DEVICE=cpu. Saves default.png (usdview's default dome), then screenshots
 with a chosen HDR (as authored by the dialog), a rotated and a darker one, and
-off.png, which must match default.png again. Output: PRISM_VALIDATION_DIR
+off.png, which must match default.png again. The default dome light is off while
+an environment is on and back on "Off". Output: PRISM_VALIDATION_DIR
 (default build/usdview_env).
 """
 import os
@@ -90,6 +91,7 @@ def testUsdviewInputFunction(appController):
         images[name] = image
         return _mean(image)
 
+    settings.domeLightEnabled = True
     stage = model.stage
     default = capture("default.png")
     check(not stage.GetPrimAtPath(environment.ENVIRONMENT_PATH).IsValid(),
@@ -124,6 +126,7 @@ def testUsdviewInputFunction(appController):
         results[label] = capture(name)
         prim = stage.GetPrimAtPath(environment.ENVIRONMENT_PATH)
         check(prim.IsValid(), "no environment prim for " + label)
+        check(not settings.domeLightEnabled, "default dome on under " + label)
         check(not stage.GetRootLayer().dirty, "root layer modified")
         check(stage.GetSessionLayer().GetPrimAtPath(environment.ENVIRONMENT_PATH)
               is not None, "environment not in the session layer")
@@ -150,6 +153,7 @@ def testUsdviewInputFunction(appController):
     off = capture("off.png")
     check(not stage.GetPrimAtPath(environment.ENVIRONMENT_PATH).IsValid(),
           "environment prim survived Off")
+    check(settings.domeLightEnabled, "Off did not turn the default dome on again")
     check(all(abs(a - b) < 2.5 for a, b in zip(off, default)),
           "Off did not restore the default dome: %s vs %s" % (off, default))
     dialog.close()

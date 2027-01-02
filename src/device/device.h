@@ -10,6 +10,7 @@
 #include "core/internal_export.h"
 #include "adaptive_sampling.h"
 #include "denoiser.h"
+#include "view_textures.h"
 #include "camera/camera_rays.h"
 #include "core/math_types.h"
 #include "core/ray.h"
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <iosfwd>
@@ -74,10 +76,11 @@ struct SampleShading {
     float directClamp = 0.0f;
     float indirectClamp = 0.0f;
     float exposureScale = 1.0f;
-    // Escaped primary rays get zero color and zero coverage.
+    // Escaped primary rays get zero coverage and no color but volume emission.
     bool transparentEscapes = false;
     // Camera rays go through the pixel centre (RenderSettings::pixelSampling).
     bool pixelCenters = false;
+    prism::PixelFilter pixelFilter = prism::PixelFilter::BlackmanHarris;
     NeeSettings nee;
 };
 
@@ -91,6 +94,8 @@ struct ImageProgress {
     // Fraction of pixels adaptive sampling still traces (1 without it).
     std::atomic<double> activeFraction{1.0};
     std::atomic<int> target{1};
+    // The scene and its shaders are prepared: samples follow.
+    std::atomic<bool> started{false};
 
     // Overall progress in [0, 1]: pixels adaptive sampling stopped count as
     // done, the others by their samples out of the target (the same measure
@@ -118,13 +123,19 @@ struct ImageRequest {
     float indirectClamp = 0.0f;
     // Camera rays go through the pixel centre (RenderSettings::pixelSampling).
     bool pixelCenters = false;
-    // Escaped primary rays get zero colour and zero coverage (a scene with no
-    // environment, as the Hydra delegate's passes without a visible dome).
+    prism::PixelFilter pixelFilter = prism::PixelFilter::BlackmanHarris;
+    // Escaped primary rays get zero coverage and no colour but volume emission (a
+    // scene with no environment, as the Hydra delegate's passes without a visible dome).
     bool transparentEscapes = false;
     // When non-null, receives width*height coverage means (the share of a
     // pixel's samples whose primary ray did not escape transparently), top
     // row first: the colour's alpha.
     std::vector<float>* coverage = nullptr;
+    // With SceneManager::transparentBackground (else left as they are), the means of what
+    // gets through to the background per channel, and LightTable::backgroundLight. The
+    // caller makes the alpha and the tint of them (session/background_tint.h).
+    std::vector<Color3>* through = nullptr;
+    float* backgroundLight = nullptr;
     // With adaptive sampling, `samples` is the per-pixel maximum.
     AdaptiveSettings adaptive;
     // Receives the mean number of samples per pixel (when non-null).
@@ -181,12 +192,17 @@ struct PassRequest {
     const uint8_t* activePixels = nullptr;
     // Trace one color sample per pixel; false traces only primary hits.
     bool traceColor = true;
+    ViewTextures textures = ViewTextures::Interactive; // as PrepareView's
     // Resolve pixel-center primary hits (deterministic geometric outputs).
     bool tracePrimary = false;
     // Persistent per-pixel RNG states; initialized by the device on sample 0.
     unsigned int* rngStates = nullptr;
     Color3* colors = nullptr;
     float* coverage = nullptr;
+    // As ImageRequest's, of each traced pixel's sample; the light with the exposure, and
+    // there before the first tileFinished.
+    Color3* through = nullptr;
+    float* backgroundLight = nullptr;
     // When non-null, also the light AOVs of each traced pixel's sample
     // (width*height, like colors).
     LightAovPixel* lightAovs = nullptr;
@@ -204,13 +220,16 @@ struct PassRequest {
     // Called with the tile's position in `tiles` once its color and primary
     // outputs are complete.
     std::function<void(size_t position)> tileFinished;
-    // Worker threads available to the pass (CPU device).
+    // Worker threads available to the pass and their priority (CPU device).
     int concurrency = 1;
+    prism::CpuWorkerPriority workerPriority = prism::CpuWorkerPriority::Normal;
     std::atomic<uint64_t>* colorPixels = nullptr;
     std::atomic<uint64_t>* geometricOnlyPixels = nullptr;
     std::atomic<uint64_t>* rayNanoseconds = nullptr;
     std::atomic<uint64_t>* primaryNanoseconds = nullptr;
 };
+
+struct CardPreview; // card_picture.h
 
 // A reduced-resolution single-sample preview of a width x height raster.
 struct PreviewRequest {
@@ -219,7 +238,13 @@ struct PreviewRequest {
     unsigned previewWidth = 0, previewHeight = 0;
     unsigned seed = 0;
     SampleShading shading;
+    // The filtered preview: a short path trace without manifold NEE that the
+    // session filters (FilterPreviewOnHost).
+    bool filtered = false;
     bool tracePrimary = false;
+    // False: no path is traced (a view of geometric outputs only); writePixel
+    // gets black with no coverage and, with tracePrimary, the primary hit.
+    bool traceColor = true;
     std::function<bool()> stopRequested;
     // Called per preview pixel (px, py top row first); primary may be null.
     std::function<void(unsigned px, unsigned py, Color3 const& color, float coverage,
@@ -227,27 +252,46 @@ struct PreviewRequest {
     // When set, also renders the light AOVs and calls this per preview pixel
     // (after writePixel).
     std::function<void(unsigned px, unsigned py, LightAovPixel const& aovs)> writeLightAovs;
+    // With SceneManager::transparentBackground also calls this per traced preview pixel
+    // (after the others), once *backgroundLight is there, as PassRequest's.
+    std::function<void(unsigned px, unsigned py, Color3 const& through)> writeThrough;
+    float* backgroundLight = nullptr;
     std::atomic<uint64_t>* colorPixels = nullptr;
+    // A filtered preview that stays on the device (RenderDevice::KeepsPreviews): it is
+    // filtered and finished there, and writePixel is not called.
+    CardPreview* card = nullptr;
     // Receives the time spent tracing, without scene preparation.
     double* traceMilliseconds = nullptr;
 };
 
-// Texture streaming state of a device that streams textures (Vulkan; see
-// src/device/gpu/texture_streaming.h). All zero otherwise.
+// The filtered preview's filter (session FilterPreviewOnHost) on a
+// device: the same values bit for bit. `colour` (RGBA float, rows top-down)
+// is filtered in place, its coverage kept; `guides` holds the session's
+// PreviewGuidePixel per pixel (4 four-byte words: the normal and the
+// distance), already sanitised.
+struct PreviewFilterRequest {
+    float* colour = nullptr;
+    void const* guides = nullptr;
+    unsigned width = 0, height = 0;
+    int passes = 0;              // a-trous passes
+    // False: a device that compiles its filter in the background (Metal) does
+    // not wait for it, and the host filters. A hint: Vulkan always waits.
+    bool wait = true;
+};
+
+// The textures of a GPU device whose levels depend on the camera (see
+// src/device/gpu/texture_plan.h). All zero on the CPU device.
 struct TextureStreamingStats {
-    bool active = false;          // the current scene streams
-    uint64_t budgetBytes = 0;     // for streamed images
-    uint64_t residentBytes = 0;   // their resident levels (estimate)
+    bool active = false;          // the levels were chosen from the camera
+    uint64_t budgetBytes = 0;     // for the images
+    uint64_t residentBytes = 0;   // their loaded levels (estimate)
     uint64_t imageBytes = 0;      // device memory of every image (allocated)
     uint64_t deviceBytes = 0;     // device-local memory the process uses (0: unknown)
-    uint32_t images = 0;          // streamed images
-    uint32_t requested = 0;       // requested finer than their tail
-    uint32_t pending = 0;         // planned finer than resident
-    uint32_t belowRequested = 0;  // kept coarser than requested (budget)
-    uint64_t uploads = 0;         // images (re)created by streaming
+    uint32_t images = 0;          // whose levels were chosen from the camera
+    uint32_t requested = 0;       // the same images
+    uint32_t belowRequested = 0;  // loaded coarser than the view needs (budget)
+    uint64_t uploads = 0;         // images loaded for a view
     uint64_t uploadedBytes = 0;
-    uint64_t feedbackRounds = 0;
-    uint64_t restarts = 0;        // accumulation restarts asked for
 };
 
 // A GPU device's bottom-level (primitive) acceleration structures over its
@@ -256,6 +300,22 @@ struct TextureStreamingStats {
 struct AccelerationStats {
     uint64_t structuresKept = 0;
     uint64_t structuresBuilt = 0;
+    // The top level built and kept (its instances unchanged: an edit of
+    // lights only), the scene preparations and those that uploaded the
+    // geometry, and the scene buffers uploaded (other than lighting),
+    // uploaded for lighting (lights, domes and their tables), the
+    // environment tables among those, and the buffers kept. Zero on devices
+    // that do not count them. instanceMoves: scene changes that moved some
+    // instances only, updated without a scene preparation.
+    uint64_t topLevelBuilt = 0;
+    uint64_t topLevelKept = 0;
+    uint64_t scenePreparations = 0;
+    uint64_t instanceMoves = 0;
+    uint64_t geometryUploads = 0;
+    uint64_t bufferUploads = 0;
+    uint64_t lightingUploads = 0;
+    uint64_t environmentTableUploads = 0;
+    uint64_t buffersKept = 0;
 };
 
 class PRISM_INTERNAL_API RenderDevice {
@@ -263,23 +323,14 @@ public:
     virtual ~RenderDevice() = default;
     virtual DeviceInfo Info() const = 0;
 
-    // Texture streaming. Progressive frontends ask at each pass boundary
-    // after the first pass of an accumulation: true means the samples so far
-    // used textures coarser than the device holds now, and the frontend
-    // should start the accumulation again (its next pass is sample 0). A
-    // device asks for a bounded number of restarts per accumulation, once
-    // the residency its feedback asked for is in place.
-    virtual bool AccumulationOutdated(SceneManager& scene) { (void)scene; return false; }
-    // Renders a few passes of `request` (camera, size, seed and shading; no
-    // outputs) that only collect texture feedback, loads what they ask for,
-    // and returns once residency is stable; the next accumulation then keeps
-    // it unchanged, so all of its samples see the same textures (offline
-    // rendering). False when the device does not stream textures.
-    virtual bool SettleTextures(SceneManager& scene, PassRequest const& request)
-    {
-        (void)scene; (void)request;
-        return false;
-    }
+    // After a RenderPass: true (once) when the device stopped using its GPU
+    // during that pass (a lost device, a timeout, a scene or shutter instant it
+    // could not prepare) and renders on the CPU device from now on, or throws
+    // in the next pass when it was asked for. The pass's output is incomplete
+    // and the samples before it come from the GPU, so the frontend discards
+    // them and starts the accumulation again at sample 0. A pass that fails on
+    // a GPU still in use throws instead.
+    virtual bool TakeAccumulationRestart() { return false; }
     virtual TextureStreamingStats TextureStreaming() const { return {}; }
     // Zero on devices without acceleration structures of their own.
     virtual AccelerationStats Acceleration() const { return {}; }
@@ -296,19 +347,49 @@ public:
     // thread it can stop waiting for. Not concurrent with rendering calls;
     // SceneChanged may be called while it runs.
     virtual void Prepare(SceneManager& scene) { (void)scene; }
+    // Prepare for the pictures of a camera at rest, of `width` x `height` pixels:
+    // a device that cannot hold every texture whole, or need not for a Final view,
+    // also loads the levels this view needs (texture_plan.h). They stay, whatever the camera does, until
+    // the next call: a moving camera's previews read what is loaded. RenderImage
+    // prepares its own view, a Final one.
+    // `stop`, asked before each image or batch of images, from any thread: true ends
+    // the load of a scene whose images are there at other levels; ViewPrepared then
+    // stays false.
+    virtual void PrepareView(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                             unsigned height, ViewTextures textures = ViewTextures::Interactive,
+                             std::function<bool()> stop = {})
+    {
+        (void)camera; (void)width; (void)height; (void)textures; (void)stop;
+        Prepare(scene);
+    }
+    // Whether the device holds what this view of the prepared scene needs, so
+    // that PrepareView would load nothing. Never waits: false while the device
+    // is in use.
+    virtual bool ViewPrepared(SceneManager& scene, prism::CameraRayParameters const& camera, unsigned width,
+                              unsigned height, ViewTextures textures = ViewTextures::Interactive)
+    {
+        (void)scene; (void)camera; (void)width; (void)height; (void)textures;
+        return true;
+    }
     // Compiles what `scene`'s programs need ahead of its SceneChanged, while
     // another scene renders (any thread; `scene` is not edited meanwhile).
     // Optional: without it the next Prepare compiles.
     virtual void PrepareAhead(SceneManager& scene) { (void)scene; }
     // Frames will ask for the light AOVs (or denoise, which reads their
     // guides): a device may build what they need alongside the scene's
-    // kernel when it prepares a scene. Any thread; optional.
-    virtual void ExpectLightAovs() {}
+    // kernel, and Prepare includes it (or leaves it pending, below).
+    // False when a scene prepared before lacks it: prepare it again. Any
+    // thread; optional.
+    virtual bool ExpectLightAovs() { return true; }
     // Whether what frames with the light AOVs need is still being built in
     // the background (ExpectLightAovs): such a frame would wait for it
     // inside its render call. A caller that must stay responsive (a viewport)
     // waits here first, where it can stop. Any thread; optional.
     virtual bool LightAovsPending() const { return false; }
+    // Whether other shaders may stand in for a kernel that compiles in the background, until
+    // it is ready. The last bits then depend on timing: off by default.
+    // False when the scene must be prepared again. Any thread.
+    virtual bool AllowInterimLayout(bool allow) { (void)allow; return true; }
     // Before the device is destroyed (a front end's teardown): ends running
     // preparation work early (shader compiles, uploads; a single driver call
     // already running finishes) and makes later preparation fail at once, so
@@ -328,6 +409,12 @@ public:
 
     virtual std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) = 0;
     virtual void RenderPass(SceneManager& scene, PassRequest const& request) = 0;
+    // Whether RenderPreview takes PreviewRequest::card.
+    virtual bool KeepsPreviews() const { return false; }
+    // Gives back the memory of such previews that no picture uses, unless one was made within
+    // `unused`: at rest, or after a failure. False: not all of it, ask again. A device does it by
+    // itself for a scene that needs the room.
+    virtual bool TrimPreviews(std::chrono::milliseconds unused) { (void)unused; return true; }
     // Returns false if stopped before every pixel was written.
     virtual bool RenderPreview(SceneManager& scene, PreviewRequest const& request) = 0;
     // Closest hit of a single ray (picking).
@@ -339,6 +426,9 @@ public:
     // vk_oidn's and the Metal device OIDN's Metal device when they can run
     // (host images are copied to the GPU), else this default.
     virtual std::shared_ptr<Denoiser> CreateDenoiser(std::string* error = nullptr);
+    // Filters the filtered preview on the device (PreviewFilterRequest);
+    // false when it has no such filter or it fails, and the host filters.
+    virtual bool FilterPreview(PreviewFilterRequest const& request) { (void)request; return false; }
 
     // What a GPU device offers the material planner, filled when it
     // initialises; null for the CPU device.
@@ -365,8 +455,21 @@ PRISM_INTERNAL_API bool ReportGpuPrograms(SceneManager& scene, std::ostream& out
 // Creates the preferred device. If it is unavailable, falls back to the CPU
 // device and explains why in *note (when non-null). `options` disable
 // devices and set their initial texture budget (the renderer's).
+// Auto takes no software Vulkan device (TakesSoftwareVulkan).
 PRISM_INTERNAL_API std::unique_ptr<RenderDevice> CreateDevice(DevicePreference preference, DeviceResources const& options,
                                            std::string* note = nullptr);
+
+// Whether `preference` may take a Vulkan driver that runs on the processor
+// (VK_PHYSICAL_DEVICE_TYPE_CPU, e.g. lavapipe). It is no GPU: only a choice on
+// purpose takes it, of the Vulkan device or, with the Vulkan loader's
+// variables, of the driver.
+PRISM_INTERNAL_API bool TakesSoftwareVulkan(DevicePreference preference);
+
+// Why Vulkan's best device cannot render, empty if it can. `best`: the name of
+// the best device with ray queries, empty without one; `software`: it runs on
+// the processor; `withoutRayQueries`: the names of the devices passed over.
+PRISM_INTERNAL_API std::string VulkanRefusal(std::string const& best, bool software, bool takesSoftware,
+                                             std::string const& withoutRayQueries);
 
 // Tells the texture service that a device of `preference` may render next,
 // before its scene loads: the Vulkan and Metal devices read GPU texture

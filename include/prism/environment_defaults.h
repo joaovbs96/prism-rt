@@ -9,6 +9,7 @@
 // the process environment). Standard library types only.
 
 #include "bvh_quality.h"
+#include "curve_acceleration.h"
 #include "export.h"
 #include "settings.h"
 #include "shared_tangents.h"
@@ -28,11 +29,19 @@ struct EnvironmentDefaultValues {
     MneeMode mnee = MneeMode::Auto;        // PRISM_MNEE
     CausticPassMode causticPass = CausticPassMode::Off;  // PRISM_CAUSTIC_PASS
     bool pixelCenters = false;             // PRISM_PIXEL_CENTERS
+    PixelFilter pixelFilter = PixelFilter::BlackmanHarris;  // PRISM_PIXEL_FILTER
     int gpuTextureBudgetMiB = 0;           // PRISM_GPU_TEXTURE_BUDGET_MIB
     int gpuTexturePrecision = 8;           // PRISM_GPU_TEXTURE_PRECISION
     GpuTextureFilter gpuTextureFilter = GpuTextureFilter::Hardware;  // PRISM_GPU_TEXTURE_FILTER
     DevicePreference device = DevicePreference::Auto;  // PRISM_DEVICE
     bool textureStreaming = true;          // PRISM_GPU_TEXTURE_STREAMING
+    CpuWorkerPriority cpuWorkerPriority = CpuWorkerPriority::Normal;  // PRISM_CPU_WORKER_PRIORITY
+    int cpuReservedThreads = 2;            // PRISM_CPU_RESERVED_THREADS
+    bool keepPassScratch = false;          // PRISM_KEEP_PASS_SCRATCH
+    double defaultCurveWidth = 1.0;        // PRISM_DEFAULT_CURVE_WIDTH
+    CurveAcceleration curveAcceleration = CurveAcceleration::Balanced;  // PRISM_CURVE_ACCELERATION
+    int denoiseMemoryBudgetMiB = 1024;     // PRISM_DENOISE_MEMORY_BUDGET_MIB
+    int textureSizeLimit = 0;              // PRISM_TEXTURE_SIZE_LIMIT
 };
 
 PRISM_API EnvironmentDefaultValues const& EnvironmentDefaults();

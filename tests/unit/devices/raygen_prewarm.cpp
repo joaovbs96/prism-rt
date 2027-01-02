@@ -8,6 +8,7 @@
 // noted (culled back faces, texture streaming). CPU only, no device.
 //   prism_raygen_prewarm_test <textured_emitter.usda> <scene without varying emitters.usda>
 //                             [light scenes (.usda) or glTF scenes with lights (.gltf)...]
+//                             [--sampling <scenes of dispersion, smooth glass and two or three lights (.usda)...>]
 //                             [--dome-emitters <scene of a dome and emitting triangles (.usda)>]
 #include "device/gpu/gpu_scene.h"
 #include "device/gpu/program_set_code.h"
@@ -19,10 +20,12 @@
 
 #include <prism/gltf.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <string_view>
 #include <format>
 #include <iostream>
+#include <vector>
 
 namespace {
 int failures = 0;
@@ -38,7 +41,7 @@ void check(bool condition, std::string const& message)
 }
 
 // The kernel features a front end's outlook decides (the others come from
-// the materials: cutouts, media, texture feedback).
+// the materials, cutouts and media, or from the device).
 using namespace prism::device::gpu;
 constexpr uint32_t kSceneFeatures = kFeatureSpheres | kFeatureCulling | kFeatureLightLinking | kFeatureLightLobes |
     kFeatureAnalyticLights | kFeatureShapedLights | kFeatureTexturedLights | kFeatureMultipleDomes | kFeatureMotion;
@@ -64,7 +67,7 @@ void Load(const char* path, uint64_t* notes, size_t* varying, size_t* materials,
     if (predicted) {
         const auto outlook = signal->Current();
         check(outlook.scene.has_value(), std::string(path) + ": the loader noted the scene's outlook");
-        *predicted = gpu::PredictedKernelFeatures(outlook.scene, false, false, false, false) & kSceneFeatures;
+        *predicted = gpu::PredictedKernelFeatures(outlook.scene, false, false, false) & kSceneFeatures;
     }
 }
 // Some glTF scene's single-sided geometry was culled (the culling prediction ran).
@@ -89,7 +92,7 @@ void CheckGltf(const char* path, bool honorDoubleSided)
     const uint32_t features = gpu::SceneKernelFeatures(data, gpu::MdlShaderCode{}, false) & kSceneFeatures;
     const auto notes = signal->Current();
     check(notes.scene.has_value(), std::string(path) + ": the commit noted the scene's outlook");
-    const uint32_t predicted = gpu::PredictedKernelFeatures(notes, false, false, false, false) & kSceneFeatures;
+    const uint32_t predicted = gpu::PredictedKernelFeatures(notes, false, false, false) & kSceneFeatures;
     std::cout << std::format("{} (honorDoubleSided {}): scene-level features absent {}, predicted absent {}\n", path,
                              honorDoubleSided, AbsentKernelFeatures(features | ~kSceneFeatures),
                              AbsentKernelFeatures(predicted | ~kSceneFeatures));
@@ -97,13 +100,11 @@ void CheckGltf(const char* path, bool honorDoubleSided)
         check((features & kFeatureCulling) == 0u, std::string(path) + ": nothing is culled without honoured doubleSided");
     gCulledSeen = gCulledSeen || (features & kFeatureCulling) != 0u;
     check(features == predicted, std::string(path) + ": the notes predict the scene-level kernel features");
-    // Texture streaming switched off by the render setting: no feedback predicted.
-    signal->NoteSettings({honorDoubleSided, false});
-    check((gpu::PredictedKernelFeatures(signal->Current(), false, false, true, true) & kFeatureTextureFeedback) == 0u,
-          "no texture feedback is predicted with texture streaming off");
-    signal->NoteSettings({honorDoubleSided, true});
-    check((gpu::PredictedKernelFeatures(signal->Current(), false, true, true, true) & kFeatureTextureFeedback) != 0u,
-          "texture feedback is predicted for streamed images");
+    // The finest level of a lookup is the device's feature, whatever the scene.
+    for (bool minLevel : {false, true})
+        check(((gpu::PredictedKernelFeatures(notes, false, minLevel, false) & kFeatureMinLevel) != 0u) == minLevel &&
+                  ((gpu::SceneKernelFeatures(data, gpu::MdlShaderCode{}, minLevel) & kFeatureMinLevel) != 0u) == minLevel,
+              "the device decides about the finest level of lookups");
 }
 
 // A dome beside emitting materials: their triangles join the light table, so
@@ -117,9 +118,9 @@ void CheckEmittersBesideDome(const char* path)
     constexpr uint32_t kDomeTable = kFeatureSamplingOptions | kFeatureFusedLights;
     SceneOutlook dome;
     dome.domes = 1;
-    check((gpu::PredictedKernelFeatures(dome, false, false, false, false) & kDomeTable) == 0u,
+    check((gpu::PredictedKernelFeatures(dome, false, false, false) & kDomeTable) == 0u,
           "a dome alone predicts no dome table of its own");
-    check((gpu::PredictedKernelFeatures(dome, false, false, false, false, true, false, true) & kDomeTable) ==
+    check((gpu::PredictedKernelFeatures(dome, false, false, false, true, false, true) & kDomeTable) ==
               kDomeTable,
           "a dome beside emitting materials predicts its own table (sampling options, fused lights)");
     // A renderer of its own: the notes outlive scenes.
@@ -129,7 +130,7 @@ void CheckEmittersBesideDome(const char* path)
     SceneManager& scene = prism::test::LoadUsd(api, path);
     const gpu::GpuSceneData data = gpu::BuildGpuScene(scene);
     const uint32_t features = gpu::SceneKernelFeatures(data, gpu::MdlShaderCode{}, false) & kDomeTable;
-    const uint32_t predicted = gpu::PredictedKernelFeatures(signal->Current(), false, false, false, false) & kDomeTable;
+    const uint32_t predicted = gpu::PredictedKernelFeatures(signal->Current(), false, false, false) & kDomeTable;
     std::cout << std::format("{}: dome table features absent {}, predicted absent {}\n", path,
                              AbsentKernelFeatures(features | ~kDomeTable),
                              AbsentKernelFeatures(predicted | ~kDomeTable));
@@ -137,13 +138,47 @@ void CheckEmittersBesideDome(const char* path)
     check(signal->Current().emitters, std::string(path) + ": the emitting material was noted");
     check(predicted == features, std::string(path) + ": the notes predict the dome's own table");
 }
+
+// Dispersion, manifold next-event estimation and fused light samples: the
+// notes predict what the committed scene gets. Returns those it gets.
+uint32_t CheckSampling(const char* path)
+{
+    using namespace prism;
+    using namespace prism::device;
+    constexpr uint32_t kSampling = kFeatureDispersion | kFeatureMnee | kFeatureFusedLights;
+    // A renderer of its own: the notes outlive scenes.
+    Renderer renderer(prism::test::TestRendererOptions());
+    auto const& signal = renderer.context()->varyingEmitters();
+    prism::Scene api = renderer.createScene();
+    SceneManager& scene = prism::test::LoadUsd(api, path);
+    const gpu::GpuSceneData data = gpu::BuildGpuScene(scene);
+    uint32_t features = gpu::SceneKernelFeatures(data, gpu::MdlShaderCode{}, false) & kSampling;
+    for (auto const* material : data.mdlMaterials)
+        if (material->dispersive()) features |= kFeatureDispersion;
+    const uint32_t predicted = gpu::PredictedKernelFeatures(signal->Current(), false, false, false) & kSampling;
+    std::cout << std::format("{}: sampling features absent {}, predicted absent {}\n", path,
+                             AbsentKernelFeatures(features | ~kSampling), AbsentKernelFeatures(predicted | ~kSampling));
+    check(predicted == features, std::string(path) + ": the notes predict its sampling features");
+    if ((features & kFeatureMnee) != 0u) {
+        signal->NoteSettings({false, true, /*mnee=*/false});
+        check((gpu::PredictedKernelFeatures(signal->Current(), false, false, false) & kFeatureMnee) == 0u,
+              "no manifold estimation is predicted with the setting off");
+        signal->NoteSettings({false, true});
+        prism::SceneOutlook outlook = *signal->Current().scene;
+        outlook.volumes = true;
+        signal->NoteScene(outlook);
+        check((gpu::PredictedKernelFeatures(signal->Current(), false, false, false) & kFeatureMnee) == 0u,
+              "no manifold estimation is predicted in a scene with volumes");
+    }
+    return features;
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 3) {
         std::cerr << "usage: prism_raygen_prewarm_test <textured emitter scene> <scene without them> "
-                     "[light scenes...] [--dome-emitters <scene of a dome and emitting triangles>]\n";
+                     "[light scenes...] [--sampling <scenes...>] [--dome-emitters <scene of a dome and emitting triangles>]\n";
         return 2;
     }
     // --dome-emitters <scene> (last): a dome beside emitting triangles.
@@ -152,11 +187,18 @@ int main(int argc, char** argv)
         domeEmitters = argv[argc - 1];
         argc -= 2;
     }
+    std::vector<const char*> sampling;
+    for (int i = 3; i < argc; ++i)
+        if (std::string_view(argv[i]) == "--sampling") {
+            sampling.assign(argv + i + 1, argv + argc);
+            argc = i;
+        }
     gRenderer = std::make_unique<prism::Renderer>(prism::test::TestRendererOptions());
     auto const& gSignal = gRenderer->context()->varyingEmitters();
 
-    // A subscriber hears each note (and the outlook and material notes).
-    int heard = 0;
+    // A subscriber hears each note (and the outlook and material notes), from
+    // several compile threads at once.
+    std::atomic<int> heard{0};
     const int token = gSignal->Subscribe([&] { ++heard; });
 
     uint64_t notes = 0;
@@ -197,6 +239,10 @@ int main(int argc, char** argv)
     gSignal->Unsubscribe(token);
     gRenderer.reset();
     if (domeEmitters) CheckEmittersBesideDome(domeEmitters);
+    uint32_t seen = 0;
+    for (const char* path : sampling) seen |= CheckSampling(path);
+    if (!sampling.empty())
+        check(seen == (kFeatureDispersion | kFeatureMnee | kFeatureFusedLights), "the scenes have every sampling feature");
     if (failures) return 1;
     std::cout << "raygen prediction notes: all checks passed\n";
     return 0;

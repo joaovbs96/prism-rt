@@ -49,11 +49,7 @@ $Prefix = [IO.Path]::GetFullPath($Prefix)
 function Get-Verified([string] $url, [string] $file, [string] $sha256) {
     if (-not (Test-Path -LiteralPath $file)) {
         Write-Host "Downloading $url"
-        if ($PSVersionTable.PSVersion.Major -ge 7) {
-            Invoke-WebRequest -Uri $url -OutFile $file -MaximumRetryCount 3 -RetryIntervalSec 5
-        } else {
-            Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing # Windows PowerShell
-        }
+        Save-PrismDownload $url $file
     }
     $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
     if ($hash -ne $sha256) { throw "$file has SHA-256 $hash, tools/deps.json says $sha256" }

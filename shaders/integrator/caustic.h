@@ -11,7 +11,9 @@
 // the camera's pixel density at z and z's BSDF density) and a light path
 // connected to the camera at z (P_L, from the light's emission density).
 // Both weigh a path by the power heuristic of N_L P_L against P_E, with N_L
-// the light paths of the round (one camera sample per pixel); the densities
+// the light paths of the round (one camera sample per pixel). P_E is that of
+// the box with every pixel filter (pixel_filter.h): the weights then depend on
+// the path alone and add up to 1 in each pixel it counts for. The densities
 // of the smooth vertices and the generalised geometry term between z and the
 // light are common to both and cancel. Next-event estimation at the last
 // smooth vertex gets no weight on these paths. Paths that manifold

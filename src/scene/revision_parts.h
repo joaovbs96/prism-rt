@@ -27,14 +27,8 @@
 
 namespace prism::revision {
 
-// What devices shade a placement with: normals by the inverse transpose,
-// tangents by the matrix itself. A mirroring transform flips the winding of
-// triangles (flipWithMirror) but not of spheres, whose reflection changes
-// only their UV frame's handedness.
-inline SceneManager::PlacementTransform PlacementTransformOf(Matrix4d const& world, bool flipWithMirror)
-{
-    return SceneManager::PlacementTransformOf(world, flipWithMirror);
-}
+// What devices shade a placement with (core/object_space.h).
+using prism::PlacementTransformOf;
 
 // An instance's transform (row vectors) in Embree's column-major affine
 // convention.
@@ -74,7 +68,7 @@ inline bool MoveInstance(RTCScene top, unsigned id, Matrix4d const& world)
 
 // Light and shadow link categories (UsdLux light linking): a bit per
 // distinct category, in the order the lights name them, at most 32 of each
-// kind (SceneLight::lightLinkBit, SceneManager::placement_link_masks).
+// kind (SceneLight::lightLinkBit, SceneManager::linkMasks).
 template <class Name, class Hash = std::hash<Name>>
 class LinkCategories {
 public:
@@ -108,6 +102,7 @@ public:
         m_bits.clear();
         overflowed = false;
     }
+    bool operator==(LinkCategories const&) const = default;
     bool overflowed = false;
 
 private:

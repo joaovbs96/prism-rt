@@ -2,10 +2,19 @@
 // capabilities, statistics and session creation.
 
 #include "session_impl.h"
+#include "scene/volume_grid.h"
 
 namespace prism {
 
 using namespace session_detail;
+
+Renderer::Renderer() : Renderer(RendererOptions::FromEnvironment()) {}
+Renderer::Renderer(RendererOptions const& options) : Renderer(std::make_shared<RendererContext>(options)) {}
+Renderer::Renderer(std::shared_ptr<RendererContext> context)
+    : m_context(std::move(context)), m_prepared(std::make_shared<detail::PreparedDevice>())
+{
+    if (!m_context) Throw(ErrorCode::InvalidArgument, "a renderer needs a context");
+}
 
 RendererOptions const& Renderer::options() const { return m_context->options(); }
 
@@ -44,6 +53,7 @@ Capabilities Renderer::capabilities() const
     Capabilities capabilities;
     capabilities.denoising = device::DenoisingAvailable();
     capabilities.motionBlur = true;  // the CPU device (always available) and Vulkan blur
+    capabilities.volumes = volume::Supported();
     if (!capabilities.denoising) device::SharedCpuDenoiser(&capabilities.denoisingNote);
     return capabilities;
 }
@@ -65,13 +75,23 @@ RendererStats Renderer::stats() const
 Session Renderer::createSession(Scene const& scene, SessionOptions const& options) const
 {
     return detail::SessionAccess::createWithDevice(m_context, scene, options, [&](std::string* note) {
-        return device::CreateDevice(options.device, m_context->deviceOptions(), note);
+        if (auto prepared = m_prepared->take(options.device)) {
+            *note = std::move(prepared->note);
+            return std::move(prepared->device);
+        }
+        return std::shared_ptr<device::RenderDevice>(
+            device::CreateDevice(options.device, m_context->deviceOptions(), note));
     });
+}
+
+void Renderer::prepareDevice(DevicePreference device, RenderSettings const& settings) const
+{
+    m_prepared->prepare(m_context, device, settings);
 }
 
 Session detail::SessionAccess::createWithDevice(
     std::shared_ptr<RendererContext> context, Scene const& scene, SessionOptions const& options,
-    std::function<std::unique_ptr<device::RenderDevice>(std::string* note)> const& device)
+    std::function<std::shared_ptr<device::RenderDevice>(std::string* note)> const& device)
 {
     Check(&detail::SceneAccess::context(scene) == context.get(), "the scene belongs to another renderer");
     Validate(options.settings);

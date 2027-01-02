@@ -74,7 +74,8 @@ def main():
             "--adaptive-threshold", "0",
             "--output", out / f"standalone-{rerun}.exr"])
         run(f"hydra-{rerun}", [hydra, fixture, "/World/Camera", out / f"hydra-{rerun}.exr",
-            "128", "128", args.spp, "--adaptive-threshold", "0"] + (["--exercise"] if rerun == 1 else []))
+            "128", "128", args.spp, "--adaptive-threshold", "0",
+            "--default-dome", "false"] + (["--exercise"] if rerun == 1 else []))
     for renderer in ("standalone", "hydra"):
         run(renderer + "-determinism", [compare, out / f"{renderer}-1.exr",
             out / f"{renderer}-2.exr", "--exact"])

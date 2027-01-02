@@ -4,6 +4,7 @@
 #include "material/mdl/texture_runtime.h"
 #include "material/mdl/mdl_material.h"
 #include "material/materialx/mdl_generator.h"
+#include "material/program/program_producers.h"
 
 #include <mi/mdl_sdk.h>
 #include <MaterialXCore/Document.h>
@@ -551,6 +552,23 @@ int main()
         require(dominant(evaluate(udim.target, 0.25f, 0.25f), 0) &&
                     dominant(evaluate(udim.target, 1.25f, 0.25f), 1),
                 "custom target did not select distinct UDIM tiles");
+
+        // A picture whose header claims an impossible size: an invalid texture
+        // on every device, never the SDK's handler, which would decode it.
+        {
+            std::ofstream(scratch.path / "huge.hdr", std::ios::binary)
+                << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1000000 +X 1000000\n" << std::string(64, '\x80');
+            auto refused = compile(context, scratch.path, texturedMaterial("target_refused", "/huge.hdr"));
+            require(bool(refused.target.binding->texture_runtime),
+                    "a refused picture used the SDK fallback: " + refused.target.textureFallbackReason);
+            const auto black = evaluate(refused.target, .25f, .25f);
+            require(black[0] == 0.0f && black[1] == 0.0f && black[2] == 0.0f, "a refused picture is not a black texture");
+            const MDLMaterial material(refused.target);
+            const auto arguments = prism::material::ProgramArgumentsOf(&material);
+            require(!arguments.resources.empty(), "the refused texture is not an argument of its program");
+            for (auto const& resource : arguments.resources)
+                require(resource.index == 0, "a refused picture is not the invalid texture of a GPU program");
+        }
 
         auto selector = compile(context, scratch.path,
             texturedMaterial("target_selector", "/red.ppm", "R"));

@@ -61,13 +61,13 @@ struct HostedCounters {
     bool timeLimitReached = false;
     uint64_t denoisesPublished = 0;
     double lastDenoiseMilliseconds = 0.0;
+    uint64_t denoisedSamples = 0;
     uint64_t colorTracedPixels = 0;
     uint64_t geometricOnlyPixels = 0;
     bool gpuPreviewActive = false;
     uint64_t gpuPreviewSamples = 0;
     uint64_t gpuPreviewHandovers = 0;
     uint64_t gpuPreviewHandoverSample = 0;
-    uint64_t textureStreamingRestarts = 0;
     uint64_t devicePreparations = 0;
     uint64_t devicePreparationsInterrupted = 0;
     // PRISM_PROFILE_BUFFERS: per-output write timing.
@@ -94,12 +94,11 @@ struct PRISM_INTERNAL_API SessionAccess {
     static Session createHosted(std::shared_ptr<RendererContext> context,
                                 std::atomic<int64_t> const* embreeLiveBytes);
     // Renderer::createSession with the device `device` returns (with the
-    // note of a fallback), after the same checks: Renderer::createSession
-    // creates it there (device::CreateDevice); the standalone CLI waits for
-    // the one it started creating before the scene loaded.
+    // note of a fallback), after the same checks: the one Renderer::prepareDevice
+    // started, else one created there (device::CreateDevice).
     static Session createWithDevice(
         std::shared_ptr<RendererContext> context, Scene const& scene, SessionOptions const& options,
-        std::function<std::unique_ptr<device::RenderDevice>(std::string* note)> const& device);
+        std::function<std::shared_ptr<device::RenderDevice>(std::string* note)> const& device);
     // The render device for `preference`: the current one, else created (on
     // first use or when the preference changed) by a job the calling thread
     // waits on, returning a null device as soon as stopRequested() holds
@@ -117,6 +116,19 @@ struct PRISM_INTERNAL_API SessionAccess {
     // (false), on the calling thread (the target's writes also come from
     // the passes' TBB workers, as with the public session's films).
     static bool runHosted(Session& session, HostedRun const& run, session::ProgressiveTarget& target);
+    // Whether the caller keeps the image's alpha (it does, unless this says not): without
+    // it, glass before a transparent background is ordinary glass. For the next render().
+    static void setOutputAlpha(Session& session, bool alpha);
+    // The threads the next render()s of a CPU device leave free (at least one renders) and their
+    // priority, as ProgressiveOptions has them for progressive rendering. Without this call a
+    // render() takes every thread, whatever those options say.
+    static void setRenderThreads(Session& session, int reserved, CpuWorkerPriority priority);
+    // What the last render()'s CPU work ran with, as seen from inside it (concurrency 0: none yet).
+    struct RenderThreads {
+        int concurrency = 0;
+        CpuWorkerPriority priority = CpuWorkerPriority::Normal;
+    };
+    static RenderThreads renderThreads(Session const& session);
     // The next run starts a new accumulation.
     static void restartAccumulation(Session& session);
     static int accumulatedSamples(Session const& session);

@@ -48,6 +48,28 @@ public:
     struct Handler : mi::neuraylib::Texture_handler_deriv_base {
         NativeTextureRuntime const *owner = nullptr;
     };
+    // A 2D lookup the target code makes: the resource index, the coordinates
+    // and their differentials as the code passes them (MDL's, t upwards).
+    struct Lookup {
+        unsigned texture = 0;
+        float s = 0.0f, t = 0.0f;
+        float dsdx = 0.0f, dtdx = 0.0f, dsdy = 0.0f, dtdy = 0.0f;
+        // A single texel, or a part of the image.
+        bool partial = false;
+    };
+    // The runtime's handler, except that 2D lookups are noted in `lookups` and
+    // return `value` without reading the image, and that scene data other than the
+    // texture coordinates is there and differs from its default by an amount that
+    // depends on `value`. It refers to the runtime.
+    struct Recorder : Handler {
+        std::vector<Lookup> lookups;
+        float value = 0.5f;
+        mi::neuraylib::Texture_handler_base* handler()
+        {
+            return reinterpret_cast<mi::neuraylib::Texture_handler_base*>(static_cast<Handler*>(this));
+        }
+    };
+    Recorder recorder() const;
     static std::shared_ptr<NativeTextureRuntime> Create(
         const mi::neuraylib::ITarget_code *code,
         mi::neuraylib::ITransaction *transaction,
@@ -91,6 +113,9 @@ public:
         std::shared_ptr<const void> owner;
         const float* values = nullptr;
         size_t width = 0, height = 0, depth = 0, components = 0;
+        // The invalid resource: also a texture whose pictures were all refused
+        // (prism::ImageTooLarge), which keeps an index of its own.
+        bool invalid() const { return !values && tiles.empty(); }
     };
     size_t resourceCount() const { return m_textures.size(); }
     // Whether a scene data lookup (MaterialX geompropvalue, UsdPrimvarReader)
@@ -111,28 +136,38 @@ public:
     // prism::kOutgoingDirectionName, the layer-split repair's); 0: none.
     static unsigned OutgoingDirectionId(const mi::neuraylib::ITarget_code* code);
     // The point being shaded on this thread (MDLMaterial sets it with the
-    // shading state): the ray's origin (scene data CAMERA_POSITION) and the
-    // surface point, for named primvar lookups.
+    // shading state and before each BSDF call): the ray's origin (scene data
+    // CAMERA_POSITION) and the surface point, for named primvar lookups.
     struct ThreadShading {
         float viewOrigin[3] = {0.0f, 0.0f, 0.0f};
         PrimvarContext primvarContext{};
         // The wavelength (micrometres) dispersive materials refract with
         // (prism::SetDispersionWavelength); 0: none, the lookup's default.
         float dispersionWavelength = 0.0f;
+        // The most texels on the larger side of the images lookups read
+        // (prism::SetThreadTextureSizeLimit); 0: no limit.
+        int textureSizeLimit = 0;
         // The outgoing direction (k1) of the vertex being shaded: set with the
         // shading state and before each BSDF call; zero: none, the default.
         float outgoingDirection[3] = {0.0f, 0.0f, 0.0f};
         // The layer normals the adapt_normal hook returned while `capture` is
         // set (MDLMaterial's ShadingGeometry): the first one other than the
-        // state's own, and whether another one differed from it.
+        // state's own, what the material set there, whether another one
+        // differed from it, and whether one is nearer to the triangle's normal
+        // than to the interpolated one.
         bool captureNormals = false;
         int capturedNormals = 0;
         bool capturedSeveral = false;
+        bool capturedTriangle = false;
         float capturedNormal[3] = {0.0f, 0.0f, 0.0f};
-        // While set, the hook adapts against this geometric normal instead of
-        // the state's (whose geometric normal ShadingGeometry overrides).
-        bool trueGeometryNormal = false;
+        float capturedInput[3] = {0.0f, 0.0f, 0.0f};
+        // The triangle's normal at the shaded point; the state's geometric
+        // normal is the interpolated one.
         float geometryNormal[3] = {0.0f, 0.0f, 0.0f};
+        // While set, ShadingGeometry overrides the state's geometric normal,
+        // and the one that mapped normals adapt to beside the triangle's is here.
+        bool overridesGeometry = false;
+        float shadingNormal[3] = {0.0f, 0.0f, 0.0f};
     };
     // The calling thread's: one thread-local in the core library, which
     // every module of the process sets and the compiled materials read.
@@ -214,6 +249,7 @@ private:
         std::shared_ptr<const prism::TextureResource> const& source,
         float const cropS[2],float const cropT[2]) const;
     static mi::neuraylib::Texture_handler_deriv_vtable const &Vtable();
+    static mi::neuraylib::Texture_handler_deriv_vtable const &RecordingVtable();
     static std::shared_ptr<const DfData> CopyDfData(
         mi::neuraylib::Df_data_kind kind, mi::Size width, mi::Size height,
         mi::Size depth, const char* pixelType, const float* data,

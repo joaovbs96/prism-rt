@@ -3,9 +3,11 @@
 
 #include "denoise_worker.h"
 
+#include "background_tint.h"
 #include "progressive_engine.h"
 
 #include "camera/camera_ray_diagnostics.h"
+#include "core/exit_guard.h"
 #include "core/load_profile.h"
 #include "core/progress.h"
 #include "core/render_profile.h"
@@ -34,27 +36,50 @@ namespace {
 void ExecuteDenoise(DenoiseJob &job)
 {
     const size_t pixels = static_cast<size_t>(job.width) * job.height;
-    job.output.resize(pixels * 4);
-    for (size_t p = 0; p < pixels; ++p)
-        std::copy_n(job.input.data() + p * kDenoiseFloats, 4, job.output.data() + 4 * p);
-    if (!job.denoiser) return;
-    const auto start = std::chrono::steady_clock::now();
     device::DenoiseRequest request;
     request.width = job.width;
     request.height = job.height;
+    auto tint = [&](device::Denoiser *denoiser) {
+        if (!job.through.empty())
+            TintDenoised(denoiser, request, job.input.data(), kDenoiseFloats, job.through.data(), job.backgroundLight,
+                         job.output.data(), 4, job.output.data() + 3, 4);
+    };
+    auto rawColor = [&] {
+        job.output.resize(pixels * 4);
+        for (size_t p = 0; p < pixels; ++p)
+            std::copy_n(job.input.data() + p * kDenoiseFloats, 4, job.output.data() + 4 * p);
+    };
+    rawColor();
+    if (!job.denoiser) return tint(nullptr);
+    if (job.cancel.load(std::memory_order_relaxed)) {
+        job.cancelled = true;
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
     request.color = {job.input.data(), unsigned(kDenoiseFloats)};
     request.albedo = {job.input.data() + 4, unsigned(kDenoiseFloats)};
     request.normal = {job.input.data() + 7, unsigned(kDenoiseFloats)};
-    // In the RGB of the RGBA output; alpha stays the coverage.
+    // In the RGB of the RGBA output; alpha stays the coverage, which then
+    // bounds the RGB (LimitDenoisedToCoverage) and, where shadow catchers put
+    // shadows in it, is denoised by itself. Glass before a transparent
+    // background gives both (TintDenoised).
     request.output = job.output.data();
     request.outputStride = 4;
     request.settings = job.settings;
+    request.cancel = &job.cancel;
     try {
         job.denoiser->Denoise(request);
+        if (job.through.empty()) {
+            device::LimitDenoisedToCoverage(job.input.data(), kDenoiseFloats, job.output.data(), 4, pixels);
+            if (job.coverage) device::DenoiseCoverage(*job.denoiser, request, job.output.data() + 3, 4);
+        }
+        tint(job.denoiser.get());
+    } catch (device::DenoiseCancelled const &) {
+        job.cancelled = true;
     } catch (std::exception const &error) {
         job.error = error.what();
-        for (size_t p = 0; p < pixels; ++p)
-            std::copy_n(job.input.data() + p * kDenoiseFloats, 4, job.output.data() + 4 * p);
+        rawColor();
+        tint(nullptr);
     }
     job.milliseconds = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - start).count();
@@ -93,8 +118,12 @@ void DenoiseWorker::Run()
             job = std::move(m_pending);
         }
         {
+            const exit_guard::Work work(exit_guard::Hosted());
+            if (exit_guard::Hosted() && exit_guard::Exiting()) job->cancel.store(true, std::memory_order_relaxed);
             profiling::Attach profile;
             profiling::Scope timer(profiling::Denoise);
+            const frame_timeline::LabelScope labels(job->timeline);
+            const frame_timeline::Scope span(frame_timeline::Event::Denoise, job->samples);
             ExecuteDenoise(*job);
         }
         job->done.store(true, std::memory_order_release);

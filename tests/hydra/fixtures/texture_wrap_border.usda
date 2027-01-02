@@ -1,0 +1,164 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """Images that are clear outside [0, 1], red in the left half and blue in the right, on
+planes that end with them, larger and smaller than the image: no blue may show at the left edge,
+nor red at the right. The planes in the last columns have texture coordinates a few rounding steps
+past the edges, as an interpolated edge can have: they are not clear.
+texture_wrap_border_clamp.usda has the same planes with clamped images."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 1280
+        float verticalAperture = 320
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (64, 0, 50)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "Large" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(4, -14, 0), (32, -14, 0), (32, 14, 0), (4, 14, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Usd>
+    }
+
+    def Mesh "Small" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(36, -6, 0), (48, -6, 0), (48, 6, 0), (36, 6, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Usd>
+    }
+
+    def Mesh "Smallest" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(52, -3, 0), (58, -3, 0), (58, 3, 0), (52, 3, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Usd>
+    }
+
+    def Mesh "MaterialXLarge" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(68, -14, 0), (96, -14, 0), (96, 14, 0), (68, 14, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/MaterialX>
+    }
+
+    def Mesh "MaterialXSmall" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(100, -6, 0), (112, -6, 0), (112, 6, 0), (100, 6, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/MaterialX>
+    }
+
+    # One coordinate is a few rounding steps below 0 or above 1 on each plane.
+    def Mesh "Rounded" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(114, -14, 0), (117, -14, 0), (117, -1, 0), (114, -1, 0), (117.5, -14, 0), (120.5, -14, 0), (120.5, -1, 0), (117.5, -1, 0), (121, -14, 0), (124, -14, 0), (124, -1, 0), (121, -1, 0), (124.5, -14, 0), (127.5, -14, 0), (127.5, -1, 0), (124.5, -1, 0)]
+        int[] faceVertexCounts = [4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        texCoord2f[] primvars:st = [(-0.0000005, 0), (-0.0000005, 0), (-0.0000005, 1), (-0.0000005, 1), (1.0000005, 0), (1.0000005, 0), (1.0000005, 1), (1.0000005, 1), (0, -0.0000005), (1, -0.0000005), (1, -0.0000005), (0, -0.0000005), (0, 1.0000005), (1, 1.0000005), (1, 1.0000005), (0, 1.0000005)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Usd>
+    }
+
+    def Mesh "MaterialXRounded" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(114, 1, 0), (117, 1, 0), (117, 14, 0), (114, 14, 0), (117.5, 1, 0), (120.5, 1, 0), (120.5, 14, 0), (117.5, 14, 0), (121, 1, 0), (124, 1, 0), (124, 14, 0), (121, 14, 0), (124.5, 1, 0), (127.5, 1, 0), (127.5, 14, 0), (124.5, 14, 0)]
+        int[] faceVertexCounts = [4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        texCoord2f[] primvars:st = [(-0.0000005, 0), (-0.0000005, 0), (-0.0000005, 1), (-0.0000005, 1), (1.0000005, 0), (1.0000005, 0), (1.0000005, 1), (1.0000005, 1), (0, -0.0000005), (1, -0.0000005), (1, -0.0000005), (0, -0.0000005), (0, 1.0000005), (1, 1.0000005), (1, 1.0000005), (0, 1.0000005)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/MaterialX>
+    }
+
+    def Material "Usd"
+    {
+        token outputs:surface.connect = </World/Usd/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/Usd/Texture.outputs:rgb>
+            float inputs:ior = 1
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @texture_wrap_border.ppm@
+            token inputs:sourceColorSpace = "raw"
+            token inputs:wrapS = "black"
+            token inputs:wrapT = "black"
+            float2 inputs:st.connect = </World/Usd/Reader.outputs:result>
+            float3 outputs:rgb
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+
+    def Material "MaterialX"
+    {
+        token outputs:surface.connect = </World/MaterialX/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_UsdPreviewSurface_surfaceshader"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/MaterialX/Texture.outputs:out>
+            float inputs:ior = 1
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "ND_image_color3"
+            asset inputs:file = @texture_wrap_border.ppm@
+            string inputs:uaddressmode = "constant"
+            string inputs:vaddressmode = "constant"
+            color3f outputs:out
+        }
+    }
+}

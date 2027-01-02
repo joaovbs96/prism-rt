@@ -87,11 +87,11 @@ prism::Matrix4d Translation(double x)
 // The material SceneManager resolves for a placement's primitive.
 Material* Resolve(SceneManager& scene, int id, uint32_t primitive)
 {
-    if (auto binding = scene.placement_materials.find(id); binding != scene.placement_materials.end()) {
-        if (Material* triangle = binding->second.triangles.at(size_t(primitive))) return triangle;
-        if (binding->second.fallback) return binding->second.fallback;
+    if (auto const* binding = scene.binding(id)) {
+        if (Material* triangle = binding->triangles.at(size_t(primitive))) return triangle;
+        if (binding->fallback) return binding->fallback;
     }
-    return scene.geometry.at(id)->getMaterial(primitive, unsigned(id));
+    return scene.placedGeometry(id)->getMaterial(primitive, unsigned(id));
 }
 
 } // namespace
@@ -144,13 +144,13 @@ int main()
         SceneManager& scene = prism::detail::SceneAccess::committed(api);
 
         std::vector<int> ids;
-        for (auto const& [id, geometry] : scene.geometry) ids.push_back(id);
+        for (auto const& [id, geometry] : scene.placements()) ids.push_back(id);
         std::sort(ids.begin(), ids.end());
         check(ids.size() == bindings.size(), "one placement per instance");
         if (ids.size() == bindings.size()) scene.single_sided_placements.insert(ids[4]);
         check(scene.cullsBackFaces(), "the scene culls back faces");
         if (ids.size() == bindings.size()) {
-            auto storage = [&](size_t i) { return scene.placement_materials.at(ids[i]).triangles.storage(); };
+            auto storage = [&](size_t i) { return scene.binding(ids[i])->triangles.storage(); };
             check(storage(0) != nullptr && storage(0) == storage(3) && storage(0) == storage(4),
                   "placements of equal materials share one triangle table, also with others between them");
             check(storage(0) != storage(1) && storage(0) != storage(5), "other materials, other triangle tables");

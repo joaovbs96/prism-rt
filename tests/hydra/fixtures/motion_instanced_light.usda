@@ -1,0 +1,113 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+    startTimeCode = 0
+    endTimeCode = 2
+    timeCodesPerSecond = 24
+)
+
+# Lights in moving instances (docs/motion_blur.md), rendered at time 1 with the
+# camera's shutter [0, 0.5]: a PointInstancer that slides along the wall, one
+# whose instance has a velocity, and a native instance that turns.
+class Xform "Lamp"
+{
+    def RectLight "Panel"
+    {
+        float inputs:width = 0.8
+        float inputs:height = 0.3
+        float inputs:intensity = 12
+        color3f inputs:color = (0.5, 0.7, 1)
+        double3 xformOp:translate = (0.6, 0, 0)
+        float3 xformOp:rotateXYZ = (-90, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 28
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        float2 clippingRange = (0.1, 100)
+        double shutter:open = 0
+        double shutter:close = 0.5
+        double3 xformOp:translate = (0, 1.4, 5)
+        float3 xformOp:rotateXYZ = (-6, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Mesh "Floor"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-3, 0, 3), (3, 0, 3), (3, 0, -3), (-3, 0, -3)]
+        uniform token subdivisionScheme = "none"
+        color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
+    }
+
+    def Mesh "Back"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-3, 0, -2), (3, 0, -2), (3, 3, -2), (-3, 3, -2)]
+        uniform token subdivisionScheme = "none"
+        color3f[] primvars:displayColor = [(0.5, 0.6, 0.5)]
+    }
+
+    def PointInstancer "Sliding"
+    {
+        int[] protoIndices = [0, 0]
+        point3f[] positions = [(-1, 1, -1.7), (1, 2, -1.7)]
+        rel prototypes = </World/Sliding/Bulb>
+        double3 xformOp:translate.timeSamples = {
+            0: (-2.4, 0, 0),
+            1: (0, 0, 0),
+            2: (2.4, 0, 0),
+        }
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def SphereLight "Bulb"
+        {
+            float inputs:radius = 0.05
+            float inputs:intensity = 60
+            color3f inputs:color = (1, 0.8, 0.5)
+        }
+    }
+
+    def PointInstancer "Flying"
+    {
+        int[] protoIndices = [0]
+        point3f[] positions.timeSamples = {
+            1: [(2, 0.3, -1.5)],
+        }
+        vector3f[] velocities.timeSamples = {
+            1: [(0, 60, 0)],
+        }
+        rel prototypes = </World/Flying/Bulb>
+
+        def SphereLight "Bulb"
+        {
+            float inputs:radius = 0.05
+            float inputs:intensity = 40
+            color3f inputs:color = (1, 0.3, 0.3)
+        }
+    }
+
+    def Xform "Turning" (
+        instanceable = true
+        prepend references = </Lamp>
+    )
+    {
+        double3 xformOp:translate = (-1, 1.2, 1)
+        float xformOp:rotateY.timeSamples = {
+            0: 0,
+            1: 90,
+            2: 180,
+        }
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+    }
+}

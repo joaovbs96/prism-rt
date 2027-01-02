@@ -2,6 +2,8 @@
 
 #include "renderer_options.h"
 
+#include "core/utf8_path.h"
+
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
@@ -46,7 +48,7 @@ void Logger::warnOnce(std::string_view category, std::string_view key, std::stri
 void Logger::reportProblem(MaterialProblem problem) const
 {
     std::lock_guard lock(m_mutex);
-    if (const auto found = m_aliases.find(std::filesystem::path(problem.file).filename().string()); found != m_aliases.end())
+    if (const auto found = m_aliases.find(Utf8(Utf8Path(problem.file).filename())); found != m_aliases.end())
         problem.file = found->second;
     // A file is reported once per material, whoever finds it first.
     const std::string key = problem.material + "\n" + problem.file + (problem.file.empty() ? "\n" + problem.reason : std::string());
@@ -70,14 +72,14 @@ void Logger::aliasFile(std::string published, std::string authored) const
 std::string Logger::authoredFile(std::string const& published) const
 {
     std::lock_guard lock(m_mutex);
-    const auto found = m_aliases.find(std::filesystem::path(published).filename().string());
+    const auto found = m_aliases.find(Utf8(Utf8Path(published).filename()));
     return found == m_aliases.end() ? published : found->second;
 }
 
 void Logger::StandardSink(LogLevel level, std::string_view, std::string_view message)
 {
     if (level == LogLevel::Debug) std::cout << message << std::flush;
-    else std::cerr << "PrismRT: " << message << '\n';
+    else std::cerr << "PrismRT: " << Utf8Text(message) << '\n';
 }
 
 namespace logging {

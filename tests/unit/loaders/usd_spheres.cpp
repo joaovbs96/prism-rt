@@ -59,7 +59,7 @@ void run() {
     require(!inside.front_face, "Inside ellipsoid ray must classify as a back-face hit");
     const auto a = scene.cast_ray(initialize_ray(Float3(-5,1,3), Float3(0,0,-1)));
     const auto b = scene.cast_ray(initialize_ray(Float3(-7,1,3), Float3(0,0,-1)));
-    require(a.geomid != b.geomid && scene.geometry.at(a.geomid) == scene.geometry.at(b.geomid),
+    require(a.geomid != b.geomid && scene.placedGeometry(a.geomid) == scene.placedGeometry(b.geomid),
             "Sphere placements must have distinct IDs and share prototype storage");
 }
 }

@@ -15,6 +15,7 @@
 #include "cache/cache.h"
 #include "cache/disk_guard.h"
 #include "cache/store.h"
+#include "core/utf8_path.h"
 
 #include <tbb/parallel_for.h>
 
@@ -127,6 +128,7 @@ MdlShaderCode LinkUnitCode(std::vector<MDLMaterial const*> const& materials)
         record.valid = true;
         record.constantCutout = material->constant_cutout();
         record.reflectionOnly = material->reflectionOnly();
+        record.refractionOnly = program->refraction_only;
         record.setsNormals = program->sets_normals;
         record.dispersive = material->dispersive();
         record.thinWall = material->thinTransmissive();
@@ -167,13 +169,14 @@ MdlShaderCode LinkUnitCode(std::vector<MDLMaterial const*> const& materials)
     // The sets the programs read: a link unit translates them all for the most.
     int textureSpaces = 1;
     for (auto const* program : programs) textureSpaces = std::max(textureSpaces, TextureSpacesOfClassKey(program->class_key));
-    bool setsNormals = false;
+    bool setsNormals = false, hair = false;
     for (auto const* program : programs) {
         mi::base::Handle<const mi::neuraylib::ICompiled_material> compiled(
             transaction->access<mi::neuraylib::ICompiled_material>(program->compiled_material_name.c_str()));
         setsNormals = setsNormals || mdl::SetsNormals(compiled.get());
+        hair = hair || mdl::HasHairBsdf(compiled.get());
     }
-    ConfigureHlslBackend(backend.get(), textureSpaces, setsNormals);
+    ConfigureHlslBackend(backend.get(), textureSpaces, setsNormals, hair);
     result.textureSpaces = uint32_t(textureSpaces);
 
     // Merge structurally identical programs; their structural keys, in order.
@@ -229,8 +232,8 @@ MdlShaderCode LinkUnitCode(std::vector<MDLMaterial const*> const& materials)
                 auto alone = ProgramCodeFor(*programs[p]);
                 if (alone && alone->success) {
                     key = alone->digest;
-                    if (const char* dir = std::getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
-                        std::ofstream(std::filesystem::path(dir) / std::format("program{}.hlsl", p)) << alone->code;
+                    if (const char* dir = Utf8Getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
+                        std::ofstream(Utf8Path(dir) / std::format("program{}.hlsl", p)) << alone->code;
                 } else {
                     mi::base::Handle<const mi::neuraylib::ICompiled_material> compiled(
                         transaction->access<mi::neuraylib::ICompiled_material>(
@@ -514,7 +517,9 @@ MdlShaderCode LinkUnitCode(std::vector<MDLMaterial const*> const& materials)
                         resourcesOk = false;
                         return 0;
                     }
-                    const uint32_t mapped = addTexture(runtime->resource(index));
+                    const auto view = runtime->resource(index);
+                    if (view.invalid()) return 0;
+                    const uint32_t mapped = addTexture(view);
                     if (!mapped) resourcesOk = false;
                     return mapped;
                 });

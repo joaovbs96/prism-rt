@@ -27,10 +27,14 @@ using prism::shaders::LoadShaderSource;
 // Lines containing kCostProfileMarker belong to the GPU cost profile
 // (shaders/gpu/vulkan/cost_profile.hlsl) and are kept only with
 // `costProfile`: any other kernel is the source as it is without them.
+// Lines containing kVolumeGridMarker (the include of the volume code and,
+// through it, of NanoVDB's, and the Metal resources' volume buffer) are kept
+// only with `volumes`.
 PRISM_INTERNAL_API bool AssembleShader(std::string_view top, std::vector<std::string> const& searchDirectories,
                     std::string const& mdlCode, std::string* source, std::string* error,
-                    bool costProfile = false);
+                    bool costProfile = false, bool volumes = false);
 
 inline constexpr std::string_view kCostProfileMarker = "PRISM_COST";
+inline constexpr std::string_view kVolumeGridMarker = "PRISM_VOLUME_GRID";
 
 } // namespace prism::device::gpu

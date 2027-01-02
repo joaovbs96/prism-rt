@@ -25,9 +25,25 @@ struct PreviewResult {
     uint64_t boundAovCount = 0;
 };
 
+// How one preview renders (the engine decides).
+struct PreviewOptions {
+    bool filtered = false; // device::PreviewRequest::filtered
+    bool card = true;      // a filtered one may stay on the device (device/card_picture.h)
+};
+
+// Buffers kept across previews: a full-resolution preview would otherwise
+// allocate and fault in every output's image at every camera move.
+struct PreviewScratch {
+    std::vector<std::vector<float>> floats;
+    std::vector<std::vector<int>> ints;
+    PreviewFilterScratch filter;           // the filtered preview's (FilterPreviewOnHost)
+    std::vector<PreviewGuidePixel> guides; // its guides
+};
+
 PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, ProgressiveSettings const &settings,
                             int previewMaxDimension, std::vector<ProgressiveOutput> const &outputs,
                             ProgressiveTarget &target, Frame const &frame, std::atomic<uint64_t> &colorTracedPixels,
-                            device::RenderDevice &renderDevice);
+                            device::RenderDevice &renderDevice, PreviewOptions const &options = {},
+                            PreviewScratch *scratch = nullptr);
 
 } // namespace prism::session

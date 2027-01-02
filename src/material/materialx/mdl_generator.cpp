@@ -1,4 +1,7 @@
 #include "mdl_generator.h"
+#include "clear_images.h"
+#include "cutout_textures.h"
+#include "document_file.h"
 #include "loader.h"
 #include "repairs/specular_albedo.h"
 #include "renderer/logger.h"
@@ -41,18 +44,32 @@ namespace {
 // The calling thread's logger shows "mdl" debug output (PRISM_MDL_VERBOSE).
 bool VerboseMdl() { return prism::logging::Debug("mdl"); }
 
+// UsdUVTexture passes its wrap modes on to an image node, but its definition does
+// not list the image node's "constant", which the generator then refuses.
+void AllowConstantWrapModes(MaterialX::DocumentPtr const& library) {
+    for (auto const& definition : library->getMatchingNodeDefs("UsdUVTexture"))
+        for (const char* name : {"wrapS", "wrapT"}) {
+            auto const input = definition->getInput(name);
+            if (!input || input->hasAttribute(MaterialX::ValueElement::ENUM_VALUES_ATTRIBUTE)) continue;
+            const std::string modes = input->getAttribute(MaterialX::ValueElement::ENUM_ATTRIBUTE);
+            if (modes.empty() || modes.find("constant") != std::string::npos) continue;
+            input->setAttribute(MaterialX::ValueElement::ENUM_ATTRIBUTE, modes + ",constant");
+        }
+}
+
 MaterialX::DocumentPtr SharedStandardLibrary(const std::string& path) {
     static std::mutex mutex;
     static std::map<std::string, MaterialX::DocumentPtr> libraries;
-    const auto key = std::filesystem::weakly_canonical(path).generic_string();
+    const auto key = prism::Utf8Generic(std::filesystem::weakly_canonical(prism::Utf8Path(path)));
     std::lock_guard lock(mutex);
     auto& library = libraries[key];
     if (!library) {
         auto loaded = MaterialX::createDocument();
         MaterialX::FileSearchPath search;
         search.append(MaterialX::FilePath(path));
-        MaterialX::loadLibraries({}, search, loaded);
+        prism::materialx::LoadLibraryDocuments(search, loaded);
         prism::materialx::AddStandardColorSpaces(loaded);
+        AllowConstantWrapModes(loaded);
         // Documents are immutable after publication. MaterialX protects its
         // internal lookup-cache construction; generator/GenContext stay local.
         library = std::move(loaded);
@@ -63,12 +80,12 @@ MaterialX::DocumentPtr SharedStandardLibrary(const std::string& path) {
 std::string SharedLibraryDigest(const std::string& path) {
     static std::mutex mutex;
     static std::map<std::string,std::string> digests;
-    const auto key=std::filesystem::weakly_canonical(path).generic_string();
+    const auto key=prism::Utf8Generic(std::filesystem::weakly_canonical(prism::Utf8Path(path)));
     std::lock_guard lock(mutex);
     auto& digest=digests[key];
     if(digest.empty()) {
         std::string text;
-        digest=prism::materialx::MaterialXLibraryDigest(path,&text);
+        digest=prism::materialx::MaterialXLibraryDigest(prism::Utf8Path(path),&text);
         // The MaterialX repairs (repairs/registry.cpp) work around behaviours
         // of the libraries this build's probes checked (tools/deps.json's
         // materialx.library_digest, prism_repair_probe_* tests). Other
@@ -421,7 +438,9 @@ public:
 
 GeneratedMDL generateCached(MaterialX::DocumentPtr doc, const std::string& material_name, bool useCache) {
     std::vector<MaterialX::InputPtr> colors;
-    const auto structural=doc ? ColorTemplateKey(doc,colors) : std::string{};
+    auto structural=doc ? ColorTemplateKey(doc,colors) : std::string{};
+    // The generator adds functions to these modules only (clear_images.h).
+    if(!structural.empty() && prism::materialx::HasClearImages(doc)) structural+="\nclear-images-2";
     if(structural.empty() || m_libraryDigest.empty() ||
        doc->getDataLibrary()!=m_stdlib || HasExternalImplementationSources(doc) ||
        !useCache) return generate(doc,material_name);
@@ -601,6 +620,8 @@ GeneratedMDL generate(MaterialX::DocumentPtr doc, const std::string& material_na
             const MaterialX::ShaderStage& pixelStage = shader->getStage(MaterialX::Stage::PIXEL);
             result.mdl_source  = pixelStage.getSourceCode();
             materialx_repairs::DefineSpecularAlbedo(result.mdl_source);
+            if (prism::materialx::HasClearImages(output->getDocument()))
+                prism::materialx::ClampClearImages(result.mdl_source);
             result.module_name = "::materialx::" + name;
             extract_textures(shader, result);
             if (!declare_srgb_textures(output->getDocument(), result))
@@ -649,6 +670,8 @@ GeneratedMDL generate(MaterialX::DocumentPtr doc, const std::string& material_na
             const MaterialX::ShaderStage& pixelStage = shader->getStage(MaterialX::Stage::PIXEL);
             result.mdl_source  = pixelStage.getSourceCode();
             materialx_repairs::DefineSpecularAlbedo(result.mdl_source);
+            if (prism::materialx::HasClearImages(node->getDocument()))
+                prism::materialx::ClampClearImages(result.mdl_source);
             result.module_name = "::materialx::" + name;
             extract_textures(shader, result);
             if (!declare_srgb_textures(node->getDocument(), result))
@@ -767,7 +790,7 @@ bool MDLGenerator::reflectsAtUnitIor(const std::string& mx_mdl_path) {
     // it): its grazing reflectivity ignores the IOR. 1.39.5 writes
     // `normal_refl <= 0.0 ? 0.0 : ...` instead.
     bool reflects = false;
-    std::ifstream in(std::filesystem::path(mx_mdl_path) / "materialx" / "pbrlib_1_9.mdl", std::ios::binary);
+    std::ifstream in(prism::Utf8Path(mx_mdl_path) / "materialx" / "pbrlib_1_9.mdl", std::ios::binary);
     if (in) {
         const std::string source((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         reflects = source.find("float grazing_refl = math::max((1.0 - math::average(mxp_roughness)), 0.0);") !=
@@ -1002,6 +1025,22 @@ size_t MDLGenerator::predecodeSrgbImages(const MaterialX::DocumentPtr& doc) {
     if (VerboseMdl() && !inputs.empty())
         std::cout << "[MaterialX] " << inputs.size() << " sRGB image(s) decoded before filtering\n";
     return inputs.size();
+}
+
+void MDLGenerator::prepareTextures(const MaterialX::DocumentPtr& doc, const std::string& material,
+                                   const std::vector<std::filesystem::path>& folders) {
+    predecodeSrgbImages(doc);
+    prism::materialx::MarkCutoutTextures(doc, material, [&](const std::string& name) {
+        std::string marked;
+        for (const auto& folder : folders)
+            if (marked = prism::materialx::PublishCutoutResource(folder, name); !marked.empty()) break;
+        // Problems the MDL compiler reports name the published copy.
+        if (!marked.empty()) {
+            const prism::Logger& logger = prism::logging::Current();
+            logger.aliasFile(prism::Utf8(prism::Utf8Path(marked).filename()), logger.authoredFile(name));
+        }
+        return marked;
+    });
 }
 
 MaterialX::DocumentPtr MDLGenerator::colorTransformLibrary(prism::color::ColorManagement const& color) const {

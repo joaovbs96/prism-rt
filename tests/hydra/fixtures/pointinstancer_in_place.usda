@@ -1,0 +1,130 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+    startTimeCode = 0
+    endTimeCode = 2
+    timeCodesPerSecond = 24
+    renderSettingsPrimPath = "/Render/Settings"
+)
+
+# "Dots" (a PointInstancer) and "Tile" (a native instance), prototypes of "Moving" and
+# "Still" authored outside them, also draw in place. Every copy has its own id and motion;
+# only the copies of "Moving" move (rendered at time 1).
+class "Library"
+{
+    def Xform "Tile"
+    {
+        def Mesh "Face"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(1.1, -1.6, 0), (1.5, -1.6, 0), (1.5, -1.2, 0), (1.1, -1.2, 0)]
+            color3f[] primvars:displayColor = [(0.1, 0.2, 0.8)]
+            uniform token subdivisionScheme = "none"
+        }
+    }
+}
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 20
+        float verticalAperture = 20
+        float2 clippingRange = (0.1, 100)
+        double shutter:open = 0
+        double shutter:close = 0.5
+        double3 xformOp:translate = (0, 0, 7)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def PointInstancer "Moving"
+    {
+        point3f[] positions.timeSamples = {
+            0: [(0, 0.6, 0), (1.2, 0.6, 0), (0, 0.6, 0)],
+            2: [(0, 1.4, 0), (1.2, 1.4, 0), (0, 1.4, 0)],
+        }
+        int[] protoIndices = [0, 0, 1]
+        rel prototypes = [</World/Dots>, </World/Tile>]
+    }
+
+    def PointInstancer "Still"
+    {
+        point3f[] positions = [(0, 2.4, 0), (0, 2.4, 0)]
+        int[] protoIndices = [0, 1]
+        rel prototypes = [</World/Dots>, </World/Tile>]
+    }
+
+    def PointInstancer "Dots"
+    {
+        point3f[] positions = [(-1.4, -1.4, 0), (-0.9, -1.4, 0)]
+        int[] protoIndices = [0, 0]
+        rel prototypes = </World/Dots/Dot>
+
+        def Mesh "Dot"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.2, -0.2, 0), (0.2, -0.2, 0), (0.2, 0.2, 0), (-0.2, 0.2, 0)]
+            color3f[] primvars:displayColor = [(0.8, 0.2, 0.1)]
+            uniform token subdivisionScheme = "none"
+        }
+    }
+
+    def "Tile" (
+        instanceable = true
+        prepend references = </Library/Tile>
+    )
+    {
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 1
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </World/Camera>
+        uniform int2 resolution = (64, 64)
+        rel products = </Render/Products/Ids>
+        int prism:sampling:samples = 32
+        int prism:paths:maxDepth = 2
+    }
+
+    def Scope "Products"
+    {
+        def RenderProduct "Ids"
+        {
+            uniform token productName = "ids.exr"
+            rel orderedVars = [</Render/Vars/Color>, </Render/Vars/PrimId>, </Render/Vars/InstanceId>]
+        }
+    }
+
+    def Scope "Vars"
+    {
+        def RenderVar "Color"
+        {
+            uniform token dataType = "color4f"
+            uniform string sourceName = "color"
+        }
+
+        def RenderVar "PrimId"
+        {
+            uniform token dataType = "int"
+            uniform string sourceName = "primId"
+        }
+
+        def RenderVar "InstanceId"
+        {
+            uniform token dataType = "int"
+            uniform string sourceName = "instanceId"
+        }
+    }
+}

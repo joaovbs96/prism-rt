@@ -1,6 +1,7 @@
 #include "opaque_occluders.h"
 
 #include "scene/batched_spheres.h"
+#include "scene/curve_geometry.h"
 #include "hydra/fallback_material.h"
 #include "material/program/program_producers.h"
 #include "scene/scene_manager.h"
@@ -37,6 +38,14 @@ struct OcclusionQuery {
     RTCRayQueryContext context; // first: Embree passes its address back
     OpaqueOccluders const* occluders;
     SceneManager* scene;
+    OpaqueOccluders::Blockers blockers;
+
+    bool picks(RTCHit const& hit) const
+    {
+        if (blockers == OpaqueOccluders::Blockers::All) return true;
+        const unsigned id = hit.instID[0] != RTC_INVALID_GEOMETRY_ID ? hit.instID[0] : hit.geomID;
+        return scene->isShadowCatcher(int(id)) == (blockers == OpaqueOccluders::Blockers::Catchers);
+    }
 };
 
 void OpaqueFilter(const RTCFilterFunctionNArguments* args)
@@ -46,8 +55,18 @@ void OpaqueFilter(const RTCFilterFunctionNArguments* args)
     auto const* query = reinterpret_cast<OcclusionQuery const*>(args->context);
     auto const* ray = reinterpret_cast<RTCRay const*>(args->ray);
     auto const* hit = reinterpret_cast<RTCHit const*>(args->hit);
-    if (!query->occluders->blocks(*query->scene, *ray, *hit)) args->valid[0] = 0;
+    if (!query->picks(*hit) || !query->occluders->blocks(*query->scene, *ray, *hit)) args->valid[0] = 0;
 }
+
+void BlockersFilter(const RTCFilterFunctionNArguments* args)
+{
+    if (args->N != 1 || args->valid[0] == 0) return;
+    auto const* query = reinterpret_cast<OcclusionQuery const*>(args->context);
+    if (!query->picks(*reinterpret_cast<RTCHit const*>(args->hit))) args->valid[0] = 0;
+}
+
+void OpaqueCubic(const RTCOccludedFunctionNArguments* args) { curves::OccludedByCubic(args, OpaqueFilter); }
+void BlockersCubic(const RTCIntersectFunctionNArguments* args) { curves::IntersectedByCubic(args, BlockersFilter); }
 
 } // namespace
 
@@ -55,7 +74,7 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
 {
     OpaqueOccluders result;
     int maxId = -1;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         if (id < 0) return result; // unsupported: per-hit path
         maxId = std::max(maxId, id);
     }
@@ -113,6 +132,9 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
         } else if (auto* batch = dynamic_cast<BatchedSpheres*>(geometry)) {
             for (auto const& entry : batch->entries) see(entry.material);
             primitives = batch->entries.size();
+        } else if (auto* curves = dynamic_cast<CurveGeometry*>(geometry)) {
+            if (curves->material) see(curves->material);
+            primitives = curves->pieceCount();
         } else {
             recognised = false; // unknown geometry: keep the general shadow loop
         }
@@ -161,12 +183,10 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
     };
 
     bool allOpaque = true, cutouts = false;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         Placement& placement = result.m_placements[size_t(id)];
-        auto binding = scene.placement_materials.find(id);
-        auto const* bound = binding != scene.placement_materials.end() ? &binding->second : nullptr;
-        const unsigned instance = scene.intersection_geometry.contains(id) ? unsigned(id)
-                                                                           : RTC_INVALID_GEOMETRY_ID;
+        auto const* bound = scene.binding(id);
+        const unsigned instance = scene.instanced(id) ? unsigned(id) : RTC_INVALID_GEOMETRY_ID;
         const ClassKey classKey{geometry, bound ? bound->fallback : nullptr,
                                 bound ? bound->triangles.storage() : nullptr,
                                 instance != RTC_INVALID_GEOMETRY_ID};
@@ -176,8 +196,7 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
         placement.primitives = known->second.primitives;
 
         if (shadowBits != 0u && placement.kind != Kind::NotOpaque) {
-            auto masks = scene.placement_link_masks.find(id);
-            const uint32_t casts = masks != scene.placement_link_masks.end() ? masks->second.second : 0u;
+            const uint32_t casts = scene.linkMasks(id).second;
             if ((casts & shadowBits) != shadowBits) placement.kind = Kind::NotOpaque;
         }
 
@@ -190,8 +209,8 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
             if (single) {
                 placement.cull = true;
                 NormalTransform transform;
-                if (auto found = scene.placement_transforms.find(id); found != scene.placement_transforms.end()) {
-                    transform.normal = found->second.normal;
+                if (auto const* placed = scene.placementTransform(id)) {
+                    transform.normal = placed->normal;
                 } else {
                     transform.normal = {1, 0, 0, 0, 1, 0, 0, 0, 1};
                 }
@@ -255,10 +274,15 @@ bool OpaqueOccluders::blocks(SceneManager& scene, RTCRay const& ray, RTCHit cons
     return front || !scene.culledBackFace(int(id), int(hit.primID));
 }
 
-bool OpaqueOccluders::occluded(SceneManager& scene, RTCRay& ray, RTCScene top) const
+bool OpaqueOccluders::occluded(SceneManager& scene, RTCRay& ray, RTCScene top, Blockers blockers) const
 {
     if (!top) top = scene.scene;
-    if (m_allOpaque) {
+    RTCScene meshes = scene.meshesBefore(top);
+    if (m_allOpaque && blockers == Blockers::All) {
+        if (meshes) {
+            rtcOccluded1(meshes, &ray);
+            if (ray.tfar < 0.0f) return true;
+        }
         rtcOccluded1(top, &ray);
         return ray.tfar < 0.0f;
     }
@@ -267,13 +291,42 @@ bool OpaqueOccluders::occluded(SceneManager& scene, RTCRay& ray, RTCScene top) c
     rtcInitRayQueryContext(&query.context);
     query.occluders = this;
     query.scene = &scene;
+    query.blockers = blockers;
     RTCOccludedArguments args;
     rtcInitOccludedArguments(&args);
     args.flags = RTCRayQueryFlags(RTC_RAY_QUERY_FLAG_INCOHERENT | RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER);
     args.context = &query.context;
     args.filter = OpaqueFilter;
+    args.occluded = OpaqueCubic; // the only user geometry
+    if (meshes) {
+        rtcOccluded1(meshes, &ray, &args);
+        if (ray.tfar < 0.0f) return true;
+    }
     rtcOccluded1(top, &ray, &args);
     return ray.tfar < 0.0f;
+}
+
+RTCRayHit OpaqueOccluders::Closest(SceneManager& scene, RTCRay const& ray, RTCScene top, Blockers blockers)
+{
+    OcclusionQuery query;
+    rtcInitRayQueryContext(&query.context);
+    query.occluders = nullptr;
+    query.scene = &scene;
+    query.blockers = blockers;
+    RTCIntersectArguments args;
+    rtcInitIntersectArguments(&args);
+    args.flags = RTCRayQueryFlags(RTC_RAY_QUERY_FLAG_INCOHERENT | RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER);
+    args.context = &query.context;
+    args.filter = BlockersFilter;
+    args.intersect = BlockersCubic; // the only user geometry
+    RTCRayHit hit{};
+    hit.ray = ray;
+    hit.hit.geomID = RTC_INVALID_GEOMETRY_ID;
+    hit.hit.primID = RTC_INVALID_GEOMETRY_ID;
+    for (auto& id : hit.hit.instID) id = RTC_INVALID_GEOMETRY_ID;
+    if (RTCScene meshes = scene.meshesBefore(top)) rtcIntersect1(meshes, &hit, &args);
+    rtcIntersect1(top, &hit, &args);
+    return hit;
 }
 
 } // namespace prism::device

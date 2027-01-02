@@ -17,8 +17,17 @@ bool ResolveObjectSpace(prism::ObjectSpace const& space, prism::ObjectTransform*
         return true;
     }
     if (!space.fixed) return false;
-    *out = *space.fixed;
+    *out = prism::ObjectTransformOf(*space.fixed);
     return true;
+}
+
+// Where a document's textures are: beside it, or where the SDK looks for the
+// textures of its module.
+static std::vector<std::filesystem::path> TextureFolders(std::string const& mtlxPath, mdl::Context const& context)
+{
+    std::vector<std::filesystem::path> folders{prism::Utf8Path(mtlxPath).parent_path()};
+    for (std::string const& directory : context.get_resource_paths()) folders.push_back(prism::Utf8Path(directory));
+    return folders;
 }
 
 class MDLMaterial::OutputPrograms final : public prism::MaterialOutputs {
@@ -153,6 +162,26 @@ bool MDLMaterial::readsObjectSpace() const
                        (m_outputs && m_outputs->readsObjectSpace()));
 }
 
+prism::MaterialTraits MDLMaterial::traits() const
+{
+    prism::MaterialTraits traits;
+    traits.interior = mayEnterInterior();
+    traits.cutout = !provenOpaque();
+    traits.thinWall = thinTransmissive();
+    traits.emits = m_varyingEmission || m_uniformEmission.has_value();
+    traits.connectedEmission = m_uniformEmission.has_value() || (m_varyingEmission && diffuseEmission());
+    traits.dispersive = dispersive();
+    traits.smoothGlass = smoothGlassIor() > 0.0f;
+    return traits;
+}
+
+void MDLMaterial::noteTraits(prism::VaryingEmitterSignal& signal) const
+{
+    if (!m_valid) return;
+    if (m_varyingEmission) signal.Note();
+    signal.NoteMaterial(traits());
+}
+
 MDLMaterial::MDLMaterial(mdl::TargetCode boundTarget, prism::VaryingEmitterSignal* varyingEmitters)
     : m_target(std::move(boundTarget)), m_valid(m_target.success)
 {
@@ -167,9 +196,7 @@ MDLMaterial::MDLMaterial(mdl::TargetCode boundTarget, prism::VaryingEmitterSigna
     evaluateSmoothGlass();
     evaluateSmoothLobes();
     evaluateDiffuseEmission();
-    if (varyingEmitters && m_valid)
-        varyingEmitters->NoteMaterial(mayEnterInterior(), !provenOpaque(), thinTransmissive(),
-                                      m_varyingEmission || m_uniformEmission.has_value());
+    if (varyingEmitters && m_valid) varyingEmitters->NoteMaterial(traits());
 }
 
 MDLMaterial::MDLMaterial(const std::string& mtlx_path,
@@ -248,9 +275,7 @@ MDLMaterial::MDLMaterial(const std::string& mtlx_path,
         selectedMaterial->setName("PrismMaterial");
         mat_name = selectedMaterial->getName();
     }
-    // sRGB images decode in the texture service, before their mips are
-    // built; every later reader of the document sees them as linear.
-    MDLGenerator::predecodeSrgbImages(doc);
+    MDLGenerator::prepareTextures(doc, mat_name, TextureFolders(mtlx_path, mdl_context));
 
     GeneratedMDL gen = generator.generate(doc, mat_name, *settings.color, settings.generationCache,
                                           settings.mediaUnits);
@@ -324,9 +349,7 @@ MDLMaterial::MDLMaterial(const std::string& mtlx_path,
     evaluateSmoothGlass();
     evaluateSmoothLobes();
     evaluateDiffuseEmission();
-    if (settings.varyingEmitters)
-        settings.varyingEmitters->NoteMaterial(mayEnterInterior(), !provenOpaque(), thinTransmissive(),
-                                               m_varyingEmission || m_uniformEmission.has_value());
+    if (settings.varyingEmitters) settings.varyingEmitters->NoteMaterial(traits());
     if (baseAlbedo && gen.texture_paths.empty())
         checkBaseAlbedo(*baseAlbedo, log_label.empty() ? mtlx_path : log_label);
     // Declared outputs: on the document as repaired and rendered, after
@@ -376,7 +399,7 @@ std::shared_ptr<prism::MaterialOutputs> MDLMaterial::CompileOutputs(
     ConfigureLoader(doc_loader, settings, mx_libraries_path, mx_mdl_path, log_label);
     doc_loader.setMaterial(material_name);
     MaterialX::DocumentPtr doc = doc_loader.load(mtlx_path);
-    if (!doc) return nullptr;
+    if (!doc) throw std::runtime_error("cannot load " + mtlx_path);
     std::string mat_name = material_name;
     if (mat_name.empty()) {
         const auto materials = doc->getMaterialNodes();
@@ -435,7 +458,7 @@ std::unique_ptr<MDLMaterial::ClassProbe> MDLMaterial::ProbeClass(
             mat_name = material->getName();
             break;
         }
-    MDLGenerator::predecodeSrgbImages(doc);
+    MDLGenerator::prepareTextures(doc, mat_name, TextureFolders(mtlx_path, mdl_context));
     GeneratedMDL gen = generator.generate(doc, mat_name, *settings.color, settings.generationCache);
     if (!gen.success || prism::exit_guard::Exiting()) return nullptr;
     mdl::MaterialCompiler compiler(mdl_context, mx_mdl_path);
@@ -844,7 +867,7 @@ void MDLMaterial::evaluateDiffuseEmission() {
 }
 
 void MDLMaterial::evaluateVolume() {
-    m_hasMedium = m_positionDependentMedium = false;
+    m_hasMedium = m_positionDependentMedium = m_scatteringMedium = false;
     if (!m_valid || !m_target.program || !mayEnterInterior()) return;
     auto const& functions = m_target.program->functions;
     if (functions.volume_absorption_function_index == ~mi::Size(0) &&
@@ -852,13 +875,14 @@ void MDLMaterial::evaluateVolume() {
     // The medium a path entering the front face at `p` gets; texture
     // coordinates, normal and tangent stay those of the first point, as the
     // walk keeps them (MDL evaluates texture spaces at the entry point).
-    auto mediumAt = [&](Float3 p) {
+    auto mediumAt = [&](Float3 p, float u = 0.5f, float v = 0.5f) {
         RTCRayHit miss{};
         miss.hit.geomID = RTC_INVALID_GEOMETRY_ID;
         RayHit hit(miss);
         hit.n = hit.n_g = Float3(0.0f, 0.0f, 1.0f);
         hit.tangent = Float3(1.0f, 0.0f, 0.0f);
-        hit.u = hit.v = 0.5f;
+        hit.u = u;
+        hit.v = v;
         hit.front_face = true;
         hit.d = Float3(0.0f, 0.0f, -1.0f);
         hit.p = p;
@@ -880,6 +904,12 @@ void MDLMaterial::evaluateVolume() {
         if (first.has_value() != other.has_value() || differs(a.absorption, b.absorption) ||
             differs(a.scattering, b.scattering))
             m_positionDependentMedium = true;
+    }
+    // The coefficients may come from a texture.
+    m_scatteringMedium = m_positionDependentMedium;
+    for (Float2 at : {Float2(0.5f, 0.5f), Float2(0.13f, 0.87f), Float2(0.91f, 0.09f), Float2(0.29f, 0.31f)}) {
+        const std::optional<SurfaceMedium> here = m_hasMedium ? mediumAt(Float3(0.0f), at.u(), at.v()) : std::nullopt;
+        for (int i = 0; here && i < 3; ++i) m_scatteringMedium = m_scatteringMedium || here->scattering[i] > 0.0f;
     }
     const std::vector<std::string> notes = volumeNotes();
     if (notes.empty()) return;

@@ -2,7 +2,7 @@ PrismRT package (macOS, Apple silicon)
 =====================================
 
 PrismRT is a physically-based path tracer. This package contains everything
-needed to view USD scenes in usdview with the PrismRT renderer. Nothing is
+needed to view and render scenes with the PrismRT renderer. Nothing is
 installed and no environment variables are needed.
 
 Quick start
@@ -15,7 +15,8 @@ Quick start
    not notarized: clear the flag once before the first run:
        xattr -dr com.apple.quarantine prismrt-<version>
 2. Run ./usdview.sh in that folder. It opens the bundled Cornell box
-   in usdview rendered by PrismRT. To open your own scene:
+   in usdview rendered by PrismRT. To open your own USD scene (.usd, .usda,
+   .usdc, .usdz):
        ./usdview.sh path/to/scene.usd
    Other usdview options can follow the scene (./usdview.sh --help).
 3. The first render of a scene compiles its materials and (on the GPU) the
@@ -29,20 +30,27 @@ Other launchers
                      folder. Otherwise it passes its arguments through, e.g.
                        ./prism_render.sh --scene my.usd --camera /Camera --spp 256 --output out.png
                      Run ./prism_render.sh --help for all options.
+                     More sample scenes are in the folders of bin/assets/scenes.
   list_devices.sh    Lists the render devices PrismRT can use.
-  python.sh          The package's Python 3.12 with the prismrt module (the
-                     Python API, docs/python.md) and USD's pxr importable:
+  python.sh          The package's Python 3.12 with the prismrt module
+                     (https://joaovbs96.github.io/prism-rt/python/) and USD's
+                     pxr importable:
                        ./python.sh -c "import prismrt"
                        ./python.sh my_script.py
 
+PrismRT Viewer, a small window for USD scenes and MaterialX materials, is a
+download of its own: https://joaovbs96.github.io/prism-rt/viewer/
+
 Requirements
 ------------
-  - macOS 14 or newer on Apple silicon (tested on an M5 only).
+  - macOS 14 or newer on Apple silicon. Tested systems:
+    https://joaovbs96.github.io/prism-rt/get-started/install/#tested-systems
   - GPU rendering (Metal) needs nothing else: PrismRT translates its Metal
     shaders with SPIRV-Cross, which is part of the package. Apple's Metal
     shader converter is neither part of this package nor used by it; only
-    PrismRT built from source with it can use it (docs/metal_shader_paths.md).
-  - About 2 GB of free disk space once extracted.
+    PrismRT built from source with it can use it:
+    https://joaovbs96.github.io/prism-rt/metal_shader_paths/
+  - About 1 GB of free disk space once extracted.
 
 Choosing the device
 -------------------
@@ -61,13 +69,14 @@ sRGB display, and the PNG/JPEG images of prism_render.sh use the same view
 2.0 SDR, which looks darker and less saturated in usdview). The
 OpenColorIO config is the one the OCIO environment variable names,
 ocio://studio-config-latest when it is unset (with your own config, usdview
-starts on that config's default view). Set
+starts on that config's default view, or on another one if OpenUSD cannot
+display it). Set
 PRISM_USDVIEW_COLOR_CORRECTION=sRGB (or disabled, or saved: usdview's last
 mode) to start usdview in another mode, and PRISM_USDVIEW_OCIO_VIEW (and
 PRISM_USDVIEW_OCIO_DISPLAY) for another view; PRISM_USDVIEW_OCIO_VIEW=default
 keeps the config's default view.
 usdview also starts with "Enable Default Dome Light" on, so a scene without lights
-is not black (PrismRT ignores it when the scene has lights of its own). Set
+is not black (it adds to the scene's own lights, as with every renderer). Set
 PRISM_USDVIEW_DEFAULT_DOME_LIGHT=off to start with it off, or saved to keep
 usdview's last setting.
 usdview's Hydra Settings > More... dialog has no scroll bar, so the launcher
@@ -85,7 +94,7 @@ Known limits
 ------------
   - The first render of a new scene can pause while shaders compile.
   - The programs are signed ad hoc, not notarized (see Quick start).
-  - This is the first public release; please report issues on GitHub:
+  - Please report issues on GitHub:
     https://github.com/joaovbs96/prism-rt/issues
 
 Third-party software
@@ -107,11 +116,14 @@ which lists every component.
   - Intel Embree, Apache 2.0
   - Intel Open Image Denoise (CPU and Metal devices), Apache 2.0
   - Intel oneTBB, Apache 2.0
+  - OpenVDB with NanoVDB (Academy Software Foundation), Apache 2.0, with Blosc
+    and Imath's half (BSD 3-clause), LZ4 (BSD 2-clause) and FastLZ (MIT)
   - OpenImageIO, OpenColorIO, OpenEXR/Imath and the image libraries they read
     (BSD / Apache 2.0 / MIT / zlib-style, see licenses/image-libraries).
     libjpeg-turbo: this software is based in part on the work of the
     Independent JPEG Group.
-  - Python, PSF License
+  - Python, PSF License, with OpenSSL (Apache 2.0), libffi (MIT) and the other
+    libraries inside it (see the licenses/Python-* files)
   - PySide6 / Qt 6, LGPL v3. Qt is dynamically linked and its libraries are
     the wheels' replaceable files (thinned to arm64, stripped and signed ad
     hoc) in python/lib/python3.12/site-packages/PySide6; where to get their

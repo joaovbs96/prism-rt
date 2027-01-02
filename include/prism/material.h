@@ -63,11 +63,11 @@ struct MaterialDesc {
         Emissive,         // constant emission of `color`
     };
     Kind kind = Kind::Diffuse;
-    std::string path;          // MaterialXFile
+    std::string path;          // MaterialXFile (UTF-8)
     std::string document;      // MaterialXString
     std::string materialName;  // empty: the first material of the document
     // An MDL resource search path for the document's textures (added to the
-    // MDL SDK's search paths before it compiles); empty: none.
+    // MDL SDK's search paths before it compiles); UTF-8; empty: none.
     std::string searchPath;
     // Diffuse / Emissive, in the scene's working space.
     Color3 color{0.18f};

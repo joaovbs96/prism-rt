@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from . import _prism
+from ._scene_files import usd_loader
 
 __all__ = ["load", "camera", "GltfCameraInfo"]
 
@@ -17,15 +18,25 @@ def load(scene, path, *, name: str | None = None, light_scale: float = 1.0,
     placed once (``name``, default ``gltf<N>``), an instance of it
     (``<name>.instance``), its materials (compiled at commit) and its
     KHR_lights_punctual lights. Meshes that several nodes place are further
-    meshes with instances in the scene, not registered by name here.
+    meshes with instances in the scene, not registered by name here. The
+    file loads through the same loader as in the command line, the built-in one
+    or OpenUSD's plugin for glTF (docs/gltf.md, "Loaders").
     ``light_scale`` multiplies the lights (--gltf-light-scale; 1 / 683 gives the
     Blender importer's lumens-to-watts conversion); ``variant``
     draws a KHR_materials_variants variant by name (--gltf-variant). The
     result's ``cameras`` lists the file's cameras (not added to the scene; see
     ``camera``). Raises NotFoundError or InvalidArgumentError."""
-    result = _prism.load_gltf(scene._native, os.fspath(path), float(light_scale), str(variant))
+    result = _load(scene, path, light_scale, variant)
     _register(scene, "gltf", result, name)
     return result
+
+
+def _load(scene, path, light_scale=1.0, variant="", merge=True):
+    path = os.fspath(path)
+    usd = usd_loader(path, (".gltf", ".glb"))
+    if usd is not None:
+        return usd.load_gltf(scene._native, path, float(light_scale), str(variant), merge)
+    return _prism.load_gltf(scene._native, path, float(light_scale), str(variant))
 
 
 def camera(result, name, width: int, height: int) -> _prism.CameraDesc:
@@ -45,5 +56,6 @@ def _register(scene, prefix: str, result, name) -> None:
         while f"{prefix}{n}" in scene:
             n += 1
         name = f"{prefix}{n}"
-    scene._register("mesh", result.mesh, None, name)
+    if result.mesh:  # a file of lines has none
+        scene._register("mesh", result.mesh, None, name)
     scene._register("instance", result.instance, None, f"{name}.instance")

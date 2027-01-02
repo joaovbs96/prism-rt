@@ -7,7 +7,7 @@
 // PathTracer<Backend, Hit, Shading> traces with a device backend:
 //
 //   Hit      backend.intersect(PathRay)        prepared closest hit; hit.surface.valid
-//   Shading  backend.prepare(Hit)              Material::perturbNormal + prepare
+//   Shading  backend.prepare(Hit)              Material::prepare
 //   MaterialResult backend.shade(Shading, MaterialQuery)   the material, once per vertex:
 //                                               sample: the BSDF sampled at query.xi (materials
 //                                                 without a sample point draw from backend.rng)
@@ -46,6 +46,12 @@
 //   uint     backend.lightLinkMask(Hit)           categories of the hit for light linking
 //   uint     backend.shadowLinkMask(Hit)          categories of the hit for shadow linking
 //                                                 (both ~0u without linking)
+//   bool     backend.neutralBackdrop(Hit)         the hit is on a backdrop that keeps light bounced
+//                                                 to it neutral (with PRISM_FEATURE_NEUTRAL_BACKDROP)
+//   bool     backend.shadowCatcher(Hit)           the hit is on a shadow catcher; backend.blockers
+//                                                 picks the objects the shadow queries meet
+//                                                 (kBlockers*; with PRISM_FEATURE_SHADOW_CATCHER)
+//   bool     backend.onCurve(Hit)                the hit is on a curve (with PRISM_FEATURE_TRANSPARENT_BACKGROUND)
 //   float    backend.emitterPdfArea(Hit)          selection density per unit area of a hit
 //                                                 emissive triangle (0: not a light)
 //   uint     backend.emitterSphere(Hit)           the kLightGeometric record of a hit emissive
@@ -118,8 +124,15 @@
 #define PRISM_COST_EXTEND_END(name, inMedium) // PRISM_COST
 #define PRISM_COST_PATH_END_IF(ended) // PRISM_COST
 #endif // PRISM_COST
-// Light reaching the camera (PathTracer::gather).
-#define PRISM_GATHER(c) gather(c)
+// Light reaching the camera (PathTracer::gather, gatherDirect); `clean`: the
+// same light without the objects on its way (PathTracer::neutralBounce).
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+#define PRISM_GATHER(c, clean) gather(c, clean)
+#define PRISM_GATHER_DIRECT(c, diffuse, clean) gatherDirect(c, diffuse, clean)
+#else
+#define PRISM_GATHER(c, clean) gather(c)
+#define PRISM_GATHER_DIRECT(c, diffuse, clean) gatherDirect(c, diffuse)
+#endif
 
 // A thin wall's transmission keeps the ray's direction (crossesThinWall)
 // when the cosine between them is at least 1 - kThinWallStraight (under a
@@ -216,12 +229,24 @@ inline PathRay spawnShadowRay(SurfaceHit hit, float3 direction, float distance, 
     return result;
 }
 
+// What is left of `distance` past `travelled`. Infinity stays as it is: a
+// Vulkan driver may assume that no arithmetic sees one, and the shadow ray
+// then got a NaN direction and met no occluder.
+inline float distanceLeft(float distance, float travelled)
+{
+    return isfinite(distance) ? distance - travelled : distance;
+}
+
 // The angular footprint of a direction (environment lookups).
 inline float angularRadius(RayFootprint footprint) { return max(0.0f, footprint.spread); }
 
 #include "camera.h"
+#include "pixel_filter.h"
 #include "sample_types.h"
 #include "media.h"
+#if PRISM_FEATURE_VOLUMES
+#include "volumes.h"
+#endif
 #if PRISM_FEATURE_MNEE
 #include "mnee.h"
 #endif
@@ -233,6 +258,13 @@ struct TraceResult {
     Spectrum radiance; // the film's working-space RGB
     uint outcome;      // kPrimary*
 };
+
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+// Bits of PathState::backdrop: the path first scattered on a neutral backdrop;
+// something else has scattered it.
+static const uint kBackdropFirst = 1u;
+static const uint kBackdropNot = 2u;
+#endif
 
 // Everything a path carries from one bounce to the next. The step functions
 // of PathTracer read and update it; a wavefront integrator would keep it in
@@ -273,6 +305,10 @@ struct PathState {
     int depth;                 // scattering vertices so far
     int nullCrossings;         // cutout crossings in a row (environment MIS)
     int volumeEvents;          // scattering events inside media
+#if PRISM_FEATURE_VOLUMES
+    int volumeScatters;        // of which in heterogeneous volumes (maxVolumeDepth)
+    float3 volumeGlow;         // the volumes' emission while `tracking` (renderSample)
+#endif
     // The medium the path travels in (entered through a front face), traced
     // as a random walk with spectral (hero channel) MIS: the innermost
     // interior's (activateMedium).
@@ -360,6 +396,29 @@ struct PathState {
     int causticInterior;
     uint causticObject;
 #endif
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+    uint backdrop;             // kBackdrop*
+    float3 backdropWeight;     // weight where the path last left the backdrop (kBackdropFirst)
+#endif
+#if PRISM_FEATURE_SHADOW_CATCHER
+    // The first shadow catcher the camera path crossed (crossCatcher): its
+    // shadow s, which scales the light found behind it, and the light found
+    // before it (with light AOVs all of it emission).
+    bool caught;
+    float shadow;
+    Spectrum shadowFront;
+#if PRISM_FEATURE_VOLUMES
+    float3 shadowFrontGlow;
+#endif
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    // The camera sees through all the path crossed (transparentBackground):
+    // cutouts and transmissions that are not diffuse. A light visible to the
+    // camera covers what lies behind it. What gets through to the background.
+    bool clear;
+    bool covered;
+    float3 background;
+#endif
     uint outcome;              // kPrimary*
     bool tracking;             // primary outcome still unresolved
     bool active;               // false: the path has ended
@@ -395,6 +454,11 @@ struct LightConnection {
 #if PRISM_FEATURE_CAUSTIC_PASS
     // The light is one the caustic pass traces from (causticLightEligible).
     bool causticLight;
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    // The dome through a surface the camera sees through: the background,
+    // which the path finds by its own ray (extend), but for diffuse lobes.
+    bool background;
 #endif
 };
 
@@ -472,6 +536,9 @@ struct PathTracer {
     int mneeChain;
     float mneeGeometry;  // |d omega_x / dA_y| of the connection
     float mneeDensity;   // the light sample's density per unit area at y
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+    float3 mneeRadiance; // the light's radiance, without the glass
+#endif
 #ifdef PRISM_FUSED_LIGHTS
     // The second light sample's (one call evaluates both).
     bool mneePending2;
@@ -480,10 +547,27 @@ struct PathTracer {
     int mneeChain2;
     float mneeGeometry2;
     float mneeDensity2;
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+    float3 mneeRadiance2;
 #endif
+#endif
+#endif
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+    // The surface being shaded is a neutral backdrop the camera sees, directly
+    // or by way of the backdrop alone.
+    bool backdropVertex;
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    // The segment crossed a light visible to the camera (crossedLights).
+    bool crossedVisible;
 #endif
 #if PRISM_LIGHT_AOVS
     bool aovs;                 // gather the light AOVs (set by the caller; beginPath keeps it)
+#endif
+#if PRISM_FEATURE_VOLUMES
+    // The segment crossedLights weighs overlaps a volume: each light it
+    // crosses is seen through that volume's transmittance (volumeLightTransmittance).
+    bool crossVolumes;
 #endif
 #if PRISM_FEATURE_CAUSTIC_PASS
     // The caustic pass runs this round (SampleSettings::causticPaths, with
@@ -495,10 +579,12 @@ struct PathTracer {
     float3 causticEyePoint;
     float2 causticLens;
     // A light path's hit as the camera sees it (causticSees): the hit, its
-    // pixel, the distance to the eye point, the near clip's distance there
-    // and the direction to the eye.
+    // pixel and the weight that goes with it (pickFilteredPixel), the distance
+    // to the eye point, the near clip's distance there and the direction to
+    // the eye.
     Hit causticSeen;
     uint causticPixel;
+    float causticPixelWeight;
     float causticDistance;
     float causticNear;
     float3 causticToEye;
@@ -518,7 +604,27 @@ struct PathTracer {
         PRISM_PROFILE(ShadowRay);
         PRISM_COST_COUNT(kCountShadowRays);
         if (backend.occludedByOpaque(shadow)) return (float3)0.0f;
+#if PRISM_FEATURE_VOLUMES
+        // The volumes along the ray (ratio tracking; one stream drawn only
+        // where the ray meets a volume's box).
+        float3 transmittance = (float3)1.0f;
+#if PRISM_FEATURE_SHADOW_CATCHER
+        const bool meetsVolumes = backend.volumeCount() > 0u && backend.blockers != kBlockersCatchers;
+#else
+        const bool meetsVolumes = backend.volumeCount() > 0u;
+#endif
+        if (meetsVolumes &&
+            volumesOverlap(backend, shadow.ray.origin, shadow.ray.direction, shadow.ray.tnear, shadow.ray.tfar)) {
+            bool capped = false;
+            transmittance = volumeTransmittance(backend, shadow.ray.origin, shadow.ray.direction, shadow.ray.tnear,
+                                                shadow.ray.tfar, volumeSeed(), capped);
+            if (capped) backend.volumeStepCap();
+            if (!(maxComponent(transmittance) > 0.0f)) return (float3)0.0f;
+        }
+        if (!backend.mayHaveCutouts()) return transmittance;
+#else
         if (!backend.mayHaveCutouts()) return (float3)1.0f;
+#endif
         const float3 direction = shadow.ray.direction;
         float remaining = shadow.ray.tfar;
         // Where a ray to a light at a finite distance ends: each segment after
@@ -530,7 +636,9 @@ struct PathTracer {
         // themselves.
         const bool bounded = isfinite(shadow.ray.tfar);
         const float3 end = shadow.ray.origin + direction * (bounded ? shadow.ray.tfar : 0.0f);
+#if !PRISM_FEATURE_VOLUMES
         float3 transmittance = (float3)1.0f;
+#endif
         for (int crossings = 0; crossings < 64; ++crossings) {
             PRISM_COST_START(costShadow);
             const Hit hit = backend.intersectNonOpaque(shadow);
@@ -878,6 +986,14 @@ struct PathTracer {
     }
 #endif
 
+    // The camera ray's own segment: no surface vertex and, with volumes, no
+    // scattering in one before it (volume events do not count as depth).
+#if PRISM_FEATURE_VOLUMES
+#define PRISM_CAMERA_SEGMENT (path.depth == 0 && path.volumeEvents == 0)
+#else
+#define PRISM_CAMERA_SEGMENT path.depth == 0
+#endif
+
     // Emission of the first `count` analytic lights a ray segment passes
     // through, and of distant lights for escaped rays (tmax infinite),
     // weighted against NEE. With hitQuery, also the path tracer's weight at
@@ -967,6 +1083,16 @@ struct PathTracer {
 #endif
                 }
                 if (!crossing.hit) continue;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+                if ((light.info.y & kLightCameraVisible) != 0u && maxComponent(crossing.radiance) > 0.0f)
+                    crossedVisible = true;
+#endif
+#if PRISM_FEATURE_VOLUMES
+                if (crossVolumes) {
+                    crossing.radiance *= volumeLightTransmittance(ray, crossing.t);
+                    if (!(maxComponent(crossing.radiance) > 0.0f)) continue;
+                }
+#endif
 #if PRISM_FEATURE_CAUSTIC_PASS
                 // A path the caustic pass weighs (causticLightWeight).
                 if (causticRound) {
@@ -1052,12 +1178,32 @@ struct PathTracer {
         return peak > limit ? limit / peak : 1.0f;
     }
 
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+    // Light on a neutral backdrop (BackdropLightBounce::Neutral): c takes the
+    // colour of `clean`, the same light without the objects on its way, at its
+    // own luminance. Every strategy that finds a path gives it the same colour.
+    float3 neutralBounce(float3 c, float3 clean)
+    {
+        if (!backdropVertex && (path.backdrop & kBackdropFirst) == 0u) return c;
+        const float luminance = dot(clean, settings.luminance);
+        if (!(luminance > 0.0f)) return c;
+        return clean * (dot(c, settings.luminance) / luminance);
+    }
+
+#endif
     // Light reaching the camera along the path (weighted; PRISM_GATHER),
     // clamped: the colour, and with light AOVs the emission before the first
     // scattering vertex, after it diffuse and specular by that vertex's lobes.
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+    void gather(float3 c, float3 clean)
+#else
     void gather(float3 c)
+#endif
     {
         c *= clampContribution(c, lightEvents(false));
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        c = neutralBounce(c, clean);
+#endif
         path.radiance += c;
 #if PRISM_LIGHT_AOVS
         if (aovs) {
@@ -1075,14 +1221,24 @@ struct PathTracer {
     // Next-event estimation's contribution c at a vertex, clamped; at the
     // first one diffuse is the BSDF's own diffuse part (as diffuse lobes see
     // the light, with light lobes), clamped with c.
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+    void gatherDirect(float3 c, float3 firstVertexDiffuse, float3 clean)
+#else
     void gatherDirect(float3 c, float3 firstVertexDiffuse)
+#endif
     {
         const float scale = clampContribution(c, lightEvents(true));
         c *= scale;
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        c = neutralBounce(c, clean);
+#endif
         path.radiance += c;
 #if PRISM_LIGHT_AOVS
         if (!aovs) return;
-        const float3 d = path.aovPrimary ? min(firstVertexDiffuse * scale, c) : c * path.firstDiffuse;
+        float3 d = path.aovPrimary ? min(firstVertexDiffuse * scale, c) : c * path.firstDiffuse;
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        if (backdropVertex) d = c; // a backdrop is matte
+#endif
         path.aov.diffuse += d;
         path.aov.specular += c - d;
 #endif
@@ -1543,6 +1699,9 @@ struct PathTracer {
         mneeLight = radiance * transmission * (m.geometry / pdfArea);
         if (!(maxComponent(mneeLight) > 0.0f) || !isfinite(maxComponent(mneeLight))) return;
         mneeWi = m.first;
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        mneeRadiance = radiance;
+#endif
         mneeChain = m.count;
         mneeGeometry = m.geometry;
         mneeDensity = pdfArea;
@@ -1570,6 +1729,11 @@ struct PathTracer {
         mneeChain2 = chain;
         mneeGeometry2 = geometry;
         mneeDensity2 = density;
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        const float3 radiance = mneeRadiance;
+        mneeRadiance = mneeRadiance2;
+        mneeRadiance2 = radiance;
+#endif
     }
 #endif
 
@@ -1591,6 +1755,9 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_PASS
         c.causticLight = false;
 #endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        c.background = false;
+#endif
         return c;
     }
 
@@ -1606,14 +1773,22 @@ struct PathTracer {
         float3 c = path.weight * f.value * mneeLight * (weight * contributionWeight(settings.contributions, bounces));
         const float scale = clampContribution(c, lightEvents(true) + mneeChain);
         c *= scale;
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        float3 clean = path.backdropWeight * mneeRadiance;
+        if (backdropVertex) clean = path.weight * f.value * mneeRadiance;
+        c = neutralBounce(c, clean);
+#endif
         path.radiance += c;
 #if PRISM_LIGHT_AOVS
         if (!aovs) return;
-        const float3 d = path.aovPrimary
-                             ? min(path.weight * f.diffuse * mneeLight *
-                                       (contributionWeight(settings.contributions, bounces) * scale),
-                                   c)
-                             : c * path.firstDiffuse;
+        float3 d = path.aovPrimary
+                       ? min(path.weight * f.diffuse * mneeLight *
+                                 (contributionWeight(settings.contributions, bounces) * scale),
+                             c)
+                       : c * path.firstDiffuse;
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        if (backdropVertex) d = c;
+#endif
         path.aov.diffuse += d;
         path.aov.specular += c - d;
 #endif
@@ -1898,6 +2073,26 @@ struct PathTracer {
         path.causticInterior = 0;
         path.causticObject = 0u;
 #endif
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        backdropVertex = false;
+        path.backdrop = 0u;
+        path.backdropWeight = (float3)0.0f;
+#endif
+#if PRISM_FEATURE_SHADOW_CATCHER
+        backend.blockers = kBlockersAll;
+        path.caught = false;
+        path.shadow = 1.0f;
+        path.shadowFront = (float3)0.0f;
+#if PRISM_FEATURE_VOLUMES
+        path.shadowFrontGlow = (float3)0.0f;
+#endif
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        crossedVisible = false;
+        path.clear = settings.transparentBackground;
+        path.covered = false;
+        path.background = (float3)0.0f;
+#endif
         maxDepth = backend.maxDepth();
         rouletteDepth = backend.rouletteDepth();
         spatial = spatialSelection(settings.spatialLights);
@@ -1936,6 +2131,11 @@ struct PathTracer {
         path.depth = 0;
         path.nullCrossings = 0;
         path.volumeEvents = 0;
+#if PRISM_FEATURE_VOLUMES
+        path.volumeScatters = 0;
+        path.volumeGlow = (float3)0.0f;
+        crossVolumes = false;
+#endif
 #if PRISM_FEATURE_MATCHED_BOUNDARY
         path.matchedBoundary = false;
         path.mediumNee = false;
@@ -2276,7 +2476,7 @@ struct PathTracer {
         const float s = sin(0.5f * angle);
         guide.axis = axis;
         guide.oneMinusCos = 2.0f * s * s;
-        guide.reach = average(exp(-(path.medium.sigmaA + path.medium.sigmaS) * travel));
+        guide.reach = channelMean(exp(-(path.medium.sigmaA + path.medium.sigmaS) * travel), channelShares(path.weight));
         guide.valid = true;
         return guide;
     }
@@ -2430,8 +2630,8 @@ struct PathTracer {
 #endif
 
 #if PRISM_FEATURE_SAMPLING_OPTIONS
-    // Russian roulette's survival probability for the path's weight
-    // (SampleSettings::rouletteMode); 1: the path always goes on.
+    // Russian roulette's survival probability at a surface for the path's
+    // weight (SampleSettings::rouletteMode); 1: the path always goes on.
     float rouletteSurvival()
     {
         return clamp(maxComponent(path.throughput), 0.05f, settings.rouletteMode == 1u ? 1.0f : 0.95f);
@@ -2498,14 +2698,18 @@ struct PathTracer {
                 if (backend.mediumObject(hit) != path.mediumObject0) continue;
 #endif
                 travel = hit.surface.t;
-                PathRay shadow = spawnShadowRay(hit.surface, light.wi, light.distance - travel, true);
+                PathRay shadow = spawnShadowRay(hit.surface, light.wi, distanceLeft(light.distance, travel), true);
                 if (shadow.ray.tfar > shadow.ray.tnear) visibleLight = visible(shadow, shadowLinkBit(record));
             }
+#if PRISM_FEATURE_VOLUMES
+            visibleLight *= volumeLightTransmittance(ray, travel);
+#endif
             if (!(maxComponent(visibleLight) > 0.0f)) continue;
             const float phase = mediumPhasePdf(path.medium, dot(forward, light.wi));
             const float3 contribution = path.weight * light.radiance * visibleLight * exp(-sigmaT * travel) *
                                         (phase / (selection * light.pdf));
-            gatherDirect(contribution * contributionWeight(settings.contributions, path.depth + 1), contribution);
+            PRISM_GATHER_DIRECT(contribution * contributionWeight(settings.contributions, path.depth + 1), contribution,
+                                path.backdropWeight * light.radiance);
         }
     }
 
@@ -2607,12 +2811,15 @@ struct PathTracer {
         const float3 contribution = path.weight * radiance * exp(-mediumExtinction(path.medium) * hit.surface.t) *
                                     (phase * powerHeuristic(pdf, phase) / pdf);
         if (!(maxComponent(contribution) > 0.0f)) return;
-        PathRay shadow = spawnShadowRay(hit.surface, wi, distance - hit.surface.t, true);
+        PathRay shadow = spawnShadowRay(hit.surface, wi, distanceLeft(distance, hit.surface.t), true);
         float3 visibleLight = (float3)1.0f;
         if (shadow.ray.tfar > shadow.ray.tnear) visibleLight = visible(shadow, shadowBit);
+#if PRISM_FEATURE_VOLUMES
+        visibleLight *= volumeLightTransmittance(ray, hit.surface.t);
+#endif
         if (!(maxComponent(visibleLight) > 0.0f)) return;
-        gatherDirect(contribution * visibleLight * contributionWeight(settings.contributions, path.depth + 1),
-                     contribution * visibleLight);
+        PRISM_GATHER_DIRECT(contribution * visibleLight * contributionWeight(settings.contributions, path.depth + 1),
+                            contribution * visibleLight, path.backdropWeight * radiance);
     }
 
     // Next-event estimation at a scattering event in a medium entered
@@ -2676,11 +2883,12 @@ struct PathTracer {
     }
 #endif
 
-    // A scattering event inside the medium, scatterDistance along the ray.
-    void scatterInMedium(float scatterDistance, float3 sigmaT)
+    // A scattering event inside the medium, scatterDistance along the ray;
+    // shares: the channels' in the choice of the one that sampled it.
+    void scatterInMedium(float scatterDistance, float3 sigmaT, float3 shares)
     {
         const float3 transmittance = exp(-sigmaT * scatterDistance);
-        const float pdf = average(sigmaT * transmittance);
+        const float pdf = channelMean(sigmaT * transmittance, shares);
         if (!(pdf > 0.0f)) {
             path.active = false;
             return;
@@ -2689,23 +2897,22 @@ struct PathTracer {
         path.weight *= factor;
         path.throughput *= factor;
         path.sharpChain = false;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        path.clear = false;
+#endif
 #if PRISM_FEATURE_MNEE
         path.mneeCount = -1;
 #endif
 #if PRISM_FEATURE_CAUSTIC_PASS
         path.causticCandidate = false;
 #endif
-        if (++path.volumeEvents > kMaxVolumeEvents) {
+        if (++path.volumeEvents > kMaxMediumEvents) {
             path.active = false;
             return;
         }
-#if PRISM_FEATURE_SAMPLING_OPTIONS
-        const float q = rouletteSurvival();
-        if (path.volumeEvents > 8 && q < 1.0f) {
-#else
         if (path.volumeEvents > 8) {
-            const float q = clamp(maxComponent(path.throughput), 0.05f, 0.95f);
-#endif
+            // Drawn for a survival of 1 too: rounding of a weight near 1 must not shift the random numbers.
+            const float q = walkSurvival(path.weight, path.volumeEvents);
             if (path.sampler.next1() >= q) {
                 path.active = false;
                 return;
@@ -2749,6 +2956,276 @@ struct PathTracer {
 #endif
     }
 
+#if PRISM_FEATURE_VOLUMES
+    // -----------------------------------------------------------------------
+    // Heterogeneous volumes (volumes.h). A segment that meets a volume's box
+    // tracks it: delta tracking for the path's free flight (extend), ratio
+    // tracking for shadow rays (visible) and for the analytic lights a
+    // segment crosses (volumeLightTransmittance). The tracking draws from
+    // white-noise streams hashed from one draw of backend.rng per segment that
+    // meets a box, so scenes and segments without volumes draw nothing more.
+    // -----------------------------------------------------------------------
+
+    // The seed of one segment's tracking streams.
+    uint volumeSeed()
+    {
+        backend.rng.next();
+        return hashUint(backend.rng.state ^ 0x5bd1e995u);
+    }
+
+    // The transmittance through the volumes from the ray's origin to a light
+    // it crosses at distance t: an estimate of its own, so the light is seen
+    // whatever the path's free flight does on the segment.
+    float3 volumeLightTransmittance(PathRay ray, float t)
+    {
+        if (!volumesOverlap(backend, ray.ray.origin, ray.ray.direction, ray.ray.tnear, t)) return (float3)1.0f;
+        bool capped = false;
+        const float3 transmittance =
+            volumeTransmittance(backend, ray.ray.origin, ray.ray.direction, ray.ray.tnear, t, volumeSeed(), capped);
+        if (capped) backend.volumeStepCap();
+        return transmittance;
+    }
+
+    // The volumes' emission on the path's segment up to the hit (or the ray's
+    // end), whatever the free flight does there. No light sample or boundary
+    // probe reaches it, so it has no MIS weight.
+    void gatherVolumeEmission(PRISM_IN(Hit) hit, bool inMedium)
+    {
+        const float tEnd = hit.surface.valid ? hit.surface.t : path.ray.ray.tfar;
+        const float3 origin = path.ray.ray.origin;
+        const float3 direction = path.ray.ray.direction;
+        if (!volumeEmissionOverlaps(backend, origin, direction, path.ray.ray.tnear, tEnd)) return;
+        float3 mediumSigmaT = (float3)0.0f;
+        float3 mediumShares = (float3)0.0f;
+        if (inMedium) {
+            mediumSigmaT = mediumExtinction(path.medium);
+#if PRISM_FEATURE_MEDIUM_SCATTERING
+            if (maxComponent(path.medium.sigmaS) > 0.0f) mediumShares = channelShares(path.weight);
+#endif
+        }
+        bool capped = false;
+        const float3 radiance = volumeEmission(backend, origin, direction, path.ray.ray.tnear, tEnd, volumeSeed(),
+                                               mediumSigmaT, mediumShares, capped);
+        if (capped) backend.volumeStepCap();
+        const float3 light = path.weight * radiance * contributionWeight(settings.contributions, path.depth);
+        if (path.tracking) path.volumeGlow += light * clampContribution(light, lightEvents(false));
+        PRISM_GATHER(light, path.backdropWeight * radiance);
+    }
+
+    // One light sample at a scattering event in a volume: the light `pick`
+    // from `position`, weighted against phase sampling by the power heuristic
+    // (delta lights: weight one). The shadow ray sees every volume and surface
+    // on the way (visible).
+    void volumeLight(float3 position, float3 forward, float g, LightPick pick, float4 u, float neeProbability)
+    {
+        float3 wi;
+        float3 radiance;
+        float distance = infinity();
+        float pdf;
+        bool delta = false;
+        uint shadowBit = 0u;
+        if (pick.index >= backend.lightCount()) {
+            const EnvironmentLightSample dome = backend.sampleEnvironment(u, domeFootprint());
+            if (!(dome.pdf > 0.0f && isfinite(dome.pdf))) return;
+            wi = dome.wi;
+            radiance = lobes ? backend.environmentLobes(dome.wi, domeFootprint()).diffuse : dome.radiance;
+            pdf = dome.pdf;
+        } else {
+            const LightRecord record = backend.light(pick.index);
+            if (record.info.w != 0u && (path.receiver & record.info.w) == 0u) return;
+            const LightSampleTextured sampled = sampleLight(record, position, float2(u.x, u.y));
+            const LightSample light = sampled.sample;
+            if (!light.valid || !(light.pdf > 0.0f)) return;
+            wi = light.wi;
+            radiance = light.radiance;
+            distance = light.distance;
+            pdf = light.pdf;
+            delta = light.delta;
+#if PRISM_FEATURE_SAMPLING_OPTIONS
+            // An emissive sphere of the geometry (vertexLight).
+            if ((record.info.y & kLightGeometric) != 0u) distance = max(0.0f, distance - 0.01f * record.p0.w);
+#endif
+            shadowBit = shadowLinkBit(record);
+            if (backend.varyingEmitters() && (record.info.y & kLightVaryingEmission) != 0u) {
+                PathRay lookup;
+                lookup.ray = makeRay(position, wi);
+                lookup.ray.tnear = 0.0f;
+                lookup.footprint = path.ray.footprint;
+                lookup.footprint.exact = false;
+                radiance = backend.emitterRadiance(record, primitiveBarycentrics(record, sampled.texcoord), lookup,
+                                                   distance);
+            }
+#if PRISM_FEATURE_TEXTURED_LIGHTS
+            if ((record.info.y & kLightTextured) != 0u) radiance *= backend.lightTexture(record.info.z, sampled.texcoord);
+#endif
+#if PRISM_FEATURE_SHAPED_LIGHTS
+            if ((record.info.y & kLightShaped) != 0u) radiance *= shapingFactor(record, -wi);
+#endif
+            if (lobes) radiance *= record.lobes.x;
+        }
+        pdf *= neeProbability * pick.pmf;
+        if (!(pdf > 0.0f) || !(maxComponent(radiance) > 0.0f)) return;
+        const float phase = henyeyGreensteinPdf(dot(forward, wi), g);
+        const float misWeight = delta ? 1.0f : powerHeuristic(pdf, phase);
+        const float3 contribution = path.weight * radiance * (phase * misWeight / pdf);
+        if (!(maxComponent(contribution) > 0.0f)) return;
+        PathRay shadow;
+        shadow.ray = makeRay(position, wi);
+        shadow.ray.tnear = 0.0f;
+        if (isfinite(distance)) shadow.ray.tfar = distance * (1.0f - 1e-4f);
+        shadow.footprint = path.ray.footprint;
+        shadow.footprint.exact = false;
+        const float3 visibleLight = visible(shadow, shadowBit);
+        if (!(maxComponent(visibleLight) > 0.0f)) return;
+        // path.volumeEvents counts this event already, as for light that phase sampling finds.
+        PRISM_GATHER(contribution * visibleLight * contributionWeight(settings.contributions, path.depth),
+                     path.backdropWeight * radiance);
+    }
+
+    // A real collision in volume `index`, its field `value`, at distance t along the path's ray
+    // (the weight already holds the tracking's): the path ends past the
+    // volume depth (backend.maxVolumeDepth(), scattering events in volumes;
+    // counted at its largest value: volumeEventCap); Russian roulette
+    // on the path's weight, in either rouletteMode without an upper bound (0.95
+    // per event raises the weights of a white volume's long paths without
+    // limit, and few of them then carry the light); next-event
+    // estimation (one light chosen as at a surface; in an interior only a
+    // scattering medium behind an index-matched boundary, mediumLights: no
+    // shadow ray leaves the others), then a Henyey-Greenstein direction whose
+    // MIS state the next segment's lights are weighted with.
+    void scatterInVolume(float t, uint index, float value)
+    {
+        const VolumeRecord v = volumeAt(backend, index, value);
+        path.sharpChain = false;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        path.clear = false;
+#endif
+#if PRISM_FEATURE_MNEE
+        path.mneeCount = -1;
+#endif
+#if PRISM_FEATURE_CAUSTIC_PASS
+        path.causticCandidate = false;
+#endif
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        path.backdrop |= kBackdropNot;
+#endif
+        if (path.tracking) {
+            path.outcome = kPrimaryAccepted;
+            path.tracking = false;
+        }
+#if PRISM_LIGHT_AOVS
+        // The first scattering vertex: albedo the single-scattering albedo, no normal.
+        if (aovs) {
+            if (path.albedoOpen) {
+                path.albedoOpen = false;
+                path.aov.normal = (float3)0.0f;
+                const float3 extinction = volumeExtinction(v);
+                path.aov.albedo = path.albedoWeight * float3(extinction.x > 0.0f ? v.sigmaS.x / extinction.x : 0.0f,
+                                                             extinction.y > 0.0f ? v.sigmaS.y / extinction.y : 0.0f,
+                                                             extinction.z > 0.0f ? v.sigmaS.z / extinction.z : 0.0f);
+            }
+            if (path.aovPrimary) {
+                path.aovPrimary = false;
+                path.firstDiffuse = (float3)1.0f;
+            }
+        }
+#endif
+        ++path.volumeEvents;
+        if (++path.volumeScatters > backend.maxVolumeDepth()) {
+            if (path.volumeScatters > kMaxVolumeScatters) backend.volumeEventCap();
+            path.active = false;
+            return;
+        }
+        if (path.volumeEvents > 8) {
+            // Drawn for a survival of 1 too: rounding of a weight near 1 must not shift the random numbers.
+            const float q = walkSurvival(path.weight, path.volumeEvents);
+            if (path.sampler.next1() >= q) {
+                path.active = false;
+                return;
+            }
+            path.weight *= 1.0f / q;
+            path.throughput *= 1.0f / q;
+        }
+        const float3 forward = normalize(path.ray.ray.direction);
+        const float3 position = path.ray.ray.origin + path.ray.ray.direction * t;
+        const float4 u = path.sampler.next4();
+        const float3 direction = sampleHenyeyGreenstein(forward, v.g, float2(u.x, u.y));
+        path.receiver = ~0u;
+        // Next-event estimation (mediumLights' choice of the light).
+        const bool nee = mis && !path.inMedium;
+        float neeProbability = 1.0f;
+        if (settings.neeProbabilityMin > 0.0f && path.depth >= settings.neeFromDepth)
+            neeProbability = clamp(maxComponent(path.weight), settings.neeProbabilityMin, 1.0f);
+        const uint lightCount = backend.lightCount();
+#if PRISM_FEATURE_SAMPLING_OPTIONS
+        const bool separate = lightCount > 0u && nonDomeProbability > 0.0f;
+#endif
+        if (nee && !(neeProbability < 1.0f && path.sampler.next1() >= neeProbability)) {
+            LightPick pick;
+            pick.index = 0u;
+            pick.pmf = 1.0f;
+            if (lightCount > 0u) {
+                const float4 l = path.sampler.next4();
+#if PRISM_FEATURE_SAMPLING_OPTIONS
+                if (separate) pick = pickFrom(l.x, separateDomeTable(), lightCount);
+                else pick = pickLight(l.x);
+#else
+                pick = pickLight(l.x);
+#endif
+                if (spatial && pick.index < backend.analyticLightCount()) {
+                    const AnalyticLightSums sums = analyticSums(position, path.receiver);
+                    if (sums.importance > 0.0f) pick.index = pickAnalytic(position, path.receiver, sums, l.y);
+                    pick.pmf = analyticPmf(backend.light(pick.index), position, path.receiver, sums);
+#if PRISM_FEATURE_SAMPLING_OPTIONS
+                    if (separate) pick.pmf /= nonDomeProbability;
+#endif
+                }
+            }
+#if PRISM_FEATURE_SAMPLING_OPTIONS
+            if (separate) {
+                LightPick dome;
+                dome.index = lightCount;
+                dome.pmf = 1.0f;
+                volumeLight(position, forward, v.g, dome, path.sampler.next4(), neeProbability);
+            }
+#endif
+            volumeLight(position, forward, v.g, pick, path.sampler.next4(), neeProbability);
+        }
+        const RayFootprint footprint = path.ray.footprint;
+        path.ray.ray = makeRay(position, direction);
+        path.ray.ray.tnear = 0.0f;
+        path.ray.footprint = footprint;
+        path.ray.footprint.exact = false;
+        path.previousNee = nee;
+        path.previousPdf = henyeyGreensteinPdf(dot(forward, direction), v.g);
+        path.previousNeeProbability = neeProbability;
+        path.previousPosition = position;
+        path.previousAllLights = false;
+#if PRISM_FEATURE_SAMPLING_OPTIONS
+        path.previousSeparate = separate;
+        path.previousFold = false;
+#endif
+        path.previousDiffuse = (float3)1.0f; // lights see scattering in volumes as diffuse
+#if PRISM_FEATURE_MATCHED_BOUNDARY
+        path.mediumNee = false;
+        if (path.inMedium && path.matchedBoundary && mediumScatters(path.medium)) {
+            // The light samples of the medium's own events, with the volume's phase function.
+            const MediumCoefficients medium = path.medium;
+            path.medium.g = v.g;
+#if PRISM_FEATURE_PHASE_LOBES
+            path.medium.weight1 = 0.0f;
+#endif
+            matchedBoundaryLights(position, forward);
+            mediumLights(position, forward, direction);
+            path.medium = medium;
+        }
+#endif
+#if PRISM_FEATURE_MEDIUM_GUIDING
+        path.guideProbability = (float3)0.0f;
+#endif
+    }
+#endif
+
     // Traces the path's next segment. Returns the surface the path goes on
     // at (surface.valid), or an invalid hit when the path scattered inside a
     // medium (still active) or ended (escaped, absorbed or lost).
@@ -2756,6 +3233,7 @@ struct PathTracer {
     {
         PRISM_COST_EXTEND_BEGIN(costExtend);
         float scatterDistance = infinity();
+        float3 shares = (float3)1.0f; // of the channels in the choice of the one that samples it
 #if PRISM_FEATURE_MEDIA
         const bool inMedium = path.inMedium;
 #else
@@ -2772,10 +3250,10 @@ struct PathTracer {
         if (inMedium) {
             path.ray.ray.direction = normalize(path.ray.ray.direction);
 #if PRISM_FEATURE_MEDIUM_SCATTERING
+            shares = channelShares(path.weight);
             if (maxComponent(path.medium.sigmaS) > 0.0f && !probe) {
                 const float4 u = path.sampler.next4();
-                const float sigmaT =
-                    component(path.medium.sigmaA + path.medium.sigmaS, min(uint(u.x * 3.0f), 2u));
+                const float sigmaT = component(path.medium.sigmaA + path.medium.sigmaS, pickChannel(shares, u.x));
                 if (sigmaT > 0.0f) scatterDistance = -log(1.0f - u.y) / sigmaT;
                 path.ray.ray.tfar = min(path.ray.ray.tfar, scatterDistance);
             }
@@ -2795,11 +3273,92 @@ struct PathTracer {
                 return hit;
             }
             const float3 transmittance = exp(-(path.medium.sigmaA + path.medium.sigmaS) * hit.surface.t);
-            const float factor = path.probePhase / (path.probePhase * average(transmittance) + path.probeDensity);
+            const float factor =
+                path.probePhase / (path.probePhase * channelMean(transmittance, shares) + path.probeDensity);
+#if PRISM_FEATURE_VOLUMES
+            const float3 volumes = volumeLightTransmittance(path.ray, hit.surface.t);
+            path.weight *= volumes;
+            path.throughput *= volumes;
+#endif
             path.weight *= transmittance * factor;
             path.throughput *= transmittance * factor;
             PRISM_COST_EXTEND_END(costExtend, inMedium);
             return hit;
+        }
+#endif
+#if PRISM_FEATURE_VOLUMES
+        // Volumes on the segment, up to the surface (or the medium's
+        // scattering distance): delta tracking. A real collision scatters
+        // there; otherwise the path goes on with the tracking's weight, which
+        // multiplies in after the lights the segment crosses (those see the
+        // volumes through their own estimate, volumeLightTransmittance).
+        if (!probe && backend.volumeEmissionCount() > 0u) gatherVolumeEmission(hit, inMedium);
+        bool volumeSegment = false;
+        float3 volumeWeight = (float3)1.0f;
+        if (!probe && backend.volumeCount() > 0u) {
+            const float tEnd = hit.surface.valid ? hit.surface.t : path.ray.ray.tfar;
+            if (volumesOverlap(backend, path.ray.ray.origin, path.ray.ray.direction, path.ray.ray.tnear, tEnd)) {
+                volumeSegment = true;
+                const VolumeFlight flight = volumeFlight(backend, path.ray.ray.origin, path.ray.ray.direction,
+                                                         path.ray.ray.tnear, tEnd, volumeSeed(), path.weight);
+                if (flight.capped) {
+                    backend.volumeStepCap();
+                    path.active = false;
+                    hit.surface.valid = false;
+                    PRISM_COST_EXTEND_END(costExtend, inMedium);
+                    return hit;
+                }
+                volumeWeight = flight.weight;
+                if (flight.collided) {
+                    if (inMedium) {
+                        // The medium's free flight had no collision before t
+                        // (its sampled distance bounds the segment).
+                        const float3 transmittance = exp(-mediumExtinction(path.medium) * flight.t);
+#if PRISM_FEATURE_MEDIUM_SCATTERING
+                        if (maxComponent(path.medium.sigmaS) > 0.0f) {
+                            const float pdf = channelMean(transmittance, shares);
+                            if (!(pdf > 0.0f)) {
+                                path.active = false;
+                                hit.surface.valid = false;
+                                PRISM_COST_EXTEND_END(costExtend, inMedium);
+                                return hit;
+                            }
+                            path.weight *= transmittance / pdf;
+                            path.throughput *= transmittance / pdf;
+                        } else
+#endif
+                        {
+                            path.weight *= transmittance;
+                            path.throughput *= transmittance;
+                        }
+                    } else if (backend.analyticLightCount() > 0u) {
+                        crossVolumes = true;
+                        const float3 crossed =
+                            crossedLights(path.ray, tEnd, !hit.surface.valid, PRISM_CAMERA_SEGMENT, mis && path.previousNee,
+                                          path.previousPdf, path.previousNeeProbability, path.receiver,
+                                          path.previousPosition, spatial, backend.analyticLightCount(), hit, false);
+                        crossVolumes = false;
+#if PRISM_FEATURE_MEDIUM_GUIDING
+                        PRISM_GATHER(path.weight * crossed *
+                                         (lightMis * contributionWeight(settings.contributions, path.depth)),
+                                     path.backdropWeight * crossed);
+#else
+                        PRISM_GATHER(path.weight * crossed * contributionWeight(settings.contributions, path.depth),
+                                     path.backdropWeight * crossed);
+#endif
+                    }
+                    path.weight *= volumeWeight;
+                    path.throughput *= volumeWeight;
+                    scatterInVolume(flight.t, flight.volume, flight.value);
+                    hit.surface.valid = false;
+                    PRISM_COST_EXTEND_END(costExtend, inMedium);
+                    return hit;
+                }
+                if (inMedium) {
+                    path.weight *= volumeWeight;
+                    path.throughput *= volumeWeight;
+                }
+            }
         }
 #endif
         if (inMedium) {
@@ -2814,7 +3373,7 @@ struct PathTracer {
             // a path lost inside, and this call then decides it. Compiled
             // out, it left a few such paths to be decided otherwise.
             if (!hit.surface.valid) {
-                scatterInMedium(scatterDistance, sigmaT);
+                scatterInMedium(scatterDistance, sigmaT, shares);
                 PRISM_COST_EXTEND_END(costExtend, inMedium);
                 return hit;
             }
@@ -2822,7 +3381,7 @@ struct PathTracer {
             const float3 transmittance = exp(-sigmaT * hit.surface.t);
 #if PRISM_FEATURE_MEDIUM_SCATTERING
             if (maxComponent(path.medium.sigmaS) > 0.0f) {
-                const float pdf = average(transmittance);
+                const float pdf = channelMean(transmittance, shares);
                 if (!(pdf > 0.0f)) {
                     path.active = false;
                     hit.surface.valid = false;
@@ -2849,8 +3408,6 @@ struct PathTracer {
             }
         }
         const bool weighted = mis && path.previousNee;
-        // A camera ray that sees a light visible to the camera covers its pixel.
-        bool sawLight = false;
 #if PRISM_FEATURE_MNEE
         mneeHitWeight = 1.0f;
         const bool hitQuery = mneeOn && path.mneeCount >= 1 && hit.surface.valid;
@@ -2860,19 +3417,40 @@ struct PathTracer {
         const uint crossable = inMedium ? 0u : backend.analyticLightCount();
         float3 crossed = (float3)0.0f;
         if (crossable > 0u || hitQuery) {
+#if PRISM_FEATURE_VOLUMES
+            crossVolumes = volumeSegment || probe; // a probe has no free flight
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+            crossedVisible = false;
+#endif
             crossed = crossedLights(path.ray, hit.surface.valid ? hit.surface.t : path.ray.ray.tfar,
-                                                 !hit.surface.valid, path.depth == 0, weighted, path.previousPdf,
+                                                 !hit.surface.valid, PRISM_CAMERA_SEGMENT, weighted, path.previousPdf,
                                                  path.previousNeeProbability, path.receiver, path.previousPosition,
                                                  spatial, crossable, hit, hitQuery);
+#if PRISM_FEATURE_VOLUMES
+            crossVolumes = false;
+#endif
         }
         if (crossable > 0u) {
 #if PRISM_FEATURE_MEDIUM_GUIDING
-            PRISM_GATHER(path.weight * crossed * (lightMis * contributionWeight(settings.contributions, path.depth)));
+            PRISM_GATHER(path.weight * crossed * (lightMis * contributionWeight(settings.contributions, path.depth)),
+                         path.backdropWeight * crossed);
 #else
-            PRISM_GATHER(path.weight * crossed * contributionWeight(settings.contributions, path.depth));
+            PRISM_GATHER(path.weight * crossed * contributionWeight(settings.contributions, path.depth),
+                         path.backdropWeight * crossed);
 #endif
-            sawLight = path.depth == 0 && maxComponent(crossed) > 0.0f;
+            // A camera ray that sees a light visible to the camera covers its pixel.
+            if (PRISM_CAMERA_SEGMENT && maxComponent(crossed) > 0.0f) path.outcome = kPrimaryAccepted;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+            path.covered = path.covered || crossedVisible;
+#endif
         }
+#if PRISM_FEATURE_VOLUMES
+        if (volumeSegment && !inMedium) {
+            path.weight *= volumeWeight;
+            path.throughput *= volumeWeight;
+        }
+#endif
 #if PRISM_FEATURE_MEDIUM_GUIDING
         if (!hit.surface.valid && probe) { // the environment is the walk's
             path.active = false;
@@ -2882,13 +3460,27 @@ struct PathTracer {
 #endif
         if (!hit.surface.valid) {
             PRISM_COST_START(costEnvironment);
-            if (path.tracking) path.outcome = sawLight ? kPrimaryAccepted : kPrimaryEscaped;
+            if (path.tracking && path.outcome != kPrimaryAccepted) path.outcome = kPrimaryEscaped;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+            if (path.clear) {
+                // The background: no light, but what gets through to it. Only
+                // this ray counts it (LightConnection::background).
+                if (!path.covered) path.background = path.weight;
+                path.active = false;
+                PRISM_COST_EXTEND_END(costExtend, inMedium);
+                return hit;
+            }
+#endif
             const float3 direction = normalize(path.ray.ray.direction);
             // Weighed against next-event estimation: the dome unfiltered, as
             // the light sample sees it (domeFootprint).
             const float angular = weighted ? domeFootprint() : angularRadius(path.ray.footprint);
             float3 li;
+#if PRISM_FEATURE_VOLUMES
+            if (lobes && !PRISM_CAMERA_SEGMENT) {
+#else
             if (lobes && path.depth > 0) {
+#endif
                 const EnvironmentLobes l = backend.environmentLobes(direction, angular);
                 li = l.specular + (l.diffuse - l.specular) * path.previousDiffuse;
             } else {
@@ -2909,7 +3501,8 @@ struct PathTracer {
                                                                  backend.environmentPdf(direction));
 #endif
             }
-            PRISM_GATHER(path.weight * li * (misWeight * contributionWeight(settings.contributions, path.depth)));
+            PRISM_GATHER(path.weight * li * (misWeight * contributionWeight(settings.contributions, path.depth)),
+                         path.backdropWeight * li);
             PRISM_COST_ADD(kCostEnvironment, costEnvironment);
             path.active = false;
         }
@@ -3021,6 +3614,9 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_PASS
         connection.causticLight = false;
 #endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        connection.background = false;
+#endif
         if (!vertex.doNee) return connection;
 #if PRISM_FEATURE_MEDIUM_GUIDING
         if (path.probe) return connection; // next-event estimation is the walk's
@@ -3068,6 +3664,9 @@ struct PathTracer {
             light.distance = infinity();
             light.delta = false;
             light.valid = dome.pdf > 0.0f && isfinite(dome.pdf);
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+            connection.background = path.clear && seesThrough(hit, dome.wi);
+#endif
             if (lobes && light.valid) {
                 const EnvironmentLobes l = backend.environmentLobes(dome.wi, domeFootprint());
                 light.radiance = l.diffuse;
@@ -3131,6 +3730,18 @@ struct PathTracer {
         return connection;
     }
 
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    // Whether direction wi goes on through the surface: the camera then sees
+    // through it, but for diffuse transmission (continuePath). Not through
+    // hair and other curves, whose transmission scatters, and not where wi
+    // crosses the triangle only: a reflection off smooth normals can.
+    bool seesThrough(PRISM_IN(Hit) hit, float3 wi)
+    {
+        return dot(hit.surface.n_g, hit.surface.d) * dot(hit.surface.n_g, wi) > 0.0f &&
+               dot(hit.surface.n, hit.surface.d) * dot(hit.surface.n, wi) > 0.0f && !backend.onCurve(hit);
+    }
+#endif
+
     // Emission at the surface and cutout crossings. False: the bounce ends
     // here (the path crossed a cutout or ended).
     bool arrive(PRISM_IN(Hit) hit, SurfaceVertex vertex, BsdfSample bs)
@@ -3188,7 +3799,8 @@ struct PathTracer {
         }
 #endif
         PRISM_GATHER(path.weight * bs.emission *
-                     (emissionWeight * contributionWeight(settings.contributions, path.depth)));
+                         (emissionWeight * contributionWeight(settings.contributions, path.depth)),
+                     path.backdropWeight * bs.emission);
         if (bs.null_event && !hit.surface.front_face) leaveThroughCutout(hit);
         if (mis && bs.null_event) {
             path.sampler.dimension = vertex.samplerDimension; // the light sample goes unused
@@ -3210,6 +3822,21 @@ struct PathTracer {
         return true;
     }
 
+    // Whether a reflection inside an interior leaves through the triangle: wi
+    // lies between the interpolated and the triangle's surface, where nothing
+    // blocks the shadow ray (grey specks at the edges of subsurface shadows).
+    bool reflectsOut(PRISM_IN(Hit) hit, float3 wi)
+    {
+#if PRISM_NESTED_DIELECTRICS
+        const bool inside = path.mediumCount > 0u;
+#else
+        const bool inside = path.inMedium;
+#endif
+        return inside && !hit.surface.front_face &&
+               dot(hit.surface.n, hit.surface.d) * dot(hit.surface.n, wi) < 0.0f &&
+               dot(hit.surface.n_g, hit.surface.d) * dot(hit.surface.n_g, wi) > 0.0f;
+    }
+
     // Next-event estimation: the light sample weighted against BSDF
     // sampling, if the shadow ray reaches the light.
     void connectLight(PRISM_IN(Hit) hit, LightConnection light, BsdfEvaluation f)
@@ -3218,7 +3845,10 @@ struct PathTracer {
         // Unless its straight shadow ray reaches the light, MNEE may connect it.
         mneeSeed = light.mneeCandidate;
 #endif
-        if (!light.valid) return;
+        if (!light.valid || reflectsOut(hit, light.wi)) return;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        if (light.background) f.value = f.diffuse;
+#endif
 #if PRISM_FEATURE_CAUSTIC_PASS
         // The caustic pass weighs this path between the path tracer's hit and
         // light tracing (causticNeeExcluded).
@@ -3252,24 +3882,57 @@ struct PathTracer {
         // sampling the exact direction of a delta light).
         if (backend.thinTransmissive(hit) && thinWallStraight(hit.surface.d, light.wi)) return;
 #endif
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        float3 clean = contribution;
+        if (!backdropVertex) {
+            clean = path.backdropWeight * light.radiance;
+            if (lobes) clean += path.backdropWeight * light.radianceSpecular;
+        }
+#endif
 #if PRISM_LIGHT_AOVS
-        gatherDirect(contribution * transmittance * contributionWeight(settings.contributions, path.depth + 1),
-                     path.weight * f.diffuse * light.radiance * transmittance * (misWeight / lightPdf) *
-                         contributionWeight(settings.contributions, path.depth + 1));
+        PRISM_GATHER_DIRECT(contribution * transmittance * contributionWeight(settings.contributions, path.depth + 1),
+                            path.weight * f.diffuse * light.radiance * transmittance * (misWeight / lightPdf) *
+                                contributionWeight(settings.contributions, path.depth + 1),
+                            clean);
 #else
-        gatherDirect(contribution * transmittance * contributionWeight(settings.contributions, path.depth + 1),
-                     (float3)0.0f);
+        PRISM_GATHER_DIRECT(contribution * transmittance * contributionWeight(settings.contributions, path.depth + 1),
+                            (float3)0.0f, clean);
 #endif
     }
 
     // Absorption, media, Russian roulette and the next segment.
     void continuePath(PRISM_IN(Hit) hit, SurfaceVertex vertex, MaterialResult material)
     {
-        const BsdfSample bs = material.sample;
+        BsdfSample bs = material.sample;
         if (!bs.scattered) {
             path.active = false;
             return;
         }
+        // It stays inside, mirrored at the triangle: absorbing it darkens coarse glass.
+        const bool mirrored = !bs.transmitted && !bs.null_event && reflectsOut(hit, bs.wi);
+        if (mirrored) {
+            const float3 ng = normalize(hit.surface.n_g);
+            bs.wi = bs.wi - ng * (2.0f * dot(ng, bs.wi));
+        }
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        if (path.clear && !bs.null_event) {
+            // Diffuse transmission shows light, not the background. Where the
+            // BSDF has both kinds in the direction, a draw takes one of them.
+            path.clear = bs.transmitted && seesThrough(hit, bs.wi);
+            const float3 diffuse = material.sampleDiffuse;
+            const float share = (diffuse.x + diffuse.y + diffuse.z) / 3.0f;
+            if (path.clear && share > 0.0f) {
+                if (share < 1.0f && backend.rng.next() >= share) {
+                    bs.color *= ((float3)1.0f - diffuse) / (1.0f - share);
+                    material.sampleDiffuse = (float3)0.0f;
+                } else {
+                    path.clear = false;
+                    bs.color *= diffuse / share;
+                    material.sampleDiffuse = (float3)1.0f;
+                }
+            }
+        }
+#endif
 #if PRISM_FEATURE_MNEE
         if (mneeOn) mneeAdvance(hit, vertex, bs);
 #endif
@@ -3375,7 +4038,8 @@ struct PathTracer {
             if (aovs && path.albedoOpen) path.albedoWeight *= rouletteWeight;
 #endif
         }
-        path.previousNee = vertex.canNee && !bs.delta && !bs.null_event && bs.pdf > 0.0f;
+        // No light sample stands for a mirrored direction.
+        path.previousNee = vertex.canNee && !bs.delta && !bs.null_event && !mirrored && bs.pdf > 0.0f;
         path.previousAllLights = vertex.allLights;
 #if PRISM_FEATURE_SAMPLING_OPTIONS
         path.previousSeparate = vertex.separate;
@@ -3407,11 +4071,210 @@ struct PathTracer {
         path.mediumNee = false;
 #endif
         path.weight *= bs.color * rouletteWeight;
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        if (backdropVertex) {
+            path.backdrop = kBackdropFirst;
+            path.backdropWeight = path.weight;
+        } else if (!bs.null_event) {
+            path.backdrop |= kBackdropNot;
+        }
+#endif
         path.ray = spawnRay(hit.surface, bs.wi, bs.null_event);
         ++path.depth;
         path.nullCrossings = 0;
     }
 
+#if PRISM_FEATURE_SHADOW_CATCHER
+    // -----------------------------------------------------------------------
+    // Shadow catchers (InstanceDesc::shadowCatcher). Where the camera sees
+    // one, directly or through cutouts, it is invisible but for its shadow s:
+    // what lies behind it is multiplied by s, and the coverage is
+    // 1 - s (1 - the coverage behind). s is the luminance of the light the
+    // surface receives on the camera's side, by its cosine, over that of the
+    // light it would receive if only the catchers blocked any, so that a
+    // catcher's own shading and shadows cancel out. To every other ray it is
+    // an ordinary object.
+    // -----------------------------------------------------------------------
+
+    // The draws one light sample is chosen from. A power of two: every group then
+    // takes an equally even part of the sequence, and the corrections of the
+    // levels cancel (catcherShadow).
+    uint catcherDraws()
+    {
+        uint draws = kCatcherDraws;
+        const uint analytic = backend.analyticLightCount();
+        if (analytic > kMaxSpatialLights)
+            while (draws < kCatcherMostDraws && draws * kCatcherLightsPerDraw < analytic) draws *= 2u;
+        return draws;
+    }
+
+    // Light sample `number` of an estimate at a catcher: the luminance it brings
+    // past every object (x) and past the catchers (y). Each light sample is one
+    // of `draws`, chosen by its unshadowed luminance and weighted by their
+    // mean, which leaves little but the visibility to chance.
+    float2 catcherLight(PRISM_IN(Hit) hit, Sampler sampler, uint number, uint draws)
+    {
+        float2 light = float2(0.0f, 0.0f);
+        const float3 n = normalize(hit.surface.n);
+        const float3 side = isZero(hit.surface.n_g) ? n : hit.surface.n_g;
+        uint lights = 1u;
+        for (uint k = 0u; k < lights; ++k) {
+            sampler.index = number;
+            float u = sampler.pointAt(kCatcherChoiceGroup, k).x;
+            float3 received = (float3)0.0f;
+            float3 wi = n;
+            float distance = 0.0f;
+            uint shadowBit = 0u;
+            float chosen = 0.0f; // the chosen draw's luminance
+            float sum = 0.0f;
+            for (uint draw = 0u; draw < draws; ++draw) {
+                path.sampler = sampler;
+                path.sampler.index = number * draws + draw;
+                path.sampler.dimension = 0u;
+                const SurfaceVertex vertex = beginVertex(hit, true);
+                lights = vertex.lights;
+                const LightConnection sampled = vertexLight(hit, vertex, k);
+                if (!sampled.valid || !(sampled.pdf > 0.0f) || !(dot(sampled.wi, side) > 0.0f)) continue;
+                const float3 unshadowed = sampled.radiance * (dot(n, normalize(sampled.wi)) / sampled.pdf);
+                const float luminance = dot(unshadowed, settings.luminance);
+                if (!(luminance > 0.0f) || !isfinite(luminance)) continue;
+                sum += luminance;
+                const float share = luminance / sum;
+                if (u < share) {
+                    u /= share;
+                    received = unshadowed;
+                    wi = sampled.wi;
+                    distance = sampled.distance;
+                    shadowBit = sampled.shadowBit;
+                    chosen = luminance;
+                } else {
+                    u = (u - share) / (1.0f - share);
+                }
+            }
+            if (!(chosen > 0.0f)) continue;
+            received *= sum / (chosen * float(draws));
+            const PathRay ray = spawnShadowRay(hit.surface, wi, distance, false);
+            // The catchers first; the other objects only where light is left.
+            for (uint blockers = kBlockersCatchers; blockers <= kBlockersObjects; ++blockers) {
+                backend.blockers = blockers;
+                received *= visible(ray, shadowBit);
+                const float left = dot(received, settings.luminance);
+                if (!(left > 0.0f)) break;
+                if (blockers == kBlockersCatchers) light.y += left;
+                else light.x += left;
+            }
+            backend.blockers = kBlockersAll;
+        }
+        return light;
+    }
+
+    // The unshadowed share of the light sums `light` (catcherLight). Exactly 1
+    // where nothing blocks: a GPU's quotient of equal numbers may be off by a bit.
+    float catcherRatio(float2 light) { return light.x < light.y ? light.x / light.y : 1.0f; }
+
+    // An estimate of s: the ratio of two integrals, so the ratio of a few
+    // samples' sums is off on average. The mean of the ratios over groups of
+    // kCatcherGroup samples is corrected by a random level's difference
+    // between the ratio over a larger group and the mean of its halves', over
+    // the level's probability: the corrections of all levels add up to the
+    // ratio over the largest group. Single estimates may leave [0, 1].
+    float catcherShadow(PRISM_IN(Hit) hit)
+    {
+        const Sampler sampler = path.sampler;
+        const float u = path.sampler.pointAt(sampler.dimension, kCatcherSalt).x;
+        // A GPU cannot divide a path: with many draws a sample, fewer doublings.
+        const uint draws = catcherDraws();
+        uint levels = kCatcherLevels;
+        while (((2u * kCatcherGroup) << levels) * draws > kCatcherPathDraws) --levels;
+        uint level = 0u;
+        float reached = 1.0f; // the probability of this level or a higher one
+        while (level < levels && u < reached * kCatcherContinue) {
+            reached *= kCatcherContinue;
+            ++level;
+        }
+        const float probability = level < levels ? reached * (1.0f - kCatcherContinue) : reached;
+        const uint halved = kCatcherGroup << level;
+        // The light samples of an estimate are a block of the pixel's one
+        // sequence, so they spread evenly over the lights. The levels share the
+        // sequence: a level's correction only cancels the error of the level
+        // below in this pixel if both average over the same groups.
+        Sampler points = sampler;
+        points.seed = hashUint(hashCombine(sampler.seed, kCatcherSalt));
+        const uint start = sampler.index * 2u * halved;
+        float mean = 0.0f;
+        float2 group = float2(0.0f, 0.0f);
+        float2 first = float2(0.0f, 0.0f);
+        float2 second = float2(0.0f, 0.0f);
+        for (uint i = 0u; i < 2u * halved; ++i) {
+            const float2 light = catcherLight(hit, points, start + i, draws);
+            group = group + light;
+            if (i < halved) first = first + light;
+            else second = second + light;
+            if ((i + 1u) % kCatcherGroup == 0u) {
+                mean += catcherRatio(group);
+                group = float2(0.0f, 0.0f);
+            }
+        }
+        path.sampler = sampler;
+        mean *= float(kCatcherGroup) / float(2u * halved);
+        const float larger = catcherRatio(first + second) - 0.5f * (catcherRatio(first) + catcherRatio(second));
+        return mean + larger / probability;
+    }
+
+    // The camera path meets a catcher: it goes on through it, as through a
+    // cutout. The first one it crosses gives the shadow; to the camera it
+    // stands for a surface that hides those behind it. With a transparent
+    // background also behind glass, whose light samples the catcher blocks:
+    // the path alone finds the light behind it.
+    void crossCatcher(PRISM_IN(Hit) hit, SurfaceVertex vertex)
+    {
+        path.sampler.dimension = vertex.samplerDimension;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        path.previousNee = false;
+#if PRISM_FEATURE_MNEE
+        path.mneeCount = -1;
+#endif
+#endif
+        if (!path.caught) {
+            path.caught = true;
+            path.shadow = catcherShadow(hit);
+            path.shadowFront = path.radiance;
+            path.radiance = (float3)0.0f;
+#if PRISM_LIGHT_AOVS
+            path.aov.emission = (float3)0.0f;
+#endif
+#if PRISM_FEATURE_VOLUMES
+            path.shadowFrontGlow = path.volumeGlow;
+            path.volumeGlow = (float3)0.0f;
+#endif
+        }
+        if (path.nullCrossings >= 64) {
+            path.active = false;
+            return;
+        }
+        path.ray = spawnRay(hit.surface, hit.surface.d, true);
+        ++path.nullCrossings;
+    }
+
+    // Scales the light found behind the first catcher by its shadow.
+    void applyShadow()
+    {
+        if (!path.caught) return;
+        path.radiance = path.shadowFront + path.radiance * path.shadow;
+#if PRISM_LIGHT_AOVS
+        path.aov.diffuse *= path.shadow;
+        path.aov.specular *= path.shadow;
+        path.aov.emission = path.shadowFront + path.aov.emission * path.shadow;
+#endif
+#if PRISM_FEATURE_VOLUMES
+        path.volumeGlow = path.shadowFrontGlow + path.volumeGlow * path.shadow;
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        path.background *= path.shadow;
+#endif
+    }
+
+#endif
     // One bounce at a surface. The material runs once (backend.shade): it
     // samples the BSDF and evaluates it towards the light sample. With
     // next-event estimation over every light it runs again for each further
@@ -3450,12 +4313,17 @@ struct PathTracer {
     void scatterAtSurface(PRISM_IN(Hit) hit)
     {
         PRISM_COST_SURFACE_BEGIN();
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        backdropVertex = (path.backdrop & kBackdropNot) == 0u && backend.neutralBackdrop(hit);
+        // Crossing a cutout or a thin wall after the backdrop leaves it too.
+        if (!backdropVertex && path.backdrop == kBackdropFirst) path.backdrop |= kBackdropNot;
+#endif
 #if PRISM_FEATURE_DISPERSION
         beginDispersion(hit);
 #endif
         const Shading shading = backend.prepare(hit);
         MaterialQuery query;
-        query.xi = path.sampler.next4();
+        query.xi = bsdfPoint(path.sampler.next4());
         // At the depth boundary the competing continuation is truncated too.
         bool canNee = mis && path.depth + 1 < maxDepth && backend.supportsNee(shading);
 #if PRISM_FEATURE_MATCHED_BOUNDARY
@@ -3481,7 +4349,10 @@ struct PathTracer {
         // The first vertex's lobes split diffuse from specular.
         if (aovs && path.aovPrimary) query.lobes = true;
 #endif
-        backend.pathWeight(path.throughput); // texture streaming feedback (GPU)
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        // They also tell diffuse transmission from a view through the surface.
+        if (path.clear) query.lobes = true;
+#endif
         // Initialized although the first call always sets it: undefined, Metal
         // (DXIL via the shader converter) kept the last, evaluate-only call's
         // result whenever a second light was evaluated, ending the path.
@@ -3512,6 +4383,9 @@ struct PathTracer {
             second.distance = infinity();
             second.pdf = 0.0f;
             second.shadowBit = 0u;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+            second.background = false;
+#endif
 #if PRISM_FEATURE_MNEE
             second.mneeCandidate = false;
             second.mneeRecord = 0u;
@@ -3574,6 +4448,17 @@ struct PathTracer {
 #endif
                     material = result;
                     PRISM_COST_SURFACE_SHADED(material.sample.null_event);
+#if PRISM_FEATURE_SHADOW_CATCHER
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+                    const bool seen = path.tracking || path.clear;
+#else
+                    const bool seen = path.tracking;
+#endif
+                    if (seen && !material.sample.null_event && backend.shadowCatcher(hit)) {
+                        crossCatcher(hit, vertex);
+                        return;
+                    }
+#endif
 #if PRISM_LIGHT_AOVS
 #if PRISM_FEATURE_MEDIUM_GUIDING
                     if (aovs && path.albedoOpen && !path.probe) resolveAlbedo(material.sample, hit.surface.n);
@@ -3687,19 +4572,24 @@ struct PathTracer {
         // thread's next work may be no path at all) see no wavelength.
         if (path.dispersionWavelength > 0.0f) backend.setDispersionWavelength(0.0f);
 #endif
+#if PRISM_FEATURE_SHADOW_CATCHER
+        applyShadow();
+#endif
         TraceResult result = {path.radiance, path.outcome};
         return result;
     }
 
     // GenerateCameraRays: jittered sample ray with exact pixel differentials.
+    // The position comes from the pixel filter (kPixelFilter*).
     // With `pixelCenters` the ray goes through the pixel centre; the sampler
     // dimensions are drawn all the same (the lens and everything after stay
     // as they are), and only the lens keeps jittering.
-    PathRay cameraSample(CameraParams camera, uint x, uint y, uint width, uint height, bool pixelCenters)
+    PathRay cameraSample(CameraParams camera, uint x, uint y, uint width, uint height, bool pixelCenters,
+                         uint pixelFilter)
     {
         const float4 u = path.sampler.next4();
-        const float sx = float(x) + (pixelCenters ? 0.5f : u.x);
-        const float sy = float(y) + (pixelCenters ? 0.5f : u.y);
+        const float sx = pixelCenters ? float(x) + 0.5f : pixelSamplePosition(pixelFilter, x, u.x);
+        const float sy = pixelCenters ? float(y) + 0.5f : pixelSamplePosition(pixelFilter, y, u.y);
         float2 lens = 0.0f;
         const bool useLens = hasLens(camera);
         if (useLens) {
@@ -3710,8 +4600,9 @@ struct PathTracer {
         }
         PathRay result;
         result.ray = cameraRay(camera, sx, sy, width, height, useLens, lens);
-        const Ray rx = cameraRay(camera, sx + 1.0f, sy, width, height, useLens, lens);
-        const Ray ry = cameraRay(camera, sx, sy + 1.0f, width, height, useLens, lens);
+        const float2 pixelStep = backend.pixelStep();
+        const Ray rx = cameraRay(camera, sx + pixelStep.x, sy, width, height, useLens, lens);
+        const Ray ry = cameraRay(camera, sx, sy + pixelStep.y, width, height, useLens, lens);
         result.footprint = emptyFootprint();
         result.footprint.dOdx = rx.origin - result.ray.origin;
         result.footprint.dOdy = ry.origin - result.ray.origin;
@@ -3733,10 +4624,15 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_PASS
         if (sampleSettings.causticPaths > 0u) causticView = causticViewOf(camera, width, height);
 #endif
-        const TraceResult traced = trace(cameraSample(camera, x, y, width, height, sampleSettings.pixelCenters),
+        const TraceResult traced = trace(cameraSample(camera, x, y, width, height, sampleSettings.pixelCenters,
+                                                      sampleSettings.pixelFilter),
                                          sampleSettings);
         SampleResult result;
         result.coverage = sampleSettings.transparentEscapes && traced.outcome == kPrimaryEscaped ? 0.0f : 1.0f;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        // The path gathered no light of the background: its colour stands.
+        if (sampleSettings.transparentBackground) result.coverage = 1.0f;
+#endif
         float3 color = result.coverage == 0.0f ? (float3)0.0f : traced.radiance;
         if (sampleSettings.sampleClamp > 0.0f) {
             const float peak = maxComponent(color);
@@ -3764,6 +4660,30 @@ struct PathTracer {
             result.aovs.emission = path.aov.emission * scale;
         }
 #endif
+#if PRISM_FEATURE_VOLUMES
+        if (result.coverage == 0.0f) {
+            // A camera ray that leaves the scene still shows the emission of the volumes it crossed.
+            float scale = sampleSettings.exposureScale;
+            const float peak = maxComponent(path.volumeGlow);
+            if (sampleSettings.sampleClamp > 0.0f && peak > sampleSettings.sampleClamp)
+                scale *= sampleSettings.sampleClamp / peak;
+            result.color = path.volumeGlow * scale;
+#if PRISM_LIGHT_AOVS
+            if (aovs) result.aovs.emission = result.color;
+#endif
+        }
+#endif
+#if PRISM_FEATURE_SHADOW_CATCHER
+        // Without a background behind it, the catcher's shadow is all there is.
+        if (result.coverage == 0.0f) result.coverage = 1.0f - path.shadow;
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        const float3 through = path.background;
+        if (sampleSettings.transparentBackground)
+            result.coverage = 1.0f - (through.x == through.y && through.y == through.z
+                                          ? through.x : dot(through, sampleSettings.luminance));
+        result.through = through;
+#endif
         return result;
     }
 #if PRISM_FEATURE_CAUSTIC_PASS
@@ -3781,7 +4701,8 @@ struct PathTracer {
 
     // The camera's view of a light path's hit (toLight: unit, towards the
     // light's side): whether a camera ray of a pixel traced this round meets
-    // it within the camera's clip range, and that hit as the ray finds it
+    // it within the camera's clip range (with a filter wider than a pixel one
+    // of the pixels whose rays do is picked), and that hit as the ray finds it
     // (causticSeen: its side, normals and footprint as the path tracer shades
     // z). Cutouts and thin walls in front of it are the shadow ray's
     // (visible).
@@ -3797,10 +4718,22 @@ struct PathTracer {
         const float3 lensPoint = float3(causticLens.x * camera.apertureRadius, causticLens.y * camera.apertureRadius, 0.0f);
         const CausticPixel pixel =
             causticProject(causticView, camera, hasLens(camera) ? lensPoint : (float3)0.0f, p, width, height);
-        if (!pixel.valid || !(pixel.sx >= 0.0f) || !(pixel.sy >= 0.0f) || !(pixel.sx < float(width)) ||
-            !(pixel.sy < float(height)))
+        // A position in the pixel the light goes to: the point's own with the
+        // box; the centre of the one picked otherwise, for points just outside
+        // the image too.
+        float px = pixel.sx;
+        float py = pixel.sy;
+        causticPixelWeight = 1.0f;
+        if (settings.pixelFilter == kPixelFilterBlackmanHarris) {
+            const FilteredPixel column = pickFilteredPixel(pixel.sx, backend.rng.next());
+            const FilteredPixel row = pickFilteredPixel(pixel.sy, backend.rng.next());
+            px = column.centre;
+            py = row.centre;
+            causticPixelWeight = column.weight * row.weight;
+        }
+        if (!pixel.valid || !(px >= 0.0f) || !(py >= 0.0f) || !(px < float(width)) || !(py < float(height)))
             return false;
-        const uint index = min(uint(pixel.sy), height - 1u) * width + min(uint(pixel.sx), width - 1u);
+        const uint index = min(uint(py), height - 1u) * width + min(uint(px), width - 1u);
         if (!backend.causticTraced(index)) return false;
         // The camera ray's clip range (cameraRay).
         const float dz = max(1e-8f, -normalize(causticToCamera(causticView, -wE)).z);
@@ -3902,6 +4835,9 @@ struct PathTracer {
         if ((light.info.y & kLightShaped) != 0u) beta *= shapingFactor(light, emission.w);
 #endif
         if (!(maxComponent(beta) > 0.0f)) return;
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+        const float3 emitted = beta;
+#endif
         // N_L P_L: the light paths' density of the path (point lights: the
         // path tracer cannot sample it).
         const float lightDensity = float(settings.causticPaths) * causticLightDensity(light, settings.causticMass);
@@ -3954,7 +4890,7 @@ struct PathTracer {
             const Shading shading = backend.prepare(target);
             MaterialQuery query;
             query.xi = (float4)0.0f;
-            if (!evaluate) query.xi = path.sampler.next4();
+            if (!evaluate) query.xi = bsdfPoint(path.sampler.next4());
             query.lightWi = toLight;
             query.evaluateLight = evaluate;
             query.lightPdf = evaluate;
@@ -4012,7 +4948,12 @@ struct PathTracer {
                 const float3 transmittance = visible(
                     spawnShadowRay(causticSeen.surface, causticToEye, causticDistance - causticNear, false), 0u);
                 if (!(maxComponent(transmittance) > 0.0f)) continue;
-                backend.causticSplat(causticPixel, c * transmittance * settings.exposureScale);
+                c *= transmittance;
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+                backdropVertex = backend.neutralBackdrop(causticSeen);
+                c = neutralBounce(c, emitted * f.value * transmittance);
+#endif
+                backend.causticSplat(causticPixel, c * (settings.exposureScale * causticPixelWeight));
                 continue;
             }
             // The light path goes on through the hit.

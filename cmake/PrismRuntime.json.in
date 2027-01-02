@@ -11,6 +11,7 @@
   "imageDepsRuntime": "@PRISM_IMAGE_DEPS_BIN_JSON@",
   "pythonRoot": "@PRISM_PYTHON_ROOT_JSON@",
   "oidnRuntime": "@PRISM_OIDN_RUNTIME_JSON@",
+  "openvdbRuntime": "@PRISM_OPENVDB_RUNTIME_JSON@",
   "libraryDirs": "@PRISM_LIBRARY_DIRS_JSON@",
   "vkOidnRoot": "@PRISM_VK_OIDN_ROOT_JSON@",
   "pluginPath": "../lib/usd/plugins/prism/resources",

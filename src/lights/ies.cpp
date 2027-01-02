@@ -1,4 +1,5 @@
 #include "ies.h"
+#include "core/utf8_path.h"
 #include "renderer/logger.h"
 
 #include "integrator/cpp/hlsl_math.h"
@@ -241,7 +242,7 @@ IesProfile ParseIesProfile(std::string const& text, std::string const& source)
 
 std::shared_ptr<const IesProfile> LoadIesProfile(std::filesystem::path const& path)
 {
-    const std::string name = path.string();
+    const std::string name = Utf8(path);
     try {
         std::ifstream file(path, std::ios::binary);
         if (!file) throw std::runtime_error("cannot open the file");

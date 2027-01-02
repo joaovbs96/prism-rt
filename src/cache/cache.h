@@ -59,7 +59,7 @@ PRISM_INTERNAL_API bool Enabled();
 // the Hydra render setting prism:device:cacheEnabled.
 PRISM_INTERNAL_API bool EnabledByEnvironment();
 // The platform's cache locations, from an environment lookup (a variable's
-// value, null when unset) and the temporary directory (asked only when the
+// value in UTF-8, null when unset) and the temporary directory (asked only when the
 // environment names no per-user folder), so that tests need not change the
 // process environment. The per-user folder <base>/PrismRT is
 // %LOCALAPPDATA%\PrismRT on Windows, ~/Library/Caches/PrismRT on macOS and

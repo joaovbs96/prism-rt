@@ -18,15 +18,16 @@
     <div class="pr-hero__inner">
       <div class="pr-hero__text">
         <h1><img src="{{ 'assets/prism-logo-white.png' | url }}" width="640" height="141" alt="PrismRT"></h1>
-        <p class="pr-lede">A path tracer for OpenUSD, glTF and OBJ scenes with MaterialX materials, on the CPU and the GPU.</p>
+        <p class="pr-lede">A path tracer for OpenUSD, glTF and OBJ scenes with MaterialX materials, on the CPU and the GPU. Free and open source (Apache 2.0).</p>
         <div class="pr-actions">
-          {{ pr_download_button(('get-started/install/' | url) ~ '#download') | safe }}
+          {{ pr_download_button(('get-started/install/' | url) ~ '#download', ('viewer/' | url) ~ '#get-it') | safe }}
           <a class="pr-btn" href="{{ 'quickstart/' | url }}">Quickstart</a>
           <div class="pr-install">
             <a class="pr-install__text" href="https://pypi.org/project/prismrt/" title="prismrt on PyPI" aria-label="prismrt on PyPI"><code>pip install prismrt</code></a>
             <button type="button" class="pr-install__copy" data-clipboard-text="pip install prismrt" title="Copy" aria-label="Copy the install command"></button>
           </div>
         </div>
+        <p class="pr-hero__new"><a href="{{ 'whats-new/' | url }}">New in 1.1</a>: <a href="{{ 'curves/' | url }}">curves and hair</a>, <a href="{{ 'volumes/' | url }}">volumes</a>, and <a href="{{ 'viewer/' | url }}">PrismRT Viewer</a>, a small window for scenes and materials (preview).</p>
       </div>
       <p class="pr-credit"><strong>{{ home.hero.title }}</strong> <span data-k="Credit">{{ home.hero.credit }}</span> <a class="pr-gallery__open" href="{{ home.hero.src | url }}" data-image=".pr-hero__bg">Full image</a></p>
     </div>
@@ -36,7 +37,7 @@
     <div>
       <h2>Scenes</h2>
       <p class="pr-chips"><span>OpenUSD</span><span>glTF</span><span>OBJ</span></p>
-      <p>USD stages, glTF and OBJ files, and <span class="pr-nowrap">pbrt-v4</span> and Mitsuba 3 scenes through our USD plugins.</p>
+      <p>USD stages with meshes, hair and volumes, glTF and OBJ files, and <span class="pr-nowrap">pbrt-v4</span> and Mitsuba 3 scenes through our USD plugins.</p>
     </div>
     <div>
       <h2>Materials</h2>
@@ -50,8 +51,8 @@
     </div>
     <div>
       <h2>Interfaces</h2>
-      <p class="pr-chips"><span>Hydra</span><span>CLI</span><span>C++</span><span>Python</span></p>
-      <p>One renderer with the same materials and defaults in usdview, on the command line, and from C++ and Python.</p>
+      <p class="pr-chips"><span>Hydra</span><span>Viewer</span><span>CLI</span><span>C++</span><span>Python</span></p>
+      <p>One renderer with the same materials and defaults in usdview, in its own viewer, on the command line, and from C++ and Python.</p>
     </div>
   </section>
 
@@ -85,22 +86,30 @@
   </section>
 
   <section class="pr-section">
-    <h2 class="pr-h2">Four ways to use it</h2>
+    <h2 class="pr-h2">Five ways to use it</h2>
 
     <div class="pr-use">
       <div>
         <h3>Hydra render delegate</h3>
-        <p>hdPrism renders in usdview and in other Hydra applications with a matching OpenUSD. The packages include usdview.</p>
+        <p>hdPrism renders in usdview and in other Hydra applications with a matching OpenUSD. The PrismRT package includes usdview. On Windows, run <code>usdview.bat</code>.</p>
         <p class="pr-more"><a href="{{ 'hydra/' | url }}">Hydra render delegate</a></p>
       </div>
-<pre class="pr-code highlight"><code>{% filter pr_code("text") %}.\usdview.bat scene.usda   # Windows
-./usdview.sh scene.usda    # macOS, Linux{% endfilter %}</code></pre>
+<pre class="pr-code highlight"><code>{% filter pr_code("text") %}./usdview.sh scene.usda{% endfilter %}</code></pre>
+    </div>
+
+    <div class="pr-use">
+      <div>
+        <h3>PrismRT Viewer</h3>
+        <p>A small window for USD scenes and MaterialX materials, as a preview. It is a download of its own.</p>
+        <p class="pr-more"><a href="{{ 'viewer/' | url }}">PrismRT Viewer</a> <a href="{{ 'viewer/' | url }}#get-it">How to start it</a></p>
+      </div>
+      <div class="pr-downloads">{{ pr_viewer_buttons() | safe }}</div>
     </div>
 
     <div class="pr-use">
       <div>
         <h3>Command line</h3>
-        <p>Renders a USD, glTF or OBJ file to an image.</p>
+        <p>Renders a USD, glTF or OBJ file to an image. On Windows, run <code>prism_render.bat</code>.</p>
         <p class="pr-more"><a href="{{ 'cli/' | url }}">Command-line reference</a></p>
       </div>
 <pre class="pr-code highlight"><code>{% filter pr_code("text") %}./prism_render.sh --scene scene.usda --camera /World/Camera \
@@ -144,11 +153,11 @@ scene.commit();{% endfilter %}</code></pre>
         <tbody>
           <tr><th scope="row">Windows x64</th><td>CPU, Vulkan</td><td>Full test suite</td></tr>
           <tr><th scope="row">Linux x86_64</th><td>CPU, Vulkan</td><td>Test suite on both devices</td></tr>
-          <tr><th scope="row">macOS, Apple silicon</th><td>CPU, Metal</td><td>Test suite on the CPU</td></tr>
+          <tr><th scope="row">macOS, Apple silicon</th><td>CPU, Metal</td><td>Test suite on both devices</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="pr-note">Vulkan has been run on NVIDIA GPUs only. Curves and OpenVDB volumes are not implemented. See <a href="{{ 'roadmap/' | url }}">known limitations</a>.</p>
+    <p class="pr-note">Vulkan is tested on NVIDIA GPUs, and on a Radeon RX 9070 XT on Windows. Points are not rendered. See <a href="{{ 'roadmap/' | url }}">known limitations</a>.</p>
   </section>
 
 </div>

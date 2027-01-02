@@ -4,6 +4,7 @@
 #include "vulkan_cost_profile.h"
 
 #include "shared/cost_profile.h"
+#include "shared/gpu_volumes.h"
 
 #include <algorithm>
 #include <cstring>
@@ -30,20 +31,49 @@ VkCommandBuffer VulkanDevice::Impl::beginCommands()
     return commands;
 }
 
+void VulkanDevice::Impl::markLost()
+{
+    if (!lost.exchange(true)) std::cerr << "PrismRT Vulkan: " << vulkan::DeviceLostAdvice() << '\n';
+}
+
+VkResult VulkanDevice::Impl::noteResult(VkResult result)
+{
+    if (result == VK_ERROR_DEVICE_LOST) markLost();
+    return result;
+}
+
+bool VulkanDevice::Impl::unusable(std::string* error) const
+{
+    if (hung.load()) {
+        if (error) *error = vulkan::FenceTimeoutError();
+        return true;
+    }
+    if (lost.load()) {
+        if (error) *error = vulkan::DeviceLostError();
+        return true;
+    }
+    return false;
+}
+
 VkResult VulkanDevice::Impl::waitFence(VkFence fence, bool kernel)
 {
     const bool wasHung = hung.load();
     VkResult result = vkWaitForFences(device, 1, &fence, VK_TRUE, wasHung ? 0 : vulkan::FenceTimeoutNanoseconds());
-    // Test hook: the first kernel wait reports a timeout (after the real
-    // wait, so no work is left running when the process ends).
-    static std::atomic<bool> simulate = [] {
-        const char* value = std::getenv("PRISM_GPU_SIMULATE_TIMEOUT");
-        return value && std::string_view(value) == "1";
-    }();
-    if (kernel && result == VK_SUCCESS && simulate.exchange(false)) result = VK_TIMEOUT;
+    // Test hooks: the n-th kernel wait reports a timeout or a lost device, after
+    // the real wait, so no work is left running when the process ends.
+    auto countOf = [](const char* name) {
+        const char* value = std::getenv(name);
+        return value && *value ? std::max(0, std::atoi(value)) : 0;
+    };
+    static std::atomic<int> simulateTimeout = countOf("PRISM_GPU_SIMULATE_TIMEOUT");
+    static std::atomic<int> simulateLost = countOf("PRISM_GPU_SIMULATE_DEVICE_LOST");
+    if (kernel && result == VK_SUCCESS && simulateTimeout.load() > 0 && simulateTimeout.fetch_sub(1) == 1)
+        result = VK_TIMEOUT;
+    if (kernel && result == VK_SUCCESS && simulateLost.load() > 0 && simulateLost.fetch_sub(1) == 1)
+        result = VK_ERROR_DEVICE_LOST;
     if (result == VK_TIMEOUT && !hung.exchange(true))
         std::cerr << "PrismRT Vulkan: " << vulkan::FenceTimeoutError() << '\n';
-    return result;
+    return noteResult(result);
 }
 
 std::string VulkanDevice::Impl::submissionError(VkResult result)
@@ -55,9 +85,8 @@ std::string VulkanDevice::Impl::submissionError(VkResult result)
 bool VulkanDevice::Impl::submit(VkCommandBuffer commands, std::string* error, bool kernel)
 {
     vkEndCommandBuffer(commands);
-    if (hung.load()) {
+    if (unusable(error)) {
         vkFreeCommandBuffers(device, commandPool, 1, &commands);
-        if (error) *error = vulkan::FenceTimeoutError();
         return false;
     }
     VkSubmitInfo info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -67,7 +96,7 @@ bool VulkanDevice::Impl::submit(VkCommandBuffer commands, std::string* error, bo
     VkResult result;
     {
         std::lock_guard lock(queueMutex);
-        result = vkQueueSubmit(queue, 1, &info, fence);
+        result = noteResult(vkQueueSubmit(queue, 1, &info, fence));
     }
     if (result == VK_SUCCESS) result = waitFence(fence, kernel);
     // A command buffer the GPU may still run stays allocated.
@@ -170,11 +199,13 @@ bool VulkanDevice::Impl::endCostProfile(unsigned width, unsigned height, std::st
     return ok;
 }
 
-bool VulkanDevice::Impl::dispatch(GpuFrame const& work, uint32_t threads, double* gpuSeconds, std::string* error)
+bool VulkanDevice::Impl::dispatch(GpuFrame const& work, uint32_t threads, double* gpuSeconds, std::string* error,
+                                  std::function<bool()> const& stop)
 {
     if (threads == 0) return true;
     // The frame is written from the host: no queued chunk may still read it.
     if (!drainChunks(error)) return false;
+    if (rendersVolumes()) return dispatchVolumes(work, threads, gpuSeconds, error, stop);
     return run(work, threads, nullptr, 0, gpuSeconds, error);
 }
 
@@ -189,7 +220,8 @@ bool VulkanDevice::Impl::beginChunks(size_t entries, std::string* error)
     if (passList.size < bytes) {
         destroyBuffer(passList);
         if (!createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &passList, true)) {
-            if (error) *error = "cannot allocate the pass pixel list";
+            if (error)
+                *error = std::format("out of device memory: cannot allocate the pass pixel list of {} bytes", bytes);
             return false;
         }
     }
@@ -217,8 +249,11 @@ void VulkanDevice::Impl::finishChunk(Chunk& chunk)
     } else {
         uint64_t ticks[2] = {};
         if (vkGetQueryPoolResults(device, timestamps, chunk.query, 2, sizeof(ticks), ticks, sizeof(uint64_t),
-                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
             chunk.seconds = double(ticks[1] - ticks[0]) * timestampPeriod * 1e-9;
+            if (cardClock)
+                cardClock->Record(frame_timeline::Event::Trace, ticks, chunk.submitted, frame_timeline::Now());
+        }
     }
     // The command buffer and fence of a submission the GPU may still run stay.
     if (result != VK_TIMEOUT) {
@@ -227,14 +262,6 @@ void VulkanDevice::Impl::finishChunk(Chunk& chunk)
     }
     chunk.commands = VK_NULL_HANDLE;
     chunk.fence = VK_NULL_HANDLE;
-    if (chunk.readback >= 0) {
-        Streaming& s = streaming;
-        {
-            std::lock_guard lock(s.mutex);
-            s.readbackState[chunk.readback] = chunk.ok ? 2 : 0;
-        }
-        s.changed.notify_all();
-    }
 }
 
 bool VulkanDevice::Impl::drainChunks(std::string* error)
@@ -265,12 +292,10 @@ bool VulkanDevice::Impl::waitChunk(double* gpuSeconds, std::string* error)
 }
 
 bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chunk, size_t offset,
-                             double* gpuSeconds, std::string* error)
+                             double* gpuSeconds, std::string* error, ThreadRange const* range)
 {
-    if (hung.load()) {
-        if (error) *error = vulkan::FenceTimeoutError();
-        return false;
-    }
+    if (unusable(error) || gpu::SimulateSubmissionFailure(error)) return false;
+    if (range) threads = range->end - range->first;
     GpuFrame frame = work;
     // Persistent threads (work.w bit 31): enough threads to fill the GPU take
     // the pixels from the counter in the output buffer's first word.
@@ -288,47 +313,7 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         if (error) *error = std::format("{} GPU threads exceed the device's dispatch limits", threads);
         return false;
     }
-    frame.dispatch = {calls ? grid.x : grid.x * 64u, 0u, 0u, 0u};
-    // Texture streaming: finished images swap in now, and the dispatch
-    // records texture feedback into a free readback (none free: it stays in
-    // the device buffer for the next copy).
-    Streaming& s = streaming;
-    int readback = -1;
-    if (s.active && descriptorSet) {
-        bool swaps;
-        {
-            std::lock_guard lock(s.mutex);
-            swaps = !s.ready.empty() && !s.frozen;
-        }
-        // The descriptors change only with no queued chunk using them.
-        if (swaps && chunk && !drainChunks(error)) return false;
-    }
-    if (s.active) applyStreaming(false);
-    // Feedback is recorded while residency can still change in this
-    // accumulation (PRISM_GPU_STREAMING_FEEDBACK=1: always, for measuring
-    // its cost; 0: only while settling).
-    static const int feedbackMode = [] {
-        const char* value = std::getenv("PRISM_GPU_STREAMING_FEEDBACK");
-        return value && *value ? std::atoi(value) : -1;
-    }();
-    bool feedback = false;
-    if (s.active) {
-        std::lock_guard lock(s.mutex);
-        feedback = s.fullFeedback || feedbackMode == 1 ||
-            (feedbackMode != 0 && !s.frozen);
-    }
-    if (feedback) {
-        std::lock_guard lock(s.mutex);
-        frame.settings.z |= kFrameTextureFeedback;
-        frame.streaming = {s.feedbackImages, StreamingLodMargin(), uint32_t(s.phase++),
-                           s.fullFeedback ? 1u : StreamingFeedbackStride()};
-        for (int k = 0; k < Streaming::kReadbacks && readback < 0; ++k)
-            if (s.readbackState[k] == 0) {
-                readback = k;
-                s.readbackState[k] = 1;
-                s.readbackAccumulation[k] = s.accumulation;
-            }
-    }
+    frame.dispatch = {calls ? grid.x : grid.x * 64u, range ? range->first : 0u, range ? range->end : 0u, 0u};
     const VkPipelineStageFlags shaderStages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
         (rayTracing.pipeline ? VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR : 0);
     if (persistent) renderBuffer(kSlotOutput, 16);
@@ -344,6 +329,15 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         after.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
         vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, shaderStages, 0, 1, &after, 0, nullptr, 0,
+                             nullptr);
+    }
+    if (range) {
+        // The submission's lookups count from zero.
+        vkCmdFillBuffer(commands, volumeBuffer.buffer, kVolumeWordLookups * 4, 4, 0u);
+        VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, shaderStages, 0, 1, &barrier, 0, nullptr, 0,
                              nullptr);
     }
     if (!chunk) {
@@ -367,26 +361,6 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, shaderStages, 0, 1, &after, 0, nullptr, 0,
                              nullptr);
     }
-    bool resetFeedback = false;
-    if (feedback) {
-        std::lock_guard lock(s.mutex);
-        resetFeedback = std::exchange(s.resetFeedback, false);
-    }
-    if (resetFeedback) {
-        // A new view: what earlier dispatches recorded without a readback goes.
-        const VkDeviceSize bytes = VkDeviceSize(s.feedbackImages) * gpu::kFeedbackLevels * 4;
-        VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        before.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        before.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        vkCmdPipelineBarrier(commands, shaderStages, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &before, 0, nullptr, 0,
-                             nullptr);
-        vkCmdFillBuffer(commands, buffers[kSlotTextureFeedback].buffer, 0, bytes, 0u);
-        VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, shaderStages, 0, 1, &barrier, 0, nullptr, 0,
-                             nullptr);
-    }
     const uint32_t query = chunk ? 2 * (1 + chunkQueries++ % kChunkQueryPairs) : 0;
     vkCmdResetQueryPool(commands, timestamps, query, 2);
     vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps, query);
@@ -401,30 +375,22 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         vkCmdDispatch(commands, grid.x, grid.y, 1);
     }
     vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, query + 1);
-    if (readback >= 0) {
-        Buffer const& feedback = buffers[kSlotTextureFeedback];
-        const VkDeviceSize bytes = VkDeviceSize(s.feedbackImages) * gpu::kFeedbackLevels * 4;
+    if (range) {
         VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
         vkCmdPipelineBarrier(commands, shaderStages, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0,
                              nullptr);
-        VkBufferCopy region{0, 0, bytes};
-        vkCmdCopyBuffer(commands, feedback.buffer, s.readback[readback].buffer, 1, &region);
+        const VkBufferCopy region{0, 0, kVolumeHeaderWords * 4};
+        vkCmdCopyBuffer(commands, volumeBuffer.buffer, volumeCounters.buffer, 1, &region);
         VkMemoryBarrier copied{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        copied.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        copied.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &copied, 0,
+        copied.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        copied.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &copied, 0,
                              nullptr, 0, nullptr);
-        vkCmdFillBuffer(commands, feedback.buffer, 0, bytes, 0u);
-        VkMemoryBarrier reset{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        reset.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        reset.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT;
-        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, shaderStages | VK_PIPELINE_STAGE_HOST_BIT, 0, 1,
-                             &reset, 0, nullptr, 0, nullptr);
     }
     if (chunk) {
-        // Queued: finishChunk waits for it and hands over the readback.
+        // Queued: finishChunk waits for it.
         vkEndCommandBuffer(commands);
         VkFence chunkFence = VK_NULL_HANDLE;
         if (!spareFences.empty()) {
@@ -438,44 +404,34 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         VkSubmitInfo info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         info.commandBufferCount = 1;
         info.pCommandBuffers = &commands;
+        if (cardClock) chunk->submitted = frame_timeline::Now();
         VkResult result;
         {
             std::lock_guard lock(queueMutex);
-            result = vkQueueSubmit(queue, 1, &info, chunkFence);
+            result = noteResult(vkQueueSubmit(queue, 1, &info, chunkFence));
         }
         if (result != VK_SUCCESS) {
             vkFreeCommandBuffers(device, commandPool, 1, &commands);
             spareFences.push_back(chunkFence);
-            if (readback >= 0) {
-                {
-                    std::lock_guard lock(s.mutex);
-                    s.readbackState[readback] = 0;
-                }
-                s.changed.notify_all();
-            }
             if (error) *error = submissionError(result);
             return false;
         }
         chunk->commands = commands;
         chunk->fence = chunkFence;
         chunk->query = query;
-        chunk->readback = readback;
         return true;
     }
+    const int64_t submitTime = cardClock ? frame_timeline::Now() : 0;
     const bool submitted = submit(commands, error, true);
-    if (readback >= 0) {
-        {
-            std::lock_guard lock(s.mutex);
-            s.readbackState[readback] = submitted ? 2 : 0;
-        }
-        s.changed.notify_all();
-    }
     if (!submitted) return false;
-    if (gpuSeconds) {
+    if (gpuSeconds || cardClock) {
         uint64_t ticks[2] = {};
         if (vkGetQueryPoolResults(device, timestamps, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
-                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
-            *gpuSeconds += double(ticks[1] - ticks[0]) * timestampPeriod * 1e-9;
+                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+            if (gpuSeconds) *gpuSeconds += double(ticks[1] - ticks[0]) * timestampPeriod * 1e-9;
+            if (cardClock)
+                cardClock->Record(frame_timeline::Event::Trace, ticks, submitTime, frame_timeline::Now());
+        }
     }
     return true;
 }

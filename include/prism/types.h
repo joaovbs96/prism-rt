@@ -122,7 +122,8 @@ struct Shutter {
 // Progress of a commit or a render, passed to a ProgressCallback.
 struct ProgressInfo {
     // "materials", "geometry", "lights", "acceleration" (commit);
-    // "device", "rendering", "denoising", "aovs", "done" (render).
+    // "device" (preparing it: the scene, its shaders), "rendering",
+    // "denoising", "aovs", "done" (render).
     std::string phase;
     std::string detail;
     // Overall progress of the phase in [0, 1].

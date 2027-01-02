@@ -1,6 +1,7 @@
 """Focused tests for the stock-usdview Prism instance-selection shim."""
 
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,10 @@ from unittest import mock
 
 from pxr import Gf, Plug, Sdf, Tf, Usd, UsdGeom, UsdLux, Vt
 from pxr.Usdviewq.qt import QtWidgets
+try:
+    import PyOpenColorIO  # After pxr, so that both use one OpenColorIO library.
+except ImportError:
+    PyOpenColorIO = None
 
 import prismUsdview
 
@@ -102,33 +107,42 @@ class UsdviewSelectionPluginTest(unittest.TestCase):
     def test_startup_color_correction(self):
         start = prismUsdview.startup_color_correction
         ocio = {"OCIO": "ocio://studio-config-latest"}
-        # $OCIO set: openColorIO whatever usdview saved.
-        self.assertEqual(start("sRGB", ocio), "openColorIO")
-        self.assertEqual(start("disabled", ocio), "openColorIO")
-        # No $OCIO: the saved mode, but never openColorIO.
-        self.assertEqual(start("sRGB", {}), "sRGB")
-        self.assertEqual(start("disabled", {}), "disabled")
-        self.assertEqual(start("openColorIO", {}), "sRGB")
-        # Explicit choices (case-insensitive) and keeping the saved mode.
         env = prismUsdview.COLOR_CORRECTION_ENV
+        # Unset (a plain usdview with the extension on its plug-in path):
+        # usdview's saved mode, untouched, whether $OCIO is set or not.
+        for saved in ("sRGB", "disabled", "openColorIO"):
+            self.assertEqual(start(saved, ocio), saved)
+            self.assertEqual(start(saved, {}), saved)
+            self.assertEqual(start(saved, dict(ocio, **{env: "  "})), saved)
+        # The launchers' openColorIO, whatever usdview saved.
+        self.assertEqual(start("sRGB", dict(ocio, **{env: "openColorIO"})), "openColorIO")
+        self.assertEqual(start("disabled", dict(ocio, **{env: "openColorIO"})), "openColorIO")
+        # Without $OCIO a requested or saved openColorIO becomes sRGB.
+        self.assertEqual(start("sRGB", {env: "openColorIO"}), "sRGB")
+        self.assertEqual(start("openColorIO", {env: "saved"}), "sRGB")
+        # Explicit choices (case-insensitive) and keeping the saved mode.
         self.assertEqual(start("openColorIO", dict(ocio, **{env: "srgb"})), "sRGB")
         self.assertEqual(start("sRGB", dict(ocio, **{env: "saved"})), "sRGB")
         self.assertEqual(start("openColorIO", dict(ocio, **{env: "Saved"})), "openColorIO")
-        self.assertEqual(start("sRGB", {env: "openColorIO"}), "sRGB")
-        self.assertEqual(start("sRGB", dict(ocio, **{env: "bogus"})), "openColorIO")
+        # An unknown value keeps the saved mode.
+        self.assertEqual(start("sRGB", dict(ocio, **{env: "bogus"})), "sRGB")
 
     def test_startup_default_dome_light(self):
         start = prismUsdview.startup_default_dome_light
         env = prismUsdview.DEFAULT_DOME_ENV
-        # On whatever usdview saved, unless the variable says otherwise.
-        self.assertTrue(start(False, {}))
+        # Unset or saved: usdview's saved state.
+        self.assertFalse(start(False, {}))
         self.assertTrue(start(True, {}))
-        self.assertTrue(start(False, {env: "on"}))
-        self.assertTrue(start(False, {env: "bogus"}))
-        for off in ("off", "OFF", "0", "false", "no"):
-            self.assertFalse(start(True, {env: off}))
         self.assertFalse(start(False, {env: "saved"}))
         self.assertTrue(start(True, {env: "Saved"}))
+        # The launchers' on, and off.
+        for on in ("on", "ON", "1", "true", "yes"):
+            self.assertTrue(start(False, {env: on}))
+        for off in ("off", "OFF", "0", "false", "no"):
+            self.assertFalse(start(True, {env: off}))
+        # An unknown value keeps the saved state.
+        self.assertFalse(start(False, {env: "bogus"}))
+        self.assertTrue(start(True, {env: "bogus"}))
 
     def test_startup_ocio_view(self):
         view = prismUsdview.startup_ocio_view
@@ -146,13 +160,13 @@ class UsdviewSelectionPluginTest(unittest.TestCase):
             view({"OCIO": "x.ocio", "PRISM_USDVIEW_OCIO_DISPLAY": "P3",
                   "PRISM_USDVIEW_OCIO_VIEW": "Film"}), ("P3", "Film"))
 
-    def test_register_plugins_sets_the_startup_mode(self):
+    def _register_with(self, environ, mode="sRGB", dome=False, view=""):
         class ViewSettings:
-            colorCorrectionMode = "sRGB"
+            colorCorrectionMode = mode
             showHUD = False
-            ocioSettings = type("OCIOSettings", (), {"view": ""})()
+            ocioSettings = type("OCIOSettings", (), {"view": view})()
             ocio = None
-            domeLightEnabled = False
+            domeLightEnabled = dome
 
             def setOcioSettings(self, colorSpace="", display="", view=""):
                 self.ocio = (display, view)
@@ -161,24 +175,130 @@ class UsdviewSelectionPluginTest(unittest.TestCase):
         api = _Api(window, {})
         api.dataModel.viewSettings = ViewSettings()
         container = prismUsdview.PrismContainer()
-        with mock.patch.dict(prismUsdview.os.environ,
-                             {"OCIO": "ocio://studio-config-latest"}):
-            for name in (prismUsdview.COLOR_CORRECTION_ENV, prismUsdview.OCIO_VIEW_ENV,
-                         prismUsdview.OCIO_DISPLAY_ENV):
+        names = (prismUsdview.COLOR_CORRECTION_ENV, prismUsdview.OCIO_VIEW_ENV,
+                 prismUsdview.OCIO_DISPLAY_ENV, prismUsdview.DEFAULT_DOME_ENV, "OCIO")
+        with mock.patch.dict(prismUsdview.os.environ, {}):
+            for name in names:
                 prismUsdview.os.environ.pop(name, None)
+            prismUsdview.os.environ.update(environ)
             container.registerPlugins(_Registry(), api)
         container._bridge._timer.stop()
         container._hud._timer.stop()
-        settings = api.dataModel.viewSettings
+        window.close()
+        return api.dataModel.viewSettings
+
+    def test_register_plugins_sets_the_launcher_startup_mode(self):
+        # What the PrismRT launchers set (run_usdview, the package's usdview).
+        settings = self._register_with({
+            "OCIO": "ocio://studio-config-latest",
+            prismUsdview.COLOR_CORRECTION_ENV: "openColorIO",
+            prismUsdview.DEFAULT_DOME_ENV: "on"})
         self.assertEqual(settings.colorCorrectionMode, "openColorIO")
         # usdview's default dome light starts enabled; the menu entry (the
         # setting) is then the user's for the session.
         self.assertTrue(settings.domeLightEnabled)
         settings.domeLightEnabled = False
         self.assertFalse(settings.domeLightEnabled)
-        # The config's default display and view: nothing is set.
+        # The launchers' view fills an unset view only.
+        settings = self._register_with({
+            "OCIO": "ocio://studio-config-latest",
+            prismUsdview.COLOR_CORRECTION_ENV: "openColorIO",
+            prismUsdview.OCIO_VIEW_ENV: "Un-tone-mapped"})
+        self.assertEqual(settings.ocio, ("sRGB - Display", "Un-tone-mapped"))
+        settings = self._register_with({
+            "OCIO": "ocio://studio-config-latest",
+            prismUsdview.COLOR_CORRECTION_ENV: "openColorIO",
+            prismUsdview.OCIO_VIEW_ENV: "Un-tone-mapped"}, view="Raw")
         self.assertIsNone(settings.ocio)
-        window.close()
+
+    def _start_with_config(self, uri, choice, bindings=True, mode="sRGB"):
+        """The mode and view that a launcher's usdview starts with."""
+        module = mock.Mock(wraps=PyOpenColorIO, ROLE_SCENE_LINEAR="scene_linear") if bindings else None
+        if bindings:
+            module.GetCurrentConfig = lambda: PyOpenColorIO.Config.CreateFromFile(uri)
+        with mock.patch.dict(sys.modules, {"PyOpenColorIO": module}):
+            settings = self._register_with(
+                {"OCIO": uri, prismUsdview.COLOR_CORRECTION_ENV: "openColorIO", **choice}, mode=mode)
+        return settings.colorCorrectionMode, settings.ocio
+
+    @staticmethod
+    def _write_config(folder, name, **views):
+        """A config whose display has these views, each with a colour space of its own."""
+        (folder / "film.spi1d").write_text(
+            "Version 1\nFrom 0.0 1.0\nLength 3\nComponents 1\n{\n0.0\n0.8\n1.0\n}\n", encoding="ascii")
+        path = folder / name
+        path.write_text(
+            "ocio_profile_version: 2\nsearch_path: .\nroles: {default: linear, scene_linear: linear}\n"
+            "displays:\n  Screen:\n" +
+            "".join("    - !<View> {name: %s, colorspace: space_%d}\n" % (view, i) for i, view in enumerate(views)) +
+            "colorspaces:\n  - !<ColorSpace> {name: linear}\n" +
+            "".join("  - !<ColorSpace> {name: space_%d, %s}\n" % (i, space) for i, space in enumerate(views.values())),
+            encoding="ascii")
+        return str(path)
+
+    TABLE = "from_scene_reference: !<FileTransform> {src: film.spi1d, interpolation: linear}"
+    CURVE = "from_scene_reference: !<ExponentTransform> {value: 2.2, direction: inverse}"
+    LOG = "from_scene_reference: !<LogTransform> {base: 10}"
+
+    def test_launcher_start_avoids_views_openusd_cannot_display(self):
+        plain = ("sRGB - Display", "Un-tone-mapped")
+        with tempfile.TemporaryDirectory() as folder:
+            table = self._write_config(Path(folder), "table.ocio", Film=self.TABLE)
+            curve = self._write_config(Path(folder), "curve.ocio", Film=self.CURVE)
+            # The user's config, the variables set beside it, and the mode and view at start.
+            cases = (("ocio://studio-config-latest", {}, "openColorIO", plain),
+                     ("ocio://studio-config-latest", {prismUsdview.OCIO_VIEW_ENV: "default"}, "openColorIO", None),
+                     ("ocio://cg-config-v1.0.0_aces-v1.3_ocio-v2.1", {}, "openColorIO", None),
+                     (table, {}, "sRGB", None),
+                     (curve, {}, "openColorIO", None))
+            for uri, choice, mode, view in cases:
+                for bindings in (True, False) if PyOpenColorIO else (False,):
+                    with self.subTest(config=uri, choice=choice, bindings=bindings):
+                        self.assertEqual(self._start_with_config(uri, choice, bindings), (mode, view))
+
+    def test_saved_mode_stays_when_no_view_can_be_shown(self):
+        saved, studio = {prismUsdview.COLOR_CORRECTION_ENV: "saved"}, "ocio://studio-config-latest"
+        plain = ("sRGB - Display", "Un-tone-mapped")
+        with tempfile.TemporaryDirectory() as folder:
+            table = self._write_config(Path(folder), "table.ocio", Film=self.TABLE)
+            for bindings in (True, False) if PyOpenColorIO else (False,):
+                with self.subTest(bindings=bindings):
+                    with mock.patch.object(Tf, "Warn") as warn:
+                        self.assertEqual(self._start_with_config(table, saved, bindings, "openColorIO"),
+                                         ("openColorIO", None))
+                    warn.assert_called_once()
+                    self.assertIn("may be black", warn.call_args.args[0])
+                    # usdview does not save the view, so that one may change.
+                    self.assertEqual(self._start_with_config(studio, saved, bindings, "openColorIO"), ("openColorIO", plain))
+                    self.assertEqual(self._start_with_config(table, saved, bindings, "disabled"), ("disabled", None))
+
+    @unittest.skipUnless(PyOpenColorIO, "OpenColorIO's Python bindings are missing")
+    def test_replacement_view_is_neither_data_nor_log(self):
+        encoded_log, data = "encoding: log, " + self.LOG, "isdata: true"
+        cases = (({"Flat": encoded_log}, None),
+                 ({"Log": self.LOG}, None),
+                 ({"Values": data}, None),
+                 ({"Missing": self.TABLE.replace("film", "missing")}, None),
+                 ({"Flat": encoded_log, "Values": data, "Plain": self.CURVE}, "Plain"),
+                 ({"Plain": self.CURVE, "Un-tone-mapped": self.CURVE}, "Un-tone-mapped"))
+        with tempfile.TemporaryDirectory() as folder:
+            for i, (others, expected) in enumerate(cases):
+                uri = self._write_config(Path(folder), "case%d.ocio" % i, Film=self.TABLE, **others)
+                with self.subTest(views=list(others)):
+                    self.assertEqual(self._start_with_config(uri, {}),
+                                     ("openColorIO", ("Screen", expected)) if expected else ("sRGB", None))
+
+    def test_register_plugins_keeps_saved_preferences(self):
+        # A plain usdview with the extension on its plug-in path (no launcher
+        # variables), Storm or PrismRT: the saved colour correction mode and
+        # default dome light are left alone, with or without $OCIO.
+        for environ in ({}, {"OCIO": "ocio://studio-config-latest"}):
+            for mode in ("sRGB", "disabled", "openColorIO"):
+                for dome in (False, True):
+                    settings = self._register_with(environ, mode=mode, dome=dome)
+                    self.assertEqual(settings.colorCorrectionMode, mode)
+                    self.assertEqual(settings.domeLightEnabled, dome)
+                    self.assertIsNone(settings.ocio)
 
     def test_container_supports_usdview_ui_configuration(self):
         # PluginContainer's default implementation raises NotImplementedError.
@@ -368,6 +488,11 @@ class _HudView(_FakeStageView):
         return self.converged
 
 
+def _hud_x(view, label):
+    # usdview's top-right group, further left for text too wide for it (the fonts differ).
+    return min(view.width() - 160, view.width() - label.width() - 2)
+
+
 class UsdviewSampleHudTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -533,15 +658,12 @@ class UsdviewSampleHudTest(unittest.TestCase):
         self.assertIsNone(prismUsdview.texture_line({"prismTextureStreaming": False}))
         stats = {"prismPhase": "rendering", "prismTextureStreaming": True,
                  "prismTextureResidentMiB": 411.6, "prismTextureBudgetMiB": 5355.2,
-                 "prismTexturesPending": 12, "prismTexturesBelowRequested": 0}
-        self.assertEqual(prismUsdview.texture_line(stats),
-                         ("Texture: 412 / 5355 MiB, 12 pending", "busy"))
-        settled = dict(stats, prismTexturesPending=0)
-        self.assertEqual(prismUsdview.texture_line(settled), ("Texture: 412 / 5355 MiB", "normal"))
-        limited = dict(settled, prismTexturesBelowRequested=7)
+                 "prismTexturesBelowRequested": 0}
+        self.assertEqual(prismUsdview.texture_line(stats), ("Texture: 412 / 5355 MiB", "normal"))
+        limited = dict(stats, prismTexturesBelowRequested=7)
         self.assertEqual(prismUsdview.texture_line(limited),
                          ("Texture: 412 / 5355 MiB, 7 below requested", "warning"))
-        self.assertEqual(prismUsdview.hud_lines(settled, 9, 64, False),
+        self.assertEqual(prismUsdview.hud_lines(stats, 9, 64, False),
                          [("Texture: 412 / 5355 MiB", "normal"), ("Samples: 9 / 64", "normal"),
                           ("  State: refining", "normal")])
 
@@ -588,7 +710,7 @@ class UsdviewSampleHudTest(unittest.TestCase):
         self.assertEqual([text for text, _ in label.lines()],
                          ["Samples: 512 / 2048", "  State: refining"])
         # Below usdview's Hydra line, aligned with its top-right group.
-        self.assertEqual(label.geometry().x(), view.width() - 160)
+        self.assertEqual(label.geometry().x(), _hud_x(view, label))
         self.assertGreater(label.geometry().y(), 14 + 15)
         self.assertTrue(label.testAttribute(
             prismUsdview._enum(prismUsdview.QtCore.Qt, "WidgetAttribute",
@@ -637,7 +759,7 @@ class UsdviewSampleHudTest(unittest.TestCase):
         label = hud._labels[view]
         view.resize(640, 300)
         hud.eventFilter(view, QtCore_event("Resize"))
-        self.assertEqual(label.geometry().x(), 640 - 160)
+        self.assertEqual(label.geometry().x(), _hud_x(view, label))
         window.close()
 
 
@@ -744,6 +866,71 @@ class UsdviewEnvironmentTest(unittest.TestCase):
         self.assertFalse(stage.GetPrimAtPath("/World/StageDome").IsActive())
         environment.set_environment(stage, self.hdr, replace_stage_domes=False)
         self.assertTrue(stage.GetPrimAtPath("/World/StageDome").IsActive())
+
+    def test_default_dome_is_off_while_the_environment_is_on(self):
+        stage = self._stage("Y")
+        environment = prismUsdview.environment
+        for dome in (True, False):
+            hold = environment.DefaultDomeHold()
+            settings = type("ViewSettings", (), {"domeLightEnabled": dome})()
+            environment.set_environment(stage, self.hdr)
+            hold.update(settings, stage)
+            self.assertFalse(settings.domeLightEnabled)
+            environment.remove_environment(stage)
+            hold.update(settings, stage)
+            self.assertEqual(settings.domeLightEnabled, dome)
+        # Turned on by hand under an environment: it stays on.
+        environment.set_environment(stage, self.hdr)
+        hold.update(settings, stage)
+        settings.domeLightEnabled = True
+        hold.update(settings, stage)
+        self.assertTrue(settings.domeLightEnabled)
+        environment.remove_environment(stage)
+        hold.update(settings, stage)
+        self.assertTrue(settings.domeLightEnabled)
+
+    def test_held_default_dome_is_not_saved(self):
+        from pxr.Usdviewq.settings import Settings, StateSource
+
+        class ViewSettings(StateSource):
+            def __init__(self, parent):
+                super().__init__(parent, "view")
+                self.domeLightEnabled = self.stateProperty("domeLightEnabled", default=False)
+
+            def onSaveState(self, state):
+                state["domeLightEnabled"] = self.domeLightEnabled
+
+        path = os.path.join(self.dir.name, "state.json")
+        preferences = Settings("1", path)
+        settings = ViewSettings(preferences)
+        settings.domeLightEnabled = True
+        stage = self._stage("Y")
+        prismUsdview.environment.set_environment(stage, self.hdr)
+        prismUsdview.environment.DefaultDomeHold().update(settings, stage)
+        self.assertFalse(settings.domeLightEnabled)
+        preferences.save()
+        self.assertTrue(ViewSettings(Settings("1", path)).domeLightEnabled)
+
+    def test_bridge_and_dialog_hold_the_default_dome(self):
+        environment = prismUsdview.environment
+        window = QtWidgets.QWidget()
+        self.addCleanup(window.close)
+        api = _Api(window, {})
+        settings = api.dataModel.viewSettings = type("ViewSettings", (), {"domeLightEnabled": True})()
+        api.stage = self._stage("Y")
+        with mock.patch.object(environment, "default_dome", environment.DefaultDomeHold()):
+            environment.set_environment(api.stage, self.hdr)
+            bridge = prismUsdview._SelectionBridge(api)  # syncs once
+            bridge._timer.stop()
+            self.assertFalse(settings.domeLightEnabled)
+            api.stage = self._stage("Z")  # another stage, without an environment
+            bridge.sync()
+            self.assertTrue(settings.domeLightEnabled)
+            dialog = environment.dialog_class()(api)
+            dialog._select(self.hdr)
+            self.assertFalse(settings.domeLightEnabled)
+            dialog.source.setCurrentIndex(0)  # Off
+            self.assertTrue(settings.domeLightEnabled)
 
     def test_choices_list_usd_default_and_environment_dir_files(self):
         environment = prismUsdview.environment

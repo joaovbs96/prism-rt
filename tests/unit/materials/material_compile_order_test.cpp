@@ -34,17 +34,13 @@
 #include "material/program/program_events.h"
 #include "renderer/renderer_context.h"
 #include "renderer/logger.h"
-
-#ifdef _WIN32
-#include <process.h>
-#else
-#include <unistd.h>
-#endif
+#include "../scoped_cache_dir.h"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -360,6 +356,34 @@ void HeldEarlyTranslation(prism::Renderer const& renderer)
     check(!prism::material::ProgramEvents::AnyListening(), "no listener after the hold and the listener left");
 }
 
+// Holds the first observer call until another one starts (of another class with
+// `otherClass`) or a minute passes, so calls that may overlap do.
+class FirstCallHold {
+public:
+    explicit FirstCallHold(bool otherClass) : m_otherClass(otherClass) {}
+    // Returns the call's start. It is taken under the lock, so that the starts have the order of the calls.
+    Clock::time_point Enter(std::string const& key)
+    {
+        std::unique_lock lock(m_mutex);
+        const Clock::time_point start = Clock::now();
+        m_started.push_back(key);
+        m_changed.notify_all();
+        if (m_started.size() != 1) return start;
+        m_changed.wait_for(lock, std::chrono::seconds(60), [&] {
+            for (size_t i = 1; i < m_started.size(); ++i)
+                if (!m_otherClass || m_started[i] != m_started.front()) return true;
+            return false;
+        });
+        return start;
+    }
+
+private:
+    const bool m_otherClass;
+    std::mutex m_mutex;
+    std::condition_variable m_changed;
+    std::vector<std::string> m_started;
+};
+
 void CommitOrder()
 {
     // Two workers: the default, half the hardware threads, is one on a
@@ -375,15 +399,14 @@ void CommitOrder()
     };
     std::mutex mutex;
     std::vector<Call> calls;
+    FirstCallHold hold(false);
     mdl::SetClassObserver([&](mdl::Context const&, std::string const& key, mi::neuraylib::ITransaction* transaction,
                               mi::neuraylib::ICompiled_material const* material, prism::material::ProgramEvents*) {
         Call call;
-        call.start = Clock::now();
         call.key = key;
         call.open = transaction && transaction->is_open();
         call.parameters = material ? material->get_parameter_count() + 1 : 0;
-        // Long enough that materials compiled one after the other cannot overlap by chance.
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        call.start = hold.Enter(key);
         call.end = Clock::now();
         std::lock_guard lock(mutex);
         calls.push_back(call);
@@ -473,7 +496,7 @@ void CommitOrder()
 // waits for the first's program, and B starts meanwhile instead of waiting
 // for a worker. The observer runs inside the program's generation (the
 // generation waits for it), so a long observer call keeps the first A's
-// program pending.
+// program pending until B starts.
 void WaitingLetsOthersStart()
 {
     prism::RendererOptions options = Options();
@@ -485,12 +508,12 @@ void WaitingLetsOthersStart()
     };
     std::mutex mutex;
     std::vector<Call> calls;
+    FirstCallHold hold(true);
     mdl::SetClassObserver([&](mdl::Context const&, std::string const& key, mi::neuraylib::ITransaction*,
                               mi::neuraylib::ICompiled_material const*, prism::material::ProgramEvents*) {
         Call call;
-        call.start = Clock::now();
         call.key = key;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        call.start = hold.Enter(key);
         call.end = Clock::now();
         std::lock_guard lock(mutex);
         calls.push_back(call);
@@ -651,38 +674,10 @@ void ObserverOutlastsNativeGeneration()
 
 } // namespace
 
-void SetEnv(char const* name, std::string const& value)
-{
-#ifdef _WIN32
-    _putenv_s(name, value.c_str());
-#else
-    setenv(name, value.c_str(), 1);
-#endif
-}
-
-int ProcessId()
-{
-#ifdef _WIN32
-    return _getpid();
-#else
-    return getpid();
-#endif
-}
-
 int main()
 {
     // A cache of its own: the early translations must not come from the disk.
-    const std::filesystem::path cache = std::filesystem::temp_directory_path() /
-                                        ("prism_compile_order_" + std::to_string(ProcessId()));
-    SetEnv("PRISM_CACHE_DIR", cache.string());
-    struct Cleanup {
-        std::filesystem::path path;
-        ~Cleanup()
-        {
-            std::error_code ignored;
-            std::filesystem::remove_all(path, ignored);
-        }
-    } cleanup{cache};
+    const ScopedCacheDir cache("compile-order");
     try {
         ObserverCall();
         const prism::RendererOptions options = Options();

@@ -135,8 +135,7 @@ MeshUvLayout::MeshUvLayout(SceneManager& manager, int placement, PlacementIds id
     : m_manager(manager), m_placement(placement), m_ids(std::move(ids)), m_min(uvMin), m_max(uvMax),
       m_width(width), m_height(height)
 {
-    auto found = manager.geometry.find(placement);
-    Geometry* geometry = found == manager.geometry.end() ? nullptr : found->second;
+    Geometry* geometry = manager.placedGeometry(placement);
     m_mesh = geometry && geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE ? dynamic_cast<Mesh const*>(geometry) : nullptr;
     if (!m_mesh || m_mesh->indices.size() < 3)
         Invalid("the UV layout's instance has no triangle mesh (spheres have no UV layout)");
@@ -155,7 +154,7 @@ MeshUvLayout::MeshUvLayout(SceneManager& manager, int placement, PlacementIds id
             }
         if (!foundSet) Invalid("the UV layout's mesh has no primvar '" + uvSet + "'");
     }
-    m_instanced = manager.intersection_geometry.contains(placement);
+    m_instanced = manager.instanced(placement);
     if (m_instanced)
         if (RTCGeometry embree = rtcGetGeometry(manager.scene, unsigned(placement)))
             rtcGetGeometryTransform(embree, 0.0f, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, m_transform);
@@ -296,8 +295,8 @@ bool MeshUvLayout::surface(SurfacePoint const& point, Surface& out) const
     // in world space as prepareHit turns it.
     const Float3 objectNormal = cross(b - a, c - a);
     Float3 front = objectNormal;
-    if (auto found = m_manager.placement_transforms.find(m_placement); found != m_manager.placement_transforms.end()) {
-        auto const& m = found->second.normal;
+    if (auto const* placed = m_manager.placementTransform(m_placement)) {
+        auto const& m = placed->normal;
         front = Float3(front.x() * m[0] + front.y() * m[3] + front.z() * m[6],
                        front.x() * m[1] + front.y() * m[4] + front.z() * m[7],
                        front.x() * m[2] + front.y() * m[5] + front.z() * m[8]);

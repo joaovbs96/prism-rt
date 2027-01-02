@@ -53,17 +53,32 @@ enum class EntryClass {
     Entry,          // cache content of a pool
 };
 
+// In the name of a published texture's second file, for materials that cut
+// their surface out by its alpha (material/materialx/cutout_textures.h):
+// "<sha1>.cutout.png" beside "<sha1>.png", a hard link where there are any.
+inline constexpr std::string_view kCutoutMark = ".cutout";
+// Whether a published file (its name or path) has that mark.
+PRISM_INTERNAL_API bool IsCutoutFile(std::string_view file);
+// The marked name of a published texture ("<sha1>.png", "<sha1>.<UDIM>.png",
+// with or without folders); empty for other files and marked ones.
+PRISM_INTERNAL_API std::string CutoutFileName(std::string_view name);
+
 struct EntryInfo {
     EntryClass cls = EntryClass::Unknown;
     Pool pool = Pool::Scene;
     bool gpuCopy = false;        // <key>.gpu: evicted first when over budget
     bool pipelineCache = false;  // *.vkpc: removed when its driver tag is stale
     bool fingerprint = false;    // fingerprints/**: aged by its own mtime only
+    bool cutout = false;         // materials/**: a second name (kCutoutMark)
 };
 
 // Classifies `relative`, a path relative to a store's folder (generic or
 // native separators). Pure.
 PRISM_INTERNAL_API EntryInfo Classify(std::filesystem::path const& relative);
+
+// What an entry of `bytes` adds to its pool: nothing for a second name whose
+// content is counted with the first (a hard link).
+PRISM_INTERNAL_API uint64_t CountedBytes(EntryInfo const& info, std::filesystem::path const& file, uint64_t bytes);
 
 // The driver tag in a pipeline cache file name: the Vulkan device's
 // <pipeline cache UUID (32 hex)>-<vendor>-<device>-<driver version> before

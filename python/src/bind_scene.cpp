@@ -30,6 +30,7 @@ void BindDescriptions(nb::module_& m)
         .rw("face_vertex_indices", &MeshDesc::faceVertexIndices)
         .rw("normals", &MeshDesc::normals)
         .en("normals_interpolation", &MeshDesc::normalsInterpolation)
+        .transform("normal_samples", &MeshDesc::normalSamples)
         .rw("uvs", &MeshDesc::uvs)
         .en("uvs_interpolation", &MeshDesc::uvsInterpolation)
         .rw("tangents", &MeshDesc::tangents)
@@ -42,17 +43,37 @@ void BindDescriptions(nb::module_& m)
         .rw("double_sided", &MeshDesc::doubleSided)
         .rw("single_sided_faces", &MeshDesc::singleSidedFaces)
         .rw("instanced", &MeshDesc::instanced)
+        .rw("name", &MeshDesc::name, "Names the mesh in diagnostics (add_mesh sets it).")
         .finish();
     Struct<SpheresDesc>(m, "SpheresDesc", "Analytic spheres in their own space.")
         .transform("centers", &SpheresDesc::centers)
         .rw("radii", &SpheresDesc::radii)
         .finish();
-    Struct<InstanceDesc>(m, "InstanceDesc", "A placement of a mesh or of spheres.")
+    Struct<CurvesDesc>(m, "CurvesDesc", "BasisCurves in their own space, rendered as round tubes.")
+        .en("type", &CurvesDesc::type, "Cubic (the default) or linear.")
+        .en("basis", &CurvesDesc::basis, "Of cubic curves: Bezier (the default), Bspline or CatmullRom.")
+        .en("wrap", &CurvesDesc::wrap, "Nonperiodic (the default), periodic or pinned.")
+        .rw("curve_vertex_counts", &CurvesDesc::curveVertexCounts, "Int32 per curve: its number of vertices.")
+        .rw("curve_indices", &CurvesDesc::curveIndices,
+            "Int32 or UInt32 into the points; empty: the points in order.")
+        .transform("points", &CurvesDesc::points,
+            "3 Float32 or Float64 per point; of several time samples the one nearest to time 0 renders.")
+        .rw("widths", &CurvesDesc::widths, "Float32 diameters; empty: SceneOptions.default_curve_width.")
+        .en("widths_interpolation", &CurvesDesc::widthsInterpolation,
+            "How the widths map to the curves (the default: one per vertex).")
+        .rw("normals", &CurvesDesc::normals,
+            "Ribbon orientation; not supported yet: the curves render as tubes, with a warning.")
+        .rw("primvars", &CurvesDesc::primvars,
+            "Constant, uniform (per curve), varying (per segment end) or vertex values.")
+        .finish();
+    Struct<InstanceDesc>(m, "InstanceDesc", "A placement of a mesh, spheres, curves or a volume.")
         .rw("prototype", &InstanceDesc::prototype)
         .transform("transform", &InstanceDesc::transform, "Local to world (row vectors, translation in row 3).")
         .rw("materials", &InstanceDesc::materials)
         .rw("primvars", &InstanceDesc::primvars)
         .rw("visible", &InstanceDesc::visible)
+        .rw("shadow_catcher", &InstanceDesc::shadowCatcher,
+            "Invisible to the camera but for the shadow on it (docs/shadow_catcher.md).")
         .rw("light_link_categories", &InstanceDesc::lightLinkCategories)
         .rw("shadow_link_categories", &InstanceDesc::shadowLinkCategories)
         .rw("prim_id", &InstanceDesc::primId)
@@ -92,6 +113,29 @@ void BindDescriptions(nb::module_& m)
         .rw("texture_color_space", &LightDesc::textureColorSpace)
         .rw("light_link_category", &LightDesc::lightLinkCategory)
         .rw("shadow_link_category", &LightDesc::shadowLinkCategory)
+        .finish();
+    Struct<VolumeFieldDesc>(m, "VolumeFieldDesc",
+                            "A volume's field: a grid of an OpenVDB file (`file`, `grid_name`, else `grid_index`) or a "
+                            "dense Float32 grid (`dims`, `values`, `index_to_object`).")
+        .rw("name", &VolumeFieldDesc::name, "The field's name; the default volume reads 'density'.")
+        .rw("file", &VolumeFieldDesc::file, "An OpenVDB file (.vdb); empty: the dense grid of dims and values.")
+        .rw("grid_name", &VolumeFieldDesc::gridName, "The grid of the file; empty: grid_index.")
+        .rw("grid_index", &VolumeFieldDesc::gridIndex,
+            "The grid's number in the file; -1: its first float, double or half grid.")
+        .rw("dims", &VolumeFieldDesc::dims, "The dense grid's voxels along x, y and z.")
+        .rw("values", &VolumeFieldDesc::values, "The dense grid's Float32 values, x fastest.")
+        .rw("index_to_object", &VolumeFieldDesc::indexToObject,
+            "Maps voxel (i, j, k) at the point (i, j, k) into the volume's own space.")
+        .finish();
+    Struct<VolumeDesc>(m, "VolumeDesc",
+                       "A heterogeneous volume in its own space (add_instance places it, with a MaterialX "
+                       "volumematerial or without one), else rendered as the default volume of its density field: extinction "
+                       "= density * `extinction` per scene unit, single-scattering `albedo`, Henyey-Greenstein "
+                       "`anisotropy`. Rendered by every device.")
+        .rw("fields", &VolumeDesc::fields)
+        .rw("extinction", &VolumeDesc::extinction)
+        .rw("albedo", &VolumeDesc::albedo)
+        .rw("anisotropy", &VolumeDesc::anisotropy)
         .finish();
     Struct<EnvironmentDesc>(m, "EnvironmentDesc", "A dome, a lat-long image or a constant radiance.")
         .en("kind", &EnvironmentDesc::kind)
@@ -160,8 +204,10 @@ void BindDescriptions(nb::module_& m)
         .rw("subdivision_budget_faces", &SceneOptions::subdivisionBudgetFaces)
         .rw("displacement_level", &SceneOptions::displacementLevel)
         .rw("displacement_max_faces", &SceneOptions::displacementMaxFaces)
-        .rw("shared_tangents", &SceneOptions::sharedTangents)
-        .rw("bvh_quality", &SceneOptions::bvhQuality)
+        .rw("default_curve_width", &SceneOptions::defaultCurveWidth)
+        .enOrNumber("curve_acceleration", &SceneOptions::curveAcceleration)
+        .enOrNumber("shared_tangents", &SceneOptions::sharedTangents)
+        .enOrNumber("bvh_quality", &SceneOptions::bvhQuality)
         .rw("default_dome", &SceneOptions::defaultDome)
         .rw("default_dome_texture", &SceneOptions::defaultDomeTexture)
         .rw("strict", &SceneOptions::strict)
@@ -232,6 +278,10 @@ void BindScene(nb::module_& m)
              nb::call_guard<nb::gil_scoped_release>())
         .def("update_spheres", [](PyScene& s, SpheresId id, SpheresDesc const& d) { s.get().updateSpheres(id, d); },
              "id"_a, "desc"_a, nb::call_guard<nb::gil_scoped_release>())
+        .def("add_curves", [](PyScene& s, CurvesDesc const& d) { return s.get().addCurves(d); }, "desc"_a,
+             nb::call_guard<nb::gil_scoped_release>())
+        .def("update_curves", [](PyScene& s, CurvesId id, CurvesDesc const& d) { s.get().updateCurves(id, d); },
+             "id"_a, "desc"_a, nb::call_guard<nb::gil_scoped_release>())
         .def("add_instance", [](PyScene& s, InstanceDesc const& d) { return s.get().addInstance(d); }, "desc"_a,
              nb::call_guard<nb::gil_scoped_release>())
         .def("update_instance",
@@ -288,6 +338,10 @@ void BindScene(nb::module_& m)
              nb::call_guard<nb::gil_scoped_release>())
         .def("update_light", [](PyScene& s, LightId id, LightDesc const& d) { s.get().updateLight(id, d); }, "id"_a,
              "desc"_a, nb::call_guard<nb::gil_scoped_release>())
+        .def("add_volume", [](PyScene& s, VolumeDesc const& d) { return s.get().addVolume(d); }, "desc"_a,
+             nb::call_guard<nb::gil_scoped_release>())
+        .def("update_volume", [](PyScene& s, VolumeId id, VolumeDesc const& d) { s.get().updateVolume(id, d); },
+             "id"_a, "desc"_a, nb::call_guard<nb::gil_scoped_release>())
         .def("add_environment", [](PyScene& s, EnvironmentDesc const& d) { return s.get().addEnvironment(d); },
              "desc"_a, nb::call_guard<nb::gil_scoped_release>())
         .def("update_environment",
@@ -303,6 +357,8 @@ void BindScene(nb::module_& m)
              nb::call_guard<nb::gil_scoped_release>())
         .def("remove", [](PyScene& s, SpheresId id) { s.get().remove(id); }, "id"_a,
              nb::call_guard<nb::gil_scoped_release>())
+        .def("remove", [](PyScene& s, CurvesId id) { s.get().remove(id); }, "id"_a,
+             nb::call_guard<nb::gil_scoped_release>())
         .def("remove", [](PyScene& s, InstanceId id) { s.get().remove(id); }, "id"_a,
              nb::call_guard<nb::gil_scoped_release>())
         .def("remove", [](PyScene& s, MaterialId id) { s.get().remove(id); }, "id"_a,
@@ -310,6 +366,8 @@ void BindScene(nb::module_& m)
         .def("remove", [](PyScene& s, LightId id) { s.get().remove(id); }, "id"_a,
              nb::call_guard<nb::gil_scoped_release>())
         .def("remove", [](PyScene& s, EnvironmentId id) { s.get().remove(id); }, "id"_a,
+             nb::call_guard<nb::gil_scoped_release>())
+        .def("remove", [](PyScene& s, VolumeId id) { s.get().remove(id); }, "id"_a,
              nb::call_guard<nb::gil_scoped_release>())
         .def("remove", [](PyScene& s, CameraId id) { s.get().remove(id); }, "id"_a,
              nb::call_guard<nb::gil_scoped_release>())

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/utf8_path.h"
+
 #include <mi/mdl_sdk.h>
 #include <string>
 #include <vector>
@@ -12,7 +14,7 @@
     #endif
     #include <windows.h>
     #define DLL_HANDLE HMODULE
-    #define LOAD_LIBRARY(path) LoadLibraryA(path)
+    #define LOAD_LIBRARY(path) LoadLibraryW(prism::Utf8Path(path).c_str())
     #define GET_FUNCTION(handle, name) GetProcAddress(handle, name)
     #define FREE_LIBRARY(handle) FreeLibrary(handle)
     #define GET_ERROR() GetLastError()

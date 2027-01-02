@@ -12,14 +12,18 @@
 namespace prism::obj {
 
 struct LoadResult {
-    MeshId mesh;          // the file's triangles (one vertex per face corner)
+    MeshId mesh;          // the file's triangles, or the first of `meshes`
     InstanceId instance;  // its placement (identity)
     size_t triangles = 0;
     size_t materials = 0;       // MTL materials converted to MaterialX
     size_t failedMaterials = 0; // rendered with the error material
+    // All that the file added: OpenUSD's plugin gives displaced geometry meshes of its own.
+    std::vector<MeshId> meshes;
+    std::vector<InstanceId> instances;
 };
 
-// Adds an OBJ file: one mesh of its triangles, an instance of it, and its
+// Adds an OBJ file, through the loader that docs/gltf.md ("Loaders") names: OpenUSD's plugin
+// or the built-in one. One mesh of its triangles, an instance of it, and its
 // MTL materials (MaterialX open_pbr_surface documents, compiled at commit;
 // faces of materials with MTL disp are displaced at commit with the scene's
 // displacement settings). Throws prism::Error (NotFound, or InvalidArgument

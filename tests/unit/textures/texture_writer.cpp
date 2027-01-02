@@ -1,4 +1,5 @@
-// Prepared-texture writer: its mip chain and file must match OIIO's
+// Prepared-texture writer: its mip chain (down to the first odd size, from
+// which it averages by area instead) and file must match OIIO's
 // make_texture, and a failed write must fail instead of hanging (see
 // src/texture/texture_writer.h).
 
@@ -128,7 +129,12 @@ void compareWithMakeTexture(std::filesystem::path const &dir, int width, int hei
     check(!expected.empty() && expected.size() == actual.size(),
           name + ": level count " + std::to_string(expected.size()) + " vs " + std::to_string(actual.size()));
     check(levels.size() == expected.size(), name + ": built level count");
-    for (size_t l = 0; l < std::min(expected.size(), actual.size()); ++l) {
+    // make_texture takes one bilinear sample per texel below a level of an odd
+    // size (texture_mip_rounding.cpp checks those levels).
+    auto odd = [](int size) { return size > 1 && size % 2 != 0; };
+    size_t shared = 1;
+    while (shared < levels.size() && !odd(levels[shared - 1].width) && !odd(levels[shared - 1].height)) ++shared;
+    for (size_t l = 0; l < std::min({expected.size(), actual.size(), shared}); ++l) {
         check(expected[l].size() == actual[l].size(), name + ": level size " + std::to_string(l));
         if (expected[l].size() != actual[l].size()) continue;
         size_t differ = 0;
@@ -136,6 +142,11 @@ void compareWithMakeTexture(std::filesystem::path const &dir, int width, int hei
             if (std::memcmp(&expected[l][i], &actual[l][i], sizeof(float)) != 0) ++differ;
         check(differ == 0, name + ": level " + std::to_string(l) + " differs in " + std::to_string(differ) + " values");
     }
+    // The file holds every level as built.
+    for (size_t l = 0; l < std::min(levels.size(), actual.size()); ++l)
+        check(actual[l].size() == levels[l].pixels.size() &&
+                  std::memcmp(actual[l].data(), levels[l].pixels.data(), actual[l].size() * sizeof(float)) == 0,
+              name + ": the file's level " + std::to_string(l) + " is not the one built");
     check(a.tile_width == b.tile_width && a.tile_height == b.tile_height, name + ": tile size");
     check(a.alpha_channel == b.alpha_channel, name + ": alpha channel");
     check(a.channelnames == b.channelnames, name + ": channel names");
@@ -145,6 +156,7 @@ void compareWithMakeTexture(std::filesystem::path const &dir, int width, int hei
               "' vs '" + std::string(b.get_string_attribute(attribute)) + "'");
     check(a.get_float_attribute("fovcot") == b.get_float_attribute("fovcot"), name + ": fovcot");
 
+    if (shared < levels.size()) return;
     // The texture system's filtered lookups agree exactly.
     auto system = OIIO::TextureSystem::create(false);
     OIIO::TextureOpt options;
@@ -175,8 +187,8 @@ int main()
     std::filesystem::create_directories(dir);
     setEnv("PRISM_TEST_TEXTURE_WRITE_FAIL_AFTER", nullptr);
 
-    // Even sizes (the 2x2 average), odd and one-texel-wide levels (the
-    // bilinear path), channel counts 1-4, quantized and float data.
+    // Even sizes (the 2x2 average), odd and one-texel-wide levels, channel
+    // counts 1-4, quantized and float data.
     compareWithMakeTexture(dir, 256, 256, 3, true);
     compareWithMakeTexture(dir, 512, 128, 4, false);
     compareWithMakeTexture(dir, 300, 200, 1, true);
@@ -239,7 +251,7 @@ int main()
         check(prism::gpu_texture::Read(path, &read, &payload, &error) && payload == texels &&
                   read.width == 97 && read.height == 33 && read.channels == 3,
               "GPU copy round trip: " + error);
-        check(read.version == 5 && read.frameCount == 1 && read.fileBytes == std::filesystem::file_size(path) &&
+        check(read.version == 7 && read.frameCount == 1 && read.fileBytes == std::filesystem::file_size(path) &&
                   read.fileBytes < sizeof(prism::gpu_texture::Header) + texels.size(),
               "GPU copy is compressed in frames");
         {
@@ -252,6 +264,24 @@ int main()
         check(!prism::gpu_texture::Read(path, &read, &payload, &error), "damaged GPU copy was accepted");
         std::filesystem::resize_file(path, read.fileBytes - 3);
         check(!prism::gpu_texture::Read(path, &read, nullptr, &error), "truncated GPU copy was accepted");
+    }
+
+    // sRGB codes have three or four channels: the devices' sRGB formats decode
+    // the first three, and an alpha is the fourth.
+    for (uint32_t channels : {1u, 2u, 3u, 4u}) {
+        const uint32_t w = 5, h = 4;
+        std::vector<uint8_t> texels(size_t(w) * h * channels, 77);
+        const auto component = prism::gpu_texture::Component::Srgb8;
+        const auto payload = prism::gpu_texture::BuildMipChain(texels.data(), w, h, channels, component);
+        const auto path = dir / ("srgb" + std::to_string(channels) + ".gpu");
+        std::string error;
+        prism::gpu_texture::Header read{};
+        const bool accepted =
+            prism::gpu_texture::Write(path, prism::gpu_texture::MakeHeader(w, h, channels, component, 0, 0.0f, 0),
+                                      payload.data(), &error) &&
+            prism::gpu_texture::Read(path, &read, nullptr, &error);
+        check(accepted == (channels >= 3) && (accepted || error == "GPU texture component"),
+              "sRGB codes of " + std::to_string(channels) + " channels: " + error);
     }
 
     // Compressed frames: a level spans several, ranges decode exactly, a
@@ -339,32 +369,31 @@ int main()
         for (int k = 0; k < 256; ++k) bytes[size_t(k)] = uint8_t(k);
         std::vector<uint8_t> back(256);
         prism::gpu_texture::EncodeExact(Component::Unorm8, through(OIIO::TypeDesc::UINT8, bytes.data(), 256).data(),
-                                        256, back.data());
+                                        256, back.data(), 1);
         check(back == bytes, "8-bit texels convert back exactly");
         std::vector<uint16_t> words257(256);
         for (int k = 0; k < 256; ++k) words257[size_t(k)] = uint16_t(k * 257);
         prism::gpu_texture::EncodeExact(Component::Unorm8,
                                         through(OIIO::TypeDesc::UINT16, words257.data(), 256).data(), 256,
-                                        back.data());
+                                        back.data(), 1);
         check(back == bytes, "8-bit texels stored in 16 bits convert back exactly");
         std::vector<uint16_t> words(65536), wordsBack(65536);
         for (int k = 0; k < 65536; ++k) words[size_t(k)] = uint16_t(k);
         prism::gpu_texture::EncodeExact(Component::Unorm16,
                                         through(OIIO::TypeDesc::UINT16, words.data(), 65536).data(), 65536,
-                                        reinterpret_cast<uint8_t *>(wordsBack.data()));
+                                        reinterpret_cast<uint8_t *>(wordsBack.data()), 1);
         check(wordsBack == words, "16-bit texels convert back exactly");
         const auto halfFloats = through(OIIO::TypeDesc::HALF, words.data(), 65536);
         prism::gpu_texture::EncodeExact(Component::Float16, halfFloats.data(), 65536,
-                                        reinterpret_cast<uint8_t *>(wordsBack.data()));
+                                        reinterpret_cast<uint8_t *>(wordsBack.data()), 1);
         size_t halfMismatches = 0;
         for (size_t k = 0; k < 65536; ++k)
             if (!std::isnan(halfFloats[k]) && wordsBack[k] != words[k]) ++halfMismatches;
         check(halfMismatches == 0, "half texels convert back exactly: " + std::to_string(halfMismatches) + " differ");
     }
 
-    // GPU-ready copies with their mip chain: levels follow vkCmdBlitImage's
-    // linear filter (a 2 x 2 box for even sizes, the center bilinear tap for
-    // odd ones), and a range of levels reads without the others.
+    // GPU-ready copies with their mip chain: a texel is the average of its
+    // area in the level above, and a range of levels reads without the others.
     {
         const uint32_t w = 6, h = 3;
         std::vector<uint8_t> texels(w * h);
@@ -375,9 +404,9 @@ int main()
         check(header.levelCount == 3 && header.levels[1].width == 3 && header.levels[1].height == 1 &&
                   header.levels[2].width == 1 && payload.size() == header.payloadBytes,
               "mip chain level table");
-        // Level 1 texel 0: rows 0..2 into 1 row (center tap: row 1), columns 0 and 1 averaged;
-        // an exact tie (84.5) goes to the even value, so ties do not lift the mean.
-        check(payload[header.levels[1].offset] == uint8_t(std::nearbyint((texels[6] + texels[7]) / 2.0)),
+        // Level 1 texel 0: columns 0 and 1 of rows 0..2, whose average is row 1's (even steps);
+        // 84.5, rounded to the nearest step as in every level this small, a tie to the even one.
+        check(payload[header.levels[1].offset] == 84,
               "mip chain filter: " + std::to_string(payload[header.levels[1].offset]));
         const auto path = dir / "mips.gpu";
         std::string error;

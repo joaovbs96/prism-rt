@@ -71,6 +71,14 @@
    "probe": null,
    "cli_effects": {}
   },
+  "prism:denoise:memoryBudgetMiB": {
+   "type": "int",
+   "default": 1024,
+   "probe": "3",
+   "cli_effects": {
+    "denoiseMemoryBudgetMiB": 3
+   }
+  },
   "prism:denoise:prefilter": {
    "type": "bool",
    "default": true,
@@ -122,6 +130,20 @@
   "prism:device:cacheRecentUseHours": {
    "type": "int",
    "default": -1,
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:device:cpuReservedThreads": {
+   "type": "int",
+   "default": 2,
+   "probe": "3",
+   "cli_effects": {
+    "cpuReservedThreads": 3
+   }
+  },
+  "prism:device:cpuWorkerPriority": {
+   "type": "string",
+   "default": "normal",
    "probe": null,
    "cli_effects": {}
   },
@@ -179,6 +201,14 @@
     "backdropAzimuth": 0.5
    }
   },
+  "prism:geometry:backdropLightBounce": {
+   "type": "string",
+   "default": "color",
+   "probe": "neutral",
+   "cli_effects": {
+    "backdropLightBounce": "neutral"
+   }
+  },
   "prism:geometry:backdropShape": {
    "type": "string",
    "default": "cyclorama",
@@ -201,6 +231,20 @@
    "probe": "low",
    "cli_effects": {
     "bvhQuality": "low"
+   }
+  },
+  "prism:geometry:curveAcceleration": {
+   "type": "string",
+   "default": "balanced",
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:geometry:defaultCurveWidth": {
+   "type": "float",
+   "default": 1,
+   "probe": "0.5",
+   "cli_effects": {
+    "defaultCurveWidth": 0.5
    }
   },
   "prism:geometry:displacementLevel": {
@@ -276,6 +320,30 @@
    "cli_effects": {
     "subdivisionMaxFaces": 3
    }
+  },
+  "prism:hydra:gpuPresentation": {
+   "type": "bool",
+   "default": true,
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:hydra:hostThreadPriority": {
+   "type": "string",
+   "default": "auto",
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:hydra:keepPassScratch": {
+   "type": "bool",
+   "default": true,
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:hydra:nativeTasks": {
+   "type": "bool",
+   "default": false,
+   "probe": null,
+   "cli_effects": {}
   },
   "prism:materials:compileMode": {
    "type": "string",
@@ -361,6 +429,14 @@
     "textureFiltering": "bilinear"
    }
   },
+  "prism:materials:textureSizeLimit": {
+   "type": "int",
+   "default": 0,
+   "probe": "3",
+   "cli_effects": {
+    "textureSizeLimit": 3
+   }
+  },
   "prism:materials:textureStreaming": {
    "type": "bool",
    "default": true,
@@ -382,6 +458,12 @@
    "cli_effects": {
     "untaggedColors": "working"
    }
+  },
+  "prism:materials:viewportTextureSizeLimit": {
+   "type": "int",
+   "default": 0,
+   "probe": null,
+   "cli_effects": {}
   },
   "prism:paths:causticPass": {
    "type": "string",
@@ -429,6 +511,14 @@
    "probe": "3",
    "cli_effects": {
     "maxDepth": 3
+   }
+  },
+  "prism:paths:maxVolumeDepth": {
+   "type": "int",
+   "default": 1024,
+   "probe": "3",
+   "cli_effects": {
+    "maxVolumeDepth": 3
    }
   },
   "prism:paths:mediumGuiding": {
@@ -493,15 +583,45 @@
    "probe": null,
    "cli_effects": {}
   },
+  "prism:preview:enabled": {
+   "type": "bool",
+   "default": true,
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:preview:holdMs": {
+   "type": "int",
+   "default": 0,
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:preview:holdSamples": {
+   "type": "int",
+   "default": 0,
+   "probe": null,
+   "cli_effects": {}
+  },
   "prism:preview:maxDimension": {
    "type": "int",
    "default": 0,
    "probe": null,
    "cli_effects": {}
   },
+  "prism:preview:minScale": {
+   "type": "float",
+   "default": 0.100000001,
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:preview:mode": {
+   "type": "string",
+   "default": "filtered",
+   "probe": null,
+   "cli_effects": {}
+  },
   "prism:preview:refinementDelayMs": {
    "type": "int",
-   "default": 100,
+   "default": 30,
    "probe": null,
    "cli_effects": {}
   },
@@ -549,6 +669,14 @@
    "probe": "true",
    "cli_effects": {
     "pixelCenters": true
+   }
+  },
+  "prism:sampling:pixelFilter": {
+   "type": "string",
+   "default": "blackmanHarris",
+   "probe": "box",
+   "cli_effects": {
+    "pixelFilter": "box"
    }
   },
   "prism:sampling:sampleClamp": {

@@ -1,0 +1,133 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """Textures without connected texture coordinates."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 30
+        float verticalAperture = 10
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (1.5, 0.5, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        color3f inputs:color = (1, 1, 1)
+    }
+
+    # No texture coordinates: the point (0, 0), at the lower left.
+    def Mesh "Usd" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/UsdMaterial>
+    }
+
+    def Material "UsdMaterial"
+    {
+        token outputs:surface.connect = </World/UsdMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/UsdMaterial/Texture.outputs:rgb>
+            float inputs:ior = 1
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @texture_wrap_modes.ppm@
+            token inputs:sourceColorSpace = "raw"
+            token inputs:wrapS = "clamp"
+            token inputs:wrapT = "clamp"
+            float3 outputs:rgb
+        }
+    }
+
+    # Authored ones: a point at the upper right.
+    def Mesh "Authored" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(1, 0, 0), (2, 0, 0), (2, 1, 0), (1, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/AuthoredMaterial>
+    }
+
+    def Material "AuthoredMaterial"
+    {
+        token outputs:surface.connect = </World/AuthoredMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/AuthoredMaterial/Texture.outputs:rgb>
+            float inputs:ior = 1
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @texture_wrap_modes.ppm@
+            token inputs:sourceColorSpace = "raw"
+            float2 inputs:st = (0.75, 0.75)
+            float3 outputs:rgb
+        }
+    }
+
+    # A node of the MaterialX type keeps the default of its definition, the mesh's.
+    def Mesh "MaterialX" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/MaterialXMaterial>
+    }
+
+    def Material "MaterialXMaterial"
+    {
+        token outputs:surface.connect = </World/MaterialXMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/MaterialXMaterial/Texture.outputs:rgb>
+            float inputs:ior = 1
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "ND_UsdUVTexture_23"
+            asset inputs:file = @texture_wrap_modes.ppm@
+            token inputs:sourceColorSpace = "raw"
+            float3 outputs:rgb
+        }
+    }
+}

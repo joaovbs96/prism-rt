@@ -40,8 +40,9 @@ struct HlslCompileStats {
 };
 
 // Compiles `stage` of `source`. The source and the output pass through
-// `workDirectory`. When `cancel` turns true, DXC is stopped (Windows) and
-// the compile fails with an error HlslCancelled recognises; nothing is kept.
+// `workDirectory`. When `cancel` turns true, or a host exits, DXC is stopped
+// (Windows, Linux) and the compile fails with an error HlslCancelled
+// recognises; nothing is kept.
 PRISM_INTERNAL_API bool CompileHlsl(std::string const& source, HlslTarget target, std::filesystem::path const& workDirectory,
                  std::vector<char>* binary, std::string* error, HlslStage const& stage = {},
                  HlslCompileStats* stats = nullptr, std::atomic<bool> const* cancel = nullptr);
@@ -52,6 +53,10 @@ PRISM_INTERNAL_API bool HlslCancelled(std::string const& error);
 // The DXC executable, options and memory limit CompileHlsl uses for `target`
 // and `stage`, for keys of results cached by callers.
 PRISM_INTERNAL_API std::string HlslCompilerSignature(HlslTarget target, HlslStage const& stage = {});
+
+// The key of a shader compiled ahead (shader_pack.h): the text CompileHlsl
+// hands DXC and its options, on any machine. Carriage returns do not count.
+PRISM_INTERNAL_API std::string HlslPackKey(std::string const& source, HlslTarget target, HlslStage const& stage = {});
 
 // Whether a CompileHlsl error means DXC exceeded its memory limit (Windows).
 bool HlslTooLarge(std::string const& error);

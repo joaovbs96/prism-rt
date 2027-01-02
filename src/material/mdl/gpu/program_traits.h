@@ -38,13 +38,16 @@ inline constexpr EntryPoint kEntryPoints[] = {
     {"volume.scattering", "phase_weight01"},
     {"volume.scattering", "phase_weight10"},
     {"volume.scattering", "phase_weight11"},
+    // The hair BSDF (curve hits), when it is not the empty hair_bsdf().
+    {"hair", "hair"},
 };
 inline constexpr size_t kEntryPointCount = std::size(kEntryPoints);
 enum EntryIndex {
     E_INIT, E_BSDF, E_EDF, E_INTENSITY, E_CUTOUT, E_THIN_WALLED,
     E_BACK_BSDF, E_BACK_EDF, E_BACK_INTENSITY,
     E_VOLUME_ABSORPTION, E_VOLUME_SCATTERING, E_VOLUME_ANISOTROPY, E_IOR,
-    E_PHASE_SECOND, E_PHASE_WEIGHT00, E_PHASE_WEIGHT01, E_PHASE_WEIGHT10, E_PHASE_WEIGHT11
+    E_PHASE_SECOND, E_PHASE_WEIGHT00, E_PHASE_WEIGHT01, E_PHASE_WEIGHT10, E_PHASE_WEIGHT11,
+    E_HAIR
 };
 
 // Why a GPU program cannot read a texture of `shape` named `name`. The GPU
@@ -82,6 +85,7 @@ struct ProgramTraits {
     // shader on both sides, DocumentLoader's thin-walled repair): its
     // backface uses the surface's function instead of a second copy.
     bool backfaceScatteringIsSurface = false;
+    bool hair = false;                // a hair BSDF other than hair_bsdf()
 };
 
 ProgramTraits TraitsOf(mi::neuraylib::ICompiled_material const* material);

@@ -19,6 +19,8 @@ using uint = uint32_t;
 #else
 #define PRISM_FORCEINLINE inline __attribute__((always_inline))
 #endif
+// shaders/integrator: a loop the compiler must not unroll (HLSL: [loop]).
+#define PRISM_LOOP
 
 struct float2 {
     float x = 0, y = 0;
@@ -65,6 +67,7 @@ inline float4 operator-(float4 a, float4 b) { return {a.x - b.x, a.y - b.y, a.z 
 inline float4 operator*(float4 a, float4 b) { return {a.x * b.x, a.y * b.y, a.z * b.z, a.w * b.w}; }
 inline float4 operator/(float4 a, float4 b) { return {a.x / b.x, a.y / b.y, a.z / b.z, a.w / b.w}; }
 
+inline float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
 inline float dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 inline float3 cross(float3 a, float3 b)
 {
@@ -86,7 +89,9 @@ using std::acos;
 using std::atan2;
 using std::cos;
 using std::exp;
+using std::exp2;
 using std::log;
+using std::log2;
 using std::floor;
 using std::pow;
 using std::round;

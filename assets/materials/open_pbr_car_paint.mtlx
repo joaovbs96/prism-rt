@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <!-- SPDX-License-Identifier: CC-BY-4.0
-     Copyright 2025-2026 João Vítor Silva
+     Copyright 2026 João Vítor Silva
      Created with AI assistance and reviewed and edited by the author. -->
-<!-- Metallic car paint: an OpenPBR surface with a coloured base, procedural metallic flakes
+<!-- Metallic car paint: an OpenPBR surface with a colored base, procedural metallic flakes
      (random per-cell normals on the base only) and a smooth clear coat. Flake cells are sized
      in object-space units; no textures. -->
 <materialx version="1.39" colorspace="lin_rec709">

@@ -5,6 +5,8 @@
 
 #include "light_table.h"
 
+#include "scene/volume_grid.h"
+
 #include <array>
 #include <tuple>
 
@@ -25,8 +27,11 @@ size_t MaxVaryingEmitterTriangles()
 bool SceneHasEmitters(SceneManager& scene)
 {
     using namespace light_table_detail;
+    if (scene.volumes)
+        for (volume::Placed const& placed : scene.volumes->volumes)
+            if (placed.emission) return true;
     bool varying = false;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         if (!geometry || scene.disabled_placements.contains(id)) continue;
         bool emits = false;
         ForEachPlacementMaterial(scene, id, geometry, [&](Material* material) {
@@ -82,12 +87,12 @@ inline void AddEmitterSpheres(SceneManager& scene, LightTable& table, std::vecto
     constexpr float pi = 3.14159265358979323846f;
     // By the world centre of the placement's first sphere and its sphere count.
     std::vector<std::pair<CanonicalLightKey, int>> keyed;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         if (!geometry || scene.disabled_placements.contains(id) || geometry->type != RTC_GEOMETRY_TYPE_SPHERE_POINT)
             continue;
         if ((excluded && excluded->contains(id)) || moves(id)) continue;
         std::array<float, 12> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
-        if (scene.intersection_geometry.contains(id) && scene.scene)
+        if (scene.instanced(id) && scene.scene)
             if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
                 rtcGetGeometryTransform(embree, 0.0f, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, m.data());
         float const* vertices = geometry->geom && geometry->vertex_count > 0 ? static_cast<float const*>(
@@ -105,11 +110,9 @@ inline void AddEmitterSpheres(SceneManager& scene, LightTable& table, std::vecto
     const size_t first = table.records.size();
     const size_t firstWeight = weights.size();
     for (int id : placements) {
-        Geometry* geometry = scene.geometry.at(id);
-        if (auto placement = scene.placement_transforms.find(id);
-            placement != scene.placement_transforms.end() && placement->second.flipOrientation)
-            continue;
-        const bool instanced = scene.intersection_geometry.contains(id);
+        Geometry* geometry = scene.placedGeometry(id);
+        if (auto const* placed = scene.placementTransform(id); placed && placed->flipOrientation) continue;
+        const bool instanced = scene.instanced(id);
         std::array<float, 12> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
         if (instanced && scene.scene)
             if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
@@ -323,6 +326,57 @@ inline double MeanAreaRatio(SceneManager& scene, prism::motion::Layer const& lay
     return sum / double(samples) / double(recordArea);
 }
 
+// LightTable::backgroundLight. Every light as if aimed at the middle of the box around the
+// glass, and no nearer than half the box's size; without shadows or linking. `power`: each
+// record's, as if it emitted everywhere as in its brightest direction.
+inline float BackgroundLight(SceneManager& scene, LightTable const& table, std::vector<double> const& power,
+                             float sceneRadius)
+{
+    constexpr float pi = 3.14159265358979323846f;
+    Float3 lower(std::numeric_limits<float>::infinity()), upper = -lower;
+    for (auto const& [id, geometry] : scene.placements()) {
+        if (scene.disabled_placements.contains(id) || !scene.transmits(id, geometry)) continue;
+        std::array<float, 12> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        if (scene.instanced(id) && scene.scene)
+            if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
+                rtcGetGeometryTransform(embree, 0.0f, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, m.data());
+        const Float3 a = geometry->getBoundingBoxMin(), b = geometry->getBoundingBoxMax();
+        for (int corner = 0; corner < 8; ++corner) {
+            const Float3 p(corner & 1 ? b.x() : a.x(), corner & 2 ? b.y() : a.y(), corner & 4 ? b.z() : a.z());
+            const Float3 world(m[0] * p.x() + m[1] * p.y() + m[2] * p.z() + m[3],
+                               m[4] * p.x() + m[5] * p.y() + m[6] * p.z() + m[7],
+                               m[8] * p.x() + m[9] * p.y() + m[10] * p.z() + m[11]);
+            lower = lower.min(world);
+            upper = upper.max(world);
+        }
+    }
+    const Float3 center = 0.5f * (lower + upper);
+    const double nearest = 0.5 * double((upper - lower).length());
+    double irradiance = 0.0;
+    for (size_t i = 0; i < table.records.size(); ++i) {
+        LightRecord const& record = table.records[i];
+        Float3 position(record.p0.x, record.p0.y, record.p0.z);
+        double facing = 1.0;
+        if (record.info.x == kLightTriangle) {
+            position = (position + Float3(record.u.x, record.u.y, record.u.z) +
+                        Float3(record.v.x, record.v.y, record.v.z)) / 3.0f;
+            const Float3 to = center - position;
+            const float cosine = to.length() > 0.0f
+                ? dot(Float3(record.n.x, record.n.y, record.n.z), to) / to.length() : 1.0f;
+            facing = record.info.y & kLightTwoSided ? 0.5 * std::abs(cosine) : std::max(0.0f, cosine);
+        }
+        const double distance = std::max(nearest, double((center - position).length()));
+        double share = facing / (pi * distance * distance); // rect, disk and triangle
+        if (record.info.x == kLightSphere || record.info.x == kLightPoint) share *= 0.25;
+        else if (record.info.x == kLightCylinder) share /= pi;
+        else if (record.info.x == kLightDistant) share = 1.0 / (pi * double(sceneRadius) * sceneRadius);
+        irradiance += power[i] * share;
+    }
+    const float dome = scene.environment ? scene.environment->integratedLuminance(scene.color()) : 0.0f;
+    const float light = (std::isfinite(dome) ? dome : 0.0f) / (4.0f * pi) + float(irradiance / pi);
+    return std::isfinite(light) ? light : 0.0f;
+}
+
 // Whether moving lights are left to BSDF sampling (PRISM_MOTION_LIGHTS=bsdf).
 inline bool MovingLightsExcluded()
 {
@@ -331,6 +385,16 @@ inline bool MovingLightsExcluded()
 }
 
 } // namespace light_table_detail
+
+float LightSceneRadius(SceneManager const& scene)
+{
+    if (!scene.scene) return 1.0f;
+    const RTCBounds bounds = scene.sceneBounds();
+    const Float3 extent(bounds.upper_x - bounds.lower_x, bounds.upper_y - bounds.lower_y,
+                        bounds.upper_z - bounds.lower_z);
+    const float r = 0.5f * extent.length();
+    return std::isfinite(r) && r > 0.0f ? r : 1.0f;
+}
 
 LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
                            std::shared_ptr<const prism::motion::Layer> layer)
@@ -349,18 +413,10 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
     // Moving records: (record, entry), and the weight of each record.
     auto moves = [&](int placement) { return layer && layer->find(placement); };
 
-    float sceneRadius = 1.0f;
-    if (scene.scene) {
-        RTCBounds bounds{};
-        rtcGetSceneBounds(scene.scene, &bounds);
-        const Float3 extent(bounds.upper_x - bounds.lower_x, bounds.upper_y - bounds.lower_y,
-                            bounds.upper_z - bounds.lower_z);
-        const float r = 0.5f * extent.length();
-        if (std::isfinite(r) && r > 0.0f) sceneRadius = r;
-    }
+    const float sceneRadius = LightSceneRadius(scene);
 
     table.lobes = EnvironmentHasLobes(scene.environment);
-    std::vector<double> weights;
+    std::vector<double> weights, brightestPower; // the second for BackgroundLight, of the analytic lights
     std::vector<prism::SceneLight const*> shaped; // kLightShaped records, by block
     // UsdLux lights by shape, position and orientation (lights keep their
     // index in scene.lights, which moving lights refer to).
@@ -376,6 +432,9 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
                                finite(light.axisU), finite(light.axisV), CanonicalLightKey::Finite(light.radius), i);
     };
     std::sort(lightOrder.begin(), lightOrder.end(), [&](size_t a, size_t b) { return lightKey(a) < lightKey(b); });
+    std::vector<double> shapingPower(scene.lights.size());
+    tbb::parallel_for(size_t(0), shapingPower.size(),
+                      [&](size_t i) { shapingPower[i] = ShapingPowerFraction(scene.lights[i], scene.color()); });
     for (size_t lightIndex : lightOrder) {
         prism::SceneLight const& light = scene.lights[lightIndex];
         if (!(Luminance(scene.color(), light.radiance) > 0.0f)) continue;
@@ -421,6 +480,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
         }
         if (record.info.x != kLightDistant && record.info.x != kLightPoint && !(light.area > 0.0f)) continue;
         double weight = double(prism::LightPower(light, sceneRadius, scene.color()));
+        double brightest = weight; // the cone and the focus take nothing from it
         // A moving light's selection weight is its power at the frame time:
         // its motion is rigid (MoveAnalyticRecord).
         if (layer && layer->lights.contains(lightIndex)) {
@@ -434,12 +494,19 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
             record.info.y |= kLightShaped;
             record.lobes.z = asfloat(uint32_t(shaped.size()));
             shaped.push_back(&light);
-            weight *= ShapingPowerFraction(light, scene.color());
+            weight *= shapingPower[lightIndex];
+            if (light.shaping.ies) brightest *= SceneLightShaping(light).iesScale;
         }
         table.records.push_back(record);
         weights.push_back(std::max(1e-12, weight));
+        brightestPower.push_back(brightest);
     }
     table.analyticCount = uint32_t(table.records.size());
+    // Every ray tests every analytic light (PathTracer::crossedLights).
+    if (table.analyticCount > kManyAnalyticLights)
+        prism::logging::Current().warnOnce("lights", "manyAnalyticLights", std::format(
+            "the scene has {} lights, counting each instance of a light in a prototype; every ray tests all of them, "
+            "so render time grows with their number", table.analyticCount));
     // Emissive spheres count as analytic lights (spatial selection, every
     // light at the first hit) while there are few; beyond, they follow the
     // analytic lights as their own block, selected by power, so the loops
@@ -453,7 +520,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
     // world position of their first emitting triangle's first vertex and
     // their emitting triangle count).
     std::vector<int> placements;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         if (!geometry || scene.disabled_placements.contains(id)) continue;
         if (excluded && excluded->contains(id)) continue;
         if (geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE) continue;
@@ -475,8 +542,8 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
     };
     std::vector<ConstantTriangle> triangles;
     for (int id : placements) {
-        Geometry* geometry = scene.geometry.at(id);
-        const bool instanced = scene.intersection_geometry.contains(id);
+        Geometry* geometry = scene.placedGeometry(id);
+        const bool instanced = scene.instanced(id);
         std::array<float, 12> transform{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
         if (instanced && scene.scene)
             if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
@@ -487,8 +554,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
                           transform[8] * v[0] + transform[9] * v[1] + transform[10] * v[2] + transform[11]);
         };
         bool flip = false;
-        if (auto placement = scene.placement_transforms.find(id); placement != scene.placement_transforms.end())
-            flip = placement->second.flipOrientation;
+        if (auto const* placed = scene.placementTransform(id)) flip = placed->flipOrientation;
         float const* vertices = geometry->geom ? static_cast<float const*>(
             rtcGetGeometryBufferData(geometry->geom, RTC_BUFFER_TYPE_VERTEX, 0)) : nullptr;
         auto add = [&](unsigned primitive, float const* a, float const* b, float const* c) {
@@ -582,6 +648,11 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
     if (table.emitterSpheres > 0 && table.emitterSpheres <= table.emitterTriangles &&
         table.records[table.analyticCount].info.x == kLightSphere)
         table.emitterTriangles -= table.emitterSpheres; // the spheres' own block after the analytic lights
+    if (scene.transparentBackground()) {
+        std::vector<double> power = weights;
+        std::copy(brightestPower.begin(), brightestPower.end(), power.begin());
+        table.backgroundLight = BackgroundLight(scene, table, power, sceneRadius);
+    }
     if (table.records.empty()) return table;
 
     // The dome competes by its power through a disk of the scene's size.
@@ -611,7 +682,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
         if (moves(int(asuint(record.p0.w)))) continue;  // movingEmitters
         auto& densities = table.varyingEmitters[int(asuint(record.p0.w))];
         if (densities.empty()) {
-            Geometry* geometry = scene.geometry.at(int(asuint(record.p0.w)));
+            Geometry* geometry = scene.placedGeometry(int(asuint(record.p0.w)));
             auto* mesh = dynamic_cast<Mesh*>(geometry);
             densities.assign(mesh ? mesh->indices.size() / 3 : 0, 0.0f);
         }
@@ -652,7 +723,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
             if (moving.placement < 0) continue;
             auto& records = table.movingEmitters[moving.placement];
             if (records.empty()) {
-                auto* mesh = dynamic_cast<Mesh*>(scene.geometry.at(moving.placement));
+                auto* mesh = dynamic_cast<Mesh*>(scene.placedGeometry(moving.placement));
                 records.assign(mesh ? mesh->indices.size() / 3 : 0, ~0u);
             }
             if (moving.primitive < records.size()) records[moving.primitive] = moving.record;

@@ -1,6 +1,8 @@
 #include "usd/material_service/material_service.h"
 #include "material/mdl/context.h"
+#include "material/material_output_values.h"
 #include "material/mdl/mdl_material.h"
+#include "../unit/scoped_cache_dir.h"
 
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/gf/vec4f.h>
@@ -22,6 +24,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 
 PXR_NAMESPACE_USING_DIRECTIVE
@@ -45,6 +48,14 @@ prism::MaterialSettings ServiceMaterials()
 {
     return {prism::color::ColorManagement::Create({}), prism::RendererOptions::FromEnvironment().CacheRoot()};
 }
+
+// A prim that cannot be read.
+class UnreadablePrim final : public HdContainerDataSource {
+public:
+    HD_DECLARE_DATASOURCE(UnreadablePrim);
+    TfTokenVector GetNames() override { return {}; }
+    HdDataSourceBaseHandle Get(TfToken const&) override { throw std::runtime_error("unreadable"); }
+};
 
 HdContainerDataSourceHandle MakeMaterial(bool materialXContext,
                                          const std::string& texturePath,
@@ -182,7 +193,8 @@ int main(int argc, char** argv)
     }
 
     // Concurrent runs (parallel ctest, other checkouts) must not share the
-    // fixed temp texture or the persistent cache they mutate and invalidate.
+    // temp texture or the persistent cache they mutate and invalidate.
+    const ScopedCacheDir cache("hydra-materials");
     const std::string runTag = std::to_string(static_cast<unsigned long>(
 #ifdef _WIN32
         _getpid()
@@ -190,13 +202,6 @@ int main(int argc, char** argv)
         getpid()
 #endif
         ));
-    const std::string testCache = (std::filesystem::temp_directory_path() /
-        ("prism_hydra_materials_test_cache_" + runTag)).string();
-#ifdef _WIN32
-    _putenv_s("PRISM_CACHE_DIR", testCache.c_str());
-#else
-    setenv("PRISM_CACHE_DIR", testCache.c_str(), 1);
-#endif
     const std::filesystem::path texture = std::filesystem::temp_directory_path() /
         ("prism_hydra_material_test_" + runTag + ".ppm");
     {
@@ -241,7 +246,6 @@ int main(int argc, char** argv)
     if (argc > 1 && std::string(argv[1]) == "--cyclic-only") {
         std::error_code ec;
         std::filesystem::remove(texture, ec);
-        std::filesystem::remove_all(testCache, ec);
         std::cout << "Cyclic material network rejected\n";
         return 0;
     }
@@ -258,6 +262,17 @@ int main(int argc, char** argv)
     if (!firstMdl || !firstMdl->is_valid()) {
         std::cerr << "UsdPreviewSurface graph returned an invalid MDL material\n";
         return 8;
+    }
+    {
+        // Material outputs fail alone, and a name that a material lacks has none.
+        const auto values = service.ResolveOutputs({{UnreadablePrim::New(), SdfPath("/Looks/Unreadable")},
+            {nullptr, SdfPath("/Looks/Empty")}, {universal, materialPath}}, {{"diffuseColor", ""}});
+        if (!values[0] || values[0]->infos().front().valid || values[0]->failure(0) != "unreadable" ||
+            !values[1] || values[1]->infos().front().valid || !values[2] || !values[2]->infos().front().valid ||
+            service.ResolveOutputs({{universal, materialPath}}, {{"no_such_input", ""}}).front()) {
+            std::cerr << "A failed material output is not reported on its material alone\n";
+            return 25;
+        }
     }
     if (service.Resolve(universal, materialPath) != first) {
         std::cerr << "Identical material graph did not reuse cached MDL material\n";
@@ -412,7 +427,6 @@ int main(int argc, char** argv)
     std::error_code ec;
     std::filesystem::remove(otherTexture, ec);
     std::filesystem::remove(texture, ec);
-    std::filesystem::remove_all(testCache, ec);
     std::cout << "Hydra material conversion and cache tests passed\n";
     return 0;
 }

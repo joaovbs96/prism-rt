@@ -36,7 +36,7 @@ void listenForEvictions(std::shared_ptr<OIIO::TextureSystem> const &system)
     if (gEvictionListeners.contains(weak)) return;
     gEvictionListeners[weak] = prism::cache::AddEvictionListener([weak](std::filesystem::path const &path) {
         if (!prism::cache::IsPreparedTextureFile(path)) return;
-        if (auto live = weak.lock()) live->invalidate(OIIO::ustring(path.string()), true);
+        if (auto live = weak.lock()) live->invalidate(OIIO::ustring(Utf8(path)), true);
     });
 }
 
@@ -51,7 +51,7 @@ bool TextureService::invalidate(std::filesystem::path const &source,
     const auto canonical=std::filesystem::weakly_canonical(absolute,pathError);
     if (!pathError) absolute=canonical;
     else { pathError.clear(); absolute=absolute.lexically_normal(); }
-    const std::string pathKey = absolute.generic_string();
+    const std::string pathKey = Utf8Generic(absolute);
     const auto root = m_impl->cacheRoot();
     std::shared_ptr<std::mutex> sourceGate;
     {
@@ -132,7 +132,7 @@ bool TextureService::invalidate(std::filesystem::path const &source,
     std::error_code setupError;
     std::filesystem::create_directories(root,setupError);
     if (setupError) {
-        std::cerr << "Texture cache invalidation could not access '" << root
+        std::cerr << "Texture cache invalidation could not access '" << Utf8(root)
                   << "': " << setupError.message() << '\n';
         return false;
     }
@@ -155,7 +155,7 @@ bool TextureService::invalidate(std::filesystem::path const &source,
         for (const char *suffix : {kPreparedSuffix, kGpuSuffix, kGpu16Suffix})
             if (listedElsewhere.contains(key + suffix)) listed = true;
         if (listed) { allRemoved = false; continue; }
-        m_impl->system->invalidate(OIIO::ustring(tx.string()), true);
+        m_impl->system->invalidate(OIIO::ustring(Utf8(tx)), true);
         if (std::filesystem::exists(tx) && !std::filesystem::remove(tx, ec)) allRemoved = false;
         ec.clear();
         for (const char *suffix : {kGpuSuffix, kGpu16Suffix}) {
@@ -168,7 +168,7 @@ bool TextureService::invalidate(std::filesystem::path const &source,
     } catch (const std::exception& error) {
         // The source generation was already advanced above. Cache cleanup is
         // best-effort and must not make a missing source fatal to the renderer.
-        std::cerr << "Texture cache invalidation failed for '" << absolute
+        std::cerr << "Texture cache invalidation failed for '" << Utf8(absolute)
                   << "': " << error.what() << '\n';
         return false;
     }
@@ -180,7 +180,7 @@ void TextureService::diskGrowth(std::filesystem::path const &root, uint64_t adde
     {
         std::lock_guard lock(m_impl->mutex);
         if (underLock) underLock();
-        auto &usage = m_impl->diskUsage[root.generic_string()];
+        auto &usage = m_impl->diskUsage[Utf8Generic(root)];
         usage.bytes += addedBytes;
         usage.added += addedBytes;
     }
@@ -207,7 +207,7 @@ std::filesystem::path TextureService::gpuImage(TextureResource const &resource, 
         std::shared_ptr<std::mutex> gate;
         {
             std::lock_guard lock(m_impl->mutex);
-            auto &slot = m_impl->pending["gpu:" + impl.gpu.generic_string()];
+            auto &slot = m_impl->pending["gpu:" + Utf8Generic(impl.gpu)];
             if (!slot) slot = std::make_shared<std::mutex>();
             gate = slot;
         }
@@ -239,7 +239,7 @@ std::filesystem::path TextureService::gpuImage(TextureResource const &resource, 
                 int(header.channels) == impl.channels) {
                 const std::vector<uint8_t> payload =
                     gpu_texture::BuildMipChain(level0.data(), header.width, header.height, header.channels,
-                                               header.component);
+                                               header.component, header.flags & gpu_texture::kAlphaWeighted);
                 std::vector<uint8_t>().swap(level0);
                 if (!gpu_texture::Write(impl.gpu, header, payload.data(), error, &written)) return {};
                 m_impl->gpuFilesFromPrepared.fetch_add(1, std::memory_order_relaxed);
@@ -267,7 +267,7 @@ std::filesystem::path TextureService::gpuImage(TextureResource const &resource, 
             }
             if (!WriteGpuFile(impl.gpu, decoded, error, &written)) return {};
             if (prism::load_profile::Enabled())
-                prism::load_profile::Mark("texture.gpu_copy", "name=" + impl.source.filename().string() +
+                prism::load_profile::Mark("texture.gpu_copy", "name=" + Utf8(impl.source.filename()) +
                                                                   " from=source why=" + preparedWhy);
         }
         m_impl->gpuFilesWritten.fetch_add(1, std::memory_order_relaxed);
@@ -283,12 +283,14 @@ std::filesystem::path TextureService::gpuImage(TextureResource const &resource, 
 std::filesystem::path TextureService::gpuImage(TextureResource const &resource, int precision,
                                                std::string *error) const
 {
-    std::filesystem::path path = gpuImage(resource, error);
+    // Isolated like a preparation (TextureService::prepare).
+    std::filesystem::path path = tbb::this_task_arena::isolate([&] { return gpuImage(resource, error); });
     if (path.empty() || precision != 16) return path;
     gpu_texture::Header header{};
     if (!gpu_texture::Read(path, &header, nullptr, error)) return {};
-    if (header.component != gpu_texture::Component::Unorm8 || header.levelCount <= 1) return path;
-    std::string name = path.filename().string();
+    const bool srgb = header.component == gpu_texture::Component::Srgb8;
+    if ((!srgb && header.component != gpu_texture::Component::Unorm8) || header.levelCount <= 1) return path;
+    std::string name = Utf8(path.filename());
     name.replace(name.size() - std::string_view(kGpuSuffix).size(), std::string_view::npos, kGpu16Suffix);
     const std::filesystem::path wide = path.parent_path() / name;
     if (gpu_texture::Read(wide, nullptr, nullptr, nullptr)) return wide;
@@ -296,7 +298,7 @@ std::filesystem::path TextureService::gpuImage(TextureResource const &resource, 
         std::shared_ptr<std::mutex> gate;
         {
             std::lock_guard lock(m_impl->mutex);
-            auto &slot = m_impl->pending["gpu:" + wide.generic_string()];
+            auto &slot = m_impl->pending["gpu:" + Utf8Generic(wide)];
             if (!slot) slot = std::make_shared<std::mutex>();
             gate = slot;
         }
@@ -311,12 +313,46 @@ std::filesystem::path TextureService::gpuImage(TextureResource const &resource, 
             return {};
         }
         std::vector<uint16_t> level0(values);
-        for (size_t i = 0; i < values; ++i) level0[i] = uint16_t(payload[first + i] * 257u);
+        const auto component = srgb ? gpu_texture::Component::Float16 : gpu_texture::Component::Unorm16;
+        uint32_t flags = header.flags;
+        float peak = header.peak;
+        if (srgb) {
+            // The decoded colours as half floats: more bits than the codes have
+            // in every level. In chunks, so that no float copy of the whole
+            // image is held; the statistics are those of all its floats.
+            const size_t texels = size_t(header.width) * header.height;
+            constexpr size_t chunk = size_t(1) << 14;
+            std::atomic<bool> quantized{true};
+            std::atomic<float> largest{0.0f};
+            const auto convert = [&](size_t k) {
+                const size_t begin = k * chunk, count = std::min(chunk, texels - begin);
+                std::vector<float> decoded(count * header.channels);
+                gpu_texture::DecodeSrgb8(payload.data() + first + begin * header.channels, count, header.channels,
+                                         decoded.data());
+                gpu_texture::EncodeExact(component, decoded.data(), decoded.size(),
+                                         reinterpret_cast<uint8_t *>(level0.data() + begin * header.channels), header.channels);
+                uint32_t chunkFlags = 0;
+                float chunkPeak = 0.0f;
+                gpu_texture::FloatStatistics(decoded.data(), decoded.size(), &chunkFlags, &chunkPeak);
+                if (!(chunkFlags & gpu_texture::kQuantized8)) quantized.store(false, std::memory_order_relaxed);
+                float seen = largest.load(std::memory_order_relaxed);
+                while (seen < chunkPeak && !largest.compare_exchange_weak(seen, chunkPeak, std::memory_order_relaxed)) {}
+            };
+            tbb::this_task_arena::isolate(
+                [&] { tbb::parallel_for(size_t(0), (texels + chunk - 1) / chunk, convert); });
+            flags = (quantized ? gpu_texture::kQuantized8 : 0u) | (header.flags & gpu_texture::kAlphaWeighted);
+            peak = largest;
+        } else {
+            for (size_t i = 0; i < values; ++i) level0[i] = uint16_t(payload[first + i] * 257u);
+        }
         std::vector<uint8_t>().swap(payload);
-        const gpu_texture::Header wideHeader = gpu_texture::MakeHeader(
-            header.width, header.height, header.channels, gpu_texture::Component::Unorm16, header.flags, header.peak, 0);
-        const std::vector<uint8_t> chain = gpu_texture::BuildMipChain(
-            level0.data(), header.width, header.height, header.channels, gpu_texture::Component::Unorm16);
+        const gpu_texture::Header wideHeader = gpu_texture::MakeHeader(header.width, header.height, header.channels,
+                                                                       component, flags, peak, 0);
+        const std::vector<uint8_t> chain = tbb::this_task_arena::isolate([&] {
+            return gpu_texture::BuildMipChain(level0.data(), header.width, header.height, header.channels,
+                                              component,
+                                              header.flags & gpu_texture::kAlphaWeighted);
+        });
         uint64_t written = 0;
         if (!gpu_texture::Write(wide, wideHeader, chain.data(), error, &written)) return {};
         m_impl->gpuFilesWritten.fetch_add(1, std::memory_order_relaxed);

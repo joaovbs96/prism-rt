@@ -32,6 +32,7 @@ body:
       options:
         - Command line (PrismRT)
         - usdview or another Hydra host (hdPrism)
+        - PrismRT Viewer
         - C++ (prism library)
         - Python (prismrt)
     validations:
@@ -40,7 +41,7 @@ body:
     id: version
     attributes:
       label: PrismRT commit or release
-      placeholder: "The output of PrismRT --version, or a commit hash"
+      placeholder: "The output of PrismRT --version, Copy details of the viewer's About window, or a commit hash"
     validations:
       required: true
   - type: textarea
@@ -50,6 +51,11 @@ body:
       placeholder: "Windows 11, NVIDIA RTX ..., driver ..."
     validations:
       required: true
+  - type: textarea
+    id: self-test
+    attributes:
+      label: Self-test report
+      description: "For a GPU or installation problem, and for results from AMD or Intel GPUs: run `PrismRT --self-test` or `python -m prismrt.self_test` and drag the file here. It removes user and host names and folder paths; read it before you share it."
   - type: textarea
     id: log
     attributes:

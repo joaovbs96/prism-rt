@@ -5,9 +5,10 @@ never to the asset's layers. The dialog (EnvironmentDialog) is the usdview UI.
 
 The environment is a UsdLux.DomeLight at /__PrismEnvironment with
 inputs:texture:file, inputs:texture:format = latlong, inputs:intensity,
-inputs:exposure and one rotate xformOp about the stage's up axis. It is a light
-of the stage, so PrismRT stops using usdview's default dome light while it
-exists; removing it brings the default dome back.
+inputs:exposure and one rotate xformOp about the stage's up axis. usdview's
+default dome light would light the stage as well, so it is turned off while the
+environment exists and the user's state comes back with its removal
+(DefaultDomeHold); the saved preferences keep that state.
 
 A stage that has dome lights of its own would get both lit twice (PrismRT
 combines several domes), so by default applying an environment deactivates those
@@ -148,6 +149,44 @@ def remove_environment(stage):
     return True
 
 
+class DefaultDomeHold:
+    """Keeps usdview's default dome light off while there is an environment."""
+
+    def __init__(self):
+        self._saved = None  # the user's state while the dome is held off
+        self._hooked = []
+
+    def update(self, settings, stage):
+        if environment_prim(stage) is not None:
+            if self._saved is None:  # later, the menu entry is the user's again
+                self._hook(settings)
+                self._saved = bool(settings.domeLightEnabled)
+                if self._saved:
+                    settings.domeLightEnabled = False
+        elif self._saved is not None:
+            if self._saved and not settings.domeLightEnabled:
+                settings.domeLightEnabled = True
+            self._saved = None
+
+    def _hook(self, settings):
+        """usdview saves its view settings on exit (and on request): save the
+        user's state, not the held one."""
+        if settings in self._hooked or not hasattr(settings, "onSaveState"):
+            return
+        self._hooked.append(settings)
+        save = settings.onSaveState
+
+        def on_save_state(state):
+            save(state)
+            if self._saved and not settings.domeLightEnabled:
+                state["domeLightEnabled"] = True
+
+        settings.onSaveState = on_save_state
+
+
+default_dome = DefaultDomeHold()
+
+
 def usd_default_environment():
     """USD's default dome texture (Stinson Beach), found via the hdx plugin."""
     plugin = Plug.Registry().GetPluginWithName("hdx")
@@ -194,7 +233,7 @@ def dialog_class():
             layout = QtWidgets.QFormLayout(self)
 
             self.source = QtWidgets.QComboBox()
-            self.source.addItem("Off (usdview default dome)", None)
+            self.source.addItem("Off", None)
             for label, path in environment_choices():
                 self.source.addItem(label, path)
             self.browse = QtWidgets.QPushButton("Browse...")
@@ -290,7 +329,8 @@ def dialog_class():
                 deactivated = set_environment(
                     stage, path, self.intensity.value(), self.exposure.value(),
                     self.rotation.value(), self.replace.isChecked())
-                text = "Authored in the session layer as %s." % ENVIRONMENT_PATH
+                text = ("Authored in the session layer as %s. usdview's default "
+                        "dome is off meanwhile." % ENVIRONMENT_PATH)
                 if deactivated:
                     text += " Deactivated stage dome light(s): %s." % ", ".join(
                         str(p) for p in deactivated)
@@ -300,7 +340,9 @@ def dialog_class():
                              ", ".join(str(p) for p in domes))
             else:
                 remove_environment(stage)
-                text = "No environment: the stage's lights, or usdview's default dome."
+                text = ("No environment: the stage's lights, and usdview's default "
+                        "dome if it is enabled.")
+            default_dome.update(self._api.dataModel.viewSettings, stage)
             self.note.setText(text)
 
     return EnvironmentDialog

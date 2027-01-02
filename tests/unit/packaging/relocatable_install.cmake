@@ -49,7 +49,8 @@ if(output_prefix STREQUAL configured_prefix)
     message(FATAL_ERROR "OUTPUT must differ from the configured prefix: ${OUTPUT}")
 endif()
 foreach(binary "${BINDIR}/PrismRT" "${LIBDIR}/libprism.so" "${LIBDIR}/libprism_usd.so"
-               "${LIBDIR}/usd/plugins/prism/plugin/hdPrism.so")
+               "${LIBDIR}/usd/plugins/prism/plugin/hdPrism.so"
+               "${LIBDIR}/usd/plugins/prism/plugin/hdPrismImaging.so")
     if(NOT EXISTS "${OUTPUT}/${binary}")
         continue()
     endif()
@@ -74,6 +75,12 @@ foreach(binary "${BINDIR}/PrismRT" "${LIBDIR}/libprism.so" "${LIBDIR}/libprism_u
     endforeach()
     message(STATUS "${binary}: ${runpath}")
 endforeach()
+
+# Houdini's dialogs are installed with the delegate.
+if(EXISTS "${OUTPUT}/${LIBDIR}/usd/plugins/prism/plugin/hdPrism.so" AND NOT EXISTS
+        "${OUTPUT}/${LIBDIR}/usd/plugins/prism/houdini_plugins/soho/parameters/HdPrismRendererPlugin_Global.ds")
+    list(APPEND failures "the Houdini dialogs are not installed")
+endif()
 
 if(failures)
     list(JOIN failures "\n" text)

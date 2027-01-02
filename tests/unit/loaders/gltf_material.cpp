@@ -22,6 +22,9 @@
 //   shows the material the selected variant maps it to, or its own.
 // prism_gltf_material_test --check-error-material <render>: the geometry of a
 //   render whose materials failed shows the magenta error material.
+// prism_gltf_material_test --check-back-emission <render of gltf_double_sided_emission.usda>:
+//   the back of a double-sided emissive gltf_pbr quad emits as its front does,
+//   the back of a single-sided one does not.
 #include "gltf/gltf_material.h"
 #include "material/materialx/mdl_generator.h"
 #include "material/materialx/loader.h"
@@ -257,6 +260,8 @@ void TestFeatures(const std::filesystem::path& dir)
           "transmission, volume and IOR (uniform attenuation colour, tagged with its space: no conversion here)");
     // IOR 1 is an interface between equal media: no reflection, so the base
     // keeps all its albedo (a specular extension states its own strength).
+    // The document leaves specular unwritten: DocumentLoader's
+    // gltf-pbr-unit-ior-specular repair gives it 0 (materialx_loader_repairs).
     {
         auto unitIor = model;
         tinygltf::Material plain;
@@ -265,8 +270,9 @@ void TestFeatures(const std::filesystem::path& dir)
         ior["ior"] = tinygltf::Value(1.0);
         plain.extensions["KHR_materials_ior"] = tinygltf::Value(ior);
         unitIor.materials.push_back(plain);
-        Check(Value(Convert(unitIor, int(unitIor.materials.size()) - 1).shader, "specular", 0.0f),
-              "IOR 1 reflects nothing");
+        auto unit = Convert(unitIor, int(unitIor.materials.size()) - 1);
+        Check(Value(unit.shader, "ior", 1.0f) && !unit.shader->getInput("specular"),
+              "IOR 1 is written as it is, its specular left to the loader's repair");
         unitIor.materials.back().extensions["KHR_materials_specular"] = tinygltf::Value(tinygltf::Value::Object{});
         Check(!Value(Convert(unitIor, int(unitIor.materials.size()) - 1).shader, "specular", 0.0f),
               "IOR 1 with a specular extension keeps the extension's strength");
@@ -943,11 +949,49 @@ int CheckVariants(const std::string& path, const std::string& variant)
     return failures ? 1 : 0;
 }
 
+// tests/hydra/fixtures/gltf_double_sided_emission.usda (the camera sees x in
+// [-2, 2] and y in [-1, 1] of the z = 0 plane): the back of the double-sided
+// emitter (x = 0) emits as its front (x = -1.2) does, within 2%; the back of
+// the single-sided quad of the same material (x = 1.2) does not emit.
+int CheckBackEmission(const std::string& path)
+{
+    OIIO::ImageBuf image(path);
+    if (!image.read(0, 0, true, OIIO::TypeDesc::FLOAT)) {
+        std::cerr << "cannot read " << path << "\n";
+        return 2;
+    }
+    const auto& spec = image.spec();
+    auto mean = [&](double x) {
+        const double half = 0.2; // of the quad's 0.4
+        const int x0 = int(((x - half) / 2.0 * 0.5 + 0.5) * spec.width);
+        const int x1 = int(((x + half) / 2.0 * 0.5 + 0.5) * spec.width);
+        const int y0 = int((0.5 - half * 0.5) * spec.height), y1 = int((0.5 + half * 0.5) * spec.height);
+        double sum = 0.0;
+        int count = 0;
+        float pixel[4]{};
+        for (int py = y0; py < y1; ++py)
+            for (int px = x0; px < x1; ++px) {
+                image.getpixel(px, py, pixel, 4);
+                sum += 0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2];
+                ++count;
+            }
+        return count ? sum / count : 0.0;
+    };
+    const double front = mean(-1.2), back = mean(0.0), single = mean(1.2);
+    std::cout << "luminance: front " << front << ", double-sided back " << back << ", single-sided back " << single
+              << "\n";
+    Check(front > 0.3, "the front face emits");
+    Check(std::abs(back - front) <= 0.02 * front, "the back of the double-sided quad emits as its front (2%)");
+    Check(single < 0.1 * front, "the back of the single-sided quad does not emit");
+    return failures ? 1 : 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--check-back-emission") return CheckBackEmission(argv[2]);
         if (argc == 3 && std::string(argv[1]) == "--check-error-material") return CheckErrorMaterial(argv[2]);
         if (argc == 3 && std::string(argv[1]) == "--check-normal-map") return CheckNormalMap(argv[2]);
         if (argc == 3 && std::string(argv[1]) == "--check-volume") return CheckVolume(argv[2]);

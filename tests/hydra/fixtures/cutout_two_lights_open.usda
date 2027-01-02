@@ -1,0 +1,16 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    subLayers = [
+        @./cutout_two_lights.usda@
+    ]
+)
+
+# cutout_two_lights.usda without the canopy.
+over "World"
+{
+    over "Canopy"
+    {
+        token visibility = "invisible"
+    }
+}

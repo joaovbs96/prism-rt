@@ -28,10 +28,14 @@ inline void AddEnvironmentOutlook(SceneOutlook& outlook, EnvironmentDesc const& 
 inline void AddLightOutlook(SceneOutlook& outlook, LightDesc const& light)
 {
     outlook.analyticLights = true;
+    Color3 const& color = light.color;
+    if (light.intensity > 0.0f && (color.x() > 0.0f || color.y() > 0.0f || color.z() > 0.0f)) ++outlook.litLights;
     outlook.lightLobes |= light.diffuse != 1.0f || light.specular != 1.0f;
     outlook.shapedLights |= light.shaping.active && light.shape != LightDesc::Shape::Distant;
     const bool textured = light.shape == LightDesc::Shape::Rect && !light.texture.empty();
     outlook.texturedLights |= textured;
+    outlook.areaLights |= !textured && (light.shape == LightDesc::Shape::Rect || light.shape == LightDesc::Shape::Disk ||
+                                        (light.shape == LightDesc::Shape::Sphere && !light.treatAsPoint));
     outlook.textures |= textured;
     outlook.lightLinking |= !light.lightLinkCategory.empty() || !light.shadowLinkCategory.empty();
     outlook.shadowLinks |= !light.shadowLinkCategory.empty();

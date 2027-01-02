@@ -11,6 +11,7 @@
 #include "gpu_prepared.h"
 #include "native_sampler.h"
 #include "core/fingerprint_records.h"
+#include "core/utf8_path.h"
 #include "cache/cache.h"
 #include "cache/cache_formats.h"
 #include "cache/store.h"
@@ -23,6 +24,7 @@
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_reduce.h>
+#include <tbb/task_arena.h>
 
 #include <algorithm>
 #include <array>
@@ -164,7 +166,7 @@ public:
             return;
         }
 #ifdef _WIN32
-        const std::string path = std::filesystem::absolute(root).lexically_normal().string() + "\\" + identity;
+        const std::string path = Utf8(std::filesystem::absolute(root).lexically_normal()) + "\\" + identity;
         const std::string digest = OIIO::SHA1::digest(path.data(), path.size());
         const std::wstring name = L"Local\\PrismTextureCache-" +
             std::wstring(digest.begin(), digest.end());
@@ -355,6 +357,10 @@ struct TextureResource::Impl {
     // file is left to OpenImageIO. An alias uses its base's.
     std::unique_ptr<texture_detail::NativeTexture> native;
     std::once_flag nativeOnce;
+    // The sampler of the lookups that start below the finest level, over the
+    // texture system's tiles, made on first use. An alias uses its base's.
+    std::unique_ptr<texture_detail::NativeTexture> limited;
+    std::once_flag limitedOnce;
     // Set while the .tx.exr is written in the background.
     std::shared_ptr<texture_detail::PendingTexture> pending;
     // An alias samples its base resource's OIIO handle, so it keeps the base

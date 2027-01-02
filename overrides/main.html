@@ -1,5 +1,34 @@
 {% extends "base.html" %}
 
+{# A page without a description of its own gets the one of extra.descriptions (mkdocs.yml). #}
+{% if page and page.file and page.meta is mapping and not page.meta.description %}
+  {% set description = config.extra.descriptions.get(page.file.src_uri) %}
+  {% if description %}{% set _ = page.meta.update({"description": description}) %}{% endif %}
+{% endif %}
+
+{% block htmltitle %}
+  {% if page and page.file and page.file.src_uri == "site/index.md" %}
+    <title>{{ config.site_name }} - {{ config.extra.home.title }}</title>
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}
+
 {% block extrahead %}
   <link rel="apple-touch-icon" href="{{ 'assets/apple-touch-icon.png' | url }}">
+  {% if page and page.canonical_url %}
+    {% set card = config.extra.link_card %}
+    {% set card_title = config.site_name ~ " - " ~ config.extra.home.title if page.file.src_uri == "site/index.md" else page.title | striptags ~ " - " ~ config.site_name %}
+    {% set card_text = page.meta.description or config.site_description %}
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="{{ config.site_name }}">
+    <meta property="og:title" content="{{ card_title | e }}">
+    <meta property="og:description" content="{{ card_text | e }}">
+    <meta property="og:url" content="{{ page.canonical_url }}">
+    <meta property="og:image" content="{{ config.site_url }}{{ card.src }}">
+    <meta property="og:image:width" content="{{ card.width }}">
+    <meta property="og:image:height" content="{{ card.height }}">
+    <meta property="og:image:alt" content="{{ card.alt | e }}">
+    <meta name="twitter:card" content="summary_large_image">
+  {% endif %}
 {% endblock %}

@@ -2,10 +2,11 @@
 // shared integrator (shaders/integrator) per sample on the CPU backend.
 
 #include "cpu_device.h"
-#include "cpu_placements.h"
 #include "cpu_backend.h"
 #include "cpu_trace.h"
+#include "worker_priority.h"
 #include "device/caustic_scene.h"
+#include "device/hair_surfaces.h"
 #include "device/mnee_scene.h"
 #include "device/motion_time.h"
 #include "device/opaque_occluders.h"
@@ -15,6 +16,8 @@
 
 #include "core/rng.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
+#include "texture/texture_size_limit.h"
 
 #include <tbb/blocked_range.h>
 #include <tbb/blocked_range2d.h>
@@ -50,6 +53,8 @@ struct WorkCounter {
     }
 };
 
+std::atomic<int> gMotionPerPass{0};
+
 SampleMotion MotionOf(prism::CameraRayParameters const& camera, CpuSceneState const& state, unsigned seed)
 {
     static const bool perPass = [] {
@@ -60,7 +65,7 @@ SampleMotion MotionOf(prism::CameraRayParameters const& camera, CpuSceneState co
     if (camera.motion.active) {
         motion.camera = &camera;
         motion.layer = state.motion.get();
-        motion.perPass = perPass;
+        motion.perPass = perPass || gMotionPerPass.load(std::memory_order_relaxed) > 0;
         motion.seed = seed;
     }
     return motion;
@@ -71,13 +76,21 @@ SampleMotion MotionOf(prism::CameraRayParameters const& camera, CpuSceneState co
 SampleResult TraceSample(SceneManager& scene, CpuSceneState const& state, CameraParams const& camera,
                          SampleSettings const& settings, unsigned x, unsigned y, unsigned width,
                          unsigned height, unsigned& seed, unsigned sample, unsigned pixelSeed,
-                         bool lightAovs = false, SampleMotion const& motion = {})
+                         bool lightAovs = false, SampleMotion const& motion = {},
+                         TraceOverrides const& overrides = {})
 {
+    // The materials' texture lookups of this sample.
+    const prism::TextureSizeLimitScope textureSize(scene.textureSizeLimit);
     if (motion.camera && state.lights && !state.lights->movingOf.empty())
         return TraceMovingLightsSample(scene, state, camera, settings, x, y, width, height, seed, sample, pixelSeed,
-                                       lightAovs, motion);
+                                       lightAovs, motion, overrides);
     return TraceWith<CpuPathTracer>(scene, state, camera, settings, x, y, width, height, seed, sample, pixelSeed,
-                                    lightAovs, motion);
+                                    lightAovs, motion, overrides);
+}
+
+uint ShaderPixelFilter(prism::PixelFilter filter)
+{
+    return filter == prism::PixelFilter::Box ? kPixelFilterBox : kPixelFilterBlackmanHarris;
 }
 
 // Whether a frame renders with the caustic pass: the scene's state allows it,
@@ -108,6 +121,7 @@ void TraceCausticRound(SceneManager& scene, CpuSceneState const& state, CameraPa
     film.reset(size_t(width) * height, traced);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, paths, 256), [&](tbb::blocked_range<size_t> const& range) {
         profiling::Attach profile;
+        const prism::TextureSizeLimitScope textureSize(scene.textureSizeLimit);
         for (size_t t = range.begin(); t != range.end(); ++t) {
             if ((t & 255u) == 0u && stop()) return;
             const unsigned pathSeed = causticPathSeed(unsigned(t), seed);
@@ -164,8 +178,10 @@ std::shared_ptr<const CpuSceneState> CpuDevice::PreparedScene(SceneManager& scen
         auto lights = std::make_shared<LightTable>(BuildCpuLightTable(scene));
         state->caustic = CausticPassSceneEnabled(scene, lights.get()) && BuildCausticAlias(*lights);
         state->lights = std::move(lights);
-        beginPart("cpu.scene.placements");
-        state->placements = std::make_shared<const CpuPlacements>(CpuPlacements::Build(scene, state->lights.get()));
+        WarnHairOnSurfaces(scene);
+#if PRISM_FEATURE_VOLUMES
+        if (prism::volume::HasVolumes(scene.volumes)) state->volumes = CpuVolumes::Build(scene.volumes);
+#endif
         beginPart("cpu.scene.mnee");
         state->mnee = MneeSceneEnabled(scene, state->lights.get());
         if (state->mnee) state->mneeGlass = std::make_shared<const MneeGlassBounds>(MneeGlassBoxes(scene));
@@ -183,11 +199,8 @@ std::shared_ptr<const CpuSceneState> CpuDevice::PreparedScene(SceneManager& scen
         state->motion = layer;
         // Moving emitters and lights are sampled where they are at each
         // path's time (LightTable::moving).
-        if (!layer->movingIds.empty() || !layer->lights.empty()) {
+        if (!layer->movingIds.empty() || !layer->lights.empty())
             state->lights = std::make_shared<LightTable>(BuildCpuLightTable(scene, layer));
-            state->placements =
-                std::make_shared<const CpuPlacements>(CpuPlacements::Build(scene, state->lights.get()));
-        }
         m_motionState = std::move(state);
     }
     return m_motionState;
@@ -198,6 +211,7 @@ DeviceInfo CpuDevice::Info() const
     DeviceInfo info;
     info.kind = DeviceKind::Cpu;
     info.motionBlur = true;
+    info.volumes = prism::volume::Supported();
     const unsigned threads = std::max(1u, std::thread::hardware_concurrency());
     info.name = "CPU (Embree, " + std::to_string(threads) + " threads)";
     info.hardwareRayTracing = false;
@@ -213,6 +227,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     ImageProgress* const progress = request.progress;
     if (progress) {
         progress->target.store(std::max(1, request.samples), std::memory_order_relaxed);
+        progress->started.store(true, std::memory_order_relaxed);
         progress->samples.store(0.0, std::memory_order_relaxed);
         progress->activeFraction.store(1.0, std::memory_order_relaxed);
     }
@@ -221,10 +236,10 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     const SampleMotion motion = MotionOf(request.camera, *state, request.seed);
     profiling::Attach profile;
     SampleSettings settings = {request.sampleClamp, request.directClamp, request.indirectClamp, 1.0f,
-        request.transparentEscapes, request.contributions,
+        request.transparentEscapes, scene.transparentBackground(), request.contributions,
         request.nee.probabilityMin, request.nee.fromDepth, request.nee.spatialLights, request.nee.allLights,
         request.nee.mediumGuiding, WorkingLuminance(scene), scene.metersPerUnit, request.pixelCenters,
-        request.nee.separateDome,
+        ShaderPixelFilter(request.pixelFilter), request.nee.separateDome,
         uint(request.nee.rouletteMode), uint(std::max(4, request.nee.sobolGroups)), request.nee.domeFolding};
     const bool caustic = CausticFrame(scene, *state, camera, motion, request.pixelCenters, request.lightAovs != nullptr);
     if (caustic) {
@@ -238,6 +253,11 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     std::vector<Color3> sums(count, Color3(0));
     std::vector<float> coverageSums(request.coverage ? count : 0, 0.0f);
     std::vector<Color3> evenSums(adaptive.Enabled() ? count : 0, Color3(0));
+    // The shadows of catchers and the glass in the coverage are noisy too.
+    const bool adaptiveCoverage = adaptive.Enabled() && scene.noisyCoverage() && request.coverage;
+    std::vector<float> evenCoverageSums(adaptiveCoverage ? count : 0, 0.0f);
+    const bool through = request.through && scene.transparentBackground();
+    std::vector<Color3> throughSums(through ? count : 0, Color3(0));
     std::vector<int> samples(count, 0);
     // Denoising needs the albedo and normal guides of the light AOVs.
     const bool lightAovs = request.lightAovs != nullptr || request.denoised != nullptr;
@@ -292,8 +312,10 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
                         pixelSeed, lightAovs, motion);
                     sums[pixel] += ToFloat3(result.color);
                     if (request.coverage) coverageSums[pixel] += result.coverage;
+                    if (through) throughSums[pixel] += ToFloat3(result.through);
                     if (lightAovs) Add(aovSums[pixel], result.aovs);
                     if (adaptive.Enabled() && sample % 2 == 0) evenSums[pixel] += ToFloat3(result.color);
+                    if (adaptiveCoverage && sample % 2 == 0) evenCoverageSums[pixel] += result.coverage;
                 }
                 samples[pixel] = next;
             }
@@ -330,9 +352,12 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
                 return (sums[pixel].x() + sums[pixel].y() + sums[pixel].z()) / float(samples[pixel]);
             });
             active.Update(adaptive.threshold, [&](size_t pixel) {
-                    const float sum[3] = {sums[pixel].x(), sums[pixel].y(), sums[pixel].z()};
-                    const float even[3] = {evenSums[pixel].x(), evenSums[pixel].y(), evenSums[pixel].z()};
-                    return AdaptiveError(sum, even, done, scale);
+                    const float sum[4] = {sums[pixel].x(), sums[pixel].y(), sums[pixel].z(),
+                                          adaptiveCoverage ? coverageSums[pixel] : 0.0f};
+                    const float even[4] = {evenSums[pixel].x(), evenSums[pixel].y(), evenSums[pixel].z(),
+                                           adaptiveCoverage ? evenCoverageSums[pixel] : 0.0f};
+                    return adaptiveCoverage ? AdaptiveErrorOver(sum, even, done, scale)
+                                            : AdaptiveError(sum, even, done, scale);
                 });
             if (progress) progress->activeFraction.store(double(active.Count()) / double(count), std::memory_order_relaxed);
             if (active.Count() == 0) break;
@@ -345,6 +370,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
         Color3 value = sums[pixel];
         value /= float(samples[pixel]);
         for (int c = 0; c < 3; ++c) pixels[3 * pixel + c] = value[c];
+        if (through) throughSums[pixel] /= float(samples[pixel]);
         if (lightAovs) {
             LightAovPixel& a = aovSums[pixel];
             const float scale = 1.0f / float(samples[pixel]);
@@ -368,7 +394,11 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     if (request.coverage) {
         request.coverage->resize(count);
         for (size_t pixel = 0; pixel < count; ++pixel)
-            (*request.coverage)[pixel] = coverageSums[pixel] / float(samples[pixel]);
+            (*request.coverage)[pixel] = std::clamp(coverageSums[pixel] / float(samples[pixel]), 0.0f, 1.0f);
+    }
+    if (through) {
+        *request.through = std::move(throughSums);
+        *request.backgroundLight = state->lights->backgroundLight;
     }
     return pixels;
 }
@@ -384,7 +414,13 @@ struct CpuDevice::PassCache {
     std::shared_ptr<const std::vector<unsigned>> pixelSeeds;
     int concurrency = 0;
     std::shared_ptr<tbb::task_arena> arena;
+    // The workers' priority in `arena` (destroyed before it).
+    CpuWorkerPriority priority = CpuWorkerPriority::Normal;
+    std::unique_ptr<tbb::task_scheduler_observer> priorityObserver;
 };
+
+MotionTimePerPass::MotionTimePerPass() { ++gMotionPerPass; }
+MotionTimePerPass::~MotionTimePerPass() { --gMotionPerPass; }
 
 CpuDevice::CpuDevice() : m_pass(std::make_unique<PassCache>()) {}
 CpuDevice::~CpuDevice() = default;
@@ -402,11 +438,11 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
     const SampleMotion motion = MotionOf(request.camera, *state, request.seed);
     SampleSettings settings = {request.shading.sampleClamp,
         request.shading.directClamp, request.shading.indirectClamp,
-        request.shading.exposureScale, request.shading.transparentEscapes, kContributionAll,
+        request.shading.exposureScale, request.shading.transparentEscapes, scene.transparentBackground(), kContributionAll,
         request.shading.nee.probabilityMin, request.shading.nee.fromDepth,
         request.shading.nee.spatialLights, request.shading.nee.allLights,
         request.shading.nee.mediumGuiding, WorkingLuminance(scene), scene.metersPerUnit,
-        request.shading.pixelCenters,
+        request.shading.pixelCenters, ShaderPixelFilter(request.shading.pixelFilter),
         request.shading.nee.separateDome, uint(request.shading.nee.rouletteMode),
         uint(std::max(4, request.shading.nee.sobolGroups)), request.shading.nee.domeFolding};
     // The caustic pass: one light path per pixel the pass traces, all traced
@@ -431,6 +467,8 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
         settings.causticDebug = CausticDebugMode();
     }
     CausticFilm causticFilm;
+    const bool through = request.through && scene.transparentBackground();
+    if (through) *request.backgroundLight = state->lights->backgroundLight * settings.exposureScale;
 
     std::shared_ptr<tbb::task_arena> arena;
     std::shared_ptr<const std::vector<unsigned>> pixelSeedsOwner;
@@ -438,8 +476,15 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
         std::lock_guard lock(m_pass->mutex);
         const int concurrency = std::max(1, request.concurrency);
         if (!m_pass->arena || m_pass->concurrency != concurrency) {
+            m_pass->priorityObserver.reset();
             m_pass->arena = std::make_shared<tbb::task_arena>(concurrency);
             m_pass->concurrency = concurrency;
+            m_pass->priority = CpuWorkerPriority::Normal;
+        }
+        if (m_pass->priority != request.workerPriority) {
+            m_pass->priorityObserver.reset();
+            m_pass->priorityObserver = ObserveWorkerPriority(*m_pass->arena, request.workerPriority);
+            m_pass->priority = request.workerPriority;
         }
         arena = m_pass->arena;
         if (!m_pass->pixelSeeds || m_pass->width != width || m_pass->height != height ||
@@ -515,6 +560,7 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
                                 request.colors[pixel] += ToFloat3(causticClampSample(
                                     causticFilm.value(pixel), settings.sampleClamp, settings.exposureScale));
                             request.coverage[pixel] = result.coverage;
+                            if (through) request.through[pixel] = ToFloat3(result.through);
                             if (request.lightAovs) request.lightAovs[pixel] = ToLightAovs(result.aovs);
                         }
                     }
@@ -560,13 +606,23 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
     const SampleMotion motion = MotionOf(request.camera, *state, request.seed);
     const SampleSettings settings = {request.shading.sampleClamp,
         request.shading.directClamp, request.shading.indirectClamp,
-        request.shading.exposureScale, request.shading.transparentEscapes, kContributionAll,
+        request.shading.exposureScale, request.shading.transparentEscapes, scene.transparentBackground(), kContributionAll,
         request.shading.nee.probabilityMin, request.shading.nee.fromDepth,
         request.shading.nee.spatialLights, request.shading.nee.allLights,
         request.shading.nee.mediumGuiding, WorkingLuminance(scene), scene.metersPerUnit,
-        request.shading.pixelCenters,
+        request.shading.pixelCenters, ShaderPixelFilter(request.shading.pixelFilter),
         request.shading.nee.separateDome, uint(request.shading.nee.rouletteMode),
         uint(std::max(4, request.shading.nee.sobolGroups)), request.shading.nee.domeFolding};
+    const bool through = request.writeThrough && scene.transparentBackground();
+    if (through) *request.backgroundLight = state->lights->backgroundLight * settings.exposureScale;
+    TraceOverrides overrides;
+    overrides.pixelStep = float2(float(width) / float(previewWidth), float(height) / float(previewHeight));
+    if (request.filtered) {
+        // A short path trace (direct light and the first bounces), filtered
+        // by the session (FilterPreviewOnHost).
+        overrides.depthLimit = kFilteredPreviewDepth;
+        overrides.noMnee = true;
+    }
     tbb::parallel_for(
         tbb::blocked_range2d<unsigned int>(
             0, previewHeight, 4, 0, previewWidth, 8),
@@ -591,13 +647,22 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
             unsigned int seed = tea<64>(
                 ((py * previewWidth + px) ^ request.seed) ^ 0x9e3779b9u,
                 (px + 0x85ebca6bu) ^ (py * 0xc2b2ae35u));
-            const auto result = TraceSample(scene, *state, camera, settings, x, y, width, height,
-                                            seed, 0u, seed, bool(request.writeLightAovs), motion);
-            const Color3 color = ToFloat3(result.color);
-            const float coverage = result.coverage;
             const RTCRay center = prism::MakeCameraRayWithLens(request.camera,
                 static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f,
                 width, height, nullptr);
+            if (!request.traceColor) {
+                if (request.tracePrimary) {
+                    const RayHit primary = scene.castRayCulled(center, state->culling);
+                    request.writePixel(px, py, Color3(0.0f), 0.0f, &primary);
+                } else {
+                    request.writePixel(px, py, Color3(0.0f), 0.0f, nullptr);
+                }
+                continue;
+            }
+            const auto result = TraceSample(scene, *state, camera, settings, x, y, width, height,
+                                            seed, 0u, seed, bool(request.writeLightAovs), motion, overrides);
+            const Color3 color = ToFloat3(result.color);
+            const float coverage = result.coverage;
             ++colorWork.value;
             if (request.tracePrimary) {
                 const RayHit primary = scene.castRayCulled(center, state->culling);
@@ -606,6 +671,7 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
                 request.writePixel(px, py, color, coverage, nullptr);
             }
             if (request.writeLightAovs) request.writeLightAovs(px, py, ToLightAovs(result.aovs));
+            if (through) request.writeThrough(px, py, ToFloat3(result.through));
         }
     }
         });

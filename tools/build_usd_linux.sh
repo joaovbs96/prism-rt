@@ -67,9 +67,13 @@ usdview=OFF
 [ $gpu = ON ] && [ $with_python = ON ] && usdview=ON
 
 src="$work/openusd-$usd_version"
-rm -rf "${src:?}"
-git clone --quiet --depth 1 --config core.autocrlf=false --branch "$usd_tag" \
-    "${OPENUSD_SOURCE:-https://github.com/PixarAnimationStudios/OpenUSD}" "$src"
+for attempt in 1 2 3 4; do # the network fails now and then
+    rm -rf "${src:?}"
+    git clone --quiet --depth 1 --config core.autocrlf=false --branch "$usd_tag" \
+        "${OPENUSD_SOURCE:-https://github.com/PixarAnimationStudios/OpenUSD}" "$src" && break
+    [ "$attempt" -lt 4 ] || { echo "error: git clone of OpenUSD failed" >&2; exit 1; }
+    sleep $((attempt * 10))
+done
 
 start=$(date +%s)
 # The work tree's and the prefixes' paths in the binaries (__FILE__, debug information) as "src"
@@ -85,9 +89,13 @@ cmake -S "$src" -B "$src/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLI
     -DPXR_BUILD_TESTS=OFF -DPXR_BUILD_EXAMPLES=OFF -DPXR_BUILD_TUTORIALS=OFF -DPXR_BUILD_DOCUMENTATION=OFF \
     -DPXR_BUILD_HTML_DOCUMENTATION=OFF -DPXR_BUILD_IMAGING=ON -DPXR_BUILD_USD_IMAGING=ON "-DPXR_BUILD_USDVIEW=$usdview" \
     "-DPXR_BUILD_GPU_SUPPORT=$gpu" -DPXR_ENABLE_GL_SUPPORT=$gpu -DPXR_ENABLE_MATERIALX_SUPPORT=ON \
-    -DPXR_BUILD_USD_TOOLS=ON "-DPXR_BUILD_OPENCOLORIO_PLUGIN=$gpu" "-DOCIO_LOCATION=$images" \
+    -DPXR_BUILD_USD_TOOLS=ON "-DPXR_BUILD_OPENCOLORIO_PLUGIN=$gpu" \
+    "-DOpenColorIO_DIR=$images/lib/cmake/OpenColorIO" \
     > "$work/openusd.configure.log" 2>&1 || { tail -40 "$work/openusd.configure.log"; exit 1; }
-cmake --build "$src/build" --target install -j "$jobs" > "$work/openusd.build.log" 2>&1 ||
+# usdzip includes a header that usdUtilsValidators copies into the build tree, without
+# depending on it: that target first.
+{ cmake --build "$src/build" --target usdUtilsValidators -j "$jobs" &&
+    cmake --build "$src/build" --target install -j "$jobs"; } > "$work/openusd.build.log" 2>&1 ||
     { grep -E 'error:|FAILED' "$work/openusd.build.log" | head -20; exit 1; }
 [ $usdview = OFF ] || cp "$src/pxr/usdImaging/bin/usdview/usdview.py" "$prefix/lib/python/usdview.py"
 cp "$src/LICENSE.txt" "$src/NOTICE.txt" "$prefix/"

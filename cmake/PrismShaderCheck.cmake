@@ -23,7 +23,8 @@ if(PRISM_CHECK_SHADERS AND (PRISM_ENABLE_VULKAN OR PRISM_ENABLE_METAL) AND PRISM
         get_filename_component(_prism_shader_check_image_bin "${OpenImageIO_DIR}/../../../bin" ABSOLUTE)
     endif()
     foreach(_dir IN ITEMS "${PRISM_IMAGE_DEPS_BIN}" "${_prism_shader_check_image_bin}" "${PRISM_TBB_REDIST}"
-            "${PRISM_EMBREE_RUNTIME_DIR}" "${PRISM_EMBREE_BUILD_RUNTIME}" "${PRISM_OIDN_RUNTIME}")
+            "${PRISM_EMBREE_RUNTIME_DIR}" "${PRISM_EMBREE_BUILD_RUNTIME}" "${PRISM_OIDN_RUNTIME}"
+            "${PRISM_OPENVDB_RUNTIME}")
         if(_dir AND EXISTS "${_dir}")
             list(APPEND _prism_shader_check_dirs "${_dir}")
         endif()

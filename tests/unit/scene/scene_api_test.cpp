@@ -132,7 +132,7 @@ void buildAndRender(prism::Renderer const& renderer)
     const RayHit hit = cast(manager, Float3(0.5f, 0.25f, 2), Float3(0, 0, -1));
     check(hit.geomid != int(RTC_INVALID_GEOMETRY_ID) && std::abs(hit.p.z()) < 1e-5f, "a ray hits the quad");
     check(manager.getMaterial(hit) != nullptr && manager.lights.size() == 1, "the hit has the material; one light");
-    auto const* info = prism::detail::SceneAccess::placement(scene, unsigned(hit.geomid));
+    auto const info = prism::detail::SceneAccess::placement(scene, unsigned(hit.geomid));
     check(info && info->primId == 7 && info->instance == placed, "the placement reports the instance's prim id");
 
     // A 16x16 CPU render looking down -Z from z = 4.
@@ -270,7 +270,7 @@ void geometry(prism::Renderer const& renderer)
         const RayHit hit = cast(manager, Float3(0.25f, 0.5f, 2), Float3(0, 0, -1));
         check(hit.geomid != int(RTC_INVALID_GEOMETRY_ID) && std::abs(hit.p.z() + 2.0f) < 1e-5f,
               "a transformed triangle list is hit at its place");
-        check(manager.intersection_geometry.size() == 1 && manager.placement_primvars.size() == 1,
+        check(manager.placements().size() == 1 && manager.instanced(hit.geomid) && manager.instancePrimvars(hit.geomid),
               "it is an instance with its instance primvars");
         float tint[2] = {0, 0};
         check(hit.instancePrimvars &&
@@ -303,7 +303,7 @@ void geometry(prism::Renderer const& renderer)
         const RayHit a = cast(manager, Float3(0, 0, 5), Float3(0, 0, -1));
         const RayHit b = cast(manager, Float3(5, 0, 5), Float3(0, 0, -1));
         check(result.meshes == 1 && result.instances == 2 && a.geomid != b.geomid &&
-                  manager.geometry.at(a.geomid) == manager.geometry.at(b.geomid),
+                  manager.placedGeometry(a.geomid) == manager.placedGeometry(b.geomid),
               "two instances of a mesh share its prototype");
     }
     // Per-face material slots.
@@ -339,7 +339,7 @@ void geometry(prism::Renderer const& renderer)
         const RayHit a = cast(manager, Float3(0, 0, 5), Float3(0, 0, -1));
         const RayHit b = cast(manager, Float3(3, 0, 5), Float3(0, 0, -1));
         check(std::abs(a.p.z() - 1.0f) < 1e-4f && std::abs(b.p.z() - 0.5f) < 1e-4f &&
-                  dynamic_cast<BatchedSpheres*>(manager.geometry.at(a.geomid)),
+                  dynamic_cast<BatchedSpheres*>(manager.placedGeometry(a.geomid)),
               "a spheres description renders its analytic spheres");
     }
     // Light linking: categories become bits, in light order.
@@ -358,8 +358,7 @@ void geometry(prism::Renderer const& renderer)
         scene.commit();
         SceneManager& manager = prism::detail::SceneAccess::committed(scene);
         check(manager.lightLinking && manager.lights[0].lightLinkBit == 1u && manager.lights[1].shadowLinkBit == 1u &&
-                  manager.placement_link_masks.size() == 1 &&
-                  manager.placement_link_masks.begin()->second == std::pair<uint32_t, uint32_t>(1u, 1u),
+                  manager.placements().size() == 1 && manager.linkMasks(0) == SceneManager::LinkMasks(1u, 1u),
               "link categories become bits of the lights and the placement");
     }
 }
@@ -659,6 +658,111 @@ void lightColorSpaces()
 
 } // namespace
 
+// A missing light or dome image fails the commit with NotFound and its name;
+// the committed revision stays, and the scene commits again once the image is
+// corrected or its user removed.
+void missingTextures(prism::Renderer const& renderer)
+{
+    const std::string missing = "/nowhere/missing_texture.exr";
+    auto names = [&](prism::Scene& scene) {
+        try {
+            scene.commit();
+        } catch (prism::Error const& error) {
+            return error.code() == prism::ErrorCode::NotFound &&
+                   std::string(error.what()).find(missing) != std::string::npos;
+        } catch (...) {
+        }
+        return false;
+    };
+    prism::Scene scene = renderer.createScene();
+    prism::InstanceDesc instance;
+    instance.prototype = scene.addMesh(quad(false));
+    scene.addInstance(instance);
+    const uint64_t revision = scene.commit().revision;
+
+    prism::LightDesc light;
+    light.shape = prism::LightDesc::Shape::Rect;
+    light.texture = missing;
+    const prism::LightId lightId = scene.addLight(light);
+    check(names(scene), "a missing light texture is NotFound and named");
+    check(names(scene), "it stays NotFound until it is corrected");
+    check(scene.revision() == revision, "a failed commit keeps the committed revision");
+    light.texture.clear();
+    scene.updateLight(lightId, light);
+    check(scene.commit().lights == 1, "a corrected light commits");
+
+    prism::EnvironmentDesc dome;
+    dome.kind = prism::EnvironmentDesc::Kind::Dome;
+    dome.texture = missing;
+    const prism::EnvironmentId domeId = scene.addEnvironment(dome);
+    check(names(scene), "a missing dome texture is NotFound and named");
+    scene.remove(domeId);
+    check(scene.commit().triangles == 2, "the scene commits without the removed dome");
+
+    prism::SceneOptions defaults;
+    defaults.defaultDome = true;
+    defaults.defaultDomeTexture = missing;
+    prism::Scene unlit = renderer.createScene(defaults);
+    unlit.addInstance([&] {
+        prism::InstanceDesc desc;
+        desc.prototype = unlit.addMesh(quad(false));
+        return desc;
+    }());
+    check(names(unlit), "a missing default dome texture is NotFound and named");
+    unlit.addLight(light);
+    check(unlit.commit().lights == 1, "the unlit scene commits with a light");
+}
+
+// Faces whose counts or indices do not fit are left out with a diagnostic
+// that names the mesh; an Error when nothing of it is left.
+void malformedFaces(prism::Renderer const& renderer)
+{
+    auto reported = [](prism::Scene const& scene, prism::DiagnosticLevel level, std::string const& text) {
+        const std::vector<prism::Diagnostic> all = scene.diagnostics();
+        return std::count_if(all.begin(), all.end(), [&](prism::Diagnostic const& diagnostic) {
+            return diagnostic.category == "geometry" && diagnostic.level == level &&
+                   diagnostic.message.find(text) != std::string::npos;
+        });
+    };
+    static const std::vector<int32_t> tooMany{5}, two{3, 3}, outside{0, 1, 2, 0, 2, 9};
+    prism::Scene scene = renderer.createScene();
+    prism::MeshDesc bad = quad(false);
+    bad.name = "wrong counts";
+    bad.faceVertexCounts = view(tooMany, 1, prism::DataType::Int32);
+    prism::InstanceDesc instance;
+    const prism::MeshId badId = scene.addMesh(bad);
+    instance.prototype = badId;
+    scene.addInstance(instance);
+    instance.transform = prism::Constant(translate(3, 0, 0));
+    scene.addInstance(instance);
+    prism::MeshDesc partly = quad(false);
+    partly.faceVertexCounts = view(two, 1, prism::DataType::Int32);
+    partly.faceVertexIndices = view(outside, 1, prism::DataType::Int32);
+    const prism::MeshId partlyId = scene.addMesh(partly);
+    instance.prototype = partlyId;
+    scene.addInstance(instance);
+    check(scene.commit().triangles == 1, "the valid face renders");
+    check(reported(scene, prism::DiagnosticLevel::Error, "mesh <wrong counts> skipped 1 malformed faces") == 1,
+          "a mesh without a valid face is one Error that names it");
+    check(reported(scene, prism::DiagnosticLevel::Warning,
+                   "mesh <MeshId " + std::to_string(partlyId.v) + "> skipped 1 malformed faces") == 1,
+          "a mesh with a malformed face is a Warning; without a name it gives the handle");
+    // Corrected: no diagnostics, and the mesh renders.
+    scene.updateMesh(badId, quad(false));
+    scene.updateMesh(partlyId, quad(false));
+    check(scene.commit().triangles == 6, "corrected meshes render");
+    check(reported(scene, prism::DiagnosticLevel::Error, "malformed") == 0 &&
+              reported(scene, prism::DiagnosticLevel::Warning, "malformed") == 0,
+          "corrected meshes are not reported");
+    // A hole is no malformed face.
+    static const std::vector<int32_t> hole{0};
+    prism::MeshDesc open = quad(false);
+    open.subdivision.holeIndices = view(hole, 1, prism::DataType::Int32);
+    scene.updateMesh(partlyId, open);
+    scene.commit();
+    check(reported(scene, prism::DiagnosticLevel::Error, "malformed") == 0, "a hole is not reported");
+}
+
 int main(int argc, char** argv)
 {
     try {
@@ -680,6 +784,8 @@ int main(int argc, char** argv)
         materials(renderer);
         parallelMaterials(renderer);
         misuse(renderer);
+        missingTextures(renderer);
+        malformedFaces(renderer);
         lightColorSpaces();
     } catch (std::exception const& error) {
         std::cerr << "FAILED with an exception: " << error.what() << '\n';

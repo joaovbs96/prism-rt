@@ -42,8 +42,12 @@ public:
                 else m_running.emplace(key, promise.get_future().share());
             }
             if (earlier.valid()) {
-                while (earlier.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready)
-                    if (cancel && cancel->load()) return std::nullopt;
+                ++m_waiting;
+                bool cancelled = false;
+                while (!cancelled && earlier.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready)
+                    cancelled = cancel && cancel->load();
+                --m_waiting;
+                if (cancelled) return std::nullopt;
                 std::optional<Result> result;
                 try {
                     result = earlier.get();
@@ -90,7 +94,11 @@ public:
         return m_running.size();
     }
 
+    // Callers waiting for another one's compile (for tests).
+    size_t waiting() const { return m_waiting; }
+
 private:
+    std::atomic<size_t> m_waiting{0};
     mutable std::mutex m_mutex;
     std::unordered_map<std::string, std::shared_future<Result>> m_running;
 };

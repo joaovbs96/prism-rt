@@ -26,7 +26,7 @@ void require(bool condition,char const* message) {
 }
 
 // The state of a published entry that its writer cannot reload: the file
-// system's view of it and the error of a plain open.
+// system's view of it and the error of an open like the cache's.
 std::string Describe(std::filesystem::path const& path) {
     std::error_code ec;
     std::string text=path.filename().string();
@@ -35,8 +35,9 @@ std::string Describe(std::filesystem::path const& path) {
     const auto bytes=std::filesystem::file_size(path,ec);
     text+=ec?", size: "+ec.message():", "+std::to_string(bytes)+" bytes";
 #ifdef _WIN32
-    const HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
-                                  nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    const HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,
+        FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,nullptr);
     if(file==INVALID_HANDLE_VALUE)text+=", open: error "+std::to_string(GetLastError());
     else {CloseHandle(file);text+=", opens";}
 #endif
@@ -107,6 +108,17 @@ int main(int argc,char** argv) {
                 "generated artifact did not round-trip");
 
         const auto path=cache.pathForTesting(key);
+#ifdef _WIN32
+        // A writer's rename holds delete access to the entry until it returns;
+        // other processes must be able to load it meanwhile.
+        const HANDLE renaming=CreateFileW(path.c_str(),DELETE,
+            FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,nullptr);
+        require(renaming!=INVALID_HANDLE_VALUE,"cannot hold the artifact as its writer does");
+        const bool loadedWhileHeld=cache.load(key).has_value();
+        CloseHandle(renaming);
+        require(loadedWhileHeld,"an artifact its writer still holds was not loaded");
+#endif
         {std::fstream file(path,std::ios::binary|std::ios::in|std::ios::out);
          file.seekp(32);char value=0;file.write(&value,1);}
         require(!cache.load(key),"corrupted generated artifact was accepted");

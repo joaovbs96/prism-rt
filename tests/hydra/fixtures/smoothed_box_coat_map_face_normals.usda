@@ -1,0 +1,12 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./smoothed_box_face_normals.usda@,
+        @./smoothed_box_coat_map.usda@
+    ]
+    upAxis = "Y"
+)
+
+# smoothed_box_coat_map.usda with its faces' normals on the mesh instead.

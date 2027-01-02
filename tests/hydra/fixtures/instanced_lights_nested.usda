@@ -1,0 +1,260 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Lights in native instances (one invisible) that hold a PointInstancer, and in
+# nested PointInstancers whose prototype holds a native instance. The dome of
+# the native instances lights once, turned as the first visible one, and an
+# instance of scale 0 doesn't light. The candle's prototype lies below an
+# `over`, which itself draws nothing. The variant "authored" places the same
+# models without those instances.
+class "Library"
+{
+    def Xform "Bulb"
+    {
+        def SphereLight "Light"
+        {
+            float inputs:radius = 0.1
+            float inputs:intensity = 3
+            bool inputs:normalize = 1
+            color3f inputs:color = (1, 0.8, 0.5)
+        }
+    }
+
+    def Xform "Spot"
+    {
+        def RectLight "Light"
+        {
+            float inputs:width = 0.3
+            float inputs:height = 0.3
+            float inputs:intensity = 20
+            color3f inputs:color = (0.4, 0.7, 1)
+            float3 xformOp:rotateXYZ = (-60, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+    }
+
+    def Xform "Station"
+    {
+        def Mesh "Sign"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.25, 0, 0), (0.25, 0, 0), (0.25, 0.5, 0), (-0.25, 0.5, 0)]
+            color3f[] primvars:displayColor = [(0.6, 0.6, 0.6)]
+            uniform token subdivisionScheme = "none"
+        }
+
+        def PointInstancer "Row"
+        {
+            int[] protoIndices = [0, 0]
+            point3f[] positions = [(-0.5, 0.75, 0.25), (0.5, 0.5, 0.25)]
+            rel prototypes = <Bulb>
+
+            def "Bulb" (
+                prepend references = </Library/Bulb>
+            )
+            {
+            }
+        }
+
+        def DomeLight "Sky"
+        {
+            float inputs:intensity = 0.1
+            asset inputs:texture:file = @dome_orientation.hdr@
+            token inputs:texture:format = "latlong"
+        }
+    }
+}
+
+def Xform "World" (
+    variants = {
+        string lamps = "instanced"
+    }
+    prepend variantSets = "lamps"
+)
+{
+    def Camera "Camera"
+    {
+        float focalLength = 24
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 3.5, 6)
+        float3 xformOp:rotateXYZ = (-25, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Mesh "Floor"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-5, 0, 4), (5, 0, 4), (5, 0, -3), (-5, 0, -3)]
+        color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Xform "StationA" (
+        prepend references = </Library/Station>
+    )
+    {
+        token visibility = "invisible"
+        double3 xformOp:translate = (0, 0, 2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "StationB" (
+        prepend references = </Library/Station>
+    )
+    {
+        double3 xformOp:translate = (-2.5, 0, 0)
+        float3 xformOp:rotateXYZ = (0, 90, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Xform "StationC" (
+        prepend references = </Library/Station>
+    )
+    {
+        double3 xformOp:translate = (2.5, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    variantSet "lamps" = {
+        "instanced" {
+            over "StationA" (
+                instanceable = true
+            )
+            {
+            }
+
+            over "StationB" (
+                instanceable = true
+            )
+            {
+            }
+
+            over "StationC" (
+                instanceable = true
+            )
+            {
+            }
+
+            over "Parts"
+            {
+                def Xform "Candle" (
+                    prepend references = </Library/Bulb>
+                )
+                {
+                }
+            }
+
+            def PointInstancer "Candles"
+            {
+                int[] protoIndices = [0]
+                point3f[] positions = [(-0.5, 0.5, 2.25)]
+                rel prototypes = </World/Parts/Candle>
+            }
+
+            def PointInstancer "Field"
+            {
+                int[] protoIndices = [0, 0]
+                point3f[] positions = [(-1.5, 0.5, -1), (1.5, 0.75, 1.5)]
+                quath[] orientations = [(1, 0, 0, 0), (0, 0, 1, 0)]
+                rel prototypes = </World/Field/Group>
+
+                def Xform "Group"
+                {
+                    double3 xformOp:translate = (0.5, 0.25, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def PointInstancer "Pair"
+                    {
+                        int[] protoIndices = [0, 0, 0]
+                        point3f[] positions = [(-0.5, 0, 0), (0.5, 0.25, 0), (0, 0.25, 1)]
+                        float3[] scales = [(1, 1, 1), (1, 1, 1), (0, 0, 0)]
+                        rel prototypes = </World/Field/Group/Pair/Bulb>
+
+                        def "Bulb" (
+                            prepend references = </Library/Bulb>
+                        )
+                        {
+                        }
+                    }
+
+                    def Xform "Post" (
+                        instanceable = true
+                        prepend references = </Library/Spot>
+                    )
+                    {
+                        double3 xformOp:translate = (0, 0.5, 0.5)
+                        uniform token[] xformOpOrder = ["xformOp:translate"]
+                    }
+                }
+            }
+        }
+        "authored" {
+            over "StationC"
+            {
+                over "Sky" (
+                    active = false
+                )
+                {
+                }
+            }
+
+            def Xform "Candle" (
+                prepend references = </Library/Bulb>
+            )
+            {
+                double3 xformOp:translate = (-0.5, 0.5, 2.25)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "Field"
+            {
+                def Xform "Group0"
+                {
+                    double3 xformOp:translate = (-1.5, 0.5, -1)
+                    double3 xformOp:translate:group = (0.5, 0.25, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:translate:group"]
+
+                    def Xform "Pair0" (
+                        prepend references = </Library/Bulb>
+                    )
+                    {
+                        double3 xformOp:translate = (-0.5, 0, 0)
+                        uniform token[] xformOpOrder = ["xformOp:translate"]
+                    }
+
+                    def Xform "Pair1" (
+                        prepend references = </Library/Bulb>
+                    )
+                    {
+                        double3 xformOp:translate = (0.5, 0.25, 0)
+                        uniform token[] xformOpOrder = ["xformOp:translate"]
+                    }
+
+                    def Xform "Post" (
+                        prepend references = </Library/Spot>
+                    )
+                    {
+                        double3 xformOp:translate = (0, 0.5, 0.5)
+                        uniform token[] xformOpOrder = ["xformOp:translate"]
+                    }
+                }
+
+                def Xform "Group1" (
+                    prepend references = </World/Field/Group0>
+                )
+                {
+                    double3 xformOp:translate = (1.5, 0.75, 1.5)
+                    float3 xformOp:rotateXYZ = (0, 180, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:translate:group"]
+                }
+            }
+        }
+    }
+}

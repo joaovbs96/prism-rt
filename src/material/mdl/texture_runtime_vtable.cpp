@@ -5,6 +5,10 @@
 #include "core/render_profile.h"
 #include "core/math_utils.h"
 #include "core/df_table_filter.h"
+#include "core/exit_guard.h"
+#include "core/utf8_path.h"
+#include "shared/texture_levels.h"
+#include "texture/texture_size_limit.h"
 
 #include <cstdlib>
 #include <string_view>
@@ -22,6 +26,22 @@ NativeTextureRuntime const *Self(Base const *base)
 {
     auto const *handler=reinterpret_cast<NativeTextureRuntime::Handler const *>(base);
     return handler ? handler->owner : nullptr;
+}
+
+// What a Recorder's scene data differs by from the defaults: `value`, and for
+// integers a whole number that differs between values an eighth apart.
+float Recorded(Base const *base) { return reinterpret_cast<NativeTextureRuntime::Recorder const *>(base)->value; }
+int RecordedInteger(Base const *base) { return 1 + int(8.0f * Recorded(base)); }
+
+template <int N>
+void Offset(float *out, Base const *base, float const *defaults)
+{
+    for (int i=0;i<N;++i) out[i]=defaults[i]+Recorded(base);
+}
+template <int N>
+void Offset(int *out, Base const *base, int const *defaults)
+{
+    for (int i=0;i<N;++i) out[i]=defaults[i]+RecordedInteger(base);
 }
 
 prism::TextureWrap Wrap(mi::neuraylib::Tex_wrap_mode mode)
@@ -310,11 +330,15 @@ mi::neuraylib::Texture_handler_deriv_vtable const &NativeTextureRuntime::Vtable(
             q.wrapS=Wrap(wu); q.wrapT=Wrap(wv);
             q.filtering=(dsdx==0 && dsdy==0 && dtdx==0 && dtdy==0)
                 ? prism::TextureFiltering::Bilinear : prism::TextureFiltering::Filtered;
+            // By the whole image's size, also for a crop of it, as on the GPU.
+            q.finestLevel=prism::FinestLevelWithin(found->second->width(),found->second->height(),
+                                                   Thread().textureSizeLimit);
             if (!self->m_service->lookup(*resource,q,4,out)) {
                 out[0]=out[2]=out[3]=1.0f; out[1]=0.0f;
-                if (!self->m_reportedLookupFailure.exchange(true))
+                // A host's exit drops textures still being written: not a failure to report.
+                if (!prism::exit_guard::HostExiting() && !self->m_reportedLookupFailure.exchange(true))
                     std::cerr << "MDL TextureSystem lookup failed; affected texels are magenta ("
-                              << resource->preparedPath().string() << ": "
+                              << prism::Utf8(resource->preparedPath()) << ": "
                               << prism::TextureService::lastError() << ")\n";
             } else ExpandChannels(resource->channels(),out);
         };
@@ -370,10 +394,19 @@ mi::neuraylib::Texture_handler_deriv_vtable const &NativeTextureRuntime::Vtable(
             if(found==self->m_textures[index].tiles.end()) return;
             if(coord[0]<0 || coord[1]<0 || coord[0]>=found->second->width() ||
                coord[1]>=found->second->height()) return;
+            const int width=found->second->width(),height=found->second->height();
             prism::TextureLookup q;
-            q.s=(coord[0]+0.5f)/found->second->width();
-            q.t=1.0f-(coord[1]+0.5f)/found->second->height();
+            q.s=(coord[0]+0.5f)/width;
+            q.t=1.0f-(coord[1]+0.5f)/height;
             q.nearest=true; q.filtering=prism::TextureFiltering::Bilinear;
+            q.finestLevel=prism::FinestLevelWithin(width,height,Thread().textureSizeLimit);
+            if(q.finestLevel>0) {
+                // The centre of the texel the GPU reads (gpu_image_texel).
+                const int loadedWidth=std::max(1,width>>q.finestLevel);
+                const int loadedHeight=std::max(1,height>>q.finestLevel);
+                q.s=(loadedTexel(unsigned(coord[0]),unsigned(loadedWidth),unsigned(width))+0.5f)/loadedWidth;
+                q.t=(loadedTexel(unsigned(height-1-coord[1]),unsigned(loadedHeight),unsigned(height))+0.5f)/loadedHeight;
+            }
             if(self->m_service->lookup(*found->second,q,4,out))
                 ExpandChannels(found->second->channels(),out);
         };
@@ -504,12 +537,101 @@ mi::neuraylib::Texture_handler_deriv_vtable const &NativeTextureRuntime::Vtable(
     }();
     return table;
 }
+
+mi::neuraylib::Texture_handler_deriv_vtable const &NativeTextureRuntime::RecordingVtable()
+{
+    static const auto table=[] {
+        mi::neuraylib::Texture_handler_deriv_vtable v=Vtable();
+        v.m_tex_lookup_float4_2d=[](float out[4],Base const *base,unsigned index,
+            Deriv2 const *coord,mi::neuraylib::Tex_wrap_mode,mi::neuraylib::Tex_wrap_mode,
+            float const cu[2],float const cv[2],float) {
+            auto *recorder=const_cast<Recorder *>(reinterpret_cast<Recorder const *>(base));
+            out[0]=out[1]=out[2]=out[3]=recorder->value;
+            if(coord) recorder->lookups.push_back({index,coord->val.x,coord->val.y,coord->dx.x,coord->dx.y,
+                                                   coord->dy.x,coord->dy.y,!FullCrop(cu,cv)});
+        };
+        v.m_tex_lookup_float3_2d=[](float out[3],Base const *base,unsigned index,
+            Deriv2 const *coord,mi::neuraylib::Tex_wrap_mode wu,
+            mi::neuraylib::Tex_wrap_mode wv,float const cu[2],float const cv[2],float frame) {
+            float value[4];
+            RecordingVtable().m_tex_lookup_float4_2d(value,base,index,coord,wu,wv,cu,cv,frame);
+            out[0]=value[0];out[1]=value[1];out[2]=value[2];
+        };
+        v.m_tex_texel_float4_2d=[](float out[4],Base const *base,unsigned index,
+            int const[2],int const[2],float) {
+            auto *recorder=const_cast<Recorder *>(reinterpret_cast<Recorder const *>(base));
+            out[0]=out[1]=out[2]=out[3]=recorder->value;
+            recorder->lookups.push_back({index,0.0f,0.0f,0.0f,0.0f,0.0f,0.0f,true});
+        };
+        // A mesh may have any primvar, with any value.
+        v.m_scene_data_isvalid=[](Base const*,mi::neuraylib::Shading_state_material*,unsigned){return true;};
+        v.m_scene_data_lookup_float=[](Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,float d,bool){return d+Recorded(base);};
+        v.m_scene_data_lookup_float2=[](float out[2],Base const* base,
+            mi::neuraylib::Shading_state_material* state,unsigned id,float const d[2],bool uniform){
+            if(state && Self(base)->isTexcoordSceneData(id)) {
+                Vtable().m_scene_data_lookup_float2(out,base,state,id,d,uniform);return;}
+            Offset<2>(out,base,d);};
+        v.m_scene_data_lookup_float3=[](float out[3],Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,float const d[3],bool){Offset<3>(out,base,d);};
+        v.m_scene_data_lookup_float4=[](float out[4],Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,float const d[4],bool){Offset<4>(out,base,d);};
+        v.m_scene_data_lookup_color=v.m_scene_data_lookup_float3;
+        v.m_scene_data_lookup_float4x4=[](float out[16],Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,float const d[16],bool){Offset<16>(out,base,d);};
+        v.m_scene_data_lookup_int=[](Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,int d,bool){return d+RecordedInteger(base);};
+        v.m_scene_data_lookup_int2=[](int out[2],Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,int const d[2],bool){Offset<2>(out,base,d);};
+        v.m_scene_data_lookup_int3=[](int out[3],Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,int const d[3],bool){Offset<3>(out,base,d);};
+        v.m_scene_data_lookup_int4=[](int out[4],Base const* base,
+            mi::neuraylib::Shading_state_material*,unsigned,int const d[4],bool){Offset<4>(out,base,d);};
+        v.m_scene_data_lookup_deriv_float=[](
+            mi::neuraylib::tct_deriv_float *out,Base const* base,
+            mi::neuraylib::Shading_state_material_with_derivs*,unsigned,
+            mi::neuraylib::tct_deriv_float const *d,bool){
+            *out=*d;out->val+=Recorded(base);};
+        v.m_scene_data_lookup_deriv_float2=[](
+            mi::neuraylib::tct_deriv_arr_float_2 *out,Base const* base,
+            mi::neuraylib::Shading_state_material_with_derivs* state,unsigned id,
+            mi::neuraylib::tct_deriv_arr_float_2 const *d,bool uniform){
+            if(state && Self(base)->isTexcoordSceneData(id)) {
+                Vtable().m_scene_data_lookup_deriv_float2(out,base,state,id,d,uniform);return;}
+            *out=*d;Offset<2>(out->val,base,d->val);};
+        v.m_scene_data_lookup_deriv_float3=[](
+            mi::neuraylib::tct_deriv_arr_float_3 *out,Base const* base,
+            mi::neuraylib::Shading_state_material_with_derivs*,unsigned,
+            mi::neuraylib::tct_deriv_arr_float_3 const *d,bool){
+            *out=*d;Offset<3>(out->val,base,d->val);};
+        v.m_scene_data_lookup_deriv_float4=[](
+            mi::neuraylib::tct_deriv_arr_float_4 *out,Base const* base,
+            mi::neuraylib::Shading_state_material_with_derivs*,unsigned,
+            mi::neuraylib::tct_deriv_arr_float_4 const *d,bool){
+            *out=*d;Offset<4>(out->val,base,d->val);};
+        v.m_scene_data_lookup_deriv_color=v.m_scene_data_lookup_deriv_float3;
+        return v;
+    }();
+    return table;
+}
+
+NativeTextureRuntime::Recorder NativeTextureRuntime::recorder() const
+{
+    Recorder result;
+    result.vtable=&RecordingVtable();
+    result.owner=this;
+    return result;
+}
+
 NativeTextureRuntime::ThreadShading& NativeTextureRuntime::Thread()
 {
     static thread_local ThreadShading shading;
     return shading;
 }
 } // namespace mdl
+
+void prism::SetThreadTextureSizeLimit(int limit) { mdl::NativeTextureRuntime::Thread().textureSizeLimit = limit; }
+int prism::ThreadTextureSizeLimit() { return mdl::NativeTextureRuntime::Thread().textureSizeLimit; }
 
 void prism::SetDispersionWavelength(float micrometres)
 {

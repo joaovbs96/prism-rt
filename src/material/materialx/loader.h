@@ -22,6 +22,10 @@ public:
     // its own; the file's transform converts it).
     static constexpr const char* kFileSpaceDefaultAttribute = "prism_file_space_default";
 
+    // The name the multi-output-node-names repair gives a node: `name` when it
+    // is an MDL identifier. Underscores follow where another node has it.
+    static std::string MultiOutputNodeName(const std::string& name);
+
     // Takes the stdlib from MDLGenerator so both share the same instance
     // clamp: limit standard_surface base_color / specular_color to [0, 0.9999]
     // (upstream MaterialX conductor-IOR bug). Other shading models and inputs
@@ -165,12 +169,13 @@ public:
 
     // The MaterialX versions the repairs were written and tested against
     // (inclusive, major.minor.patch): the standalone loader tests and the
-    // renderer's albedo tests pass on 1.39.3, 1.39.4 and 1.39.5
+    // renderer's albedo tests pass on 1.39.3 to 1.39.6
     // (docs/deployment.md). Their graph patterns follow 1.39.5's library,
-    // with the older graphs and MDL generator repaired to match; other
-    // versions may not match, or may match wrongly.
+    // with the older graphs and MDL generator repaired to match; 1.39.6's
+    // library fixes some of those graphs itself, which those repairs then
+    // leave as they are. Other versions may not match, or may match wrongly.
     static constexpr int kTestedMaterialXMin[3] = {1, 39, 3};
-    static constexpr int kTestedMaterialXMax[3] = {1, 39, 5};
+    static constexpr int kTestedMaterialXMax[3] = {1, 39, 6};
     // Empty when the version is inside the tested range, else the warning text.
     static std::string materialXVersionWarning(int major, int minor, int patch);
     // Prints materialXVersionWarning for the linked MaterialX library, at most

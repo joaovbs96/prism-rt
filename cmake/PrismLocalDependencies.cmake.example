@@ -69,6 +69,10 @@ endif()
 if(DEFINED ENV{PRISM_USD_MITSUBA_ROOT})
     set(PRISM_USD_MITSUBA_ROOT "$ENV{PRISM_USD_MITSUBA_ROOT}" CACHE PATH "usd-mitsuba install prefix")
 endif()
+# Optional: the glTF and OBJ file format plugins; their install prefix enables their tests.
+if(DEFINED ENV{PRISM_USD_FILEFORMATS_ROOT})
+    set(PRISM_USD_FILEFORMATS_ROOT "$ENV{PRISM_USD_FILEFORMATS_ROOT}" CACHE PATH "glTF and OBJ file format plugins' install prefix")
+endif()
 # Optional: the Python package prismrt (PRISM_BUILD_PYTHON; docs/python.md): nanobind from
 # `pip install --no-deps --target <prefix> nanobind==<tools/deps.json version>`.
 if(DEFINED ENV{PRISM_NANOBIND_ROOT})
@@ -77,3 +81,7 @@ endif()
 # Optional: folders of external test assets (PrismExternalAssets.cmake). Tests over assets found
 # there register with the label external; a missing asset only prints a configure status line.
 #   set(PRISM_TEST_ASSET_ROOTS "<assets>;<suites>" CACHE STRING "External test asset roots")
+# Optional: OpenVDB with the NanoVDB headers (PRISM_ENABLE_OPENVDB), built by tools/build_openvdb_windows.ps1:
+if(DEFINED ENV{PRISM_OPENVDB_ROOT})
+    set(OpenVDB_DIR "$ENV{PRISM_OPENVDB_ROOT}/lib/cmake/OpenVDB" CACHE PATH "OpenVDB package config")
+endif()

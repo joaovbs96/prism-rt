@@ -8,6 +8,7 @@
 #include <prism/renderer.h>
 #include <prism/session.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -333,6 +334,10 @@ void misuse(prism::Renderer const& renderer)
     options.settings.samples = 0;
     check(throws(prism::ErrorCode::InvalidArgument, [&] { renderer.createSession(test.scene, options); }),
           "zero samples throw");
+    options = sessionOptions(test.camera);
+    options.settings.pixelFilter = static_cast<prism::PixelFilter>(2);
+    check(throws(prism::ErrorCode::InvalidArgument, [&] { renderer.createSession(test.scene, options); }),
+          "an unknown pixel filter throws");
     options = sessionOptions({});
     prism::Session noCamera = renderer.createSession(test.scene, options);
     check(throws(prism::ErrorCode::InvalidArgument, [&] { noCamera.render(); }), "a session without a camera throws");
@@ -369,6 +374,10 @@ void misuse(prism::Renderer const& renderer)
     check(renderer.capabilities().motionBlur && !renderer.devices().empty() &&
               renderer.devices().back().kind == prism::DeviceKind::Cpu && renderer.devices().back().motionBlur,
           "capabilities and devices (the CPU last)");
+    const std::vector<prism::DeviceInfo> devices = renderer.devices();
+    check(std::all_of(devices.begin(), devices.end(), [&](prism::DeviceInfo const& info) {
+        return info.volumes == renderer.capabilities().volumes;
+    }), "every device renders volumes");
     check(renderer.color().workingSpace.find("709") != std::string::npos, "the renderer's colour");
 }
 
@@ -409,6 +418,90 @@ void explicitDevice()
 
 } // namespace
 
+// The Denoised AOV of a view whose dome the camera does not see: its alpha
+// is the colour's coverage, so its RGB is bounded by it (empty pixels stay
+// black; partly covered ones keep at most their alpha or their own noisy
+// RGB); opaque pixels are left as denoised.
+void denoisedCoverage(prism::Renderer const& renderer)
+{
+    TestScene test = build(renderer);
+    test.scene.commit();
+    prism::SessionOptions options = sessionOptions(test.camera);
+    options.aovs = {prism::Aov::Color, prism::Aov::Denoised};
+    options.settings.domeCameraVisibility = false;
+    options.denoise = prism::DenoiseSettings{};
+    const prism::RenderResult result = renderer.createSession(test.scene, options).render();
+    prism::Image const& color = result.aov(prism::Aov::Color);
+    prism::Image const& denoised = result.aov(prism::Aov::Denoised);
+    bool empty = false, opaque = false, bounded = true, alphaKept = true;
+    for (unsigned y = 0; y < color.height(); ++y)
+        for (unsigned x = 0; x < color.width(); ++x) {
+            float const* noisy = at(color, x, y);
+            float const* out = at(denoised, x, y);
+            alphaKept &= out[3] == noisy[3];
+            empty |= noisy[3] == 0.0f;
+            opaque |= noisy[3] == 1.0f;
+            if (!(noisy[3] < 1.0f)) continue;
+            const float limit = std::max({noisy[3], noisy[0], noisy[1], noisy[2], 0.0f});
+            for (int c = 0; c < 3; ++c) bounded &= out[c] <= limit && (noisy[3] > 0.0f || out[c] == 0.0f);
+        }
+    check(empty && opaque, "the hidden-dome view has empty and opaque pixels");
+    check(alphaKept, "the denoised AOV keeps the colour's coverage");
+    check(bounded, "the denoised colour stays within its coverage");
+}
+
+// The denoiser's memory limit in a running progressive render: the samples go
+// on, and the image is the one of a render with that limit from the start.
+void denoiseMemory(prism::Renderer const& renderer)
+{
+    TestScene test = build(renderer);
+    test.scene.commit();
+    prism::SessionOptions options = sessionOptions(test.camera);
+    options.aovs = {prism::Aov::Color, prism::Aov::Denoised};
+    options.denoise = prism::DenoiseSettings{};
+    options.denoise->memoryBudgetMiB = -1;
+    bool refused = false;
+    try {
+        renderer.createSession(test.scene, options).render();
+    } catch (prism::Error const&) {
+        refused = true;
+    }
+    check(refused, "a negative denoiser memory is refused");
+    options.denoise->memoryBudgetMiB = 0;
+    options.settings.samples = 16;
+    prism::DenoiseSettings limited = *options.denoise;
+    limited.memoryBudgetMiB = 512;
+    prism::Session session = renderer.createSession(test.scene, options);
+    // The limit changes in the callback, between two passes. Callbacks come at
+    // most ten times a second: the wait makes the next pass call again.
+    double before = 0.0;
+    uint64_t accumulations = 0;
+    session.start([&](prism::ProgressInfo const& info) {
+        if (before > 0.0 || info.samples >= info.targetSamples) return true;
+        if (info.samples >= 1.0) {
+            before = info.samples;
+            accumulations = session.status().accumulations;
+            session.setDenoise(limited);
+        } else std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        return true;
+    });
+    const prism::SessionStatus status = session.wait();
+    check(before > 0.0, "the limit changes while the render runs");
+    check(status.state == prism::SessionState::Converged && status.accumulations == accumulations,
+          "a new denoiser memory limit keeps the samples");
+    options.denoise = limited;
+    prism::Session whole = renderer.createSession(test.scene, options);
+    whole.start();
+    whole.wait();
+    const prism::Image changed = session.aov(prism::Aov::Denoised), expected = whole.aov(prism::Aov::Denoised);
+    bool same = !expected.empty() && changed.width() == expected.width() && changed.height() == expected.height();
+    for (unsigned y = 0; same && y < expected.height(); ++y)
+        for (unsigned x = 0; x < expected.width(); ++x)
+            same = same && std::equal(at(expected, x, y), at(expected, x, y) + 3, at(changed, x, y));
+    check(same, "the image is the one of a render with the limit from the start");
+    check(session.options().denoise->memoryBudgetMiB == 512, "the session holds the new limit");
+}
+
 int main(int argc, char** argv)
 {
     const std::filesystem::path output = argc > 1 ? argv[1] : std::filesystem::temp_directory_path() / "prism_session_test";
@@ -419,6 +512,8 @@ int main(int argc, char** argv)
         sharedScene(renderer);
         misuse(renderer);
         explicitDevice();
+        denoisedCoverage(renderer);
+        denoiseMemory(renderer);
         // Several renderers in one process, in other working spaces.
         const prism::Renderer acescg(options("ACEScg"));
         TestScene test = build(acescg);

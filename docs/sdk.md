@@ -4,6 +4,24 @@ The `prism` library renders scenes from C++. You build a scene in memory or load
 
 The [C++ starter](site/tutorials/cpp-starter.md) builds a small program step by step. The headers in `include/prism/` have the exact contract of each call.
 
+## New in 1.1
+
+| New | C++ | Python |
+| --- | --- | --- |
+| Curves and hair | `CurvesDesc`, `Scene::addCurves`, `updateCurves`, `SceneOptions::defaultCurveWidth`, `curveAcceleration` | `add_curves`, `update_curves` |
+| Volumes | `VolumeDesc`, `VolumeFieldDesc`, `Scene::addVolume`, `updateVolume`, `RenderSettings::maxVolumeDepth`, `DeviceInfo::volumes` | `add_volume`, `update_volume`, `max_volume_depth` |
+| Shadow catchers | `InstanceDesc::shadowCatcher`, `usd::LoadOptions::shadowCatchers` | `shadow_catcher`, `shadow_catchers` |
+| Normals of a deforming mesh at each time | `MeshDesc::normalSamples` | `normal_samples` |
+| A type for what an instance places | `PrototypeId` | |
+| Pixel filter | `RenderSettings::pixelFilter` | `pixel_filter` |
+| Backdrop light without the subject's colour | `BackdropOptions::lightBounce` | `light_bounce` |
+| An earlier start of the device | `Renderer::prepareDevice` | `prepare_device` |
+| Progressive rendering | `ProgressiveOptions::previewEnabled`, `cpuReservedThreads`, `cpuWorkerPriority`, `keepPassScratch` | `preview_enabled`, `cpu_reserved_threads`, `cpu_worker_priority`, `keep_pass_scratch` |
+| Status of a render | `SessionStatus::preparing`, `passScratchBytes` | `preparing`, `pass_scratch_bytes` |
+| Everything that an OBJ file added | `obj::LoadResult::meshes`, `instances` | `meshes`, `instances` |
+
+[Upgrading from 1.0](site/upgrading.md) says what to change in your code.
+
 ## Use it in a project
 
 Install PrismRT from a build:
@@ -29,13 +47,25 @@ Configure with `-DCMAKE_PREFIX_PATH=<prefix>`. The core library needs no other p
 | `Prism::prism_gltf` | `gltf` | `prism/gltf.h` | glTF scenes | Embree, OpenImageIO, MaterialX |
 | `Prism::prism_obj` | `obj` | `prism/obj.h` | OBJ scenes | Embree, OpenImageIO, MaterialX |
 
-- Add the prefixes of the packages to `CMAKE_PREFIX_PATH`. They must be the packages PrismRT was built with.
+- The packages must be the ones PrismRT was built with (OpenUSD and its dependencies, OpenImageIO, MaterialX, Embree, oneTBB). `Prism` records their configuration directories and sets `<Package>_DIR` to them when you set none, so no `CMAKE_PREFIX_PATH` entry is needed. A `<Package>_DIR` that names another build is an error that names both directories, and so is a recorded directory that no longer exists (set `<Package>_DIR` to the same build). The packages' own dependencies (fmt, expat, ...) are searched in the install prefixes of those packages. `-DPRISM_ALLOW_DEPENDENCY_MISMATCH=ON` skips the mismatch check only: the defaults stay, so one package can be overridden, and the build's prefixes are searched last. The result is undefined if the builds differ.
 - The `usd` component also needs the dependencies of OpenUSD (MaterialX, the image libraries, Embree, oneTBB and OpenSubdiv) and Python 3.12 with its development files.
 - An install from a source build finds its dependencies at their location on the build machine, so use it on that machine. To run a program elsewhere, use the libraries of a [package](deployment.md), or put the dependencies on the library path.
 - Use C++20. On Windows, build your program in the same configuration as PrismRT (`RelWithDebInfo` or `Release`), because the C++ runtimes must match.
 - `prism` and `prism_usd` are shared libraries. The others are static.
 - Source `prism_env.ps1` (`. <prefix>\bin\prism_env.ps1`, Windows) or `prism_env.sh` (`. <prefix>/bin/prism_env.sh`) from the `bin` folder of the install before you start a program. It sets the library paths and the OCIO, MaterialX and MDL locations.
 - Inside the PrismRT project, the targets have no `Prism::` prefix.
+
+## Use it from a release package
+
+The PrismRT package of each system (Windows, Linux and macOS) carries the SDK: the headers in `include/prism`, the import libraries on Windows (`lib\prism.lib`, `lib\prism_usd.lib`) and the CMake package in `lib/cmake/Prism`. The libraries it names are the package's own (`bin\prism.dll` on Windows, `lib/libprism.so` and `lib/libprism.dylib` elsewhere), so a program built against the package runs with the package's dependencies and nothing else.
+
+```
+cmake -S my_tool -B build -DCMAKE_PREFIX_PATH=<extracted package folder>
+```
+
+- The package has the core, `Prism::prism`, which needs no other package. The `usd` component, `Prism::prism_usd`, is there too, but `prism/usd.h` includes OpenUSD headers, which the package does not carry: for that component, add an OpenUSD install of the same version (the package's `usd` folder holds its libraries only) to `CMAKE_PREFIX_PATH`.
+- The `io`, `gltf` and `obj` components are static libraries that use the headers of OpenImageIO, MaterialX and Embree. A package does not carry them: build PrismRT from source for those (above).
+- Windows: build in the same configuration as PrismRT (`RelWithDebInfo` or `Release`), and put the package's `bin` folder on `PATH` when you run the program. Linux: the program finds the package's `lib` folder through its run path. macOS: the program finds the package's `lib` folder through its run path too; source the package's `env_setup.sh` before you run it, as the package's launchers do, for the package's MDL SDK and MaterialX libraries.
 
 ## A complete program
 
@@ -166,16 +196,22 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 | `InvalidHandle` | A removed object |
 | `NotFound` | A missing file, or an AOV that was not rendered |
 | `Unsupported` | The build or the machine does not have the device or the denoiser |
-| `DeviceLost` | The GPU device was lost during `render()` |
-| `OutOfMemory` | The GPU device had no memory left for `render()` |
+| `DeviceLost` | The GPU device that was asked for was lost during `render()` (with the automatic device, the render starts again on the CPU instead, and `deviceNote()` says so) |
+| `OutOfMemory` | The GPU device had no memory left for `render()`, or for the scene (with the automatic device, the scene renders on the CPU instead, and `deviceNote()` says so) |
 | `Cancelled` | A callback or `cancel()` stopped the work |
 | `Internal` | Any other error PrismRT detects |
+
+### File names
+
+- File names in a `std::string` are UTF-8 on every platform: `MaterialDesc::path`, `EnvironmentDesc::texture`, `ColorOptions::config`, `prism::io::Write` and the others. So are the names in the strings and messages that PrismRT returns.
+- Some functions take a `std::filesystem::path`. On Windows, the C++ library converts a narrow string to a path with the code page of your process: make the path from a wide string or, for UTF-8 text, a `std::u8string`.
+- On Windows, OpenUSD and MaterialX read `.mtlx` files through the code page of the process. PrismRT handles this for the files that it opens itself. A stage that your program opens finds the `.mtlx` files it references in a folder with non-ASCII characters only if the manifest of the program sets `activeCodePage` to `UTF-8`.
 
 ## Build a scene
 
 ### Geometry
 
-`MeshDesc` and `SpheresDesc` describe geometry, and `InstanceDesc` places it. Several instances can share one mesh.
+`MeshDesc`, `SpheresDesc`, `CurvesDesc` and `VolumeDesc` describe prototypes, and `InstanceDesc` places them. Several instances can share one mesh.
 
 - **Triangles:** set `faceVertexIndices` and leave `faceVertexCounts` empty. Normals, UVs, tangents and primvars are per vertex.
 - **Polygons:** also set `faceVertexCounts`. `SubdivisionDesc` adds Catmull-Clark, Loop or bilinear subdivision.
@@ -183,9 +219,45 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 - `Primvar` holds named values for MaterialX `geompropvalue` nodes.
 - `BufferView` accepts `Float32` and `Float64` points, `Int32` and `UInt32` indices, and strided data.
 
-An `InstanceDesc` has a transform, materials (`faceMaterialSlots` selects one per face), visibility, light link categories, and ids for the id AOVs. Geometry without a material is grey ([per format](site/materials/support.md#sources)).
+- **Curves:** `CurvesDesc` follows `UsdGeomBasisCurves`: `type`, `basis` (Bezier, B-spline, Catmull-Rom), `wrap`, `curveVertexCounts`, optional `curveIndices`, `widths` (diameters) of any interpolation, and primvars. Curves render as round tubes on every device. Without widths they are `SceneOptions::defaultCurveWidth` wide. `SceneOptions::curveAcceleration` (`Compact`, `Balanced`, `Fast`) trades memory for the speed of cubic curves, without changing their shape. This adds two hairs of four points each:
 
-Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or several time samples for [motion blur](motion_blur.md). `velocities` and `accelerations` also move points.
+```cpp
+const std::vector<float> points{0, 0, 0, 0.1f, 0.4f, 0, 0.3f, 0.8f, 0, 0.7f, 1, 0,
+                                0.5f, 0, 0, 0.6f, 0.4f, 0, 0.8f, 0.8f, 0, 1.2f, 1, 0};
+const std::vector<int32_t> counts{4, 4};
+const std::vector<float> widths{0.05f, 0.01f, 0.05f, 0.01f};  // at the root and the tip of each
+prism::CurvesDesc hair;  // cubic Bezier curves by default
+hair.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+hair.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+hair.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
+hair.widthsInterpolation = prism::Interpolation::Varying;
+prism::InstanceDesc strands;
+strands.prototype = scene.addCurves(hair);
+scene.addInstance(strands);
+```
+
+- **Volumes:** `VolumeDesc` has a list of fields. A `VolumeFieldDesc` reads a grid of an OpenVDB file (`file`, `gridName`), or takes your own values (`dims`, `values`, `indexToObject`). This adds a cloud from a file:
+
+```cpp
+prism::VolumeFieldDesc density;  // the field "density"
+density.file = "cloud.vdb";
+density.gridName = "density";    // the grid in the file
+prism::VolumeDesc cloud;
+cloud.fields = {density};
+cloud.extinction = prism::Color3(2.0f);  // per unit of density, per scene unit
+cloud.albedo = prism::Color3(0.9f);
+prism::InstanceDesc placed;
+placed.prototype = scene.addVolume(cloud);
+scene.addInstance(placed);
+```
+
+An `InstanceDesc` has a transform, materials (`faceMaterialSlots` selects one per face), visibility, light link categories, and ids for the id AOVs. `shadowCatcher` makes it a [shadow catcher](shadow_catcher.md). Geometry without a material is grey ([per format](site/materials/support.md#sources)).
+
+`InstanceDesc::prototype` is a `PrototypeId`: a `MeshId`, `SpheresId`, `CurvesId` or `VolumeId` converts to it, and `kind()` with `mesh()`, `spheres()`, `curves()` or `volume()` reads it back (the call for another kind throws `InvalidArgument`). Code that read it as a `std::variant<MeshId, SpheresId>` keeps compiling through a deprecated conversion, removed in 2.0; `std::get` and `std::visit` on the field itself no longer compile.
+
+A volume instance's first material is a MaterialX `volumematerial`; without one, `VolumeDesc`'s `extinction`, `albedo` and `anisotropy` describe the default volume of its `density` field ([Volumes](volumes.md), [full rules](site/usd_support.md#volumes)).
+
+Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or several time samples for [motion blur](motion_blur.md). `velocities` and `accelerations` also move points, and `normalSamples` holds the normals of a mesh whose points have several samples.
 
 ### Materials
 
@@ -205,7 +277,7 @@ Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or
 - `EnvironmentDesc` is a dome with an optional texture (`Dome`, `LatLong`) or one colour (`Constant`). Several environments add up.
 - `prism::EnvironmentFromFile(path, exposure)` is the command line's `--env FILE --env-exposure STOPS`: the lat-long image as an untransformed dome at intensity 1. It throws `Error(NotFound)` for a missing file. `prism::ConstantEnvironment(color, exposure)` is `--env-color`. The command line uses them in place of the file's domes: load USD with `LoadOptions::domes = false`, and set `BackdropOptions::dome = false` under a backdrop.
 - `CameraDesc` follows the USD camera. `focalLength` and the apertures are in tenths of a scene unit. The camera looks along its -Z axis. A far clip that is infinite, not beyond the near clip, or empty is repaired to 1e30 when a session sets up its rays (the command line, Python and the Hydra delegate do the same), so such a camera renders as one with no far plane.
-- A scene with no lights, no dome and no emissive geometry gets the [default dome](site/usd_support.md#default-dome). Set `SceneOptions::defaultDome` to `false` to turn it off.
+- A scene with no lights, no dome and no emissive geometry or volume gets the [default dome](site/usd_support.md#default-dome). Set `SceneOptions::defaultDome` to `false` to turn it off.
 
 ### Edit a scene
 
@@ -226,14 +298,15 @@ scene.commit();
 
 | Function | Adds | Notes |
 | --- | --- | --- |
-| `prism::usd::Load` | Geometry, materials, lights, domes | `LoadOptions` sets the time, purposes, shutter, dome and camera loading and material overrides. `LoadResult::cameras` has the cameras it added (`LoadOptions::cameras`); `LoadCamera` reads one |
+| `prism::usd::Load` | Geometry, materials, lights, domes | `LoadOptions` sets the time, purposes, shutter, dome and camera loading, material overrides and [shadow catchers](shadow_catcher.md). `LoadResult::cameras` has the cameras it added (`LoadOptions::cameras`); `LoadCamera` reads one |
 | `prism::usd::LoadMaterialPreview` | One material on the [preview scene](material_preview.md) | |
 | `prism::usd::LoadWithBackdrop` | A USD file on the [studio backdrop](backdrop.md) | Without its domes. `BackdropOptions::shape` (`Cyclorama`, `Wall`) picks the form; `BackdropOptions::azimuth` turns it about the up axis; `BackdropOptions::facing` turns its open side to your camera first. For glTF and OBJ, load the file, then call `prism::AddBackdrop` (`prism/backdrop.h`) |
 | `prism::gltf::Load` | Geometry, materials, lights | `LoadResult::cameras` has the cameras; `FindCamera(cameras, "top")` picks one by name or index and `CameraForImage(camera, width, height)` gives it the image's aspect ratio, as `--camera` does. See [glTF](gltf.md) |
-| `prism::obj::Load` | Geometry, materials | See [OBJ](obj.md) |
+| `prism::obj::Load` | Geometry, materials | `LoadResult::meshes` and `LoadResult::instances` list all that the file added. See [OBJ](obj.md) |
 | `prism::obj::LoadMtlMaterial` | One MTL material | |
 
 - The loaders add to the scene. Call `commit()` after them.
+- glTF and OBJ files open with the built-in loaders. Programs that include `prism/usd.h` can also use [a file format plugin of your own](gltf.md#loaders).
 - With a numeric time, the USD loader reads motion over the shutters of the cameras. Set `LoadOptions::cameraShutters` to `false` to load one instant. For a moving camera, pass `MotionShutter(stage, options)` to `LoadCamera`.
 - Your code must use the same OpenUSD build as `prism_usd`.
 
@@ -267,7 +340,7 @@ prism::Session session = renderer.createSession(scene, options);
 ```
 
 - `ResolveRenderSettings` takes a stage or a file path, and `ResolveRenderSettingsOptions`: the prim (`settingsPrim`; default the stage's `renderSettingsPrimPath`), the folder relative product names resolve against (`outputDirectory`) and `strict`.
-- The result (`prism/usd_render_settings.h`) has the prim's own view (`view`: camera, resolution, data window, pixel aspect ratio, conform policy), its raster `products` with their vars, `includedPurposes`, `materialBindingPurposes`, `renderingColorSpace`, and one optional field per `prism:*` setting. A field is set only when the prim authors it.
+- The result (`prism/usd_render_settings.h`) has the prim's own view (`view`: camera, resolution, data window, pixel aspect ratio, conform policy), its raster `products` with their vars, `includedPurposes`, `materialBindingPurposes`, `renderingColorSpace`, and one optional field per `prism:*` setting that applies to a render. A field is set only when the prim authors it.
 - `ApplyTo` writes the set fields into `RendererOptions`, `SceneOptions`, `RenderSettings`, `SessionOptions`, `BackdropOptions` or `usd::LoadOptions`, and leaves the others alone. The command line applies the same values: one resolver serves both.
 - Precedence is the command line's: your own values > the `RenderSettings` prim > the environment > the built-in defaults. Start from options that read the environment, call `ApplyTo`, then set your own values.
 - A stage without a settings prim gives an empty `settingsPrim` and changes nothing. A `settingsPrim` that is not a `RenderSettings` prim, or a setting with an unusable value, throws `Error(InvalidArgument)`. An attribute that no setting uses is a warning in `warnings`, or an error with `strict`.
@@ -291,15 +364,17 @@ for (prism::usd::RenderProductSpec const& product : file.products) {
 
 `SessionOptions` sets the image size, the camera, the AOVs, the device, denoising and the `RenderSettings`. [Render settings](hydra_settings.md) describes each setting.
 
-- `device` is `Auto`, `Cpu`, `Vulkan` or `Metal`. `Auto` uses the GPU if it can, else the CPU.
+- `device` is `Auto`, `Cpu`, `Vulkan` or `Metal`. `Auto` uses the GPU if it can, else the CPU. It does not count a [software Vulkan device](devices.md) as a GPU, which `Vulkan` accepts.
 - A device that is not available throws `Unsupported`. With `allowFallback`, the CPU replaces it and `deviceNote()` gives the reason. `deviceNote()` also says when a GPU device renders the current scene on the CPU because its shaders failed; the failure itself goes to the log sink (category `gpu`, see [GPU shader failures](devices.md#gpu-shader-failures)).
 - `Renderer::devices()` lists the devices. See [Render devices](devices.md).
+- `Renderer::prepareDevice(device)` starts creating the device and returns at once. Call it before you load the scene: a GPU device then compiles shaders while the materials load, as the command line does. The next `createSession` with the same `device` takes it. Images are unchanged.
+- `SessionStatus::preparing` is true while a progressive render's device prepares the scene or compiles a shader the passes need, the one of the light AOVs and the denoiser's guides included. The progress phase is then `device`, not `rendering`. The CPU may show samples meanwhile.
 - `setSettings`, `setCamera`, `resize`, `setAovs`, `setMaterialAovs`, `setUvLayout` and `setDenoise` apply to the next render.
 - For repeatable images, set `adaptiveThreshold` to 0 and fix `samples`.
 
 ### Batch and progressive rendering
 
-`render()` blocks and returns a `RenderResult`. `prepare()` compiles and uploads before the first render.
+`render()` blocks and returns a `RenderResult`. `prepare()` compiles and uploads before the first render. Only `start()` reads `ProgressiveOptions::cpuReservedThreads` and `cpuWorkerPriority`; `render()` uses every CPU thread that `limits.threads` allows.
 
 `start()` renders in the background: a preview first, then passes that refine the image.
 
@@ -392,6 +467,7 @@ A session can render an input of a MaterialX material, for example the base colo
 
 - `Scene::diagnostics()` lists the problems of the last commit, such as failed materials and missing textures.
 - `SceneOptions::strict` makes `commit()` throw on these problems. It is off by default: `commit()` succeeds, a failed material renders with the magenta error material, and `Scene::diagnostics()` holds an `Error` entry for it. This default is part of the 1.x contract, as are the [command-line exit status](site/cli.md#exit-status) and the Hydra delegate's behaviour (warnings, no strict mode).
+- A `MaterialXFile` whose `path` does not exist is different: every `commit()` throws `NotFound` until you remove the material or the file exists.
 - `RendererOptions::log` receives the renderer's and the devices' messages, from any thread. Without it, they go to the standard error stream. `logLevel` filters them, and `debugCategories` (`"mdl"`, `"gpu"`, `"lights"`) adds debug output.
 - `commit()` also prints each diagnostic to the standard error stream; read them from `Scene::diagnostics()`.
 

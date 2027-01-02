@@ -1,5 +1,7 @@
 #include "material/materialx/captured_material.h"
+#include "material/materialx/clear_images.h"
 #include "material/materialx/prepared_template.h"
+#include "material/materialx/preview_surface.h"
 
 #include <pxr/imaging/hd/material.h>
 #include <pxr/imaging/hd/materialNetwork2Interface.h>
@@ -259,6 +261,8 @@ int main()
             for (auto const& c : {Case{"ND_gltf_pbr_surfaceshader", "dispersion", 0.0f, 5.0f, 2.0f},
                                   Case{"ND_gltf_pbr_surfaceshader", "thickness", 0.0f, 1.0f, 0.5f},
                                   Case{"ND_gltf_pbr_surfaceshader", "attenuation_distance", 1e30f, 2.0f, 3.0f},
+                                  // gltf-pbr-unit-ior-specular: specular 0 at an IOR of at most 1.
+                                  Case{"ND_gltf_pbr_surfaceshader", "ior", 1.0f, 1.5f, 1.33f},
                                   Case{"ND_open_pbr_surface_surfaceshader", "transmission_dispersion_scale",
                                        0.0f, 1.0f, 0.5f},
                                   Case{"ND_open_pbr_surface_surfaceshader", "transmission_dispersion_abbe_number",
@@ -268,6 +272,170 @@ int main()
                 require(structure(c.type, c.input, c.on)==structure(c.type, c.input, c.otherOn),
                         "values that leave a repair on do not share a template");
             }
+        }
+        // The wrap modes of a texture are written out as the source's own defaults:
+        // USD's for a UsdUVTexture, none for a node of MaterialX's type.
+        {
+            using namespace prism::materialx;
+            using Modes=std::pair<std::string,std::string>;
+            int asked=0;
+            auto modes=[&](char const* type, char const* file, Modes authored, TextureWrapModes own) {
+                HdMaterialNetwork2 network;
+                auto& node=network.nodes[SdfPath("/Material/Texture")];
+                node.nodeTypeId=TfToken(type);
+                if (*file) node.parameters[TfToken("file")]=VtValue(SdfAssetPath(file));
+                if (!authored.first.empty()) node.parameters[TfToken("wrapS")]=VtValue(TfToken(authored.first));
+                if (!authored.second.empty()) node.parameters[TfToken("wrapT")]=VtValue(TfToken(authored.second));
+                HdMaterialNetwork2Interface net(SdfPath("/Material"),&network);
+                ApplyPreviewTextureWrapModes(net,[&](VtValue const&) { ++asked; return own; });
+                auto mode=[&](char const* name) {
+                    const VtValue value=net.GetNodeParameterData(TfToken("/Material/Texture"),TfToken(name)).value;
+                    return value.IsHolding<TfToken>() ? value.UncheckedGet<TfToken>().GetString() : std::string();
+                };
+                return Modes(mode("wrapS"),mode("wrapT"));
+            };
+            const TextureWrapModes none, mirrorBlack{"mirror","black"}, onlyT{"","repeat"};
+            for (const char* authored : {"","useMetadata"}) {
+                require(modes("UsdUVTexture","a.png",{authored,authored},none)==Modes("black","black"),
+                        "a UsdUVTexture without a wrap mode is not black outside its image");
+                require(modes("UsdUVTexture","a.exr",{authored,authored},mirrorBlack)==Modes("mirror","black") &&
+                            modes("UsdUVTexture","a.exr",{authored,authored},onlyT)==Modes("black","repeat"),
+                        "a UsdUVTexture without a wrap mode does not take those of its file");
+                asked=0;
+                require(modes("UsdUVTexture","a.<UDIM>.exr",{authored,authored},mirrorBlack)==Modes("clamp","clamp") && asked==0,
+                        "UDIM tiles are not clamped, or a tile was asked for its wrap modes");
+            }
+            asked=0;
+            require(modes("UsdUVTexture","a.exr",{"","clamp"},mirrorBlack)==Modes("mirror","clamp") &&
+                        modes("UsdUVTexture","a.exr",{"repeat","clamp"},mirrorBlack)==Modes("repeat","clamp") && asked==1 &&
+                        modes("UsdUVTexture","a.exr",{"repeat","black"},mirrorBlack)==Modes("repeat","black"),
+                    "an authored wrap mode does not win over the file's");
+            require(modes("UsdUVTexture","a.<UDIM>.exr",{"repeat","black"},none)==Modes("repeat","clamp"),
+                    "the wrap mode black of UDIM tiles does not clamp");
+            require(modes("UsdUVTexture","",{"",""},mirrorBlack)==Modes("black","black"), "a texture without a file");
+            for (const char* type : {"ND_UsdUVTexture_23","ND_UsdUVTexture"}) {
+                require(modes(type,"a.exr",{"",""},mirrorBlack)==Modes("",""),
+                        "a MaterialX node without a wrap mode does not keep the default of its definition");
+                require(modes(type,"a.exr",{"useMetadata",""},mirrorBlack)==Modes("mirror",""),
+                        "an authored useMetadata of a MaterialX node");
+            }
+            require(modes("ND_image_color3","a.exr",{"",""},mirrorBlack)==Modes("",""), "an image node changed");
+            // "black" has an alpha of 0: the node's fallback becomes 0, unless the file cannot be read.
+            auto fallback=[&](char const* file, char const* mode, std::optional<TextureWrapModes> own) {
+                HdMaterialNetwork2 network;
+                auto& node=network.nodes[SdfPath("/Material/Texture")];
+                node.nodeTypeId=TfToken("UsdUVTexture");
+                node.parameters[TfToken("file")]=VtValue(SdfAssetPath(file));
+                node.parameters[TfToken("fallback")]=VtValue(GfVec4f(1.0f));
+                if (*mode) node.parameters[TfToken("wrapS")]=node.parameters[TfToken("wrapT")]=VtValue(TfToken(mode));
+                HdMaterialNetwork2Interface net(SdfPath("/Material"),&network);
+                ApplyPreviewTextureWrapModes(net,[&](VtValue const&) { return own; });
+                return net.GetNodeParameterData(TfToken("/Material/Texture"),TfToken("fallback")).value;
+            };
+            const VtValue zero(GfVec4f(0.0f)), one(GfVec4f(1.0f));
+            for (const char* mode : {"","black"})
+                require(fallback("a.png",mode,none)==zero && fallback("a.png",mode,std::nullopt)==one &&
+                            fallback("a.<UDIM>.png",mode,none)==one,
+                        "the fallback of a texture with the wrap mode black");
+            require(fallback("a.png","clamp",none)==one, "the fallback of a clamped texture changed");
+        }
+        // Modules of documents with a constant address mode call functions that clamp inside [0, 1].
+        {
+            using namespace prism::materialx;
+            auto document=[](char const* input, char const* mode) {
+                auto doc=MaterialX::createDocument();
+                doc->addNode("image","Image","color3")->setInputValue(input,std::string(mode));
+                return HasClearImages(doc);
+            };
+            require(document("uaddressmode","constant") && document("wrapT","constant"), "a constant address mode");
+            require(!document("uaddressmode","clamp") && !document("frameendaction","constant"),
+                    "a document without a constant address mode");
+            const std::string header="mdl 1.11;\n\nimport ::tex::*;\nusing ::materialx::core import *;\n";
+            const std::string body="\ncolor4 f() { return materialx::stdlib_1_11::mx_image_color4(a, b); }\n"
+                                   "color g() { return materialx::stdlib_1_11::mx_image_color3(a) + "
+                                   "materialx::stdlib_1_11::mx_image_color3(b); }\n";
+            std::string source=header+body;
+            require(ClampClearImages(source)==2 && source.starts_with(header) &&
+                        source.ends_with("\ncolor4 f() { return prism_image_color4(a, b); }\n"
+                                         "color g() { return prism_image_color3(a) + prism_image_color3(b); }\n") &&
+                        source.find("\ncolor prism_image_color3\n(")!=std::string::npos &&
+                        source.find("return materialx::stdlib_1_11::mx_image_color3(mxp_file")!=std::string::npos,
+                    "the image functions of a module");
+            std::string other=header+"\nfloat h() { return materialx::stdlib_1_11::mx_extract_color4(a, 0); }\n";
+            const std::string before=other;
+            require(ClampClearImages(other)==0 && other==before, "a module without images changed");
+        }
+        // The values of nodes that the multi-output-node-names repair renames
+        // find their parameters, unless two nodes could have the same name.
+        {
+            using namespace prism::materialx;
+            auto bind=[](std::vector<std::string> const& names, std::vector<std::string> const& generated,
+                         std::vector<CompatibleBinding>& bindings) {
+                CapturedMaterialGraph graph;
+                for (size_t i=0;i<names.size();++i) {
+                    CapturedNode node;
+                    node.name=TfToken("n"+std::to_string(i));
+                    node.sourceName=TfToken("/Look/"+names[i]);
+                    node.type=TfToken("ND_UsdUVTexture_23");
+                    CapturedParameter file;
+                    file.name=TfToken("file");
+                    file.data.value=VtValue(SdfAssetPath(names[i]+".png"));
+                    node.parameters.push_back(file);
+                    graph.nodes.push_back(node);
+                }
+                std::vector<GeneratedUniform> uniforms;
+                for (auto const& name : generated) uniforms.push_back({name, name+"/file", "filename", nullptr});
+                return BuildCompatibleBindings(graph, uniforms, &bindings);
+            };
+            std::vector<CompatibleBinding> bindings;
+            require(bind({"_MainTex","_BumpMap"}, {"n_BumpMap","n_MainTex"}, bindings) && bindings.size()==2 &&
+                        bindings[0].uniform=="n_MainTex" && bindings[1].uniform=="n_BumpMap",
+                    "a renamed node's value does not find its parameter");
+            require(!bind({"_MainTex","n_MainTex"}, {"n_MainTex_","n_MainTex"}, bindings),
+                    "a renamed node takes the parameter of the node that has its name");
+        }
+        // The files whose alpha is the network's cutout, by their resolved path.
+        {
+            const SdfPath root("/World/Looks/Leaf");
+            const TfToken image("Image"), alpha("Alpha"), shader("Surface");
+            auto network=makeNetwork(root,shader,TfToken("Color"));
+            auto& rgba=network.nodes[root.AppendChild(image)];
+            rgba.nodeTypeId=TfToken("ND_image_color4");
+            rgba.parameters[TfToken("file")]=VtValue(SdfAssetPath("textures/albedo.exr","C:/resolved/a/albedo.exr"));
+            auto& extract=network.nodes[root.AppendChild(alpha)];
+            extract.nodeTypeId=TfToken("ND_extract_color4");
+            extract.parameters[TfToken("index")]=VtValue(3);
+            extract.inputConnections[TfToken("in")].push_back({root.AppendChild(image),TfToken("out")});
+            require(prism::materialx::CutoutFiles(capture(network,root)).empty(),"a network without an opacity has a cutout");
+            auto& surface=network.nodes[root.AppendChild(shader)];
+            surface.inputConnections[TfToken("geometry_opacity")].push_back({root.AppendChild(alpha),TfToken("out")});
+            const std::set<std::string> leaf{"C:/resolved/a/albedo.exr"};
+            require(prism::materialx::CutoutFiles(capture(network,root))==leaf,"an opacity's file is not found");
+            extract.parameters[TfToken("index")]=VtValue(0);
+            require(prism::materialx::CutoutFiles(capture(network,root)).empty(),"a colour channel is taken for the alpha");
+            // glTF's alpha counts by its mode, UsdUVTexture's by its output.
+            extract.parameters[TfToken("index")]=VtValue(3);
+            surface.nodeTypeId=TfToken("ND_gltf_pbr_surfaceshader");
+            surface.inputConnections.clear();
+            surface.inputConnections[TfToken("alpha")].push_back({root.AppendChild(alpha),TfToken("out")});
+            require(prism::materialx::CutoutFiles(capture(network,root)).empty(),"glTF's OPAQUE has a cutout");
+            surface.parameters[TfToken("alpha_mode")]=VtValue(1);
+            require(prism::materialx::CutoutFiles(capture(network,root))==leaf,"glTF's MASK has no cutout");
+            surface.nodeTypeId=TfToken("ND_UsdPreviewSurface_surfaceshader");
+            surface.inputConnections.clear();
+            rgba.nodeTypeId=TfToken("ND_UsdUVTexture_23");
+            for (auto const& [output,cutout] : {std::pair{"a",true},std::pair{"r",false}}) {
+                surface.inputConnections[TfToken("opacity")]={{root.AppendChild(image),TfToken(output)}};
+                require(prism::materialx::CutoutFiles(capture(network,root)).empty()!=cutout,
+                        "UsdUVTexture's output does not decide");
+            }
+            surface.inputConnections[TfToken("opacity")]={{root.AppendChild(image),TfToken("a")}};
+            rgba.parameters[TfToken("scale")]=VtValue(GfVec4f(1,1,1,-1));
+            rgba.parameters[TfToken("bias")]=VtValue(GfVec4f(0,0,0,1));
+            require(prism::materialx::CutoutFiles(capture(network,root)).empty(),"an inverted alpha is taken for the cutout");
+            rgba.parameters[TfToken("scale")]=VtValue(GfVec4f(1,1,1,0.5f));
+            rgba.parameters[TfToken("bias")]=VtValue(GfVec4f(0));
+            require(prism::materialx::CutoutFiles(capture(network,root))==leaf,"a scaled alpha has no cutout");
         }
         std::cout << "captured material graph canonical identity passed\n";
         return 0;

@@ -5,6 +5,7 @@
 
 #include "document_textures.h"
 
+#include "core/utf8_path.h"
 #include "hydra/fallback_material.h"
 #include "material/material_pipeline.h"
 #include "material/materialx/loader.h"
@@ -76,22 +77,28 @@ std::shared_ptr<Material> Scene::Impl::prepareCompile(MaterialEntry& entry, Comp
             job.outputs = desc.outputs;
             job.sceneOutputs = this->options.materialOutputs;
             if (desc.kind == MaterialDesc::Kind::MaterialXString)
-                job.path = materialx::PublishMaterialXDocument(desc.document,
-                                                               job.settings.cacheDirectory / "materials", "api_")
-                               .string();
-            else if (!std::filesystem::exists(job.path))
+                job.path = Utf8(materialx::PublishMaterialXDocument(desc.document,
+                                                                    job.settings.cacheDirectory / "materials", "api_"));
+            else if (!std::filesystem::exists(Utf8Path(job.path)))
                 Throw(ErrorCode::NotFound, "MaterialX document '" + job.path + "' does not exist");
+            job.isVolume = desc.kind == MaterialDesc::Kind::MaterialXString
+                               ? material::VolumeShader::IsVolumeMaterial(desc.document, desc.materialName)
+                               : material::VolumeShader::IsVolumeMaterialFile(job.path, desc.materialName);
+            if (job.isVolume)
+                job.grey = own(std::make_unique<ColorTexture>(Color3(0.5f)), [](Texture<Color3>* texture) {
+                    return std::unique_ptr<Material>(std::make_unique<Diffuse>(texture));
+                });
             // The MDL SDK's configuration changes here, before any worker
             // compiles (as MaterialService::Prefetch).
             if (!desc.searchPath.empty()) mdlContext.add_resource_path(desc.searchPath);
             if (!job.converted) {
                 const std::filesystem::path cache = job.settings.cacheDirectory / "materials";
                 std::vector<std::filesystem::path> searchPaths;
-                if (!desc.searchPath.empty()) searchPaths.emplace_back(desc.searchPath);
+                if (!desc.searchPath.empty()) searchPaths.push_back(Utf8Path(desc.searchPath));
                 job.settings.textureResolver = DocumentTextureResolver(cache, std::move(searchPaths));
                 // Where the published textures are found ("/<sha1>.png").
-                mdlContext.add_mdl_path(cache.string());
-                mdlContext.add_resource_path(cache.string());
+                mdlContext.add_mdl_path(Utf8(cache));
+                mdlContext.add_resource_path(Utf8(cache));
             }
         }
     } catch (Error const& error) {
@@ -112,6 +119,12 @@ void Scene::Impl::runCompile(CompileJob& job) noexcept
         prism::logging::ProblemScope problemScope(job.label);
         // As the material service's span (PRISM_LOAD_PROFILE=1).
         prism::load_profile::Scope profile("material.compile");
+        if (job.isVolume) {
+            job.volume = material::VolumeShader::Compile(job.path, job.materialName, *job.mdlContext, job.libraries,
+                                                         job.mdlPath, job.settings, job.label);
+            job.material = std::move(job.grey);
+            return;
+        }
         MDLMaterial::CompilationTimings timings;
         MDLMaterial::CompileSelector select;
         std::optional<DocumentLoader::PruneKeep> keep;
@@ -159,7 +172,8 @@ std::shared_ptr<Material> Scene::Impl::finishCompile(CompileJob& job)
     if (job.material) return std::move(job.material);
     diagnose(DiagnosticLevel::Error, "material", "material " + job.label + " failed to load (" +
              (job.failure.empty() ? std::string("unknown error") : job.failure) +
-             "); rendering it with the magenta error material", true, true);
+             (job.isVolume ? "); its volumes render as the default volume"
+                           : "); rendering it with the magenta error material"), true, true);
     return std::shared_ptr<Material>(std::shared_ptr<Material>(), ErrorMaterial::Shared());
 }
 
@@ -341,7 +355,8 @@ void Scene::Impl::shareClasses(std::vector<CompileJob>& jobs)
     using Mode = MaterialOptions::CompileMode;
     const Mode mode = context->options().materials.compileMode;
     auto shares = [&](CompileJob const& job) {
-        return job.failure.empty() && job.mdlContext && (mode == Mode::Shared || (mode == Mode::Auto && job.converted));
+        return job.failure.empty() && job.mdlContext && !job.isVolume &&
+               (mode == Mode::Shared || (mode == Mode::Auto && job.converted));
     };
     if (std::none_of(jobs.begin(), jobs.end(), shares)) return;
     prism::load_profile::Scope profile("materials.class_probe");

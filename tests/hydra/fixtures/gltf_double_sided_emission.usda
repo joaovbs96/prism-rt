@@ -1,0 +1,86 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+)
+
+# Back faces of double-sided emissive gltf_pbr emit as the front faces do,
+# as a double-sided glTF material does: geometry with doubleSided binds the
+# material's back-surface variant (MaterialService::BackSurfaceVariant), which
+# DocumentLoader makes thin-walled. Three unit-wide quads of one emissive
+# material in the z = 0 plane (centres x = -1.2, 0, 1.2): a double-sided quad
+# facing the camera, a double-sided quad facing away from it, and a
+# single-sided quad facing away (its back stays dark). The camera at
+# (0, 0, 6) sees x in [-2, 2] and y in [-1, 1]
+# (prism_gltf_material_test --check-back-emission).
+def Xform "World"
+{
+    def Mesh "Front" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform bool doubleSided = 1
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.6, -0.4, 0), (-0.8, -0.4, 0), (-0.8, 0.4, 0), (-1.6, 0.4, 0)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Emitter>
+    }
+
+    def Mesh "Back" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform bool doubleSided = 1
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 3, 2, 1]
+        point3f[] points = [(-0.4, -0.4, 0), (0.4, -0.4, 0), (0.4, 0.4, 0), (-0.4, 0.4, 0)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Emitter>
+    }
+
+    def Mesh "BackSingleSided" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 3, 2, 1]
+        point3f[] points = [(0.8, -0.4, 0), (1.6, -0.4, 0), (1.6, 0.4, 0), (0.8, 0.4, 0)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Emitter>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Emitter"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Emitter/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_gltf_pbr_surfaceshader"
+                color3f inputs:base_color = (0, 0, 0)
+                color3f inputs:emissive = (1, 0.6, 0.3)
+                float inputs:metallic = 0
+                float inputs:roughness = 1
+                token outputs:out
+            }
+        }
+    }
+
+    def DomeLight "Dome"
+    {
+        uniform token info:implementationSource = "id"
+        color3f inputs:color = (1, 1, 1)
+        float inputs:intensity = 0.02
+    }
+
+    def Camera "Camera"
+    {
+        float focalLength = 50
+        float horizontalAperture = 33.33333
+        float verticalAperture = 16.66667
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

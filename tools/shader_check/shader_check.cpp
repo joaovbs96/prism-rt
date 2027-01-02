@@ -6,9 +6,10 @@
 //
 // The sources come from the devices' own assembly functions (the Vulkan
 // compute kernel, raygen shader and material callables, the denoiser, the
-// Metal kernels and callables), around the material code of a scene without
-// MDL materials: the generated dispatch, which every kernel includes. The
-// MDL code of real materials is covered by the GPU shader compile tests.
+// Metal kernels, callables and preview filter), around the material code of
+// a scene without MDL materials: the generated dispatch, which every kernel
+// includes. The MDL code of real materials is covered by the GPU shader
+// compile tests.
 //
 //   prism_shader_check --work <dir> [--stamp <file>] [--jobs <n>] [--only <text>] [--list | --dump]
 //                      [--full] [--inject-error] [--no-cache]
@@ -31,8 +32,10 @@
 #include "device/gpu/kernel_features.h"
 #include "device/gpu/metal_material_callable.h"
 #include "device/gpu/shader_sources.h"
+#include "device/gpu/spirv_rules.h"
 #include "material/program/gpu_program_code.h"
 #include "material/program/program_producers.h"
+#include "scene/volume_grid.h"
 #ifdef PRISM_HAS_VULKAN
 #include "device/vulkan/vulkan_device.h"
 #include "device/vulkan/vulkan_material_calls.h"
@@ -97,6 +100,22 @@ std::vector<std::pair<std::string, uint32_t>> FeatureSets(bool eachOff)
     }
     for (uint32_t spaces = 1; spaces < 4; ++spaces)
         sets.push_back({std::format("texture-spaces-{}", spaces), WithKernelTextureSpaces(kAllKernelFeatures, spaces)});
+    return sets;
+}
+
+// The feature sets beyond the full kernel: cubic curves, and volumes (none in a
+// build without NanoVDB's headers).
+std::vector<std::pair<std::string, uint32_t>> OptionalFeatureSets()
+{
+    std::vector<std::pair<std::string, uint32_t>> sets = {
+        {"cubic-curves", kAllKernelFeatures | kFeatureCubicCurves},
+        {"cubic-curves-only", kFeatureCurves | kFeatureCubicCurves}};
+    if (!prism::volume::Supported()) return sets;
+    constexpr uint32_t materials = kFeatureVolumes | kFeatureVolumeMaterials;
+    sets.insert(sets.end(), {{"volumes", kAllKernelFeatures | kFeatureVolumes},
+                             {"volumes-only", kFeatureVolumes},
+                             {"volume-materials", kAllKernelFeatures | materials},
+                             {"volume-materials-only", materials}});
     return sets;
 }
 
@@ -201,6 +220,15 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
                                   aovs ? "-aovs" : ""),
                       ok, source, error, HlslTarget::Spirv, library);
             }
+    // Scenes with cubic curves or volumes, in both layouts.
+    for (auto const& [name, features] : OptionalFeatureSets())
+        for (bool aovs : {false, true}) {
+            bool ok = AssembleVulkanKernel(empty.code, &source, &error, aovs, features);
+            v.add(std::format("vulkan-kernel-{}{}", name, aovs ? "-aovs" : ""), ok, source, error, HlslTarget::Spirv);
+            ok = vk::RaygenSource(vk::ReorderMode::Program, 8, false, &source, &error, aovs, true, features);
+            v.add(std::format("vulkan-raygen-{}{}", name, aovs ? "-aovs" : ""), ok, source, error, HlslTarget::Spirv,
+                  library);
+        }
     for (bool nested : {false, true})
         for (bool emitters : {false, true}) {
             const bool ok = vk::RaygenSource(vk::ReorderMode::Off, 1, emitters, &source, &error, false, nested);
@@ -212,7 +240,9 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
     for (auto part : {vk::MaterialCallPart::Whole, vk::MaterialCallPart::Sample, vk::MaterialCallPart::Evaluate})
         for (bool fused : {false, true})
             for (bool reference : {false, true}) {
-                const bool ok = vk::ProgramCallableSource(program, part, fused, &source, &error, reference);
+                const uint32_t features = (fused ? kFeatureFusedLights : 0u) |
+                    (reference ? kFeatureReferenceTextures : 0u) | (reference ? 0u : kFeatureMinLevel);
+                const bool ok = vk::ProgramCallableSource(program, part, features, &source, &error);
                 v.add(std::format("vulkan-callable-{}{}{}",
                                   part == vk::MaterialCallPart::Whole    ? "whole"
                                   : part == vk::MaterialCallPart::Sample ? "sample"
@@ -251,6 +281,17 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
                                   aovs ? "-aovs" : ""),
                       ok, source, error, target, spirvCross ? HlslStage{} : HlslStage{"lib_6_6", ""});
             }
+        // Scenes with cubic curves or volumes, in both layouts.
+        for (auto const& [name, features] : OptionalFeatureSets())
+            for (bool aovs : {false, true}) {
+                bool ok = MetalKernelSource(empty.code, ProgramForm::HlslSource, features, aovs, spirvCross,
+                                            std::string(), &source, &error);
+                v.add(std::format("{}-kernel-{}{}", path, name, aovs ? "-aovs" : ""), ok, source, error, target);
+                ok = MetalCallingKernelSource(spirvCross, true, false, aovs, features, std::string(), &source, &error);
+                v.add(std::format("{}-{}-{}{}", path, spirvCross ? "function-kernel" : "raygen", name,
+                                  aovs ? "-aovs" : ""),
+                      ok, source, error, target, spirvCross ? HlslStage{} : HlslStage{"lib_6_6", ""});
+            }
         for (bool nested : {false, true})
             for (bool emitters : {false, true}) {
                 const bool ok = MetalCallingKernelSource(spirvCross, nested, emitters, false, kAllKernelFeatures,
@@ -266,6 +307,15 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
             v.add(std::format("{}-{}-{}", path, spirvCross ? "function" : "callable", name), ok, source, error, target,
                   spirvCross ? HlslStage{} : HlslStage{"lib_6_6", ""});
         }
+        // The preview filter, as metal::PreviewFilterSource assembles it.
+        std::string entry;
+        bool ok = LoadShaderSource("gpu/preview_filter_common.hlsl", &source) &&
+                  LoadShaderSource("gpu/metal/preview_filter.hlsl", &entry);
+        v.add(std::format("{}-preview-filter", path), ok, source + "\n" + entry, "a shader source is missing", target);
+        // The previews kept on the card, as metal::CardPreviewSource assembles them.
+        ok = LoadShaderSource("gpu/metal/preview_present.hlsl", &source) &&
+             LoadShaderSource("gpu/preview_present.hlsl", &entry);
+        v.add(std::format("{}-preview-present", path), ok, source + "\n" + entry, "a shader source is missing", target);
     }
 }
 
@@ -365,7 +415,7 @@ int main(int argc, char** argv)
     };
     auto okFile = [&](Variant const& variant) {
         return okDirectory / SourceDigest(variant.source + "|" + TargetName(variant.target) + "|" +
-                                          HlslCompilerSignature(variant.target, stageOf(variant)));
+                                          HlslCompilerSignature(variant.target, stageOf(variant)) + "|spirv rules 3");
     };
     if (jobs <= 0) jobs = int(std::clamp<unsigned>(std::thread::hardware_concurrency() / 2, 1u, 8u));
     std::mutex outputMutex;
@@ -382,8 +432,14 @@ int main(int argc, char** argv)
             }
             std::vector<char> binary;
             std::string error;
-            const bool done = CompileHlsl(variant.source, variant.target, work, &binary, &error, stageOf(variant)) &&
-                              !binary.empty();
+            bool done = CompileHlsl(variant.source, variant.target, work, &binary, &error, stageOf(variant)) &&
+                        !binary.empty();
+            // The rules of the Vulkan kernels DXC does not check (device/gpu/spirv_rules.h). The
+            // Metal device's SPIR-V (SpirvOptimized) only passes through SPIRV-Cross.
+            if (done && variant.target == HlslTarget::Spirv) {
+                error = SpirvRuleViolation(binary.data(), binary.size());
+                done = error.empty();
+            }
             if (done) {
                 ++compiled;
                 if (!injectError) std::ofstream(ok) << variant.name << '\n';
@@ -403,7 +459,7 @@ int main(int argc, char** argv)
     if (!failures.empty()) {
         std::sort(failures.begin(), failures.end());
         for (auto const& failure : failures) std::cerr << "prism_shader_check: FAILED " << failure << "\n";
-        std::cerr << std::format("prism_shader_check: {} of {} GPU shader variants failed to compile\n",
+        std::cerr << std::format("prism_shader_check: {} of {} GPU shader variants failed\n",
                                  failures.size(), selected.size());
         return 1;
     }

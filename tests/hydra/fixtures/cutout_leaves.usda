@@ -1,0 +1,179 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Black leaves of half a pixel, by opacity and by glTF's alpha mask, and right
+# their shadows on a floor. They cover one half of their area, the mean of the
+# texture is 0.2 or less. The image is that of cutout_leaves_constant.usda.
+def Xform "World"
+{
+    class PointInstancer "_class_Leaves" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] positions = [
+            (-0.4375, -0.4375, 0), (-0.3125, -0.4375, 0), (-0.1875, -0.4375, 0), (-0.0625, -0.4375, 0), (0.0625, -0.4375, 0), (0.1875, -0.4375, 0), (0.3125, -0.4375, 0), (0.4375, -0.4375, 0),
+            (-0.4375, -0.3125, 0), (-0.3125, -0.3125, 0), (-0.1875, -0.3125, 0), (-0.0625, -0.3125, 0), (0.0625, -0.3125, 0), (0.1875, -0.3125, 0), (0.3125, -0.3125, 0), (0.4375, -0.3125, 0),
+            (-0.4375, -0.1875, 0), (-0.3125, -0.1875, 0), (-0.1875, -0.1875, 0), (-0.0625, -0.1875, 0), (0.0625, -0.1875, 0), (0.1875, -0.1875, 0), (0.3125, -0.1875, 0), (0.4375, -0.1875, 0),
+            (-0.4375, -0.0625, 0), (-0.3125, -0.0625, 0), (-0.1875, -0.0625, 0), (-0.0625, -0.0625, 0), (0.0625, -0.0625, 0), (0.1875, -0.0625, 0), (0.3125, -0.0625, 0), (0.4375, -0.0625, 0),
+            (-0.4375, 0.0625, 0), (-0.3125, 0.0625, 0), (-0.1875, 0.0625, 0), (-0.0625, 0.0625, 0), (0.0625, 0.0625, 0), (0.1875, 0.0625, 0), (0.3125, 0.0625, 0), (0.4375, 0.0625, 0),
+            (-0.4375, 0.1875, 0), (-0.3125, 0.1875, 0), (-0.1875, 0.1875, 0), (-0.0625, 0.1875, 0), (0.0625, 0.1875, 0), (0.1875, 0.1875, 0), (0.3125, 0.1875, 0), (0.4375, 0.1875, 0),
+            (-0.4375, 0.3125, 0), (-0.3125, 0.3125, 0), (-0.1875, 0.3125, 0), (-0.0625, 0.3125, 0), (0.0625, 0.3125, 0), (0.1875, 0.3125, 0), (0.3125, 0.3125, 0), (0.4375, 0.3125, 0),
+            (-0.4375, 0.4375, 0), (-0.3125, 0.4375, 0), (-0.1875, 0.4375, 0), (-0.0625, 0.4375, 0), (0.0625, 0.4375, 0), (0.1875, 0.4375, 0), (0.3125, 0.4375, 0), (0.4375, 0.4375, 0)
+        ]
+        int[] protoIndices = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        rel prototypes = </World/_class_Leaves/Leaf>
+
+        def Mesh "Leaf"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.0625, -0.0625, 0), (0.0625, -0.0625, 0), (0.0625, 0.0625, 0), (-0.0625, 0.0625, 0)]
+            texCoord2f[] primvars:st = [(0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75)] (
+                interpolation = "vertex"
+            )
+            uniform token subdivisionScheme = "none"
+        }
+    }
+
+    def "Opacity" (
+        inherits = </World/_class_Leaves>
+    )
+    {
+        rel material:binding = </World/Looks/Opacity>
+        double3 xformOp:translate = (-1.5, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def "Mask" (
+        inherits = </World/_class_Leaves>
+    )
+    {
+        rel material:binding = </World/Looks/Mask>
+        double3 xformOp:translate = (-0.5, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def "OpacityShade" (
+        inherits = </World/_class_Leaves>
+    )
+    {
+        rel material:binding = </World/Looks/Opacity>
+        double3 xformOp:translate = (2.5, 0, 1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def "MaskShade" (
+        inherits = </World/_class_Leaves>
+    )
+    {
+        rel material:binding = </World/Looks/Mask>
+        double3 xformOp:translate = (3.5, 0, 1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "Floor" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0, -0.5, 0), (2, -0.5, 0), (2, 0.5, 0), (0, 0.5, 0)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Floor>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Opacity"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Opacity/Surface.outputs:out>
+
+            def Shader "Image"
+            {
+                uniform token info:id = "ND_image_float"
+                asset inputs:file = @./cutout_leaves_opacity.pgm@ (
+                    colorSpace = "raw"
+                )
+                float outputs:out
+            }
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_weight = 0
+                float inputs:specular_weight = 0
+                float inputs:geometry_opacity.connect = </World/Looks/Opacity/Image.outputs:out>
+                token outputs:out
+            }
+        }
+
+        def Material "Mask"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Mask/Surface.outputs:out>
+
+            def Shader "Image"
+            {
+                uniform token info:id = "ND_image_float"
+                asset inputs:file = @./cutout_leaves_mask.pgm@ (
+                    colorSpace = "raw"
+                )
+                float outputs:out
+            }
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_gltf_pbr_surfaceshader"
+                color3f inputs:base_color = (0, 0, 0)
+                float inputs:metallic = 0
+                float inputs:roughness = 1
+                float inputs:specular = 0
+                float inputs:alpha.connect = </World/Looks/Mask/Image.outputs:out>
+                int inputs:alpha_mode = 1
+                float inputs:alpha_cutoff = 0.6
+                token outputs:out
+            }
+        }
+
+        def Material "Floor"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Floor/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.5, 0.5, 0.5)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 0.5
+        color3f inputs:color = (1, 1, 1)
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 5
+        bool inputs:normalize = 1
+        float inputs:angle = 0.5
+        double xformOp:rotateY = 63.434949
+        uniform token[] xformOpOrder = ["xformOp:rotateY"]
+    }
+
+    def Camera "Camera"
+    {
+        float2 clippingRange = (1, 1000)
+        float focalLength = 100
+        float horizontalAperture = 4
+        float verticalAperture = 1
+        double3 xformOp:translate = (0, 0, 100)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

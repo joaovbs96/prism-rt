@@ -36,11 +36,21 @@ struct Options {
     std::string renderSettings, outputDirectory;
     // --device, prism:device:type (default PRISM_DEVICE).
     prism::device::DevicePreference device = prism::defaults::FromEnvironment().device;
+    // --cpu-worker-priority, prism:device:cpuWorkerPriority (default PRISM_CPU_WORKER_PRIORITY).
+    prism::CpuWorkerPriority cpuWorkerPriority = prism::defaults::FromEnvironment().cpuWorkerPriority;
+    // --cpu-reserved-threads, prism:device:cpuReservedThreads (default PRISM_CPU_RESERVED_THREADS).
+    int cpuReservedThreads = prism::defaults::FromEnvironment().cpuReservedThreads;
+    // One of the three names a count: without one, a render of the command line takes every thread.
+    bool cpuReservedThreadsSet = prism::defaults::FromEnvironment().cpuReservedThreadsSet;
+    // The count a render of the command line leaves free.
+    int ReservedThreads() const { return cpuReservedThreadsSet ? cpuReservedThreads : 0; }
     std::optional<Float3> cameraPosition, cameraTarget;
     // --gltf-light-scale: multiplies the intensity of glTF punctual lights (docs/gltf.md).
     float gltfLightScale = 1.0f;
     // --gltf-variant: the KHR_materials_variants variant to draw (docs/gltf.md); empty: none.
     std::string gltfVariant;
+    // --shadow-catcher (repeatable): prim paths (prism::usd::LoadOptions::shadowCatchers).
+    std::vector<std::string> shadowCatchers;
     std::optional<Color3> environmentColor;
     // The studio backdrop (--backdrop, prism:geometry:backdrop; default
     // PRISM_BACKDROP), its up axis (--backdrop-up-axis,
@@ -52,6 +62,8 @@ struct Options {
     // Its form (--backdrop-shape, prism:geometry:backdropShape).
     prism::BackdropShape backdropShape = prism::BackdropShape::Cyclorama;
     double backdropAzimuth = 0.0;
+    // --backdrop-light-bounce, prism:geometry:backdropLightBounce.
+    prism::BackdropLightBounce backdropLightBounce = prism::BackdropOptions{}.lightBounce;
     std::optional<prism::Bounds> backdropBounds;
     Float3 cameraUp{0, 1, 0};
     float verticalFov = 40, focusDistance = 10, defocusAngle = 0;
@@ -60,10 +72,12 @@ struct Options {
     bool domeCameraVisibility = true; // prism:domeLightCameraVisibility (Hydra's domeLightCameraVisibility)
     // Camera rays through the pixel centre (prism:sampling:pixelCenters; default PRISM_PIXEL_CENTERS).
     bool pixelCenters = prism::defaults::FromEnvironment().pixelCenters;
+    // prism:sampling:pixelFilter, default PRISM_PIXEL_FILTER.
+    prism::PixelFilter pixelFilter = prism::defaults::FromEnvironment().pixelFilter;
     bool defaultDome = prism::defaults::kDefaultDome; // light scenes without lights like usdview's default dome
     int width = int(prism::defaults::kWidth), height = int(prism::defaults::kHeight);
     int samples = prism::defaults::kSamplesPerPixel, depth = prism::defaults::kMaxDepth,
-        roulette = prism::defaults::kRouletteDepth;
+        roulette = prism::defaults::kRouletteDepth, volumeDepth = prism::defaults::kMaxVolumeDepth;
     unsigned seed = prism::defaults::kSeed;
     // Render exposure in stops (--exposure, prism:color:exposure); `exposure`
     // is the environment's (--env-exposure).
@@ -74,6 +88,8 @@ struct Options {
     int adaptiveMinSamples = prism::defaults::kAdaptiveMinSamples;
     double timeLimit = prism::defaults::kTimeLimitSeconds;
     bool textureStreaming = prism::defaults::FromEnvironment().textureStreaming;
+    // The most texels on a texture's larger side, 0: no limit (default PRISM_TEXTURE_SIZE_LIMIT).
+    int textureSizeLimit = prism::defaults::FromEnvironment().textureSizeLimit;
     // Defaults from PRISM_GPU_TEXTURE_BUDGET_MIB, PRISM_GPU_TEXTURE_PRECISION and PRISM_SSS_FALLBACK.
     int gpuTextureBudgetMiB = prism::defaults::FromEnvironment().gpuTextureBudgetMiB;
     int gpuTexturePrecision = prism::defaults::FromEnvironment().gpuTexturePrecision;
@@ -109,6 +125,12 @@ struct Options {
     int subdivisionBudgetFaces = prism::defaults::FromEnvironment().subdivisionBudgetFaces;
     int displacementLevel = prism::defaults::FromEnvironment().displacementLevel;
     int displacementMaxFaces = prism::defaults::FromEnvironment().displacementMaxFaces;
+    // The diameter of curves without widths (--default-curve-width,
+    // prism:geometry:defaultCurveWidth, PRISM_DEFAULT_CURVE_WIDTH).
+    double defaultCurveWidth = prism::defaults::FromEnvironment().defaultCurveWidth;
+    // How finely cubic curves are divided (--curve-acceleration, prism:geometry:curveAcceleration;
+    // default PRISM_CURVE_ACCELERATION).
+    prism::CurveAcceleration curveAcceleration = prism::defaults::FromEnvironment().curveAcceleration;
     // The USD time code scenes load at (--time; default: the default time).
     std::optional<double> time;
     // Motion blur (docs/motion_blur.md): --shutter OPEN,CLOSE overrides the

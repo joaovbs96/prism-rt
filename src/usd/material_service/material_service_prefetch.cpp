@@ -145,15 +145,21 @@ private:
             work.resolverContext, work.sourceVersion, m_cacheDir, work.extension);
         *m_bytesRead += materialized.bytesRead;
         result.source = std::move(materialized.resource);
-        if (!result.source) return result;
+        if (!result.source || work.unread) return result;
         // What NativeTextureRuntime::prepareImage requests for the texture's
         // effective gamma: generated MDL declares sRGB colour images
         // tex::gamma_srgb (2.2) and every other file tex::gamma_linear, and
         // template binding creates textures with the same gammas.
         const prism::TexturePrepareOptions options =
-            prism::MdlTexturePrepareOptions(work.srgb ? 2.2f : 1.0f);
-        result.texture = prism::TextureService::Acquire()->prepareAhead(
-            result.source->path, options);
+            prism::MdlTexturePrepareOptions(work.srgb ? 2.2f : 1.0f, work.cutout);
+        std::filesystem::path file = result.source->path;
+        if (work.cutout) {
+            const std::string marked =
+                prism::materialx::PublishCutoutResource(file.parent_path(), Utf8(file.filename()));
+            if (marked.empty()) return result;
+            file.replace_filename(Utf8Path(marked));
+        }
+        result.texture = prism::TextureService::Acquire()->prepareAhead(file, options);
         return result;
     }
 
@@ -191,7 +197,7 @@ void MaterialService::Prefetch(const std::vector<Request>& requests,
                 m_impl->context->add_mdl_path(m_impl->mdlPath);
                 m_impl->context->add_resource_path(m_impl->mdlPath);
             }
-            m_impl->context->add_resource_path(m_impl->CacheDir().string());
+            m_impl->context->add_resource_path(Utf8(m_impl->CacheDir()));
         });
     };
     const auto batchStart = std::chrono::steady_clock::now();
@@ -430,7 +436,7 @@ void MaterialService::Prefetch(const std::vector<Request>& requests,
                     if (value.valid && !value.cached && !value.templatePrototype) {
                         awaitCompileReady();
                         probes[n] = MDLMaterial::ProbeClass(
-                            value.mtlxPath.string(), *m_impl->context, m_impl->libraries, m_impl->mdlPath,
+                            Utf8(value.mtlxPath), *m_impl->context, m_impl->libraries, m_impl->mdlPath,
                             m_impl->materials, value.materialName, value.path.GetString());
                     }
                     probed[candidates[n].index] = std::move(value);
@@ -579,6 +585,8 @@ void MaterialService::Prefetch(const std::vector<Request>& requests,
             auto variant = std::move(captured[index]);
             const auto& seedCapture = captured[group.indices.front()];
             if (groupSeedMaterials[groupIndex] &&
+                // An unknown surface shader is reported for each material.
+                groupSeedMaterials[groupIndex].get() != static_cast<Material*>(ErrorMaterial::Shared()) &&
                 variant.resolverContext == seedCapture.resolverContext &&
                 variant.resourceRevision == seedCapture.resourceRevision &&
                 variant.network == seedCapture.network &&

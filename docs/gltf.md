@@ -1,6 +1,6 @@
 # glTF
 
-PrismRT loads glTF 2.0 files (`.gltf`, `.glb`) in the command line, the C++ SDK and Python. The packaged usdview cannot open glTF files: the packages include no OpenUSD file format plugin for glTF. An OpenUSD build with a glTF file format plugin (for example a usdview you build yourself) opens them, and PrismRT's Hydra delegate (hdPrism) renders them.
+PrismRT loads glTF 2.0 files (`.gltf`, `.glb`) in the command line, the C++ SDK and Python. usdview and PrismRT Viewer open them only with [a file format plugin of your own](#loaders).
 
 ```
 PrismRT --scene model.glb --camera-position 0,1,3 --camera-target 0,0.5,0 --output out.png
@@ -120,6 +120,16 @@ PrismRT prints one message for each unsupported feature that a material uses.
 `--camera` takes the name of a camera or its node, or the index of the camera. An unknown name lists the cameras of the file. Without `--camera`, set both `--camera-position` and `--camera-target`.
 
 The vertical field of view comes from the file, and the aspect ratio from the image size. In C++, `LoadResult::cameras` returns the cameras, `FindCamera(cameras, nameOrIndex)` picks one as `--camera` does (an unknown name throws `Error(NotFound)` listing them), and `CameraForImage(camera, width, height)` sets the aspect ratio of the image. In Python, `prism.gltf.load(...).cameras` lists them and `prism.gltf.camera(result, name_or_index, width, height)` does both steps.
+
+## Loaders
+
+PrismRT opens glTF and OBJ files with its built-in loaders. You can add an OpenUSD file format plugin of your own, built for the same OpenUSD version. OpenUSD finds it on `PXR_PLUGINPATH_NAME`. The launchers of the release packages clear that variable: there, put the plugin into the package's folder `usd/plugin/usd`.
+
+- usdview and other Hydra hosts, `prism.usd.load`, `prism::usd::Load` and references in USD files then open `.gltf`, `.glb` or `.obj` files.
+- The command line, `prism.gltf.load`, `prism.obj.load` and C++ programs that include `prism/usd.h` open them through the plugin too. `PRISM_SCENE_LOADER=native` keeps the built-in loaders. `PRISM_SCENE_LOADER=usd` makes a missing plugin an error.
+- The output says which loader opened the file: `glTF: opened with the built-in loader`, or the name and path of the plugin.
+- With a plugin that OpenUSD lists but cannot load, the built-in loader opens the file, with a warning. A file that a loaded plugin cannot read is an error.
+- The plugin decides how materials, lights, cameras and animations become USD. Images can differ from those of the built-in loader.
 
 ## Known gaps
 

@@ -1,0 +1,56 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./material_aovs.usda@
+    ]
+    upAxis = "Y"
+)
+
+# material_aovs.usda with the texture of A placed by nodes, for Hydra's
+# material AOVs (prism_hydra_shader_aov_test): a vector2 that differs per row
+# and column (NG/Image/texcoord) and an integer (NG/Place/operationorder).
+over "World"
+{
+    over "Looks"
+    {
+        over "A"
+        {
+            def NodeGraph "NG"
+            {
+                color3f outputs:colour.connect = </World/Looks/A/NG/Image.outputs:out>
+
+                def Shader "Image"
+                {
+                    uniform token info:id = "ND_image_color3"
+                    asset inputs:file = @./pixel_centers_texels.ppm@ (
+                        colorSpace = "lin_rec709"
+                    )
+                    float2 inputs:texcoord.connect = </World/Looks/A/NG/Place.outputs:out>
+                    color3f outputs:out
+                }
+
+                def Shader "Place"
+                {
+                    uniform token info:id = "ND_place2d_vector2"
+                    int inputs:operationorder = 1
+                    float2 inputs:scale = (2, 1)
+                    float2 inputs:texcoord.connect = </World/Looks/A/NG/UV.outputs:out>
+                    float2 outputs:out
+                }
+
+                def Shader "UV"
+                {
+                    uniform token info:id = "ND_texcoord_vector2"
+                    float2 outputs:out
+                }
+            }
+
+            over "Surface"
+            {
+                color3f inputs:base_color.connect = </World/Looks/A/NG.outputs:colour>
+            }
+        }
+    }
+}

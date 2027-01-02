@@ -9,6 +9,10 @@
 // (lavapipe) the time limit is not checked.
 //   argv: <device: vulkan|metal|cpu> <texture> [<time limit seconds>]
 //   prism_hydra_material_edit_cpu, prism_hydra_material_edit_vulkan, prism_hydra_material_edit_callables_vulkan
+// `--callables` and `--background-kernel` (Vulkan): a first image from callables while the compute kernel
+// compiles, an intensity edit, and the kernel taking over (prism_hydra_background_kernel_vulkan).
+// `--after <first stage> <stage>`: a stage opened after another one equals a fresh process's image
+// (prism_hydra_custom_surface_next_stage).
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/rotation.h>
 #include <pxr/imaging/hd/renderBuffer.h>
@@ -238,6 +242,92 @@ double Mean(std::vector<float> const& rgba)
     return sum / double(std::max<size_t>(rgba.size() / 4 * 3, 1));
 }
 
+std::string StringStat(VtDictionary const& stats, const char* name)
+{
+    auto it = stats.find(name);
+    return it != stats.end() && it->second.IsHolding<std::string>() ? it->second.UncheckedGet<std::string>()
+                                                                    : std::string();
+}
+
+// Renders until `ready` holds for the statistics of an image of the current scene; returns them.
+template <class Ready>
+VtDictionary RenderUntil(UsdImagingGLEngine& engine, UsdStageRefPtr const& stage, const char* what, Ready ready)
+{
+    UsdImagingGLRenderParams params;
+    params.enableSceneMaterials = true;
+    params.enableSceneLights = true;
+    const auto start = std::chrono::steady_clock::now();
+    for (;;) {
+        engine.Render(stage->GetPseudoRoot(), params);
+        VtDictionary stats = engine.GetRenderStats();
+        if (Stat(stats, "displayedFrameCurrent") == 1 && Stat(stats, "completedSamples") > 0 && ready(stats)) return stats;
+        if (std::chrono::steady_clock::now() - start > std::chrono::minutes(5))
+            throw std::runtime_error(std::string(what) + ": not reached within 5 minutes");
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+}
+
+// The default interactive path (gpuPreparationPreview on, denoised) with callables but no kernel in the cache.
+void TestBackgroundKernel()
+{
+    UsdStageRefPtr stage = BuildStage();
+    auto engine = MakeEngine();
+    engine->SetRendererSetting(TfToken("prism:device:gpuPreparationPreview"), VtValue(true));
+    // Enough samples left for the kernel.
+    engine->SetRendererSetting(TfToken("prism:sampling:samples"), VtValue(1 << 20));
+    auto layout = [](VtDictionary const& stats) { return StringStat(stats, "prismMaterialPlanLayout"); };
+    auto any = [](VtDictionary const&) { return true; };
+    check(layout(RenderUntil(*engine, stage, "first image", any)) == "callables", "the first image waited for the kernel");
+    UsdLuxLightAPI(stage->GetPrimAtPath(SdfPath("/World/Key"))).GetIntensityAttr().Set(3.0f);
+    check(layout(RenderUntil(*engine, stage, "intensity edit", any)) == "callables",
+          "an intensity edit does not report the callables that render");
+    int64_t samples = 0;
+    bool restarted = false;
+    RenderUntil(*engine, stage, "kernel", [&](VtDictionary const& stats) {
+        const int64_t completed = Stat(stats, "completedSamples");
+        restarted |= completed < samples;
+        samples = completed;
+        return layout(stats) == "kernel";
+    });
+    const int64_t swapped = samples;
+    RenderUntil(*engine, stage, "samples of the kernel", [&](VtDictionary const& stats) {
+        const int64_t completed = Stat(stats, "completedSamples");
+        restarted |= completed < samples;
+        samples = completed;
+        return completed > swapped;
+    });
+    check(!restarted, "the accumulation started over when the kernel took over");
+    // An accumulation of the kernel alone equals a session's that waited for it.
+    // Fewer samples alone keep the accumulation; the light's edit starts a new one.
+    engine->SetRendererSetting(TfToken("prism:sampling:samples"), VtValue(kSamples));
+    UsdLuxLightAPI(stage->GetPrimAtPath(SdfPath("/World/Key"))).GetIntensityAttr().Set(4.0f);
+    const Frame frame = Render(*engine, stage);
+    check(layout(frame.stats) == "kernel" && Stat(frame.stats, "completedSamples") == kSamples,
+          "the kernel's image is of " + layout(frame.stats) + " and " +
+              std::to_string(Stat(frame.stats, "completedSamples")) + " samples");
+    auto fresh = MakeEngine();
+    check(frame.rgba == Render(*fresh, stage).rgba, "the image after the kernel took over differs from a fresh engine's");
+}
+
+// The materials of a stage do not depend on the stages the process opened before.
+void TestNextStage(std::string const& executable, std::string const& first, std::string const& second)
+{
+    gDevice = "cpu";
+    Frame frame;
+    for (std::string const& file : {first, second}) {
+        UsdStageRefPtr stage = UsdStage::Open(file);
+        if (!stage) throw std::runtime_error("cannot open " + file);
+        frame = Render(*MakeEngine(), stage);
+    }
+    const char* cache = std::getenv("PRISM_CACHE_DIR");
+    const std::string base = cache && *cache ? cache : "material_next_stage";
+    const prism_test::ImageDifference difference = prism_test::Difference(frame.rgba,
+        prism_test::RunChild(executable, {"--reference", gDevice, second}, base + "_reference.rgba", base + "_reference"));
+    check(difference.relativeRms <= 1e-6 && difference.maxAbs <= 1e-5,
+          second + " opened after " + first + " differs from a fresh process's image (relative rms " +
+              std::to_string(difference.relativeRms) + ", max " + std::to_string(difference.maxAbs) + ")");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -261,6 +351,27 @@ int main(int argc, char** argv)
             std::cerr << "FAILED (reference): " << error.what() << '\n';
             return 1;
         }
+    }
+    if (argc == 2 && (std::string(argv[1]) == "--callables" || std::string(argv[1]) == "--background-kernel")) {
+        try {
+            if (std::string(argv[1]) == "--callables") Render(*MakeEngine(), BuildStage());
+            else TestBackgroundKernel();
+        } catch (std::exception const& error) {
+            std::cerr << "FAILED: " << error.what() << '\n';
+            return 1;
+        }
+        if (!failures) std::cout << "Background kernel checks passed\n";
+        return failures ? 1 : 0;
+    }
+    if (argc == 4 && std::string(argv[1]) == "--after") {
+        try {
+            TestNextStage(argv[0], argv[2], argv[3]);
+        } catch (std::exception const& error) {
+            std::cerr << "FAILED: " << error.what() << '\n';
+            return 1;
+        }
+        if (!failures) std::cout << "Next stage check passed\n";
+        return failures ? 1 : 0;
     }
     if (argc < 3) {
         std::cerr << "usage: prism_hydra_material_edit <vulkan|metal|cpu> <texture> [<time limit seconds>]\n";

@@ -123,27 +123,45 @@ struct GpuBackend {
     // callables of dispersive programs; set before every dispersive hit.
     float dispersionWavelength;
 #endif
-
-    // The weight of the path's texture lookups from here on (texture
-    // streaming feedback); a no-op without streaming (Metal).
-    void pathWeight(float3 throughput)
-    {
-#if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
-        const float w = saturate(max(throughput.x, max(throughput.y, throughput.z)));
-        g_prism_feedback_weight = uint(w * 256.0f + 0.5f);
+#if PRISM_FEATURE_SHADOW_CATCHER
+    // The objects shadow rays meet (kBlockers*).
+    uint blockers;
 #endif
-    }
 
     GpuHit intersect(PathRay ray) { return gpu_intersect(ray, kMaskAll); }
+#if PRISM_FEATURE_SHADOW_CATCHER
+    // `mask` (kMaskOpaque or kMaskNonOpaque) of the instances `blockers` picks.
+    uint blockerMask(uint mask)
+    {
+        return (blockers == kBlockersCatchers ? 0u : mask) | (blockers == kBlockersObjects ? 0u : mask * kMaskCatchers);
+    }
+    GpuHit intersectNonOpaque(PathRay ray) { return gpu_intersect(ray, blockerMask(kMaskNonOpaque)); }
+    bool occludedByOpaque(PathRay ray) { return gpu_occluded_by_opaque(ray.ray, blockerMask(kMaskOpaque)); }
+    bool shadowCatcher(GpuHit hit)
+    {
+        return (gpu_instance(hit.instanceIndex).info.y & kInstanceShadowCatcher) != 0u;
+    }
+#else
     GpuHit intersectNonOpaque(PathRay ray) { return gpu_intersect(ray, kMaskNonOpaque); }
     bool occludedByOpaque(PathRay ray) { return gpu_occluded_by_opaque(ray.ray); }
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    bool onCurve(GpuHit hit)
+    {
+#if PRISM_FEATURE_CURVES
+        return hit.curve;
+#else
+        return false;
+#endif
+    }
+#endif
 #if PRISM_FEATURE_CUTOUTS
     bool mayHaveCutouts() { return (gpu_frame().settings.z & kFrameCutouts) != 0u; }
 #else
     bool mayHaveCutouts() { return false; }
 #endif
 
-    // Material::perturbNormal + Material::prepare
+    // Material::prepare
     GpuShading prepare(GpuHit hit)
     {
         PRISM_COST_START(costPrepare);
@@ -151,7 +169,6 @@ struct GpuBackend {
         GpuShading shading;
         shading.surface = hit.surface;
         shading.material = hit.material;
-        shading.surface.n_g = normalize(shading.surface.n);
 #ifndef PRISM_CALL_MATERIALS
         if (material.info.x == kMaterialMdl) gpu_mdl_init_shading(shading, material);
 #endif
@@ -236,6 +253,20 @@ struct GpuBackend {
     // same steps in its own two shaders, sample and medium in one, the
     // evaluations in the other (material_callable.hlsl).
     MaterialResult shade(GpuShading shading, MaterialQuery query)
+    {
+        MaterialResult result = shadeMaterial(shading, query);
+#if PRISM_FEATURE_CURVES && !defined(PRISM_MATERIAL_CALLABLE)
+        // Curves are thin: a ray never enters a medium through one (CpuBackend::shade).
+        if (gpu_on_curve(shading.surface) && entersMedium(result.sample, shading.surface.front_face)) {
+            result.medium = noMedium();
+            result.interior = false;
+            result.ior = 1.0f;
+        }
+#endif
+        return result;
+    }
+
+    MaterialResult shadeMaterial(GpuShading shading, MaterialQuery query)
     {
 #ifdef PRISM_CALL_MATERIALS
         const GpuMaterial callee = gpu_material(shading.material);
@@ -417,7 +448,6 @@ struct GpuBackend {
     {
         const GpuMaterial material = gpu_material(hit.material);
         SurfaceHit surface = hit.surface;
-        surface.n_g = normalize(surface.n); // prepare
 #ifdef PRISM_CALL_MATERIALS
         MaterialCall call = materialCall(surface, hit.material, kMaterialCallShade);
         call.xi = xi;
@@ -505,14 +535,18 @@ struct GpuBackend {
     MneeFrame surfaceFrame(GpuHit hit)
     {
         if (!hit.surface.valid || hit.sphere) return invalidMneeFrame();
+#if PRISM_FEATURE_CURVES
+        if (hit.curve) return invalidMneeFrame();
+#endif
         const GpuInstance inst = gpu_instance(hit.instanceIndex);
         const uint i0 = hit.surface.vertex0;
         const uint i1 = hit.surface.vertex1;
         const uint i2 = hit.surface.vertex2;
         const float3 p0 = gpu_position(i0);
-        const float3 n0 = gpu_vertex_normal(i0);
-        const float3 n1 = gpu_vertex_normal(i1);
-        const float3 n2 = gpu_vertex_normal(i2);
+        const GpuPrototype proto = gpu_prototype(inst.info.x);
+        const float3 n0 = gpu_vertex_normal(proto, i0);
+        const float3 n1 = gpu_vertex_normal(proto, i1);
+        const float3 n2 = gpu_vertex_normal(proto, i2);
         const float u = hit.surface.bary_u;
         const float v = hit.surface.bary_v;
         MneeFrame f;
@@ -630,6 +664,12 @@ struct GpuBackend {
         if (image == kImageNone) return (float3)1.0f;
         return gpu_xyz(gpu_image_sample(image, st, float2(0.0f, 0.0f), float2(0.0f, 0.0f), 0u, 0u));
     }
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+    bool neutralBackdrop(GpuHit hit)
+    {
+        return (gpu_instance(hit.instanceIndex).info.y & kInstanceNeutralBackdrop) != 0u;
+    }
+#endif
 #if PRISM_FEATURE_LIGHT_LINKING
     uint lightLinkMask(GpuHit hit)
     {
@@ -658,6 +698,10 @@ struct GpuBackend {
         const GpuMaterial material = gpu_material(hit.material);
         if (!(material.emitter.x > 0.0f)) return 0.0f;
         if (material.emitter.y == 0.0f && !hit.surface.front_face) return 0.0f;
+#if PRISM_FEATURE_CURVES
+        // Curves are not in the light table.
+        if (hit.curve) return 0.0f;
+#endif
         return hit.sphere ? 0.0f : material.emitter.x;
     }
     // Emissive spheres of the light table: sphere instances find the record
@@ -687,6 +731,10 @@ struct GpuBackend {
     float3 emitterRadiance(LightRecord light, float2 barycentrics, PathRay ray, float distance)
     {
         GpuRawHit raw;
+#if PRISM_FEATURE_CURVES
+        raw.curveU = 0.0f;
+        raw.curveNormal = (float3)0.0f;
+#endif
         raw.hit = true;
         raw.instance = asuint(light.p0.w);
         raw.primitive = light.info.z;
@@ -695,7 +743,6 @@ struct GpuBackend {
         raw.objectOrigin = (float3)0.0f;
         raw.objectDirection = (float3)0.0f;
         GpuHit hit = gpu_hit_from_raw(raw, ray);
-        hit.surface.n_g = normalize(hit.surface.n); // Material::perturbNormal, as in prepare
         const GpuMaterial material = gpu_material(hit.material);
         float3 radiance = (float3)0.0f;
         if (material.info.x == kMaterialEmissive) {
@@ -763,6 +810,13 @@ struct GpuBackend {
 #endif
 
     int maxDepth() { return int(gpu_frame().settings.x); }
+    // The distance between two camera rays, in pixels of the full image: a preview's
+    // rays stand for more than one, so its textures are filtered over them all.
+    float2 pixelStep()
+    {
+        const uint4 size = gpu_frame().size;
+        return size.z != 0u ? float2(size.xy) / float2(size.zw) : float2(1.0f, 1.0f);
+    }
     int rouletteDepth() { return int(gpu_frame().settings.y); }
     bool environmentMis() { return (gpu_frame().settings.z & kFrameEnvironmentMis) != 0u; }
 #if PRISM_FEATURE_LIGHT_LOBES
@@ -790,4 +844,22 @@ struct GpuBackend {
         }
         return result;
     }
+
+#if PRISM_FEATURE_VOLUMES
+    uint volumeCount() { return gpu_volume_word(kVolumeWordCount); }
+    VolumeRecord volume(uint i) { return gpu_volume_record(i); }
+    float volumeDensity(uint i, float3 index) { return gpu_volume_density(i, index); }
+    float volumeMajorant(uint i, uint cell) { return gpu_volume_majorant(i, cell); }
+    float3 volumeTable(uint i, uint node, uint column) { return gpu_volume_table(i, node, column); }
+#if PRISM_FEATURE_VOLUME_MATERIALS
+    uint volumeEmissionCount() { return gpu_volume_word(kVolumeWordEmissionCount); }
+#else
+    uint volumeEmissionCount() { return 0u; }
+#endif
+    bool volumeStepsLeft(uint steps) { return gpu_volume_steps_left(); }
+    void volumeStepCap() { gpu_volume_count(kVolumeWordStepCaps); }
+    void volumeMajorantMiss() { gpu_volume_count(kVolumeWordMajorantMisses); }
+    void volumeEventCap() { gpu_volume_count(kVolumeWordEventCaps); }
+    int maxVolumeDepth() { return int(gpu_volume_word(kVolumeWordMaxDepth)); }
+#endif
 };

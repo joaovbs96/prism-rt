@@ -1,5 +1,6 @@
 #include "vulkan_cost_profile.h"
 
+#include "core/utf8_path.h"
 #include "integrator/cpp/hlsl_math.h"
 #include "shared/cost_profile.h"
 
@@ -34,7 +35,7 @@ std::atomic<bool> g_supported{false};
 std::string const& CostProfilePath()
 {
     static const std::string path = [] {
-        const char* value = std::getenv("PRISM_GPU_COST_PROFILE");
+        const char* value = Utf8Getenv("PRISM_GPU_COST_PROFILE");
         if (!value || !*value || std::strcmp(value, "0") == 0) return std::string();
         if (std::strcmp(value, "1") == 0) return std::string("prism_cost_profile.exr");
         return std::string(value);
@@ -83,7 +84,7 @@ std::string WriteCostProfile(std::string const& path, unsigned width, unsigned h
     OIIO::ImageSpec spec(int(width), int(height), int(channels), OIIO::TypeDesc::FLOAT);
     spec.channelnames = names;
     spec.attribute("compression", "zip");
-    const auto parent = std::filesystem::path(path).parent_path();
+    const auto parent = Utf8Path(path).parent_path();
     if (!parent.empty()) {
         std::error_code ignored;
         std::filesystem::create_directories(parent, ignored);

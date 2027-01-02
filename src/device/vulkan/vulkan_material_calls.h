@@ -15,7 +15,10 @@
 // scene compiles only the callables no earlier scene had, and its pipeline
 // links them.
 
+#include "core/exit_guard.h"
 #include "core/internal_export.h"
+#include "device/gpu/kernel_features.h"
+#include "device/gpu/resource_limits.h"
 #include "core/progress.h"
 #include "material/program/layout_rules.h"
 #include "material/program/material_program.h"
@@ -54,6 +57,18 @@ using prism::material::ChooseLayout;
 using prism::material::ParseCallableMode;
 using prism::material::ProgramForm;
 using prism::material::SpeculateCallables;
+
+// The device's cancel; the exit of a host counts as set (core/exit_guard.h).
+class CancelFlag {
+public:
+    void store(bool value) { m_set.store(value); }
+    bool load() const { return m_set.load() || exit_guard::HostExiting(); }
+    // Without the exit, which CompileHlsl asks for itself.
+    std::atomic<bool> const* flag() const { return &m_set; }
+
+private:
+    std::atomic<bool> m_set{false};
+};
 
 // What the physical device offers for the callable path.
 struct RayTracingSupport {
@@ -109,10 +124,12 @@ size_t MaxDriverSpirvBytes();
 PRISM_INTERNAL_API std::string DriverSpirvLimitError(size_t bytes, std::string_view shader);
 // The estimated memory of the driver's compile of `spirvBytes` of SPIR-V.
 PRISM_INTERNAL_API uint64_t DriverCompileBytes(size_t spirvBytes);
-// The estimated peak memory of DXC compiling `hlslBytes` of HLSL to SPIR-V.
+// The estimated peak memory of DXC compiling a material callable of `hlslBytes`.
 // DXC's memory follows the code it legalizes: a program's sample part takes
 // a little over half of the whole's, its evaluate part less than half.
 PRISM_INTERNAL_API uint64_t DxcCompileBytes(size_t hlslBytes, MaterialCallPart part = MaterialCallPart::Whole);
+// The same for a kernel (raygen) source, from its size and features.
+PRISM_INTERNAL_API uint64_t DxcKernelBytes(std::string_view source);
 // The memory concurrent compiles may take together
 // (PRISM_VULKAN_DRIVER_MEMORY_MIB; default a quarter of what the process may
 // commit: the physical memory, or its job's memory limit when lower).
@@ -187,6 +204,10 @@ bool PipelineStatisticsSetting();
 // as hung (PRISM_GPU_TIMEOUT_SECONDS, default 60 s), and the error for it.
 PRISM_INTERNAL_API uint64_t FenceTimeoutNanoseconds();
 PRISM_INTERNAL_API std::string FenceTimeoutError();
+// The error of work asked of a lost device (VK_ERROR_DEVICE_LOST), and what a
+// lost device most likely means and what to do about it (logged once).
+PRISM_INTERNAL_API std::string DeviceLostError();
+PRISM_INTERNAL_API std::string DeviceLostAdvice();
 
 // Shader cache files (SPIR-V, pipeline cache data). They are written whole
 // (a flushed temporary file renamed over the old one) with a trailer of their
@@ -210,7 +231,7 @@ bool PipelineCacheDataMatches(std::vector<char> const& data, VkPhysicalDevicePro
 // kernel features compiled in (MdlShaderCode::kernelFeatures).
 PRISM_INTERNAL_API bool RaygenSource(ReorderMode reorder, uint32_t programs, bool varyingEmitters,
                                      std::string* source, std::string* error, bool lightAovs = false,
-                                     bool nestedDielectrics = false, uint32_t kernelFeatures = 0xffffffffu);
+                                     bool nestedDielectrics = false, uint32_t kernelFeatures = gpu::kAllKernelFeatures);
 // A program is one callable (Whole: the BSDF sample, evaluations and medium,
 // the cutout and emission queries) or, when its code is large, two: Sample
 // (the BSDF sample and medium, the cutout and emission queries) and Evaluate
@@ -239,12 +260,12 @@ PRISM_INTERNAL_API bool MaterialCallSources(gpu::MdlShaderCode const& code, Reor
                          std::vector<uint32_t>* programs = nullptr);
 // One part of the callables of one program translated alone (MdlProgramCode):
 // the same source in every scene, so it can compile before the scene is complete.
-// fusedLights: its payload carries a second light sample, as the raygen
-// shader's does with kFeatureFusedLights; referenceTextures: it carries the
-// reference texture filter (kFeatureReferenceTextures).
+// kernelFeatures: the raygen shader's; a callable takes from them the second
+// light sample of its payload (kFeatureFusedLights), the reference texture
+// filter (kFeatureReferenceTextures) and the sampler's finest level
+// (kFeatureMinLevel).
 PRISM_INTERNAL_API bool ProgramCallableSource(gpu::MdlProgramCode const& program, MaterialCallPart part,
-                                              bool fusedLights, std::string* source, std::string* error,
-                                              bool referenceTextures = false);
+                                              uint32_t kernelFeatures, std::string* source, std::string* error);
 // The parts a program's code of `codeBytes` compiles to (Whole, or Sample and Evaluate).
 std::vector<MaterialCallPart> ProgramParts(size_t codeBytes);
 extern PRISM_INTERNAL_API const char* const kMaterialCallProfile; // lib_6_6
@@ -330,7 +351,7 @@ public:
     // it. The future is ready once the shader is (invalid without libraries,
     // where there is nothing to keep). Unlike a prediction, it neither ends
     // the predictions nor is cancelled by them.
-    std::shared_future<std::shared_ptr<const ShaderBuild>> warmRaygen(std::string source);
+    std::shared_future<std::shared_ptr<const ShaderBuild>> warmRaygen(std::string source, bool lightAovs = false);
     // Callables prefetched, and those of them finished (statistics).
     uint32_t prefetched() const { return m_prefetched.load(); }
     uint32_t prefetchedDone() const { return m_prefetchedDone.load(); }
@@ -381,7 +402,7 @@ private:
     std::deque<std::pair<std::string, ProgramForm>> m_queue;
     std::vector<std::thread> m_workers;
     bool m_stopping = false;
-    std::atomic<bool> m_cancel{false};
+    CancelFlag m_cancel;
     uint32_t m_busy = 0;
     std::atomic<uint32_t> m_prefetched{0}, m_prefetchedDone{0};
 };
@@ -431,6 +452,8 @@ public:
     void trace(VkCommandBuffer commands, uint32_t width, uint32_t height) const;
     VkPipeline pipeline() const { return m_pipeline; }
     CallableBuildReport const& report() const { return m_report; }
+    // Counts the shader binding table's memory in the device's allocations.
+    void countAllocations(gpu::AllocationCount* count) { m_allocations = count; }
 
 private:
     bool createBindingTable(uint32_t groups, std::string* error);
@@ -447,6 +470,7 @@ private:
     VkPipeline m_pipeline = VK_NULL_HANDLE;
     VkBuffer m_table = VK_NULL_HANDLE;
     VkDeviceMemory m_tableMemory = VK_NULL_HANDLE;
+    gpu::AllocationCount* m_allocations = nullptr;
     VkStridedDeviceAddressRegionKHR m_raygen{};
     VkStridedDeviceAddressRegionKHR m_callables{};
     std::vector<uint32_t> m_slots;  // the group (shader) of each callable slot (CallableSlots)

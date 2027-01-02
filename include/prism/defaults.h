@@ -21,6 +21,9 @@ inline constexpr int kAdaptiveMinSamples = 64;
 inline constexpr double kTimeLimitSeconds = 0.0;
 inline constexpr int kMaxDepth = 32;
 inline constexpr int kRouletteDepth = 4;
+// Scattering events in volumes per path (density grids, not the media of
+// surfaces).
+inline constexpr int kMaxVolumeDepth = 1024;
 inline constexpr unsigned kSeed = 0;
 // Radiance clamps (0: off, the default for all three; docs/hydra_settings.md,
 // "Clamps"). Light that reaches the camera after two or more scattering
@@ -35,6 +38,8 @@ inline constexpr float kSampleClamp = 0.0f;
 inline constexpr float kExposure = 0.0f;
 // Camera rays through the pixel centre (PRISM_PIXEL_CENTERS).
 inline constexpr bool kPixelCenters = false;
+// The pixel filter (PRISM_PIXEL_FILTER).
+inline constexpr const char* kPixelFilter = "blackmanHarris";
 
 // The image size of front ends that own it (the CLI, the C++ and Python
 // sessions; Hydra hosts size their own viewports).
@@ -86,6 +91,15 @@ inline constexpr int kSubdivisionMaxFaces = 1 << 16;
 inline constexpr int kSubdivisionBudgetFaces = 24 << 20;
 inline constexpr int kDisplacementLevel = 4;
 inline constexpr int kDisplacementMaxFaces = 1 << 18;
+// The width of curves without widths, in scene units (PRISM_DEFAULT_CURVE_WIDTH).
+inline constexpr double kDefaultCurveWidth = 1.0;
+// How finely cubic curves are divided for tracing (PRISM_CURVE_ACCELERATION,
+// prism:geometry:curveAcceleration; compact, balanced, fast; curve_acceleration.h).
+inline constexpr const char* kCurveAcceleration = "balanced";
+
+// The most texels on a texture's larger side (PRISM_TEXTURE_SIZE_LIMIT,
+// prism:materials:textureSizeLimit; 0: no limit).
+inline constexpr int kTextureSizeLimit = 0;
 
 // GPU textures: the budget in MiB (0: automatic, PRISM_GPU_TEXTURE_BUDGET_MIB)
 // and the bits per component of 8-bit mip-mapped images (8 or 16,
@@ -95,6 +109,14 @@ inline constexpr int kGpuTexturePrecision = 8;
 inline constexpr bool kTextureStreaming = true;
 // GPU texture filtering (hardware or reference; PRISM_GPU_TEXTURE_FILTER).
 inline constexpr const char* kGpuTextureFilter = "hardware";
+
+// The working memory of Open Image Denoise's filters in MiB (0: no limit;
+// PRISM_DENOISE_MEMORY_BUDGET_MIB, prism:denoise:memoryBudgetMiB).
+inline constexpr int kDenoiseMemoryBudgetMiB = 1024;
+
+// The CPU device's passes leave this many hardware threads to the host and
+// the render loop (PRISM_CPU_RESERVED_THREADS, prism:device:cpuReservedThreads).
+inline constexpr int kCpuReservedThreads = 2;
 
 // The CPU device's BVH build quality (PRISM_BVH_QUALITY,
 // prism:geometry:bvhQuality; auto, low, medium, high; bvh_quality.h). Auto is

@@ -2,14 +2,16 @@
 (prism_python_wheel_install, tests/python/wheel_install_test.py).
 
     python -I wheel_render.py --source <repo> --out <dir> --cache <dir> [--package <dir>] [--usd] [--denoise]
-        [--scene-plugins]
+        [--scene-plugins [--file-formats]] [--preload <library>]...
 
 On the CPU with a fixed seed, sample count and no adaptive sampling: a scene
 from NumPy arrays plus a textured glTF file (MaterialX through MDL, image
 textures), with --denoise the same scene denoised (<name>.npy only), a
 textured OBJ file with its MTL materials (through MDL), and with --usd assets/scenes/CornellBox.usda through prismrt.usd, and with
 --scene-plugins as well a pbrt-v4 and a Mitsuba 3 scene through their USD
-plugins.
+plugins (with --file-formats also a glTF and an OBJ scene).
+--preload loads a library before prismrt, as other software in the process
+would (Linux).
 Writes <name>.exr and <name>.npy per render and prints one JSON line: the
 DLLs the process loaded (after `import prismrt`, after the renders), the
 default cache directory and the files written.
@@ -83,12 +85,27 @@ def main() -> int:
     parser.add_argument("--denoise", action="store_true", help="also a denoised render (OIDN's CPU device)")
     parser.add_argument("--scene-plugins", action="store_true",
                         help="with --usd, also a pbrt-v4 and a Mitsuba 3 scene through their USD plugins")
+    parser.add_argument("--file-formats", action="store_true",
+                        help="with --scene-plugins: also glTF and OBJ scenes through their USD plugins")
+    parser.add_argument("--preload", action="append", default=[],
+                        help="a library to load before prismrt (repeatable)")
     args = parser.parse_args()
     for directory in reversed(args.package):
         sys.path.insert(0, directory)
     os.makedirs(args.out, exist_ok=True)
 
     import numpy as np
+    if args.preload:
+        import ctypes
+        import importlib
+        # Python's own modules first: they may link libz, libexpat or libzstd.
+        for module in ("zlib", "pyexpat", "bz2", "lzma", "_zstd"):
+            try:
+                importlib.import_module(module)
+            except ImportError:
+                pass
+        for library in args.preload:
+            ctypes.CDLL(library)
     import prismrt as prism
     summary = {"prismrt": os.path.dirname(prism.__file__), "version": prism.__version__,
                "default_cache_directory": str(prism.default_cache_directory()),
@@ -177,6 +194,8 @@ def main() -> int:
                           included_purposes=["default"])
         assert loaded.renderable_placements > 0 and "/World/Camera" in loaded.cameras
         scene.commit()
+        errors = [d.message for d in scene.diagnostics() if str(d.level).endswith("Error")]
+        assert not errors, errors
         session = renderer.create_session(scene, device="cpu", allow_fallback=False, width=48, height=48,
                                           camera="/World/Camera", samples=8, adaptive_threshold=0.0, seed=3)
         write("cornell_usd", renderer, session.render())
@@ -203,10 +222,24 @@ def main() -> int:
                                               camera=camera, samples=8, adaptive_threshold=0.0, seed=11)
             write(name, renderer, session.render())
 
-        # An infinite light with an .exr map, which the pbrt plugin reads
-        # through Hio's OpenEXR reader (a USD plug-in the wheel carries): a
-        # square render of the arrays scene as the map. Without the reader
-        # the plugin puts a uniform white dome in its place.
+        # prismrt.usd opens glTF and OBJ files through the plugins, whatever prism.gltf.load and prism.obj.load use.
+        for name, file in (("scene_plugin_gltf", "tests/gltf/textured.gltf"),
+                           ("scene_plugin_obj", "tests/obj/textured.obj")) if args.file_formats else ():
+            scene = renderer.create_scene()
+            assert usd.load(scene, os.path.join(args.source, file)).renderable_placements > 0, f"{file}: no geometry"
+            scene.add_environment(color=(0.25, 0.5, 0.75), name="sky")
+            scene.add_camera(camera_to_world=prism.translate(0, 0, 6), focal_length=20, near_clip=0.1,
+                             far_clip=100, name="camera")
+            scene.commit()
+            errors = [d.message for d in scene.diagnostics() if str(d.level).endswith("Error")]
+            assert not errors, (file, errors)
+            session = renderer.create_session(scene, device="cpu", allow_fallback=False, width=48, height=48,
+                                              camera="camera", samples=8, adaptive_threshold=0.0, seed=17)
+            write(name, renderer, session.render())
+
+        # An infinite light with an .exr map, which the pbrt plugin decodes
+        # itself: a square render of the arrays scene as the map. For a map it
+        # cannot read, the plugin puts a uniform white dome in its place.
         scene = renderer.create_scene()
         scene.add_material(diffuse=(0.8, 0.1, 0.1), name="red")
         scene.add_spheres(np.array([[0, 0, 0]], np.float32), np.array([1.0], np.float32), name="ball")

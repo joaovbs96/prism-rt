@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./smoothed_box.usda@
+    ]
+    upAxis = "Y"
+)
+
+# smoothed_box.usda with its faces' normals on the mesh instead.
+over "World"
+{
+    over "Box"
+    {
+        normal3f[] primvars:normals = [(0, 0, 1), (0, 0, -1), (0, 1, 0), (0, -1, 0), (-1, 0, 0), (1, 0, 0)] (
+            interpolation = "uniform"
+        )
+    }
+}

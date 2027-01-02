@@ -5,9 +5,7 @@
 #include "session_impl.h"
 
 #include "camera/clipping_range.h"
-#include "core/exit_guard.h"
 #include "device/gpu/shader_failure.h"
-#include "material/program/program_events.h"
 
 namespace prism {
 namespace session_detail {
@@ -19,11 +17,12 @@ void Check(bool ok, std::string const& message)
     if (!ok) Throw(ErrorCode::InvalidArgument, message);
 }
 
-detail::SceneRenderSettings SceneSettings(RenderSettings const& settings)
+detail::SceneRenderSettings SceneSettings(RenderSettings const& settings, bool outputAlpha)
 {
     detail::SceneRenderSettings scene;
     scene.maxDepth = settings.maxDepth;
     scene.rouletteDepth = settings.rouletteDepth;
+    scene.maxVolumeDepth = settings.maxVolumeDepth;
     scene.environmentSampling = settings.environmentMis;
     scene.emissiveSphereNee = settings.nee.emissiveSphereNee;
     scene.separateDome = settings.nee.separateDome;
@@ -32,9 +31,12 @@ detail::SceneRenderSettings SceneSettings(RenderSettings const& settings)
     scene.domeFolding = settings.nee.domeFolding;
     scene.mnee = settings.nee.mnee;
     scene.causticPass = settings.nee.causticPass;
+    scene.outputAlpha = outputAlpha;
+    scene.domeVisible = settings.domeCameraVisibility;
     scene.textureFiltering = settings.textureFiltering;
     scene.honorDoubleSided = settings.honorDoubleSided;
     scene.textureStreaming = settings.textureStreaming;
+    scene.textureSizeLimit = settings.textureSizeLimit;
     scene.gpuTextureBudgetMiB = defaults::ClampGpuTextureBudgetMiB(settings.gpuTextureBudgetMiB);
     scene.gpuTexturePrecision = settings.gpuTexturePrecision;
     scene.gpuTextureFilter = settings.gpuTextureFilter;
@@ -45,6 +47,8 @@ void Validate(RenderSettings const& s)
 {
     Check(s.samples > 0, "render settings: samples must be positive");
     Check(s.maxDepth > 0 && s.rouletteDepth >= 0, "render settings: maxDepth must be positive and rouletteDepth nonnegative");
+    Check(s.maxVolumeDepth >= 0 && s.maxVolumeDepth <= defaults::kMaxVolumeDepth,
+          "render settings: maxVolumeDepth must be in [0, 1024]");
     Check(s.sampleClamp >= 0 && s.indirectClamp >= 0 && s.directClamp >= 0,
           "render settings: sampleClamp, indirectClamp and directClamp must be nonnegative");
     Check(s.nee.probabilityMin >= 0 && s.nee.probabilityMin <= 1 && s.nee.fromDepth >= 0,
@@ -53,6 +57,9 @@ void Validate(RenderSettings const& s)
           "render settings: adaptiveThreshold must be nonnegative and adaptiveMinSamples positive");
     Check(s.timeLimitSeconds >= 0 && std::isfinite(s.timeLimitSeconds),
           "render settings: timeLimitSeconds must be a nonnegative number of seconds");
+    Check(s.pixelFilter == PixelFilter::BlackmanHarris || s.pixelFilter == PixelFilter::Box,
+          "render settings: pixelFilter must be BlackmanHarris or Box");
+    Check(s.textureSizeLimit >= 0, "render settings: textureSizeLimit must be nonnegative");
     Check(s.gpuTextureBudgetMiB >= 0, "render settings: gpuTextureBudgetMiB must be nonnegative");
     Check(defaults::ValidGpuTexturePrecision(s.gpuTexturePrecision), "render settings: gpuTexturePrecision must be 8 or 16");
     Check(std::isfinite(s.exposure), "render settings: exposure must be finite");
@@ -141,6 +148,7 @@ ViewSetup Setup(SessionOptions const& options, Scene const& scene, bool batch)
         setup.lightAovs |= LightAov(aov);
         setup.traced |= aov == Aov::Color || aov == Aov::Denoised || LightAov(aov);
     }
+    Check(!options.denoise || options.denoise->memoryBudgetMiB >= 0, "denoise settings: memoryBudgetMiB must be nonnegative");
     setup.denoise = setup.traced && (options.denoise.has_value() || wants(Aov::Denoised));
     if (setup.denoise && !device::DenoisingAvailable()) {
         std::string reason;
@@ -176,7 +184,7 @@ ViewSetup Setup(SessionOptions const& options, Scene const& scene, bool batch)
 ProgressiveOptions const& ValidProgressive(ProgressiveOptions const& p)
 {
     Check(p.previewTargetMs > 0 && p.previewMaxDimension >= 0 && p.refinementDelayMs >= 0 && p.denoiseInterval >= 1 &&
-              p.gpuPreparationPreviewMaxMiB >= 0,
+              p.gpuPreparationPreviewMaxMiB >= 0 && p.cpuReservedThreads >= 0,
           "progressive options: previewTargetMs and denoiseInterval must be positive, the others nonnegative");
     return p;
 }
@@ -193,11 +201,12 @@ SceneManager& Session::Impl::sceneForDevice(SessionOptions const& options)
     // sessions: set this session's when the scene holds
     // others, and tell the device whenever the scene's revision or settings
     // changed since it last saw them (also by another session).
-    const detail::SceneRenderSettings wanted = SceneSettings(options.settings);
+    const detail::SceneRenderSettings wanted = SceneSettings(options.settings, outputAlpha);
     if (!(detail::SceneAccess::renderSettings(scene) == wanted)) detail::SceneAccess::setRenderSettings(scene, wanted);
     const uint64_t generation = detail::SceneAccess::renderSettingsGeneration(scene);
     if (scene.revision() != preparedRevision || generation != preparedSettings) {
         device->SceneChanged(manager);
+        preparedScene = &manager;
         preparedRevision = scene.revision();
         preparedSettings = generation;
     }
@@ -214,40 +223,8 @@ Session::Impl::~Impl()
     controlChanged.notify_all();
     if (thread.joinable()) thread.join();
     // The creation job owns what it uses (the renderer context).
-    releaseDeviceCreation(true);
+    detail::ReleaseDeviceCreation(std::move(deviceCreation), true);
     engine.reset();
-}
-
-void Session::Impl::releaseDeviceCreation(bool cancel)
-{
-    if (!deviceCreation.valid()) return;
-    auto finish = [cancel](std::future<CreatedDevice>& job) {
-        try {
-            // Dropping the device destroys it: its own background compiles
-            // (raygen prediction, callables) end first when cancelled.
-            auto created = job.get();
-            if (created.device && cancel) created.device->CancelPreparation();
-        } catch (...) {}
-    };
-    if (deviceCreation.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        finish(deviceCreation);
-        return;
-    }
-    // A teardown (device_teardown.h): the exit of a front end waits for it,
-    // and the device it drops hands its own destruction to another one.
-    auto job = std::make_shared<std::future<CreatedDevice>>(std::move(deviceCreation));
-    // A process that exits meanwhile waits for it before any exit handler
-    // runs (exit_guard.h): the creation runs in the Vulkan loader and driver,
-    // which use libraries (EGL) whose exit handlers free what they use.
-    exit_guard::Arm();
-    auto work = std::make_shared<exit_guard::Work>();
-    device::RunTeardown([job, finish, work](std::function<void()> const& memoryReleased) mutable {
-        // It holds no device memory yet, and the creation itself waits until
-        // running teardowns released theirs: never wait for this one.
-        memoryReleased();
-        finish(*job);
-        work.reset();
-    }, "device.create.abandoned");
 }
 
 void Session::Impl::restartProgressive()
@@ -259,6 +236,13 @@ void Session::Impl::restartProgressive()
         stopRun.store(true);
     }
     controlChanged.notify_all();
+}
+
+// A running accumulation stops and goes on with the current options.
+void Session::Impl::resumeProgressive()
+{
+    std::lock_guard lock(control);
+    if (active && state == SessionState::Running) stopRun.store(true);
 }
 
 material::PlanCounts Session::Impl::materialPlan() const
@@ -295,6 +279,8 @@ SessionStatus Session::Impl::statusLocked() const
     status.elapsedSeconds = stats.elapsedSeconds;
     status.samplesPerSecond = stats.samplesPerSecond;
     status.estimatedSecondsRemaining = stats.estimatedSecondsRemaining;
+    status.passScratchBytes = stats.passScratchBytes;
+    status.preparing = state == SessionState::Running && stats.devicePreparing;
     status.samples = engine->samples.load();
     status.activeFraction = status.samples ? engine->activePixelFraction.load() : 1.0;
     status.timeLimitReached = engine->timeLimitReached.load();
@@ -475,12 +461,23 @@ void Session::setUvLayout(std::optional<UvLayout> const& layout)
 void Session::setDenoise(std::optional<DenoiseSettings> const& denoise, bool denoisedColor)
 {
     Check(!denoisedColor || denoise, "denoisedColor needs denoise settings");
+    Check(!denoise || denoise->memoryBudgetMiB >= 0, "denoise settings: memoryBudgetMiB must be nonnegative");
+    bool onlyMemory = false;
     {
         std::lock_guard lock(m_impl->optionsMutex);
+        if (auto const& before = m_impl->current.denoise;
+            before && denoise && m_impl->current.denoisedColor == denoisedColor &&
+            before->memoryBudgetMiB != denoise->memoryBudgetMiB) {
+            DenoiseSettings other = *before;
+            other.memoryBudgetMiB = denoise->memoryBudgetMiB;
+            onlyMemory = other == *denoise;
+        }
         m_impl->current.denoise = denoise;
         m_impl->current.denoisedColor = denoisedColor;
     }
-    m_impl->restartProgressive();
+    // The memory limit changes no samples: the accumulation goes on.
+    if (onlyMemory) m_impl->resumeProgressive();
+    else m_impl->restartProgressive();
 }
 
 void Session::prepare()
@@ -506,7 +503,24 @@ void Session::prepare()
     Validate(options.settings);
     progress::Bind progressBinding(&m_impl->context->progress());
     logging::Bind logBinding(&m_impl->context->logger());
-    m_impl->device->Prepare(m_impl->sceneForDevice(options));
+    m_impl->device->AllowInterimLayout(false);
+    if (options.denoise || std::any_of(options.aovs.begin(), options.aovs.end(), [](Aov aov) {
+            return aov == Aov::Denoised || output::LightAov(KindOf(aov));
+        }))
+        (void)m_impl->device->ExpectLightAovs();
+    SceneManager& manager = m_impl->sceneForDevice(options);
+    std::optional<ViewSetup> setup;
+    try {
+        if (!options.uvLayout) setup = Setup(options, m_impl->scene);
+    } catch (prism::Error const&) {
+        // render() reports what is wrong with the view.
+    }
+    if (!setup) return m_impl->device->Prepare(manager);
+    CameraRayParameters rays = setup->rays;
+    motion::ResolveRender(rays, manager, m_impl->device->Info(), true, m_impl->scene.options().timeCodesPerSecond,
+                          &detail::SceneAccess::renderMutex(m_impl->scene));
+    m_impl->device->PrepareView(manager, rays, setup->window.width, setup->window.height,
+                                device::ViewTextures::Repeatable); // as start()'s
 }
 
 RenderResult Session::render(ProgressCallback const& progress) { return m_impl->render(progress); }
@@ -667,14 +681,12 @@ Pick Session::pick(unsigned x, unsigned y) const
     pick.position = hit.p;
     pick.normal = hit.n;
     output::ResolveGeometricAov(output::AovKind::Depth, hit, worldToView, projection, &pick.depth);
-    if (auto const* ids = revision.placement(unsigned(hit.geomid))) {
+    if (auto const ids = revision.placement(unsigned(hit.geomid))) {
         pick.instance = ids->instance;
         pick.primId = ids->primId;
         pick.instanceId = ids->instanceId;
         pick.userData = ids->userData;
-        if (ids->triangleList && ids->coarseFaces.size() == 0) pick.elementId = hit.primid;
-        else if (hit.primid >= 0 && size_t(hit.primid) < ids->coarseFaces.size())
-            pick.elementId = int32_t(ids->coarseFaces[size_t(hit.primid)]);
+        pick.elementId = ids->element(hit.primid);
     }
     return pick;
 }
@@ -720,22 +732,7 @@ detail::HostedDevice Session::Impl::acquireDevice(device::DevicePreference prefe
         device::RequestTextureCopiesFor(preference);
         deviceCreationPreference = preference;
         context->progress().Begin(Phase::Device);
-        // Classes compiled while a GPU device is created are translated
-        // early and kept for it (ProgramEvents::Hold).
-        std::shared_ptr<void> programHold;
-        if (preference != device::DevicePreference::Cpu)
-            programHold = material::ProgramEvents::Hold(context->programEvents());
-        deviceCreation = std::async(std::launch::async, [preference, context = context,
-                                                         programHold = std::move(programHold)]() mutable {
-            logging::Bind logBinding(&context->logger());
-            progress::Bind progressBinding(&context->progress());
-            load_profile::Scope profile("device.create");
-            CreatedDevice created;
-            created.device = device::CreateDevice(preference, context->deviceOptions(), &created.note);
-            programHold.reset();
-            context->progress().End(Phase::Device);
-            return created;
-        });
+        deviceCreation = detail::StartDeviceCreation(context, preference, true);
     }
     if (!waitFor(deviceCreation)) {
         ++engine->devicePreparationsInterrupted;
@@ -851,6 +848,18 @@ bool SessionAccess::runHosted(Session& session, HostedRun const& hosted, session
     return outcome == session::ProgressiveEngine::Outcome::Finished;
 }
 
+void SessionAccess::setOutputAlpha(Session& session, bool alpha) { session.m_impl->outputAlpha = alpha; }
+void SessionAccess::setRenderThreads(Session& session, int reserved, CpuWorkerPriority priority)
+{
+    std::lock_guard lock(session.m_impl->renderMutex);
+    session.m_impl->reservedThreads = std::max(0, reserved);
+    session.m_impl->workerPriority = priority;
+}
+SessionAccess::RenderThreads SessionAccess::renderThreads(Session const& session)
+{
+    std::lock_guard lock(session.m_impl->renderMutex);
+    return session.m_impl->renderThreads;
+}
 void SessionAccess::restartAccumulation(Session& session) { session.m_impl->engine->samples.store(0); }
 int SessionAccess::accumulatedSamples(Session const& session) { return int(session.m_impl->engine->samples.load()); }
 
@@ -864,13 +873,13 @@ HostedCounters SessionAccess::counters(Session const& session)
     counters.timeLimitReached = engine.timeLimitReached.load();
     counters.denoisesPublished = engine.denoisesPublished.load();
     counters.lastDenoiseMilliseconds = engine.lastDenoiseMilliseconds.load();
+    counters.denoisedSamples = engine.denoisedSamples.load();
     counters.colorTracedPixels = engine.colorTracedPixels.load();
     counters.geometricOnlyPixels = engine.geometricOnlyPixels.load();
     counters.gpuPreviewActive = engine.gpuPreviewActive.load(std::memory_order_relaxed);
     counters.gpuPreviewSamples = engine.gpuPreviewSamples.load();
     counters.gpuPreviewHandovers = engine.gpuPreviewHandovers.load();
     counters.gpuPreviewHandoverSample = engine.gpuPreviewHandoverSample.load();
-    counters.textureStreamingRestarts = engine.textureStreamingRestarts.load();
     counters.devicePreparations = engine.devicePreparations.load();
     counters.devicePreparationsInterrupted = engine.devicePreparationsInterrupted.load();
     counters.profileBufferWrites = engine.profileBufferWrites;
@@ -900,7 +909,7 @@ void SessionAccess::cancelJobs(Session& session)
 void SessionAccess::waitForJobs(Session& session)
 {
     Session::Impl& impl = *session.m_impl;
-    impl.releaseDeviceCreation(impl.jobsCancelled.load());
+    ReleaseDeviceCreation(std::move(impl.deviceCreation), impl.jobsCancelled.load());
     impl.engine->WaitForJobs();
 }
 

@@ -69,6 +69,31 @@ def test_sampled_points_deform(renderer):
     assert abs(area - 0.6 * 0.5) < 0.01   # the mean of 0.2 and 1.0 wide, 0.5 high
 
 
+def test_sampled_normals_deform(renderer):
+    """A white quad under a light along its first normal: it darkens as its normals turn away."""
+    quad = np.array([[-2, -2, 0], [2, -2, 0], [2, 2, 0], [-2, 2, 0]], np.float32)
+    facing, turned = np.array([0, 0, 1], np.float32), np.array([0.96, 0, 0.28], np.float32)
+
+    def brightness(**fields):
+        scene = renderer.create_scene()
+        scene.add_mesh([(0.0, quad), (1.0, quad)], indices=np.array([0, 1, 2, 3], np.int32),
+                       counts=np.array([4], np.int32), normals=np.tile(facing, (4, 1)), name="quad", **fields)
+        scene.add_instance("quad", name="quad_instance")
+        scene.add_light("distant", intensity=1, name="light")
+        scene.add_camera(camera_to_world=prism.translate(0, 0, 5), projection="orthographic", horizontal_aperture=20,
+                         vertical_aperture=20, near_clip=0.1, far_clip=100, name="camera")
+        return color(renderer, scene, shutter=prism.Shutter(open=0, close=1), samples=256).mean()
+
+    samples = [(0.0, np.tile(facing, (4, 1))), (1.0, np.tile(turned, (4, 1)))]
+    times = np.linspace(0, 1, 1001)[:, None]
+    normals = facing * (1 - times) + turned * times
+    expected = (normals[:, 2] / np.linalg.norm(normals, axis=1)).mean()
+    assert abs(brightness(normal_samples=samples) / brightness() - expected) < 0.01
+    # As many normals at every time as at the frame time.
+    with pytest.raises(prism.InvalidArgumentError):
+        brightness(normal_samples=[(0.0, facing[None]), (1.0, turned[None])])
+
+
 def test_usd_loader_shutter(renderer, source_dir):
     usd = pytest.importorskip("prismrt.usd")
     fixture = source_dir / "tests" / "hydra" / "fixtures"

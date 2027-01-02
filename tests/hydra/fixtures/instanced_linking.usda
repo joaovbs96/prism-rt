@@ -1,0 +1,359 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Light and shadow linking with instances: collections of lights inside
+# prototypes (they name the prims of every instance) and collections that name
+# an instancer (of prototypes below it or elsewhere), a native instance or a
+# prim in one, by targets and by expressions. Lamps and posts hold curves too,
+# and the lantern also draws where it is authored. The variant "authored" holds
+# the same models without instances.
+class "Library"
+{
+    def Xform "Lamp"
+    {
+        def Mesh "Shade"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.3, -0.3, 0.3), (0.3, -0.3, 0.3), (0.3, -0.3, -0.3), (-0.3, -0.3, -0.3)]
+            color3f[] primvars:displayColor = [(0.6, 0.6, 0.6)]
+            uniform token subdivisionScheme = "none"
+        }
+
+        def BasisCurves "Cord"
+        {
+            uniform token type = "linear"
+            int[] curveVertexCounts = [2]
+            point3f[] points = [(0.4, 0.4, 0.2), (0.4, -0.5, 0.2)]
+            float[] widths = [0.08] (interpolation = "constant")
+            color3f[] primvars:displayColor = [(0.7, 0.6, 0.5)] (interpolation = "constant")
+        }
+
+        def SphereLight "Bulb" (
+            prepend apiSchemas = ["CollectionAPI:lightLink", "CollectionAPI:shadowLink"]
+        )
+        {
+            float inputs:radius = 0.1
+            float inputs:intensity = 40
+            color3f inputs:color = (1, 0.8, 0.5)
+            rel collection:lightLink:excludes = [</Library/Lamp/Shade>, </Library/Lamp/Cord>]
+            rel collection:shadowLink:excludes = </Library/Lamp/Shade>
+        }
+    }
+
+    def Xform "Post"
+    {
+        def Mesh "Plate"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.5, 0.1, 0.5), (0.5, 0.1, 0.5), (0.5, 0.1, -0.5), (-0.5, 0.1, -0.5)]
+            color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
+            uniform token subdivisionScheme = "none"
+        }
+
+        def Mesh "Sign"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.5, 0.2, -0.5), (0.5, 0.2, -0.5), (0.5, 0.9, -0.5), (-0.5, 0.9, -0.5)]
+            color3f[] primvars:displayColor = [(0.6, 0.7, 0.6)]
+            uniform token subdivisionScheme = "none"
+        }
+
+        def BasisCurves "Rod"
+        {
+            uniform token type = "linear"
+            int[] curveVertexCounts = [2]
+            point3f[] points = [(0.35, 0.1, 0.3), (0.35, 0.8, 0.3)]
+            float[] widths = [0.08] (interpolation = "constant")
+            color3f[] primvars:displayColor = [(0.5, 0.6, 0.8)] (interpolation = "constant")
+        }
+
+        def RectLight "Panel" (
+            prepend apiSchemas = ["CollectionAPI:lightLink"]
+        )
+        {
+            float inputs:width = 0.4
+            float inputs:height = 0.4
+            float inputs:intensity = 25
+            color3f inputs:color = (0.4, 0.6, 1)
+            double3 xformOp:translate = (0, 1, 0)
+            float3 xformOp:rotateXYZ = (-90, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+            uniform bool collection:lightLink:includeRoot = 0
+            rel collection:lightLink:includes = </Library/Post/Plate>
+        }
+
+        def SphereLight "Spark" (
+            prepend apiSchemas = ["CollectionAPI:lightLink"]
+        )
+        {
+            float inputs:radius = 0.08
+            float inputs:intensity = 20
+            color3f inputs:color = (1, 0.3, 0.8)
+            double3 xformOp:translate = (0, 0.5, 0.1)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            uniform bool collection:lightLink:includeRoot = 0
+            uniform pathExpression collection:lightLink:membershipExpression = "// - /Library/Post/Sign//"
+        }
+    }
+}
+
+def Scope "Parts"
+{
+    def Mesh "Crate"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.4, 0.1, 1.8), (0.4, 0.1, 1.8), (0.4, 0.1, 1), (-0.4, 0.1, 1)]
+        color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Xform "Lantern"
+    {
+        def Mesh "Hood"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-3.6, 0.2, -1), (-2.8, 0.2, -1), (-2.8, 0.2, -1.8), (-3.6, 0.2, -1.8)]
+            color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
+            uniform token subdivisionScheme = "none"
+        }
+
+        def SphereLight "Flame" (
+            prepend apiSchemas = ["CollectionAPI:lightLink"]
+        )
+        {
+            float inputs:radius = 0.08
+            float inputs:intensity = 60
+            color3f inputs:color = (1, 0.5, 0.1)
+            double3 xformOp:translate = (-3.2, 0.8, -1.2)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel collection:lightLink:excludes = </Parts/Lantern/Hood>
+        }
+    }
+}
+
+def Xform "World" (
+    variants = {
+        string lamps = "instanced"
+    }
+    prepend variantSets = "lamps"
+)
+{
+    def Camera "Camera"
+    {
+        float focalLength = 24
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 3.5, 6)
+        float3 xformOp:rotateXYZ = (-28, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Mesh "Floor"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-5, 0, 4), (5, 0, 4), (5, 0, -3), (-5, 0, -3)]
+        color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def DistantLight "Sun" (
+        prepend apiSchemas = ["CollectionAPI:lightLink", "CollectionAPI:shadowLink"]
+    )
+    {
+        float inputs:angle = 2
+        float inputs:intensity = 0.5
+        bool inputs:normalize = 1
+        float3 xformOp:rotateXYZ = (-40, -30, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        rel collection:lightLink:excludes = [</World/Lamps>, </World/PostB>, </World/Crates>]
+        rel collection:shadowLink:excludes = </World/PostA>
+    }
+
+    def SphereLight "Fill" (
+        prepend apiSchemas = ["CollectionAPI:lightLink"]
+    )
+    {
+        float inputs:radius = 0.1
+        float inputs:intensity = 30
+        color3f inputs:color = (1, 0.4, 0.4)
+        double3 xformOp:translate = (1.9, 1.2, 1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool collection:lightLink:includeRoot = 0
+        rel collection:lightLink:includes = [</World/PostB/Sign>, </World/Crates>]
+    }
+
+    def SphereLight "Key" (
+        prepend apiSchemas = ["CollectionAPI:lightLink"]
+    )
+    {
+        float inputs:radius = 0.1
+        float inputs:intensity = 60
+        color3f inputs:color = (0.4, 1, 0.4)
+        double3 xformOp:translate = (1.4, 2, 1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool collection:lightLink:includeRoot = 0
+        uniform pathExpression collection:lightLink:membershipExpression = "// - /World/PostA//"
+    }
+
+    def Xform "PostA" (
+        prepend references = </Library/Post>
+    )
+    {
+        double3 xformOp:translate = (0.9, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "PostB" (
+        prepend references = </Library/Post>
+    )
+    {
+        double3 xformOp:translate = (2.8, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    variantSet "lamps" = {
+        "instanced" {
+            def PointInstancer "Lamps"
+            {
+                int[] protoIndices = [0, 0]
+                point3f[] positions = [(-2.6, 1, 0.5), (-1, 0.8, 0)]
+                rel prototypes = </World/Lamps/Lamp>
+
+                def "Lamp" (
+                    prepend references = </Library/Lamp>
+                )
+                {
+                }
+            }
+
+            def PointInstancer "Crates"
+            {
+                int[] protoIndices = [0, 0]
+                point3f[] positions = [(1.6, 0, 1), (-1.3, 0, 0.8)]
+                rel prototypes = </Parts/Crate>
+            }
+
+            def PointInstancer "Lanterns"
+            {
+                int[] protoIndices = [0]
+                point3f[] positions = [(1.3, 0, -0.2)]
+                rel prototypes = </Parts/Lantern>
+            }
+
+            over "PostA" (
+                instanceable = true
+            )
+            {
+            }
+
+            over "PostB" (
+                instanceable = true
+            )
+            {
+            }
+        }
+        "authored" {
+            def Xform "Lamps"
+            {
+                def "Lamp0" (
+                    prepend references = </Library/Lamp>
+                )
+                {
+                    double3 xformOp:translate = (-2.6, 1, 0.5)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    over "Bulb"
+                    {
+                        rel collection:lightLink:excludes = [</World/Lamps/Lamp0/Shade>, </World/Lamps/Lamp0/Cord>, </World/Lamps/Lamp1/Shade>, </World/Lamps/Lamp1/Cord>]
+                        rel collection:shadowLink:excludes = [</World/Lamps/Lamp0/Shade>, </World/Lamps/Lamp1/Shade>]
+                    }
+                }
+
+                def "Lamp1" (
+                    prepend references = </Library/Lamp>
+                )
+                {
+                    double3 xformOp:translate = (-1, 0.8, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    over "Bulb"
+                    {
+                        rel collection:lightLink:excludes = [</World/Lamps/Lamp0/Shade>, </World/Lamps/Lamp0/Cord>, </World/Lamps/Lamp1/Shade>, </World/Lamps/Lamp1/Cord>]
+                        rel collection:shadowLink:excludes = [</World/Lamps/Lamp0/Shade>, </World/Lamps/Lamp1/Shade>]
+                    }
+                }
+            }
+
+            def Xform "Crates"
+            {
+                def "Crate0" (
+                    prepend references = </Parts/Crate>
+                )
+                {
+                    double3 xformOp:translate = (1.6, 0, 1)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+
+                def "Crate1" (
+                    prepend references = </Parts/Crate>
+                )
+                {
+                    double3 xformOp:translate = (-1.3, 0, 0.8)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+
+            def Xform "Lanterns"
+            {
+                def "Lantern0" (
+                    prepend references = </Parts/Lantern>
+                )
+                {
+                    double3 xformOp:translate = (1.3, 0, -0.2)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    over "Flame"
+                    {
+                        rel collection:lightLink:excludes = [</Parts/Lantern/Hood>, </World/Lanterns/Lantern0/Hood>]
+                    }
+                }
+            }
+
+            over "PostA"
+            {
+                over "Panel"
+                {
+                    rel collection:lightLink:includes = [</World/PostA/Plate>, </World/PostB/Plate>]
+                }
+
+                over "Spark"
+                {
+                    uniform pathExpression collection:lightLink:membershipExpression = "// - /World/PostA/Sign// - /World/PostB/Sign//"
+                }
+            }
+
+            over "PostB"
+            {
+                over "Panel"
+                {
+                    rel collection:lightLink:includes = [</World/PostA/Plate>, </World/PostB/Plate>]
+                }
+
+                over "Spark"
+                {
+                    uniform pathExpression collection:lightLink:membershipExpression = "// - /World/PostA/Sign// - /World/PostB/Sign//"
+                }
+            }
+        }
+    }
+}

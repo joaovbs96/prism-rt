@@ -42,7 +42,10 @@ PRISM_INTERNAL_API PreparedLevel LevelZeroFromPrepared(std::filesystem::path con
 
 // The exact inverse of the float conversion of `component` texels (OIIO's,
 // as the source decode uses it): lround(clamp(v, 0, 1) * max) for UNORM, round
-// to nearest even for half, the float itself otherwise.
-PRISM_INTERNAL_API void EncodeExact(Component component, float const *in, size_t count, uint8_t *out);
+// to nearest even for half, the nearest code for the colours of Srgb8 (and its
+// alpha as UNORM), the float itself otherwise. `count` values of whole texels
+// of `channels` channels (only Srgb8 tells them apart).
+PRISM_INTERNAL_API void EncodeExact(Component component, float const *in, size_t count, uint8_t *out,
+                                    uint32_t channels);
 
 } // namespace prism::gpu_texture

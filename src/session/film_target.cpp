@@ -66,6 +66,7 @@ public:
                 sum += c < count ? values[c] : (c == 3 ? 1.0f : 0.0f);
                 dst[c] = sum / float(n);
             }
+            if (f.components == 4) dst[3] = std::clamp(dst[3], 0.0f, 1.0f); // a sample's shadow may leave [0, 1]
         } else {
             for (size_t c = 0; c < f.components; ++c) dst[c] = c < count ? values[c] : (c == 3 ? 1.0f : 0.0f);
         }
@@ -149,18 +150,16 @@ public:
         film().colorDenoised = true;
         film().published[Aov::Color] = std::move(image);
     }
-    void ResolvePrimary(output::AovKind kind, RayHit const& hit, float* values, int* id) const override
+    void ResolvePrimary(size_t, output::AovKind kind, RayHit const& hit, float* values, int* id) const override
     {
         if (output::IntegerAov(kind)) {
             *id = -1;
             if (hit.geomid == int(RTC_INVALID_GEOMETRY_ID)) return;
-            auto const* ids = film().revision.placement(unsigned(hit.geomid));
+            auto const ids = film().revision.placement(unsigned(hit.geomid));
             if (!ids) return;
             if (kind == output::AovKind::PrimId) *id = ids->primId;
             else if (kind == output::AovKind::InstanceId) *id = ids->instanceId;
-            else if (ids->triangleList && ids->coarseFaces.size() == 0) *id = hit.primid;
-            else if (hit.primid >= 0 && size_t(hit.primid) < ids->coarseFaces.size())
-                *id = int32_t(ids->coarseFaces[size_t(hit.primid)]);
+            else *id = ids->element(hit.primid);
             return;
         }
         output::ResolveGeometricAov(kind, hit, film().worldToView, film().projection, values);
@@ -235,7 +234,7 @@ void FilmTarget::PassBoundary()
         m_impl.stopRun.store(true);
         return;
     }
-    if (!(detail::SceneAccess::renderSettings(m_impl.scene) == SceneSettings(m_options.settings)))
+    if (!(detail::SceneAccess::renderSettings(m_impl.scene) == SceneSettings(m_options.settings, m_impl.outputAlpha)))
         m_impl.stopRun.store(true);
 }
 
@@ -248,7 +247,7 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
     std::lock_guard lock(renderMutex);
     detail::RenderLock sceneLock(scene);
     detail::CommittedRevision revision = detail::SceneAccess::committedRevision(scene);
-    const detail::SceneRenderSettings wanted = SceneSettings(options.settings);
+    const detail::SceneRenderSettings wanted = SceneSettings(options.settings, outputAlpha);
     if (!(detail::SceneAccess::renderSettings(scene) == wanted)) detail::SceneAccess::setRenderSettings(scene, wanted);
     const uint64_t generation = detail::SceneAccess::renderSettingsGeneration(scene);
     if (revision.revision != film.revision.revision || !film.hasView) restart = true;
@@ -322,7 +321,16 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
         }
         return session::ProgressiveEngine::Outcome::Finished;
     }
-    engine->NoteScene(*device, *revision.manager, (revision.revision << 32) ^ generation);
+    // A prepare() (or a batch render) told the device about this revision
+    // and settings already.
+    const uint64_t noted = (revision.revision << 32) ^ generation;
+    if (preparedScene == revision.manager.get() && preparedRevision == revision.revision &&
+        preparedSettings == generation)
+        engine->NotedScene(*revision.manager, noted);
+    engine->NoteScene(*device, *revision.manager, noted);
+    preparedScene = revision.manager.get();
+    preparedRevision = revision.revision;
+    preparedSettings = generation;
 
     session::ProgressiveRun run;
     run.device = device;
@@ -337,6 +345,7 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
     s.directClamp = settings.directClamp;
     s.indirectClamp = settings.indirectClamp;
     s.pixelCenters = settings.pixelSampling == PixelSampling::Center;
+    s.pixelFilter = settings.pixelFilter;
     s.adaptiveThreshold = settings.adaptiveThreshold;
     s.adaptiveMinSamples = settings.adaptiveMinSamples;
     s.timeLimitSeconds = settings.timeLimitSeconds;
@@ -344,6 +353,7 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
     // Escapes of a scene with no environment, or whose domes the camera does
     // not see, are transparent, as render()'s.
     s.transparentEscapes = revision.manager->noEnvironment || !settings.domeCameraVisibility;
+    s.previewEnabled = options.progressive.previewEnabled;
     s.adaptivePreview = options.progressive.adaptivePreview;
     s.previewTargetMs = options.progressive.previewTargetMs;
     s.previewMaxDimension = options.progressive.previewMaxDimension;
@@ -352,12 +362,16 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
     s.denoiseSettings = options.denoise.value_or(DenoiseSettings{});
     s.gpuPreparationPreview = options.progressive.gpuPreparationPreview;
     s.gpuPreparationPreviewMaxMiB = options.progressive.gpuPreparationPreviewMaxMiB;
+    s.cpuReservedThreads = options.progressive.cpuReservedThreads;
+    s.cpuWorkerPriority = options.progressive.cpuWorkerPriority;
+    s.keepPassScratch = options.progressive.keepPassScratch;
     run.view.rays = setup.rays;
     motion::ResolveRender(run.view.rays, *revision.manager, device->Info(), true, scene.options().timeCodesPerSecond,
                           &detail::SceneAccess::renderMutex(scene));
     run.view.exposureScale = setup.exposureScale;
     run.view.width = setup.window.width;
     run.view.height = setup.window.height;
+    run.view.textures = device::ViewTextures::Repeatable;
     run.generation = revision.revision;
     run.diagnosticsLabel = "session";
 
@@ -367,7 +381,8 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
             std::lock_guard controlLock(control);
             status = statusLocked();
         }
-        info.phase = "rendering";
+        info.phase = status.preparing ? "device" : "rendering";
+        if (status.preparing) info.detail = context->progress().Read().detail;
         info.samples = double(status.samples);
         info.targetSamples = status.targetSamples;
         info.activeFraction = status.activeFraction;

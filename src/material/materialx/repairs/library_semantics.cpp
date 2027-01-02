@@ -616,4 +616,171 @@ void SplitTopBottomOnV(const MaterialX::DocumentPtr& doc)
     }
 }
 
+namespace {
+
+// Whether a chiang_hair_bsdf feeds `node`'s BSDF inputs (through mixes and
+// other BSDF nodes).
+bool ReadsHairBsdf(const MaterialX::NodePtr& node, std::set<MaterialX::NodePtr>& seen)
+{
+    if (!node || !seen.insert(node).second) return false;
+    if (node->getCategory() == "chiang_hair_bsdf" || node->getCategory() == "prism_chiang_hair_bsdf")
+        return true;
+    for (auto const& input : node->getInputs())
+        if (input->getType() == "BSDF" && ReadsHairBsdf(input->getConnectedNode(), seen)) return true;
+    return false;
+}
+
+const std::string kHairSurface = "prism_hair_surface";
+
+// ND_surface with pbrlib_1_6's mx_surface as its genmdl source, which keeps
+// the BSDF's hair slot.
+void EnsureHairSurface(const MaterialX::DocumentPtr& doc)
+{
+    const std::string name = "ND_" + kHairSurface;
+    if (doc->getNodeDef(name)) return;
+    auto nodedef = doc->addNodeDef(name, "surfaceshader", kHairSurface);
+    nodedef->setNodeGroup("pbr");
+    nodedef->addInput("bsdf", "BSDF");
+    nodedef->addInput("edf", "EDF");
+    nodedef->setInputValue("opacity", 1.0f);
+    nodedef->setInputValue("thin_walled", false)->setIsUniform(true);
+    auto implementation = doc->addImplementation("IM_" + kHairSurface + "_genmdl");
+    implementation->setNodeDefString(name);
+    implementation->setTarget("genmdl");
+    implementation->setAttribute(
+        "sourcecode", "material(thin_walled: {{thin_walled}}, surface: material_surface(scattering: "
+                      "{{bsdf}}.surface.scattering, emission: {{edf}}.surface.emission), hair: {{bsdf}}.hair, "
+                      "ior: {{bsdf}}.ior, volume: {{bsdf}}.volume, geometry: material_geometry(cutout_opacity: "
+                      "{{opacity}}))");
+}
+
+} // namespace
+
+// MaterialX's MDL library for MDL 1.9+ (pbrlib_1_9 mx_surface) drops the BSDF's
+// hair slot. Surfaces over a hair BSDF become prism_hair_surface (pbrlib_1_6's).
+void KeepHairSlot(const MaterialX::DocumentPtr& doc)
+{
+    for (auto const& node : AllNodes(doc)) {
+        if (node->getCategory() != "surface") continue;
+        std::set<MaterialX::NodePtr> seen;
+        if (!ReadsHairBsdf(node, seen)) continue;
+        EnsureHairSurface(doc);
+        node->setCategory(kHairSurface);
+        node->setNodeDefString("ND_" + kHairSurface);
+        if (VerboseMdl()) std::cout << "[MaterialX] " << node->getNamePath() << ": surface keeps its hair BSDF\n";
+    }
+}
+
+// cuticle_angle in [0, 1] (0.5: no tilt) maps to [-pi/2, pi/2] radians, as in the
+// specification; MaterialX's MDL library passes it unmapped. The node becomes
+// prism_chiang_hair_bsdf: the library's call with the angle remapped.
+void RemapHairCuticleAngle(const MaterialX::DocumentPtr& doc)
+{
+    const std::string category = "prism_chiang_hair_bsdf", name = "ND_" + category;
+    for (auto const& node : AllNodes(doc)) {
+        if (node->getCategory() != "chiang_hair_bsdf") continue;
+        auto def = node->getNodeDef();
+        if (!def) continue;
+        if (!doc->getNodeDef(name)) {
+            auto nodedef = doc->addNodeDef(name, "BSDF", category);
+            nodedef->setNodeGroup("pbr");
+            for (auto const& input : def->getActiveInputs())
+                nodedef->addInput(input->getName(), input->getType())->copyContentFrom(input);
+            auto implementation = doc->addImplementation("IM_" + category + "_genmdl");
+            implementation->setNodeDefString(name);
+            implementation->setTarget("genmdl");
+            implementation->setAttribute(
+                "sourcecode",
+                "material(hair: df::chiang_hair_bsdf(diffuse_reflection_weight: 0.0, diffuse_reflection_tint: "
+                "color(0.0), roughness_R: {{roughness_R}}, roughness_TT: {{roughness_TT}}, roughness_TRT: "
+                "{{roughness_TRT}}, cuticle_angle: ({{cuticle_angle}} - 0.5) * math::PI, absorption_coefficient: "
+                "color({{absorption_coefficient}}), ior: {{ior}}))");
+        }
+        node->setCategory(category);
+        node->setNodeDefString(name);
+        if (VerboseMdl()) std::cout << "[MaterialX] " << node->getNamePath() << ": cuticle angle in radians\n";
+    }
+}
+
+namespace {
+
+// The node takes `category` and `type`, defined as its own definition with MDL source `source`.
+void Redefine(const MaterialX::NodePtr& node, const std::string& category, const std::string& type,
+              const std::string& source)
+{
+    auto doc = node->getDocument();
+    const std::string name = "ND_" + category;
+    if (!doc->getNodeDef(name)) {
+        auto def = node->getNodeDef();
+        if (!def) return;
+        auto nodedef = doc->addNodeDef(name, type, category);
+        nodedef->setNodeGroup(def->getNodeGroup());
+        for (auto const& input : def->getActiveInputs())
+            nodedef->addInput(input->getName(), input->getType())->copyContentFrom(input);
+        auto implementation = doc->addImplementation("IM_" + category + "_genmdl");
+        implementation->setNodeDefString(name);
+        implementation->setTarget("genmdl");
+        implementation->setAttribute("sourcecode", source);
+    }
+    node->setCategory(category);
+    node->setType(type);
+    node->setNodeDefString(name);
+}
+
+// The VDF multiplies that feed `node`'s VDF inputs.
+void CollectVdfMultiplies(const MaterialX::NodePtr& node, std::set<MaterialX::NodePtr>& seen,
+                          std::vector<MaterialX::NodePtr>& found)
+{
+    if (!node || !seen.insert(node).second) return;
+    if (node->getCategory() == "multiply" && node->getType() == "VDF") found.push_back(node);
+    for (auto const& input : node->getInputs())
+        if (input->getType() == "VDF") CollectVdfMultiplies(input->getConnectedNode(), seen, found);
+}
+
+} // namespace
+
+// MaterialX's MDL library drops the VDF's phase function in mx_volume and takes
+// the EDF's exitance (pi times its radiance) as the radiance per distance;
+// volumematerial has no MDL source. Its MDL generator emits only surface
+// shaders under a material, so the pair becomes a surface shader and material.
+void KeepVolumeShader(const MaterialX::DocumentPtr& doc)
+{
+    for (auto const& node : AllNodes(doc)) {
+        if (node->getCategory() != "volumematerial") continue;
+        auto shader = node->getInput("volumeshader");
+        auto volume = shader ? shader->getConnectedNode() : nullptr;
+        if (!volume || (volume->getCategory() != "volume" && volume->getCategory() != "prism_volume")) continue;
+        Redefine(volume, "prism_volume", "surfaceshader",
+                 "material(volume: material_volume(scattering: {{vdf}}.volume.scattering, absorption_coefficient: "
+                 "{{vdf}}.volume.absorption_coefficient, scattering_coefficient: {{vdf}}.volume.scattering_coefficient, "
+                 "emission_intensity: {{edf}}.surface.emission.intensity / math::PI))");
+        shader->setName("surfaceshader");
+        shader->setType("surfaceshader");
+        if (shader->hasNodeGraphString())
+            if (auto output = shader->getConnectedOutput()) output->setType("surfaceshader");
+        node->setCategory("surfacematerial");
+        node->setNodeDefString("ND_surfacematerial");
+        if (VerboseMdl()) std::cout << "[MaterialX] " << node->getNamePath() << ": volume keeps its phase function\n";
+    }
+}
+
+// A weighted VDF weighs both coefficients; MaterialX's MDL library computes the
+// absorption as 1 - w (1 - a). Under volume shaders only.
+void ScaleVolumeAbsorption(const MaterialX::DocumentPtr& doc)
+{
+    std::set<MaterialX::NodePtr> seen;
+    std::vector<MaterialX::NodePtr> multiplies;
+    for (auto const& node : AllNodes(doc))
+        if (node->getType() == "volumeshader") CollectVdfMultiplies(node, seen, multiplies);
+    for (auto const& node : multiplies) {
+        auto def = node->getNodeDef();
+        auto weight = def ? def->getActiveInput("in2") : nullptr;
+        if (!weight) continue;
+        Redefine(node, "prism_multiply_vdf_" + weight->getType(), "VDF",
+                 "material(ior: {{in1}}.ior, volume: material_volume(scattering: {{in1}}.volume.scattering, "
+                 "absorption_coefficient: {{in2}} * {{in1}}.volume.absorption_coefficient, scattering_coefficient: "
+                 "{{in2}} * {{in1}}.volume.scattering_coefficient))");
+        if (VerboseMdl()) std::cout << "[MaterialX] " << node->getNamePath() << ": absorption scaled by the weight\n";
+    }
+}
 } // namespace materialx_repairs

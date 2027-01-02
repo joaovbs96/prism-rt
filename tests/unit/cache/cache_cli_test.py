@@ -41,11 +41,6 @@ def run(cache, args, env_extra=None, expect=0):
     return result
 
 
-def temporary_folders():
-    base = pathlib.Path(tempfile.gettempdir()) / "PrismRT-nocache"
-    return sorted(p.name for p in base.iterdir()) if base.exists() else []
-
-
 with tempfile.TemporaryDirectory(prefix="prism-cache-cli-") as work:
     work = pathlib.Path(work)
     on_cache, off_cache, env_cache = work / "on", work / "off", work / "env"
@@ -56,12 +51,16 @@ with tempfile.TemporaryDirectory(prefix="prism-cache-cli-") as work:
     assert any(p.parent.name == "materials" for p in cached), "the caches hold no published material source"
 
     # --no-cache: nothing in the cache folder, the same image, a warning, the temporary folder gone.
-    before = temporary_folders()
-    result = run(off_cache, scene + ["--no-cache", "--output", str(work / "off.exr")])
+    # In a temporary folder of its own: other processes keep theirs in the system's.
+    temporary = work / "tmp"
+    temporary.mkdir()
+    result = run(off_cache, scene + ["--no-cache", "--output", str(work / "off.exr")],
+                 {name: str(temporary) for name in ("TMPDIR", "TMP", "TEMP")})
     assert not files(off_cache), f"--no-cache wrote to the cache folder: {files(off_cache)}"
     assert "persistent caches are off" in result.stderr, result.stderr
     assert result.stderr.count("persistent caches are off") == 1, "the warning appears once"
-    assert temporary_folders() == before, "the temporary cache folder was left behind"
+    left = sorted(p.name for p in (temporary / "PrismRT-nocache").iterdir())
+    assert not left, f"the temporary cache folder was left behind: {left}"
     subprocess.run([str(compare), str(work / "on.exr"), str(work / "off.exr"), "--exact"], check=True)
 
     # PRISM_CACHE=off is the same; the cache folder may not even exist.

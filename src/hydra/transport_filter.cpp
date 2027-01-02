@@ -1,51 +1,69 @@
 #include "transport_filter.h"
-#include "implicit_mesh_scene_index.h"
+#include "index_rprims.h"
 #include "native_tasks.h"
 #include "selection_settings.h"
 #include <pxr/imaging/hd/legacyTaskSchema.h>
 #include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/overlayContainerDataSource.h>
 #include <pxr/imaging/hd/selectionsSchema.h>
+#include <pxr/imaging/hd/instancedBySchema.h>
+#include <pxr/imaging/hd/instancerTopologySchema.h>
+#include <pxr/imaging/hd/primOriginSchema.h>
+#include <pxr/imaging/hd/purposeSchema.h>
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/imaging/hdx/colorizeSelectionTask.h>
-#include <pxr/imaging/hdsi/implicitSurfaceSceneIndex.h>
-#include <pxr/imaging/hdsi/lightLinkingSceneIndex.h>
-#include <pxr/imaging/hdsi/extComputationPrimvarPruningSceneIndex.h>
-#include <pxr/imaging/hdsi/renderSettingsFilteringSceneIndex.h>
+#include <algorithm>
 PXR_NAMESPACE_OPEN_SCOPE
-HdSceneIndexBaseRefPtr PrismAppendSceneFilters(HdSceneIndexBaseRefPtr const& input)
-{
-    const auto toMesh = HdRetainedTypedSampledDataSource<TfToken>::New(
-        HdsiImplicitSurfaceSceneIndexTokens->toMesh);
-    const auto conversion = HdRetainedContainerDataSource::New(
-        HdPrimTypeTokens->cube, toMesh,
-        HdPrimTypeTokens->cone, toMesh,
-        HdPrimTypeTokens->cylinder, toMesh,
-        HdPrimTypeTokens->capsule, toMesh,
-        HdPrimTypeTokens->plane, toMesh);
-    auto meshes = HdsiImplicitSurfaceSceneIndex::New(input, conversion);
-    // The generated meshes have no normals; give them the shapes' own.
-    auto converted = PrismImplicitMeshSceneIndex::New(meshes, input);
-    // Pull CPU-computed primvars as ordinary values before owner-thread
-    // snapshot capture severs their live data-source handles.
-    auto computed = HdSiExtComputationPrimvarPruningSceneIndex::New(converted);
-    // Light/shadow-link collections become categories on lights and geometry.
-    auto linked = HdsiLightLinkingSceneIndex::New(computed, nullptr);
-    // Render settings prims get their `active` flag (from the scene globals'
-    // active render settings path) and only prism:* namespaced settings
-    // (docs/hydra.md, "Render settings and products").
-    VtArray<TfToken> prefixes{TfToken("prism:")};
-    return HdsiRenderSettingsFilteringSceneIndex::New(linked,
-        HdRetainedContainerDataSource::New(
-            HdsiRenderSettingsFilteringSceneIndexTokens->namespacePrefixes,
-            HdRetainedTypedSampledDataSource<VtArray<TfToken>>::New(prefixes)));
-}
-
 namespace {
 bool IsTransport(HdSceneIndexPrim const& p) {
     return p.primType == HdPrimTypeTokens->camera ||
            p.primType == HdPrimTypeTokens->renderBuffer ||
            bool(HdLegacyTaskSchema::GetFromParent(p.dataSource));
+}
+
+// What the render index needs of the scene's prims: rprims of the types the
+// delegate declares and instancers, so Hydra's pick and selection tasks
+// resolve and encode render-index prim ids, with the data those tasks and
+// the selection tracker read (selections, instancing, prim origin) and the
+// purpose, which gives an rprim its render tag. The geometry itself stays out:
+// the delegate renders from the unfiltered scene index.
+TfTokenVector const& KeptSchemas() {
+    static const TfTokenVector names{
+        HdSelectionsSchema::GetSchemaToken(), HdInstancedBySchema::GetSchemaToken(),
+        HdInstancerTopologySchema::GetSchemaToken(), HdPrimOriginSchema::GetSchemaToken(),
+        HdPurposeSchema::GetSchemaToken()};
+    return names;
+}
+bool IndexPrimType(TfToken const& type) {
+    if (type == HdPrimTypeTokens->instancer) return true;
+    auto const& types = PrismRprimIds::SupportedTypes();
+    return std::find(types.begin(), types.end(), type) != types.end();
+}
+HdSceneIndexPrim IndexPrim(HdSceneIndexPrim const& p) {
+    if (!p.dataSource) return {};
+    TfTokenVector names;
+    std::vector<HdDataSourceBaseHandle> values;
+    for (TfToken const& name : KeptSchemas()) {
+        if (auto value = p.dataSource->Get(name)) {
+            names.push_back(name);
+            values.push_back(value);
+        }
+    }
+    const TfToken type = IndexPrimType(p.primType) ? p.primType : TfToken();
+    if (names.empty() && type.IsEmpty()) return {};
+    return {type, HdRetainedContainerDataSource::New(names.size(), names.data(), values.data())};
+}
+// The dirtied locators of `locators` within the kept schemas.
+HdDataSourceLocatorSet KeptLocators(HdDataSourceLocatorSet const& locators) {
+    HdDataSourceLocatorSet result;
+    for (TfToken const& name : KeptSchemas()) {
+        const HdDataSourceLocator schema(name);
+        for (HdDataSourceLocator const& locator : locators) {
+            if (locator.HasPrefix(schema)) result.insert(locator);
+            else if (schema.HasPrefix(locator)) result.insert(schema);
+        }
+    }
+    return result;
 }
 
 class DynamicSelectionParams final
@@ -63,10 +81,13 @@ public:
             if (value.IsHolding<HdxColorizeSelectionTaskParams>())
                 result = value.UncheckedGet<HdxColorizeSelectionTaskParams>();
         }
-        if (_settings->overrideTaskSettings.load()) {
-            result.enableOutline = _settings->enableOutline.load();
+        // PrismRT's outline settings apply to its own selection task; the
+        // host's stock task keeps the host's (prism:hydra:nativeTasks).
+        auto const& settings = *_context->selectionSettings;
+        if (settings.overrideTaskSettings.load() && _context->nativeTasks.load()) {
+            result.enableOutline = settings.enableOutline.load();
             result.outlineRadius = static_cast<unsigned>(
-                _settings->outlineRadius.load());
+                settings.outlineRadius.load());
         }
         return result;
     }
@@ -79,11 +100,11 @@ public:
 private:
     DynamicSelectionParams(
         HdSampledDataSourceHandle original,
-        std::shared_ptr<prism::hydra::SelectionSettings> settings)
-        : _original(std::move(original)), _settings(std::move(settings)) {}
+        std::shared_ptr<prism::hydra::TaskContext> context)
+        : _original(std::move(original)), _context(std::move(context)) {}
 
     HdSampledDataSourceHandle _original;
-    std::shared_ptr<prism::hydra::SelectionSettings> _settings;
+    std::shared_ptr<prism::hydra::TaskContext> _context;
 };
 }
 PrismTransportFilter::PrismTransportFilter(HdSceneIndexBaseRefPtr const& input,
@@ -101,16 +122,7 @@ std::shared_ptr<prism::hydra::TaskContext> PrismTransportFilter::GetTaskContext(
 }
 HdSceneIndexPrim PrismTransportFilter::GetPrim(SdfPath const& path) const {
     auto p = _GetInputSceneIndex()->GetPrim(path);
-    if (!IsTransport(p)) {
-        // Keep selection data visible to the selection tracker without
-        // admitting a geometry prim type into this task-only render index.
-        auto selections = HdSelectionsSchema::GetFromParent(p.dataSource);
-        if (selections) {
-            return {TfToken(), HdRetainedContainerDataSource::New(
-                HdSelectionsSchema::GetSchemaToken(), selections.GetVector())};
-        }
-        return {};
-    }
+    if (!IsTransport(p)) return IndexPrim(p);
     auto task = HdLegacyTaskSchema::GetFromParent(p.dataSource);
     if (task && task.GetFactory()) {
         auto original = task.GetFactory()->GetTypedValue(0);
@@ -118,12 +130,11 @@ HdSceneIndexPrim PrismTransportFilter::GetPrim(SdfPath const& path) const {
             auto builder = HdLegacyTaskSchema::Builder().SetFactory(
                 HdRetainedTypedSampledDataSource<HdLegacyTaskFactorySharedPtr>::New(
                     PrismWrapTaskFactory(original, _GetInputSceneIndex(), _context)));
-            const auto& settings = _context->selectionSettings;
             if (task.GetParameters()) {
                 auto value = task.GetParameters()->GetValue(0);
                 if (value.IsHolding<HdxColorizeSelectionTaskParams>()) {
                     builder.SetParameters(DynamicSelectionParams::New(
-                        task.GetParameters(), settings));
+                        task.GetParameters(), _context));
                 }
             }
             auto overrideTask = builder.Build();
@@ -149,9 +160,14 @@ void PrismTransportFilter::_PrimsRemoved(HdSceneIndexBase const&, HdSceneIndexOb
 void PrismTransportFilter::_PrimsDirtied(HdSceneIndexBase const&, HdSceneIndexObserver::DirtiedPrimEntries const& entries) {
     HdSceneIndexObserver::DirtiedPrimEntries result;
     for (auto const& e : entries) {
-        if (IsTransport(_GetInputSceneIndex()->GetPrim(e.primPath)) ||
-            e.dirtyLocators.Intersects(HdSelectionsSchema::GetDefaultLocator()))
+        if (IsTransport(_GetInputSceneIndex()->GetPrim(e.primPath))) {
             result.push_back(e);
+            continue;
+        }
+        // Geometry edits never reach the render index's rprims: they hold
+        // no geometry.
+        HdDataSourceLocatorSet kept = KeptLocators(e.dirtyLocators);
+        if (!kept.IsEmpty()) result.push_back({e.primPath, std::move(kept)});
     }
     if (!result.empty()) _SendPrimsDirtied(result);
 }

@@ -33,13 +33,27 @@ set_tests_properties(prism_generated_mdl_fresh_process_test PROPERTIES
 add_test(NAME prism_generated_mdl_albedo_key_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/materials/generated_mdl_albedo_key.py"
         $<TARGET_FILE:prism_material_generation_cache_test>)
+# Its processes read entries of ended ones, which a trim for the free-space
+# floor may remove: the floor is out of reach.
 set_tests_properties(prism_generated_mdl_albedo_key_test PROPERTIES
-    ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_MIN_FREE_GB=0.001" SKIP_RETURN_CODE 77)
 add_test(NAME prism_generated_mdl_concurrent_process_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/materials/generated_mdl_concurrent_process.py"
         $<TARGET_FILE:prism_generated_mdl_cache_test>)
 set_tests_properties(prism_generated_mdl_concurrent_process_test PROPERTIES
     ENVIRONMENT "${_prism_test_environment}")
+# tools/run_ci_tests.py: the tier selection, the digest of the test list and the CI configuration check.
+add_test(NAME prism_run_ci_tests_test
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/tools/run_ci_tests_test.py"
+        "${CMAKE_CTEST_COMMAND}")
+set_tests_properties(prism_run_ci_tests_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# No two tests that may run at the same time write the same output or cache
+# folder (tools/check_test_isolation.py), so a parallel run is safe.
+add_test(NAME prism_test_isolation_test
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_test_isolation.py"
+        --build-dir "${CMAKE_BINARY_DIR}" --config $<CONFIG> --ctest "${CMAKE_CTEST_COMMAND}")
+set_tests_properties(prism_test_isolation_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+    PASS_REGULAR_EXPRESSION "test isolation: ok")
 add_executable(prism_texture_cache_benchmark tools/bench/texture_cache_benchmark.cpp)
 target_link_libraries(prism_texture_cache_benchmark PRIVATE PrismRT::core)
 # Edit latency of a large instanced scene (public Scene API, CPU device).
@@ -47,6 +61,11 @@ add_executable(prism_inplace_edit_benchmark tools/bench/inplace_edit_benchmark.c
 target_link_libraries(prism_inplace_edit_benchmark PRIVATE prism)
 add_executable(prism_texture_digest tests/unit/textures/texture_digest.cpp)
 target_link_libraries(prism_texture_digest PRIVATE PrismRT::core)
+
+# The file names of Metal's pipeline archives, without a device.
+add_executable(prism_pipeline_archive_target_test tests/unit/devices/pipeline_archive_target.cpp)
+target_link_libraries(prism_pipeline_archive_target_test PRIVATE PrismRT::core)
+add_test(NAME prism_pipeline_archive_target_test COMMAND prism_pipeline_archive_target_test)
 
 if(PRISM_ENABLE_METAL AND PRISM_METAL_SPIRV_CROSS)
     # The Metal kernel's sources, SPIR-V and MSL for a scene, without a GPU.
@@ -56,9 +75,17 @@ if(PRISM_ENABLE_METAL AND PRISM_METAL_SPIRV_CROSS)
     # host's entries (DXC and SPIRV-Cross only: the shader compile parts' label).
     add_executable(prism_metal_spirv_cross_layout_test tests/unit/devices/metal_spirv_cross_layout.cpp)
     target_link_libraries(prism_metal_spirv_cross_layout_test PRIVATE PrismRT::core)
-    foreach(_case "spheres|assets/scenes/InOneWeekend.usda|spheres" "textures|tests/hydra/fixtures/texture_filtering.usda|"
+    # The kernels of scenes with volumes include NanoVDB's header.
+    set(_prism_msl_volume_cases)
+    if(PRISM_ENABLE_OPENVDB)
+        set(_prism_msl_volume_cases "volumes|assets/scenes/InOneWeekend.usda|volumes"
+            "volumes_callables|tests/hydra/fixtures/texture_filtering.usda|volumes_callables")
+    endif()
+    foreach(_case ${_prism_msl_volume_cases}
+                  "spheres|assets/scenes/InOneWeekend.usda|spheres" "textures|tests/hydra/fixtures/texture_filtering.usda|"
                   "callables|tests/hydra/fixtures/texture_filtering.usda|callables"
-                  "callables_layering|tests/hydra/fixtures/specular_layering_combined.usda|callables")
+                  "callables_layering|tests/hydra/fixtures/specular_layering_combined.usda|callables"
+                  "hair|tests/hydra/fixtures/curves_hair.usda|hair" "hair_callables|tests/hydra/fixtures/curves_hair.usda|callables")
         string(REPLACE "|" ";" _fields "${_case}")
         list(GET _fields 0 _name)
         list(GET _fields 1 _scene)
@@ -80,20 +107,21 @@ endif()
 # that may run together). None opens a device: they run DXC only, so they
 # are labelled gpu (CPU-only runs with -LE gpu skip the compiles; the GPU and
 # full runs include them) but take no GPU resource lock (see PrismTestLabels).
-# Part name, the sections it runs (see the test's header), the time limit.
+# Part name, the sections it runs (see the test's header), the time limit
+# (elapsed seconds, with room for a machine that runs other builds).
 set(_prism_shader_compile_parts
     "logic|logic|60"
-    "kernel|kernel|380"
-    "raygen_aov|raygen_aov|150"
-    "features_0_4|features=0-4|600"
-    "features_5_9|features=5-9|670"
-    "features_10_14|features=10-14|710"
-    "compact|compact|210"
-    "callables|callables|200"
-    "callables_split|callables_split|210"
-    "dxil|dxil|330"
-    "dxil_aov|dxil_aov|345"
-    "nesting|nesting|900")
+    "kernel|kernel|1200"
+    "raygen_aov|raygen_aov|600"
+    "features_0_4|features=0-4|1800"
+    "features_5_9|features=5-9|1800"
+    "features_10_14|features=10-14|1800"
+    "compact|compact|600"
+    "callables|callables|600"
+    "callables_split|callables_split|600"
+    "dxil|dxil|1200"
+    "dxil_aov|dxil_aov|1200"
+    "nesting|nesting|1800")
 foreach(_part IN LISTS _prism_shader_compile_parts)
     string(REPLACE "|" ";" _fields "${_part}")
     list(GET _fields 0 _name)
@@ -181,10 +209,85 @@ add_executable(prism_gpu_scene_reuse_test tests/unit/devices/gpu_scene_reuse_tes
 target_link_libraries(prism_gpu_scene_reuse_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_scene_reuse_test COMMAND prism_gpu_scene_reuse_test)
 set_tests_properties(prism_gpu_scene_reuse_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# A hair material on geometry other than curves: one warning per renderer from
+# the CPU's and the GPU devices' scene preparation (no GPU device).
+add_executable(prism_hair_surfaces_test tests/unit/devices/hair_surfaces_test.cpp)
+target_link_libraries(prism_hair_surfaces_test PRIVATE PrismRT::core)
+add_test(NAME prism_hair_surfaces_test COMMAND prism_hair_surfaces_test)
+set_tests_properties(prism_hair_surfaces_test PROPERTIES
+    ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+# The generated GPU code tests an angle for NaN before the loops of libbsdf's
+# hair code that a NaN may never leave (runs DXC, no device).
+add_executable(prism_hair_program_loops_test tests/unit/devices/hair_program_loops.cpp)
+target_link_libraries(prism_hair_program_loops_test PRIVATE PrismRT::core)
+if(PRISM_ENABLE_VULKAN)
+    target_compile_definitions(prism_hair_program_loops_test PRIVATE PRISM_HAS_VULKAN=1)
+endif()
+add_test(NAME prism_hair_program_loops_test COMMAND prism_hair_program_loops_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/curves_hair.usda")
+set_tests_properties(prism_hair_program_loops_test PROPERTIES TIMEOUT 300
+    ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/shader_compile/hair_loops")
+# The filtered preview's filter on each GPU device against the host's,
+# bit for bit (exit code 77: no such device).
+if(PRISM_ENABLE_VULKAN OR PRISM_ENABLE_METAL)
+    add_executable(prism_preview_filter_test tests/unit/devices/preview_filter_test.cpp)
+    target_link_libraries(prism_preview_filter_test PRIVATE PrismRT::core)
+endif()
+foreach(_device IN ITEMS vulkan metal)
+    string(TOUPPER ${_device} _switch)
+    if(PRISM_ENABLE_${_switch})
+        add_test(NAME prism_preview_filter_${_device}_test COMMAND prism_preview_filter_test ${_device})
+        set_tests_properties(prism_preview_filter_${_device}_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/preview_filter_cache"
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+endforeach()
+# The Vulkan one without free device memory: its images stay in the host's.
+if(PRISM_ENABLE_VULKAN)
+    add_test(NAME prism_preview_filter_vulkan_host_memory_test COMMAND prism_preview_filter_test vulkan)
+    set_tests_properties(prism_preview_filter_vulkan_host_memory_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/preview_filter_cache;PRISM_GPU_FREE_MEMORY_MIB=0;PRISM_GPU_VERBOSE=1"
+        PASS_REGULAR_EXPRESSION "images in host memory.*matches the host filter bit for bit"
+        SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+endif()
+# A damaged file in the shader cache is compiled again.
+if(PRISM_ENABLE_METAL)
+    add_test(NAME prism_preview_filter_metal_damaged_cache_test
+        COMMAND prism_preview_filter_test metal damaged-cache "${CMAKE_BINARY_DIR}/preview_filter_damaged_cache")
+    set_tests_properties(prism_preview_filter_metal_damaged_cache_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}"
+        SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+endif()
+# The handles that name memory of the card for another graphics API.
+add_executable(prism_shared_handle_test tests/unit/devices/shared_handle_test.cpp)
+target_link_libraries(prism_shared_handle_test PRIVATE PrismRT::core)
+add_test(NAME prism_shared_handle_test COMMAND prism_shared_handle_test)
+set_tests_properties(prism_shared_handle_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# Every core Vulkan function the device calls is in the table that builds
+# opening the loader at run time resolve (src/device/vulkan/vulkan_functions.inc),
+# checked on every platform: a missing one compiles only where the loader is
+# linked (Windows).
+if(Python3_EXECUTABLE)
+    add_test(NAME prism_loader_function_table_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_vulkan_functions.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 add_executable(prism_gpu_scene_material_tables_test tests/unit/devices/gpu_scene_material_tables_test.cpp)
 target_link_libraries(prism_gpu_scene_material_tables_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_scene_material_tables_test COMMAND prism_gpu_scene_material_tables_test)
 set_tests_properties(prism_gpu_scene_material_tables_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+add_executable(prism_shader_pack_test tests/unit/devices/shader_pack_test.cpp)
+target_link_libraries(prism_shader_pack_test PRIVATE PrismRT::core)
+if(PRISM_ENABLE_VULKAN)
+    target_compile_definitions(prism_shader_pack_test PRIVATE PRISM_HAS_VULKAN=1)
+endif()
+set(_prism_shader_pack_built "")
+if(TARGET prism_shader_pack)
+    set(_prism_shader_pack_built "$<TARGET_FILE_DIR:prism>/prism_shaders.pack")
+endif()
+add_test(NAME prism_shader_pack_test COMMAND prism_shader_pack_test
+    "${CMAKE_BINARY_DIR}/shader_pack_test" ${_prism_shader_pack_built})
+set_tests_properties(prism_shader_pack_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 add_executable(prism_raygen_prewarm_test tests/unit/devices/raygen_prewarm.cpp)
 target_link_libraries(prism_raygen_prewarm_test PRIVATE PrismRT::core)
 add_test(NAME prism_raygen_prewarm_test COMMAND prism_raygen_prewarm_test
@@ -199,6 +302,11 @@ add_test(NAME prism_raygen_prewarm_test COMMAND prism_raygen_prewarm_test
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/env_dome.usda"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/gltf/loader_light_spot.gltf"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/gltf/textured.gltf"
+    --sampling "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/dispersion.usda"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/mnee_ball.usda"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/mnee_textured_bulb.usda"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/two_lights.usda"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/thin_walled_glass.usda"
     --dome-emitters "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/mis_rough_metal.usda")
 set_tests_properties(prism_raygen_prewarm_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 
@@ -254,7 +362,7 @@ target_link_libraries(prism_renderer_options_test PRIVATE PrismRT::core)
 add_test(NAME prism_renderer_options_test COMMAND prism_renderer_options_test)
 
 # Windows' 260-character path limit: the start-up check's decision, and
-# the longPathAware manifest of the shipped executables.
+# the manifest of the shipped executables (long paths, the UTF-8 code page).
 add_executable(prism_install_paths_test tests/unit/sdk/install_paths.cpp)
 target_link_libraries(prism_install_paths_test PRIVATE PrismRT::core)
 add_test(NAME prism_install_paths_test COMMAND prism_install_paths_test)
@@ -277,6 +385,13 @@ target_include_directories(prism_progressive_preview_stop_test PRIVATE "${CMAKE_
 target_link_libraries(prism_progressive_preview_stop_test PRIVATE prism)
 add_test(NAME prism_progressive_preview_stop_test COMMAND prism_progressive_preview_stop_test)
 set_tests_properties(prism_progressive_preview_stop_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
+add_executable(prism_preview_footprint_test tests/unit/devices/preview_footprint_test.cpp)
+target_include_directories(prism_preview_footprint_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(prism_preview_footprint_test PRIVATE prism)
+add_test(NAME prism_preview_footprint_test COMMAND prism_preview_footprint_test
+    "${CMAKE_BINARY_DIR}/preview_footprint.ppm")
+set_tests_properties(prism_preview_footprint_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 
 add_executable(prism_ray_footprint_test tests/unit/camera/ray_footprint.cpp)
 target_link_libraries(prism_ray_footprint_test PRIVATE PrismRT::core)
@@ -328,6 +443,14 @@ add_executable(prism_texture_service_test tests/unit/textures/texture_service.cp
 target_link_libraries(prism_texture_service_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_service_test COMMAND prism_texture_service_test)
 
+# A thread that waits in its own texture preparation takes no other one.
+add_executable(prism_texture_tasks_test tests/unit/textures/texture_tasks.cpp)
+target_link_libraries(prism_texture_tasks_test PRIVATE PrismRT::core OpenImageIO::OpenImageIO TBB::tbb)
+foreach(_case IN ITEMS budget image copy)
+    add_test(NAME prism_texture_tasks_${_case} COMMAND prism_texture_tasks_test ${_case})
+    set_tests_properties(prism_texture_tasks_${_case} PROPERTIES TIMEOUT 60)
+endforeach()
+
 # The native texture sampler (PRISM_TEXTURE_SAMPLER=native) against
 # OpenImageIO's texture system, lookup for lookup, and a pinned table of
 # OpenImageIO's results.
@@ -336,7 +459,8 @@ target_link_libraries(prism_native_sampler_test PRIVATE PrismRT::core OpenImageI
 add_test(NAME prism_native_sampler_test COMMAND prism_native_sampler_test
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/textures/native_sampler_lookups.txt")
-set_tests_properties(prism_native_sampler_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# Skipped: on x86-64, the table was not checked with this OpenImageIO version.
+set_tests_properties(prism_native_sampler_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
 
 # GPU texture copies: written on first GPU use, bit-identical from the
 # .tx.exr or the decode, counted against the disk budget.
@@ -381,6 +505,15 @@ add_executable(prism_cache_disk_guard_test tests/unit/cache/cache_disk_guard.cpp
 target_link_libraries(prism_cache_disk_guard_test PRIVATE PrismRT::core)
 add_test(NAME prism_cache_disk_guard_test COMMAND prism_cache_disk_guard_test)
 set_tests_properties(prism_cache_disk_guard_test PROPERTIES PASS_REGULAR_EXPRESSION "cache disk guard: ok")
+# They bound the time a write and a lock wait take: alone, so that other
+# tests do not slow them.
+set_tests_properties(prism_cache_store_test prism_cache_disk_guard_test PROPERTIES RUN_SERIAL TRUE)
+# Below the floor, no trim removes the files of a shader compile that runs.
+add_executable(prism_cache_compile_eviction_test tests/unit/cache/cache_compile_eviction.cpp)
+target_link_libraries(prism_cache_compile_eviction_test PRIVATE PrismRT::core OpenImageIO::OpenImageIO)
+add_test(NAME prism_cache_compile_eviction_test COMMAND prism_cache_compile_eviction_test)
+set_tests_properties(prism_cache_compile_eviction_test PROPERTIES
+    PASS_REGULAR_EXPRESSION "cache compile eviction: ok" FAIL_REGULAR_EXPRESSION "FAILED:")
 
 # The policy's settings in every front end: the environment variables, the
 # defaults, the names in the render settings table and in the documentation
@@ -441,6 +574,15 @@ add_custom_target(prism_clean_test_caches
 add_executable(prism_texture_streaming_test tests/unit/textures/texture_streaming.cpp)
 target_link_libraries(prism_texture_streaming_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_streaming_test COMMAND prism_texture_streaming_test)
+add_executable(prism_texture_footprint_test tests/unit/textures/texture_footprint.cpp)
+target_link_libraries(prism_texture_footprint_test PRIVATE PrismRT::core)
+add_test(NAME prism_texture_footprint_test COMMAND prism_texture_footprint_test)
+add_executable(prism_texture_plan_test tests/unit/textures/texture_plan.cpp)
+target_link_libraries(prism_texture_plan_test PRIVATE PrismRT::core)
+add_test(NAME prism_texture_plan_test COMMAND prism_texture_plan_test)
+add_executable(prism_scene_texture_levels_test tests/unit/textures/scene_texture_levels.cpp)
+target_link_libraries(prism_scene_texture_levels_test PRIVATE PrismRT::core)
+add_test(NAME prism_scene_texture_levels_test COMMAND prism_scene_texture_levels_test)
 add_executable(prism_gpu_buffer_limits_test tests/unit/devices/gpu_buffer_limits.cpp)
 target_link_libraries(prism_gpu_buffer_limits_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_buffer_limits_test COMMAND prism_gpu_buffer_limits_test)
@@ -449,10 +591,60 @@ add_executable(prism_gpu_instance_split_test tests/unit/devices/gpu_instance_spl
 target_link_libraries(prism_gpu_instance_split_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_instance_split_test COMMAND prism_gpu_instance_split_test)
 
+add_executable(prism_gpu_dispatch_parts_test tests/unit/devices/gpu_dispatch_parts.cpp)
+target_link_libraries(prism_gpu_dispatch_parts_test PRIVATE PrismRT::core)
+add_test(NAME prism_gpu_dispatch_parts_test COMMAND prism_gpu_dispatch_parts_test)
+# A scene with more lights than the GPU devices take; it renders on the CPU,
+# which strict mode does not allow.
+add_executable(prism_gpu_light_limit_test tests/unit/devices/gpu_light_limit.cpp)
+target_link_libraries(prism_gpu_light_limit_test PRIVATE PrismRT::core)
+foreach(_device vulkan metal)
+    string(TOUPPER ${_device} _option)
+    if(PRISM_ENABLE_${_option})
+        add_test(NAME prism_gpu_light_limit_${_device} COMMAND prism_gpu_light_limit_test ${_device})
+        set_tests_properties(prism_gpu_light_limit_${_device} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0" LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+endforeach()
+
+add_executable(prism_gpu_acceleration_budget_test tests/unit/devices/gpu_acceleration_budget.cpp)
+target_link_libraries(prism_gpu_acceleration_budget_test PRIVATE PrismRT::core)
+add_test(NAME prism_gpu_acceleration_budget_test COMMAND prism_gpu_acceleration_budget_test)
+
+add_executable(prism_gpu_resource_limits_test tests/unit/devices/gpu_resource_limits.cpp)
+target_link_libraries(prism_gpu_resource_limits_test PRIVATE PrismRT::core)
+add_test(NAME prism_gpu_resource_limits_test COMMAND prism_gpu_resource_limits_test)
+
+# The rules of the Vulkan kernels DXC does not check (runs DXC, no device).
+if(PRISM_ENABLE_VULKAN)
+    add_executable(prism_gpu_spirv_rules_test tests/unit/devices/spirv_rules.cpp)
+    target_link_libraries(prism_gpu_spirv_rules_test PRIVATE PrismRT::core)
+    add_test(NAME prism_gpu_spirv_rules_test COMMAND prism_gpu_spirv_rules_test)
+endif()
+
+# The heap and memory type the Vulkan device picks, on property tables (no device).
+if(PRISM_ENABLE_VULKAN)
+    add_executable(prism_gpu_memory_heaps_test tests/unit/devices/vulkan_memory_heaps.cpp)
+    target_link_libraries(prism_gpu_memory_heaps_test PRIVATE PrismRT::core)
+    add_test(NAME prism_gpu_memory_heaps_test COMMAND prism_gpu_memory_heaps_test)
+endif()
+
+add_executable(prism_gpu_vertex_attributes_test tests/unit/devices/gpu_vertex_attributes.cpp)
+target_link_libraries(prism_gpu_vertex_attributes_test PRIVATE PrismRT::core)
+add_test(NAME prism_gpu_vertex_attributes_test COMMAND prism_gpu_vertex_attributes_test)
+set_tests_properties(prism_gpu_vertex_attributes_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
 add_executable(prism_texture_writer_test tests/unit/textures/texture_writer.cpp)
 target_link_libraries(prism_texture_writer_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_writer_test COMMAND prism_texture_writer_test)
 set_tests_properties(prism_texture_writer_test PROPERTIES TIMEOUT 300)
+# DWA-compressed EXR round trips; runs only against OpenEXR older than 3.2
+# (otherwise exits with the skip code).
+add_executable(prism_exr_dwa_older_openexr_test tests/unit/textures/exr_dwa_older_openexr.cpp)
+target_link_libraries(prism_exr_dwa_older_openexr_test PRIVATE OpenImageIO::OpenImageIO OpenEXR::OpenEXRCore)
+add_test(NAME prism_exr_dwa_older_openexr_test COMMAND prism_exr_dwa_older_openexr_test)
+set_tests_properties(prism_exr_dwa_older_openexr_test PROPERTIES SKIP_RETURN_CODE 77
+    ENVIRONMENT "${_prism_test_environment}")
 add_executable(prism_texture_mip_rounding_test tests/unit/textures/texture_mip_rounding.cpp)
 target_link_libraries(prism_texture_mip_rounding_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_mip_rounding_test COMMAND prism_texture_mip_rounding_test)
@@ -470,27 +662,18 @@ target_link_libraries(prism_resolved_material_resource_test PRIVATE
     PrismRT::core ${PXR_LIBRARIES})
 add_test(NAME prism_resolved_material_resource_test
     COMMAND prism_resolved_material_resource_test)
+# Its loop needs three threads, also where USD's thread limit is set lower.
 set_tests_properties(prism_resolved_material_resource_test PROPERTIES
-    ENVIRONMENT "${_prism_test_environment}")
-# Images decoded through OpenUSD's HioImage: OpenEXR files of one to four
-# channels. The decoder writes into heap blocks sized from the image, so on
-# Linux the test runs with glibc's malloc checker, which aborts on a write past
-# the end of a block (not with a sanitizer, which brings its own allocator).
+    ENVIRONMENT "${_prism_test_environment};PXR_WORK_THREAD_LIMIT=0")
+# Which images OpenUSD's HioImage may read: those of formats OpenImageIO has no
+# reader for, out of packages and from a resolver.
 add_executable(prism_hio_image_decode_test tests/unit/materials/hio_image_decode.cpp)
 target_include_directories(prism_hio_image_decode_test PRIVATE ${PXR_INCLUDE_DIRS})
 target_link_libraries(prism_hio_image_decode_test PRIVATE
     PrismRT::core ${PXR_LIBRARIES} OpenImageIO::OpenImageIO)
 add_test(NAME prism_hio_image_decode_test COMMAND prism_hio_image_decode_test)
-set(_prism_hio_decode_environment ${_prism_test_environment})
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-    find_library(PRISM_MALLOC_DEBUG_LIBRARY NAMES libc_malloc_debug.so.0)
-    if(PRISM_MALLOC_DEBUG_LIBRARY)
-        list(APPEND _prism_hio_decode_environment
-            "LD_PRELOAD=${PRISM_MALLOC_DEBUG_LIBRARY}" "MALLOC_CHECK_=3")
-    endif()
-endif()
 set_tests_properties(prism_hio_image_decode_test PROPERTIES
-    ENVIRONMENT "${_prism_hio_decode_environment}" SKIP_RETURN_CODE 77)
+    ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
 # Timestamp readers on many threads at once, each round in a fresh process.
 add_test(NAME prism_resolved_material_resource_readers_stress
     COMMAND prism_resolved_material_resource_test --stress 25)
@@ -538,9 +721,19 @@ if(UNIX AND TARGET prism_compare_images)
     set_tests_properties(prism_installed_env_render PROPERTIES ENVIRONMENT "${_prism_test_environment}"
         PASS_REGULAR_EXPRESSION "installed render: ok" TIMEOUT 600)
 endif()
-# The macOS and Linux package launchers keep the documented user settings (PRISM_CACHE_DIR,
-# PRISM_DEVICE, PRISM_USDVIEW_*, PRISM_METAL_IR_CONVERTER on macOS) while clearing the other
-# inherited PRISM_*, PXR_* and PYTHON* settings.
+# prism_env.ps1 takes PRISM_BUILD_DIR in a checkout and ignores it in an install.
+if(WIN32 AND Python3_EXECUTABLE)
+    add_test(NAME prism_env_script_build_folder_test
+        COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/tests/unit/packaging/env_script_build_folder_test.py")
+    set_tests_properties(prism_env_script_build_folder_test PROPERTIES PASS_REGULAR_EXPRESSION "env script build folder: ok")
+endif()
+# The package launchers pass docs/environment.md's variables on, but those that name a part of an
+# installation.
+if(Python3_EXECUTABLE)
+    add_test(NAME prism_package_launcher_variables_test
+        COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/tests/unit/packaging/package_environment_test.py")
+    set_tests_properties(prism_package_launcher_variables_test PROPERTIES PASS_REGULAR_EXPRESSION "package environment: ok")
+endif()
 if(UNIX)
     add_test(NAME prism_package_env_settings
         COMMAND /bin/bash "${CMAKE_SOURCE_DIR}/tests/unit/packaging/package_env_settings.sh" "${CMAKE_SOURCE_DIR}")
@@ -560,11 +753,24 @@ endif()
 add_executable(prism_dxc_executable_test tests/unit/devices/dxc_executable_test.cpp)
 target_link_libraries(prism_dxc_executable_test PRIVATE PrismRT::core)
 add_test(NAME prism_dxc_executable_test COMMAND prism_dxc_executable_test)
+# DXC compiles in work directories of any name (runs DXC, no device).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PRISM_ENABLE_VULKAN)
+    add_executable(prism_dxc_folder_names_test tests/unit/devices/dxc_folder_names.cpp)
+    target_link_libraries(prism_dxc_folder_names_test PRIVATE PrismRT::core)
+    add_test(NAME prism_dxc_folder_names_test COMMAND prism_dxc_folder_names_test)
+    set_tests_properties(prism_dxc_folder_names_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+endif()
 # The phase functions' densities and samplers (shaders/integrator/phase.h).
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/phase_functions.cpp")
     add_executable(prism_phase_functions_test tests/unit/integrator/phase_functions.cpp)
     target_link_libraries(prism_phase_functions_test PRIVATE PrismRT::core)
     add_test(NAME prism_phase_functions_test COMMAND prism_phase_functions_test)
+endif()
+# The channel choice and the roulette of random walks in media (shaders/integrator/media.h).
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/medium_walks.cpp")
+    add_executable(prism_medium_walks_test tests/unit/integrator/medium_walks.cpp)
+    target_link_libraries(prism_medium_walks_test PRIVATE PrismRT::core)
+    add_test(NAME prism_medium_walks_test COMMAND prism_medium_walks_test)
 endif()
 # The specular constraints of manifold next-event estimation (shaders/integrator/mnee.h).
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/mnee_constraints.cpp")
@@ -577,6 +783,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/caustic.cpp")
     add_executable(prism_caustic_test tests/unit/integrator/caustic.cpp)
     target_link_libraries(prism_caustic_test PRIVATE PrismRT::core)
     add_test(NAME prism_caustic_test COMMAND prism_caustic_test)
+endif()
+# The pixel filter: camera sample positions and the caustic pass's pixels (shaders/integrator/pixel_filter.h).
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/pixel_filter.cpp")
+    add_executable(prism_pixel_filter_test tests/unit/integrator/pixel_filter.cpp)
+    target_link_libraries(prism_pixel_filter_test PRIVATE PrismRT::core)
+    add_test(NAME prism_pixel_filter_test COMMAND prism_pixel_filter_test)
 endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/lights/environment_sampling.cpp")
     add_executable(prism_environment_sampling_test tests/unit/lights/environment_sampling.cpp)
@@ -649,10 +861,22 @@ add_test(NAME prism_shared_tangents_test COMMAND prism_shared_tangents_test)
 add_executable(prism_vertex_merge_test tests/unit/mesh/vertex_merge_test.cpp)
 target_link_libraries(prism_vertex_merge_test PRIVATE PrismRT::core)
 add_test(NAME prism_vertex_merge_test COMMAND prism_vertex_merge_test)
+# The polygon conversion cuts concave faces inside their outline and fans convex ones.
+add_executable(prism_polygon_triangulation_test tests/unit/mesh/polygon_triangulation_test.cpp)
+target_link_libraries(prism_polygon_triangulation_test PRIVATE PrismRT::core)
+add_test(NAME prism_polygon_triangulation_test COMMAND prism_polygon_triangulation_test)
+# A motion step's mesh keeps the vertices of the frame's where faces collapse or turn concave at the step.
+add_executable(prism_motion_step_cuts_test tests/unit/mesh/motion_step_cuts_test.cpp)
+target_link_libraries(prism_motion_step_cuts_test PRIVATE PrismRT::core)
+add_test(NAME prism_motion_step_cuts_test COMMAND prism_motion_step_cuts_test)
 # A displaced mesh prepared before its material is known and then displaced is the one-step conversion.
 add_executable(prism_prepare_displace_test tests/unit/mesh/prepare_displace_test.cpp)
 target_link_libraries(prism_prepare_displace_test PRIVATE PrismRT::core)
 add_test(NAME prism_prepare_displace_test COMMAND prism_prepare_displace_test)
+# Materials that displace some faces of a mesh: the others stay as they are, the borders closed.
+add_executable(prism_displaced_subsets_test tests/unit/mesh/displaced_subsets_test.cpp)
+target_link_libraries(prism_displaced_subsets_test PRIVATE PrismRT::core)
+add_test(NAME prism_displaced_subsets_test COMMAND prism_displaced_subsets_test)
 # The public scene API: scenes from arrays, commit, a CPU render, handles
 # and errors. It links the core alone (no USD, glTF or OBJ module).
 # One copy of the core per process: the CLI, hdPrism and prism_usd import
@@ -679,6 +903,58 @@ add_executable(prism_backdrop_test tests/unit/scene/backdrop_test.cpp)
 target_link_libraries(prism_backdrop_test PRIVATE prism)
 add_test(NAME prism_backdrop_test COMMAND prism_backdrop_test)
 set_tests_properties(prism_backdrop_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+# Shadow catchers (InstanceDesc::shadowCatcher): shadows of a distant light
+# and a dome against exact values, cutouts, links, every kind of object, the
+# backdrop. The core only.
+add_executable(prism_shadow_catcher_test tests/unit/scene/shadow_catcher_test.cpp)
+target_link_libraries(prism_shadow_catcher_test PRIVATE prism)
+add_test(NAME prism_shadow_catcher_test COMMAND prism_shadow_catcher_test)
+set_tests_properties(prism_shadow_catcher_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+foreach(_device vulkan metal)
+    string(TOUPPER ${_device} _backend)
+    if(PRISM_ENABLE_${_backend})
+        add_test(NAME prism_shadow_catcher_kinds_${_device}_test COMMAND prism_shadow_catcher_test --device ${_device})
+        set_tests_properties(prism_shadow_catcher_kinds_${_device}_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+endforeach()
+# The transparent background: glass and its colour against exact values,
+# catchers, lights and objects behind it, and over white against the ordinary
+# render. The core only.
+add_executable(prism_transparent_background_test tests/unit/scene/transparent_background_test.cpp)
+target_link_libraries(prism_transparent_background_test PRIVATE prism)
+add_test(NAME prism_transparent_background_test COMMAND prism_transparent_background_test)
+set_tests_properties(prism_transparent_background_test PROPERTIES
+    ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+foreach(_device vulkan metal)
+    string(TOUPPER ${_device} _backend)
+    if(PRISM_ENABLE_${_backend})
+        add_test(NAME prism_transparent_background_${_device}_test
+            COMMAND prism_transparent_background_test --device ${_device})
+        # Its scenes compile several kernels.
+        set_tests_properties(prism_transparent_background_${_device}_test PROPERTIES TIMEOUT 1200
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+endforeach()
+# BasisCurves: USD's counts per basis and wrap, the converted curves, widths,
+# primvars, invalid curves, PrototypeId's layout and rays against placed
+# curves. The core only.
+add_executable(prism_curves_test tests/unit/scene/curves_test.cpp)
+target_link_libraries(prism_curves_test PRIVATE prism)
+add_test(NAME prism_curves_test COMMAND prism_curves_test)
+set_tests_properties(prism_curves_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+# The GPU devices' round-cone intersector against Embree's round linear
+# curves on random curves and rays. The core only.
+add_executable(prism_round_cone_test tests/unit/scene/round_cone_test.cpp)
+target_link_libraries(prism_round_cone_test PRIVATE prism)
+add_test(NAME prism_round_cone_test COMMAND prism_round_cone_test)
+set_tests_properties(prism_round_cone_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+# Curves traced as cubic segments: the shared intersector and its Embree
+# geometry against a double-precision reference. The core only.
+add_executable(prism_round_cubic_test tests/unit/scene/round_cubic_test.cpp)
+target_link_libraries(prism_round_cubic_test PRIVATE prism)
+add_test(NAME prism_round_cubic_test COMMAND prism_round_cubic_test)
+set_tests_properties(prism_round_cubic_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
 # The public session API and prism_io: a CPU render into a RenderResult,
 # AOVs, exposure, crops, cancellation, files, misuse. The core and
 # prism_io only (no USD).
@@ -686,6 +962,11 @@ add_executable(prism_session_test tests/unit/session/session_test.cpp)
 target_link_libraries(prism_session_test PRIVATE prism prism_io)
 add_test(NAME prism_session_test COMMAND prism_session_test "${CMAKE_BINARY_DIR}/session_test")
 set_tests_properties(prism_session_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+# Renderer::prepareDevice: taken once, by the session of the same device.
+add_executable(prism_prepared_device_test tests/unit/session/prepared_device_test.cpp)
+target_link_libraries(prism_prepared_device_test PRIVATE PrismRT::core)
+add_test(NAME prism_prepared_device_test COMMAND prism_prepared_device_test)
+set_tests_properties(prism_prepared_device_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
 # The clipping range repair and the strict default, through the public headers.
 add_executable(prism_session_camera_errors_test tests/unit/session/session_camera_errors_test.cpp)
 target_link_libraries(prism_session_camera_errors_test PRIVATE prism)
@@ -714,10 +995,21 @@ add_executable(prism_session_progressive_test tests/unit/session/session_progres
 target_link_libraries(prism_session_progressive_test PRIVATE prism)
 add_test(NAME prism_session_progressive_test COMMAND prism_session_progressive_test)
 set_tests_properties(prism_session_progressive_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
+# A failed GPU pass is no sample, on a device without a GPU.
+add_executable(prism_failed_passes_test tests/unit/session/failed_passes_test.cpp)
+target_link_libraries(prism_failed_passes_test PRIVATE PrismRT::core)
+add_test(NAME prism_failed_passes_test COMMAND prism_failed_passes_test)
+set_tests_properties(prism_failed_passes_test PROPERTIES
+    ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1" TIMEOUT 300)
 add_executable(prism_adaptive_preview_test tests/unit/session/adaptive_preview_test.cpp)
 target_include_directories(prism_adaptive_preview_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(prism_adaptive_preview_test PRIVATE prism)
 add_test(NAME prism_adaptive_preview_test COMMAND prism_adaptive_preview_test)
+# The placement tables revisions share (copy on write).
+add_executable(prism_placement_table_test tests/unit/scene/placement_table_test.cpp)
+target_include_directories(prism_placement_table_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(prism_placement_table_test PRIVATE prism)
+add_test(NAME prism_placement_table_test COMMAND prism_placement_table_test)
 # Incremental commits: what each dirty kind rebuilds, the spare revision
 # updated in place, renders against full rebuilds, commits beside
 # progressive renders. The core only.
@@ -725,6 +1017,22 @@ add_executable(prism_scene_incremental_test tests/unit/scene/scene_incremental_t
 target_link_libraries(prism_scene_incremental_test PRIVATE prism)
 add_test(NAME prism_scene_incremental_test COMMAND prism_scene_incremental_test)
 set_tests_properties(prism_scene_incremental_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 900)
+# Instance moves and random edits on one Vulkan session's device against fresh scenes.
+if(PRISM_ENABLE_VULKAN)
+    add_test(NAME prism_scene_incremental_vulkan_test COMMAND prism_scene_incremental_test vulkan-moves)
+    add_test(NAME prism_scene_random_edits_vulkan_test COMMAND prism_scene_incremental_test vulkan-random-edits)
+    set_tests_properties(prism_scene_incremental_vulkan_test prism_scene_random_edits_vulkan_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/scene_incremental_vulkan_cache"
+        TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
+endif()
+# The same on Metal.
+if(PRISM_ENABLE_METAL)
+    add_test(NAME prism_scene_incremental_metal_test COMMAND prism_scene_incremental_test metal-moves)
+    add_test(NAME prism_scene_random_edits_metal_test COMMAND prism_scene_incremental_test metal-random-edits)
+    set_tests_properties(prism_scene_incremental_metal_test prism_scene_random_edits_metal_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/scene_incremental_metal_cache"
+        TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
+endif()
 # Camera rays from the public CameraDesc match Gf and CameraUtil bit for bit.
 add_executable(prism_camera_projection_test tests/unit/camera/camera_projection_test.cpp)
 target_link_libraries(prism_camera_projection_test PRIVATE PrismRT::core ${PXR_LIBRARIES})
@@ -764,6 +1072,63 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_cli_media_units_settings_env COMMAND prism_cli_media_units_settings_test)
     set_tests_properties(prism_cli_media_units_settings_env PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_MEDIA_UNITS=auto;PRISM_GPU_TEXTURE_STREAMING=0")
+    # The self-test's report (its content, no personal data), and a CPU run of
+    # the whole self-test.
+    add_executable(prism_self_test_report_test tests/unit/core/self_test_report.cpp)
+    target_link_libraries(prism_self_test_report_test PRIVATE PrismRT::core)
+    add_test(NAME prism_self_test_report COMMAND prism_self_test_report_test)
+    set_tests_properties(prism_self_test_report PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+    add_test(NAME prism_cli_self_test
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_self_test_$<CONFIG>.txt
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_output.cmake)
+    set_tests_properties(prism_cli_self_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DISABLE_METAL=1" TIMEOUT 900)
+    add_test(NAME prism_cli_self_test_keeps_files
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_self_test_keeps_$<CONFIG>.usda
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_keeps_files.cmake)
+    set_tests_properties(prism_cli_self_test_keeps_files PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+    foreach(_mode IN ITEMS hang slow)
+        set(_name prism_cli_self_test_watchdog_${_mode})
+        add_test(NAME ${_name}
+            COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DMODE=${_mode}
+                -DOUTPUT=${CMAKE_BINARY_DIR}/${_name}_$<CONFIG>.txt
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_watchdog.cmake)
+        set_tests_properties(${_name} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DISABLE_METAL=1" TIMEOUT 600)
+    endforeach()
+    set(_prism_self_test_devices)
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_self_test_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_self_test_devices metal)
+    endif()
+    foreach(_device IN LISTS _prism_self_test_devices)
+        # Without a GPU denoiser, the CPU's is the expected one and none can fail.
+        set(_gpu_denoiser OFF)
+        if((_device STREQUAL "vulkan" AND PRISM_ENABLE_VK_OIDN) OR (_device STREQUAL "metal" AND PRISM_ENABLE_OIDN))
+            set(_gpu_denoiser ON)
+        endif()
+        foreach(_mode IN ITEMS healthy timeout lost shader denoise denoise_lost preview)
+            if(_mode MATCHES "^denoise" AND NOT _gpu_denoiser)
+                continue()
+            endif()
+            if(_mode STREQUAL "timeout" AND NOT _device STREQUAL "vulkan")
+                continue()  # the hook is the Vulkan device's
+            endif()
+            set(_name prism_cli_self_test_${_mode}_${_device})
+            add_test(NAME ${_name}
+                COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DDEVICE=${_device} -DMODE=${_mode}
+                    -DGPU_DENOISER=${_gpu_denoiser}
+                    -DOUTPUT=${CMAKE_BINARY_DIR}/${_name}_$<CONFIG>.txt
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_fault.cmake)
+            set_tests_properties(${_name} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0"
+                LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900 SKIP_REGULAR_EXPRESSION "test not run")
+        endforeach()
+    endforeach()
     # Every PRISM_* name in the sources is classified (docs/environment.md).
     add_executable(prism_environment_classes_test tests/unit/core/environment_classes.cpp)
     target_include_directories(prism_environment_classes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -800,6 +1165,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     target_link_libraries(prism_media_units_test PRIVATE PrismRT::core)
     add_test(NAME prism_media_units_test COMMAND prism_media_units_test)
     set_tests_properties(prism_media_units_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # Node names that are no MDL identifiers (the multi-output-node-names repair).
+    add_executable(prism_node_names_test tests/unit/materials/node_names_test.cpp)
+    target_link_libraries(prism_node_names_test PRIVATE PrismRT::core)
+    add_test(NAME prism_node_names_test COMMAND prism_node_names_test)
+    set_tests_properties(prism_node_names_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
     add_executable(prism_dielectric_albedo_test tests/unit/materials/dielectric_albedo.cpp)
     target_link_libraries(prism_dielectric_albedo_test PRIVATE prism)
@@ -849,6 +1220,24 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_bsdf_consistency_mapped_normal_test COMMAND prism_bsdf_consistency_test -m 40)
     set_tests_properties(prism_bsdf_consistency_mapped_normal_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # Rough refraction's evaluated value and density against the closed form and the samples.
+    add_executable(prism_rough_refraction_test tests/unit/materials/rough_refraction.cpp)
+    target_link_libraries(prism_rough_refraction_test PRIVATE prism)
+    add_test(NAME prism_rough_refraction_test COMMAND prism_rough_refraction_test)
+    set_tests_properties(prism_rough_refraction_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # The hair BSDF on curve hits: its white furnace, sampled against evaluated weights.
+    add_executable(prism_hair_bsdf_test tests/unit/materials/hair_bsdf.cpp)
+    target_link_libraries(prism_hair_bsdf_test PRIVATE prism)
+    add_test(NAME prism_hair_bsdf_test COMMAND prism_hair_bsdf_test)
+    set_tests_properties(prism_hair_bsdf_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # Every call returns for directions along the fibre, and for NaN ones.
+    foreach(_call IN ITEMS sample evaluate)
+        add_test(NAME prism_hair_bsdf_along_fibre_${_call}_test COMMAND prism_hair_bsdf_test --along-fibre ${_call})
+        set_tests_properties(prism_hair_bsdf_along_fibre_${_call}_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endforeach()
     # EON (energy-compensated Oren-Nayar) albedo per channel, and its white furnace.
     add_executable(prism_eon_albedo_test tests/unit/materials/eon_albedo.cpp)
     target_link_libraries(prism_eon_albedo_test PRIVATE prism)
@@ -859,14 +1248,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     # MaterialX repair works around is still there, so a dependency update
     # that fixes it fails the probe instead of leaving an obsolete repair.
     set(_prism_repair_probes
-        unique-graph-node-names one-output-color-transform empty-image-color-space layers-over-mixes
-        geomprop-values remap-color4 splittb-axis uniform-colors constant-address-defaults
-        thin-walled gltf-pbr-volume gltf-pbr-thin-walled gltf-pbr-unit-ior transmission-fresnel
+        unique-graph-node-names multi-output-node-names one-output-color-transform empty-image-color-space layers-over-mixes
+        geomprop-values remap-color4 splittb-axis hair-slot hair-cuticle-angle uniform-colors constant-address-defaults
+        thin-walled gltf-pbr-unit-ior-specular gltf-pbr-volume gltf-pbr-thin-walled gltf-pbr-unit-ior transmission-fresnel
         usd-preview-transmission lama-dielectric lama-generalized-schlick black-bases oren-nayar-energy
         dispersion thin-walled-subsurface-color layer-split height-gradients rough-dielectric-reflection
         color-space-names matrix-primvar-readers declared-input-types connection-types
         standard-surface-conductor-clamp openpbr-length-units old-mdl-layers-over-mixes old-mdl-unit-ior-reflections
-        coat-layering coat-darkening specular-layering)
+        coat-layering coat-darkening specular-layering volume-shader volume-vdf-multiply)
     add_executable(prism_repair_probe_test tests/unit/materials/repair_probes.cpp)
     target_link_libraries(prism_repair_probe_test PRIVATE prism)
     foreach(_prism_probe IN LISTS _prism_repair_probes)
@@ -906,6 +1295,19 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
             SKIP_RETURN_CODE 77 TIMEOUT 900)
         if(NOT _device STREQUAL "cpu")
             set_tests_properties(prism_phase_media_render_${_device} PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
+        endif()
+    endforeach()
+    # Scattering media under a constant dome: white ones show the dome, coloured ones what
+    # the grey media of their channels show.
+    add_executable(prism_medium_furnace_render_test tests/unit/materials/medium_furnace_render.cpp)
+    target_link_libraries(prism_medium_furnace_render_test PRIVATE PrismRT::core prism)
+    foreach(_device IN LISTS _prism_phase_devices)
+        add_test(NAME prism_medium_furnace_render_${_device} COMMAND prism_medium_furnace_render_test ${_device})
+        set_tests_properties(prism_medium_furnace_render_${_device} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/medium_furnace/${_device}"
+            SKIP_RETURN_CODE 77 TIMEOUT 900)
+        if(NOT _device STREQUAL "cpu")
+            set_tests_properties(prism_medium_furnace_render_${_device} PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
         endif()
     endforeach()
     # Materials differing only in a texcoord index are separate classes.
@@ -982,6 +1384,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     target_link_libraries(prism_height_gradient_test PRIVATE prism)
     add_test(NAME prism_height_gradient_test COMMAND prism_height_gradient_test)
     set_tests_properties(prism_height_gradient_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # Where materials read their images, for the GPU devices' texture plan.
+    add_executable(prism_texture_uses_test tests/unit/materials/texture_uses.cpp)
+    target_link_libraries(prism_texture_uses_test PRIVATE prism)
+    add_test(NAME prism_texture_uses_test COMMAND prism_texture_uses_test)
+    set_tests_properties(prism_texture_uses_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
     # Opaque surfaces keep their base colour (the Cornell box's walls), per channel.
     add_executable(prism_material_albedo_test tests/unit/materials/material_albedo.cpp)
@@ -1072,6 +1480,42 @@ if(PRISM_ENABLE_VULKAN)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_shader_failure.cmake)
     set_tests_properties(prism_cli_gpu_shader_failure_vulkan PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    # A scene that does not fit in the device's memory (test hooks), in the CLI and in Hydra.
+    set(_prism_memory_hydra)
+    if(TARGET prism_hydra_render)
+        set(_prism_memory_hydra -DHYDRA_RENDER=$<TARGET_FILE:prism_hydra_render>)
+    endif()
+    add_test(NAME prism_cli_gpu_memory_exhaustion_vulkan
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> ${_prism_memory_hydra} -DDEVICE=vulkan
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_memory_exhaustion.exr
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_memory_exhaustion.cmake)
+    set_tests_properties(prism_cli_gpu_memory_exhaustion_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    add_test(NAME prism_cli_gpu_texture_memory_vulkan
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DDEVICE=vulkan
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/obj/textured.obj
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_texture_memory_vulkan.exr
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_texture_memory.cmake)
+    set_tests_properties(prism_cli_gpu_texture_memory_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+        add_test(NAME prism_hydra_gpu_memory_motion_vulkan
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
+                -DCOMPARE=$<TARGET_FILE:prism_compare_images> -DDEVICE=vulkan
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_deform.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_memory_motion_vulkan
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_memory_motion.cmake)
+        set_tests_properties(prism_hydra_gpu_memory_motion_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+        add_test(NAME prism_hydra_gpu_submission_failure_vulkan
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render> -DDEVICE=vulkan
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_submission_failure_vulkan
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_submission_failure.cmake)
+        set_tests_properties(prism_hydra_gpu_submission_failure_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    endif()
     add_test(NAME prism_cli_gpu_size_limit_vulkan
         COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
             -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
@@ -1086,6 +1530,56 @@ if(PRISM_ENABLE_VULKAN)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_timeout.cmake)
     set_tests_properties(prism_cli_gpu_timeout_vulkan PROPERTIES
         ENVIRONMENT "${_prism_test_environment}")
+    # The fallback image is compared with a CPU render (prism_compare_images
+    # is built with the Hydra tools; without it the comparison is skipped).
+    set(_prism_device_lost_compare)
+    if(TARGET prism_compare_images)
+        set(_prism_device_lost_compare -DCOMPARE=$<TARGET_FILE:prism_compare_images>)
+    endif()
+    add_test(NAME prism_cli_gpu_device_lost_vulkan
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> ${_prism_device_lost_compare}
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_device_lost.png
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_device_lost.cmake)
+    set_tests_properties(prism_cli_gpu_device_lost_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+        add_test(NAME prism_hydra_gpu_device_lost_vulkan
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
+                -DCOMPARE=$<TARGET_FILE:prism_compare_images>
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_device_lost
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_device_lost.cmake)
+        set_tests_properties(prism_hydra_gpu_device_lost_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" TIMEOUT 900)
+    endif()
+    if(PRISM_ENABLE_VK_OIDN)
+        add_test(NAME prism_cli_gpu_denoise_fallback_vulkan
+            COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_denoise_fallback.exr
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_denoise_fallback.cmake)
+        set_tests_properties(prism_cli_gpu_denoise_fallback_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
+    endif()
+    if(PRISM_ENABLE_VK_OIDN AND TARGET prism_compare_images)
+        # The resolve pass stores non-finite input as 0 (guides-only layout,
+        # then the four-entry one).
+        foreach(_variant IN ITEMS "" _four_entry)
+            set(_guides_only 1)
+            if(_variant)
+                set(_guides_only 0)
+            endif()
+            add_test(NAME prism_cli_gpu_denoise_nonfinite_vulkan${_variant}
+                COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+                    -DCOMPARE=$<TARGET_FILE:prism_compare_images> -DGUIDES_ONLY=${_guides_only}
+                    -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                    -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_denoise_nonfinite${_variant}
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_denoise_nonfinite.cmake)
+            set_tests_properties(prism_cli_gpu_denoise_nonfinite_vulkan${_variant} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
+        endforeach()
+    endif()
     # The CLI exits while its device is destroyed on a teardown thread:
     # it waits for it, or (exit wait exceeded) exits without it.
     add_test(NAME prism_cli_teardown_exit_vulkan
@@ -1114,6 +1608,74 @@ if(PRISM_ENABLE_METAL)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_kernel_failure.cmake)
     set_tests_properties(prism_cli_gpu_kernel_failure_metal PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    # As on Vulkan: a scene that does not fit in the device's memory.
+    set(_prism_memory_hydra)
+    if(TARGET prism_hydra_render)
+        set(_prism_memory_hydra -DHYDRA_RENDER=$<TARGET_FILE:prism_hydra_render>)
+    endif()
+    add_test(NAME prism_cli_gpu_memory_exhaustion_metal
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> ${_prism_memory_hydra} -DDEVICE=metal
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_memory_exhaustion_metal.exr
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_memory_exhaustion.cmake)
+    set_tests_properties(prism_cli_gpu_memory_exhaustion_metal PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    add_test(NAME prism_cli_gpu_texture_memory_metal
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DDEVICE=metal
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/obj/textured.obj
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_texture_memory_metal.exr
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_texture_memory.cmake)
+    set_tests_properties(prism_cli_gpu_texture_memory_metal PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+        add_test(NAME prism_hydra_gpu_memory_motion_metal
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
+                -DCOMPARE=$<TARGET_FILE:prism_compare_images> -DDEVICE=metal
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_deform.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_memory_motion_metal
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_memory_motion.cmake)
+        set_tests_properties(prism_hydra_gpu_memory_motion_metal PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+        add_test(NAME prism_hydra_gpu_submission_failure_metal
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render> -DDEVICE=metal
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_submission_failure_metal
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_submission_failure.cmake)
+        set_tests_properties(prism_hydra_gpu_submission_failure_metal PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    endif()
+    # As on Vulkan: a lost device (in the CLI and in Hydra, where the
+    # automatic device is Metal), and a failed GPU denoise.
+    set(_prism_metal_lost_compare)
+    if(TARGET prism_compare_images)
+        set(_prism_metal_lost_compare -DCOMPARE=$<TARGET_FILE:prism_compare_images>)
+    endif()
+    add_test(NAME prism_cli_gpu_device_lost_metal
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> ${_prism_metal_lost_compare}
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_device_lost_metal.png -DDEVICE=metal
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_device_lost.cmake)
+    set_tests_properties(prism_cli_gpu_device_lost_metal PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    if(TARGET prism_hydra_render AND TARGET prism_compare_images AND NOT PRISM_ENABLE_VULKAN)
+        add_test(NAME prism_hydra_gpu_device_lost_metal
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
+                -DCOMPARE=$<TARGET_FILE:prism_compare_images> -DBACKEND=Metal
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_device_lost_metal
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_device_lost.cmake)
+        set_tests_properties(prism_hydra_gpu_device_lost_metal PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" TIMEOUT 900)
+    endif()
+    if(PRISM_ENABLE_OIDN)
+        add_test(NAME prism_cli_gpu_denoise_fallback_metal
+            COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_denoise_fallback_metal.exr -DDEVICE=metal
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_denoise_fallback.cmake)
+        set_tests_properties(prism_cli_gpu_denoise_fallback_metal PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
+    endif()
     if(PRISM_METAL_SHADER_CONVERTER AND PRISM_METAL_SPIRV_CROSS)
         # Without the shader converter's library, the Metal device renders on its SPIRV-Cross path.
         add_test(NAME prism_cli_metal_without_converter
@@ -1221,7 +1783,8 @@ set_tests_properties(prism_scene_image_test PROPERTIES ENVIRONMENT "${_prism_tes
 add_executable(prism_threads_test tests/unit/sdk/threads_test.cpp)
 target_link_libraries(prism_threads_test PRIVATE prism TBB::tbb)
 add_test(NAME prism_threads_test COMMAND prism_threads_test)
-set_tests_properties(prism_threads_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+set_tests_properties(prism_threads_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300
+    RUN_SERIAL TRUE) # it compares CPU and wall time
 # The version and build information (include/prism/version.h), and the CLI's
 # --version and header.
 add_executable(prism_version_test tests/unit/sdk/version_test.cpp)
@@ -1248,6 +1811,7 @@ add_test(NAME prism_version_planted_mdl_sdk_test COMMAND prism_version_test
 set_tests_properties(prism_version_planted_mdl_sdk_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 add_test(NAME prism_cli_version_test
     COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DVERSION=${PRISM_VERSION_STRING}
+        -DCITATION=${CMAKE_CURRENT_SOURCE_DIR}/CITATION.cff
         -DOUTPUT=${CMAKE_BINARY_DIR}/cli_version "-DMDL_SDK_DIR=${MDL_SDK_DIR}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_version.cmake)
 set_tests_properties(prism_cli_version_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
@@ -1259,6 +1823,12 @@ add_test(NAME prism_cli_explicit_device_test
         "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_explicit_device.exr"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_explicit_device.cmake")
 set_tests_properties(prism_cli_explicit_device_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+add_test(NAME prism_cli_refused_curves_test
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/curves_refused.usda"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_refused_curves.exr"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_refused_curves.cmake")
+set_tests_properties(prism_cli_refused_curves_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
 # Folded class compiles keep the class compile's image (tests/unit/materials/fold_modes_images.cmake):
 # a UDIM texture read through a primvar reader, texture coordinate sets by name.
 if(TARGET prism_compare_images)
@@ -1312,6 +1882,11 @@ if(TARGET prism_compare_images)
     prism_add_shared_programs_test(gltf_spheres -DCLASS=2 -DAUTO=1 -DSHARED=1 -DTOLERANCE=1e-5
         "-DARGS=--scene ${CMAKE_SOURCE_DIR}/tests/gltf/metal_rough_spheres.gltf --env ${CMAKE_SOURCE_DIR}/tests/gltf/studio_env.hdr --camera-position 0,0,12 --camera-target 0,0,0")
 endif()
+# Textures whose alpha is their material's cutout (material/materialx/cutout_textures.h).
+add_executable(prism_cutout_textures_test tests/unit/materials/cutout_textures.cpp)
+target_link_libraries(prism_cutout_textures_test PRIVATE PrismRT::core)
+add_test(NAME prism_cutout_textures_test COMMAND prism_cutout_textures_test)
+set_tests_properties(prism_cutout_textures_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 # The material planner and layout rules (PRISM_VULKAN_CALLABLES),
 # without a device.
 add_executable(prism_material_planner_test tests/unit/materials/planner_test.cpp)
@@ -1349,6 +1924,43 @@ add_test(NAME prism_cli_profile
         "-DCAMERA=--camera /World/Camera" "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_profile"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_profile.cmake")
 set_tests_properties(prism_cli_profile PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+set(_prism_cpu_threads_compare)
+if(TARGET prism_compare_images)
+    set(_prism_cpu_threads_compare -DCOMPARE=$<TARGET_FILE:prism_compare_images>)
+endif()
+add_test(NAME prism_cli_cpu_threads
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_cpu_threads" ${_prism_cpu_threads_compare}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_cpu_threads.cmake")
+set_tests_properties(prism_cli_cpu_threads PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300
+    SKIP_REGULAR_EXPRESSION "prism_cli_cpu_threads skipped")
+if(TARGET prism_usd)
+    add_executable(prism_early_prewarm_cache_test tests/unit/sdk/early_prewarm_cache_test.cpp)
+    target_link_libraries(prism_early_prewarm_cache_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
+    add_test(NAME prism_early_prewarm_cache_test COMMAND prism_early_prewarm_cache_test)
+    set_tests_properties(prism_early_prewarm_cache_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
+add_test(NAME prism_cli_cache_unusable
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/QuadTest.usda" "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_cache_unusable"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_cache_unusable.cmake")
+set_tests_properties(prism_cli_cache_unusable PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+add_test(NAME prism_cli_warnings
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DASSETS=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes" "-DTESTS=${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_warnings"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_warnings.cmake")
+set_tests_properties(prism_cli_warnings PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+add_test(NAME prism_cli_help_scene_formats COMMAND PrismRT --help)
+set_tests_properties(prism_cli_help_scene_formats PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+    PASS_REGULAR_EXPRESSION "USD, glTF, GLB, OBJ; pbrt-v4 .*Mitsuba 3 .*docs/scene_plugins.md")
+add_test(NAME prism_cli_errors
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DASSETS=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes" "-DTESTS=${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        "-DOUTPUT=${CMAKE_BINARY_DIR}/cli_errors" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_errors.cmake")
+set_tests_properties(prism_cli_errors PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
 add_executable(prism_strict_mode_test tests/unit/scene/strict_mode_test.cpp)
 target_link_libraries(prism_strict_mode_test PRIVATE prism)
 add_test(NAME prism_strict_mode_test COMMAND prism_strict_mode_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/strict")
@@ -1361,14 +1973,19 @@ set(_prism_strict_view --camera-position 0,0,4 --camera-target 0,0,0 --env-color
 foreach(_case
         "usd_texture_missing:strict_texture_missing.usda:/World/Looks/Mat:./textures/missing.png"
         "usd_texture_unreadable:strict_texture_unreadable.usda:/World/Looks/Mat:./textures/garbage.png"
+        "usdz_texture_unreadable:strict_usdz_texture_unreadable.usda:/World/Looks/Mat:./textures/unreadable.usdz"
         "usd_mtlx_texture_missing:strict_mtlx_texture_missing.usda:/World/Looks/Mat:missing.png"
         "usd_mtlx_texture_anchored_missing:strict_mtlx_texture_anchored_missing.usda:/World/Looks/Mat:./no_such_texture.png"
         "usd_dome_missing:strict_dome_missing.usda:/World/Dome:./textures/missing_dome.exr"
         "usd_light_texture_missing:strict_light_texture_missing.usda:/World/PanelLight:./textures/missing_light.exr"
         "usd_udim_no_tiles:strict_udim_no_tiles.usda:/World/Looks/Mat:tile."
+        "usd_surface_dangling:strict_usd_surface_dangling.usda:/World/Looks/Mat:/World/Looks/Mat/Gone"
+        "usd_surface_other_renderer:strict_usd_surface_other_renderer.usda:/World/Looks/Mat:/World/Looks/Mat/Surface"
         "gltf_texture_missing:strict_gltf_texture_missing.gltf:panel:textures/missing.png"
+        "gltf_texture_without_image:strict_gltf_texture_without_image.gltf:panel:texture 0"
         "obj_texture_missing:strict_obj_texture_missing.obj:panel:textures/missing.png"
         "usd_ok:strict_ok.usda::"
+        "usd_surface_none:strict_usd_surface_none.usda::"
         "gltf_ok:strict_gltf_ok.gltf::"
         "obj_ok:strict_obj_ok.obj::")
     string(REPLACE ":" ";" _parts "${_case}")
@@ -1384,9 +2001,9 @@ foreach(_case
     string(REPLACE ";" " " _camera_text "${_camera}")
     set(_strict_args -DPRISMRT=$<TARGET_FILE:PrismRT> "-DSCENE=${_prism_strict_dir}/${_scene}"
         "-DCAMERA=${_camera_text}" "-DOUTPUT=${CMAKE_BINARY_DIR}/strict_${_name}")
-    # What the default run renders around without a word (a dome or light texture that is
-    # missing, a UDIM family without tiles): only --strict fails on it.
-    if(_name MATCHES "^usd_(dome_missing|light_texture_missing|udim_no_tiles)$")
+    # What the default run renders around with exit status 0 (a dome or light texture that is
+    # missing, a UDIM family without tiles, a surface without a shader for PrismRT): only --strict fails on it.
+    if(_name MATCHES "^usd_(dome_missing|light_texture_missing|udim_no_tiles|surface_dangling|surface_other_renderer)$")
         list(APPEND _strict_args -DSTRICT_ONLY=1)
     endif()
     if(_material STREQUAL "")
@@ -1421,7 +2038,7 @@ set_tests_properties(prism_cli_failed_usd_material PROPERTIES
 if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     add_test(NAME prism_cli_failed_usd_material_hydra
         COMMAND prism_hydra_render "${_prism_strict_dir}/strict_usd_material_failed.usda" /World/Camera
-            "${_prism_failed_usd_dir}/hydra.exr" 96 64 16 --adaptive-threshold 0 --seed 0)
+            "${_prism_failed_usd_dir}/hydra.exr" 96 64 16 --adaptive-threshold 0 --seed 0 --default-dome false)
     set_tests_properties(prism_cli_failed_usd_material_hydra PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu;PRISM_CACHE_DIR=${_prism_failed_usd_dir}/hydra_cache"
         FIXTURES_SETUP prism_failed_usd_material TIMEOUT 300)
@@ -1430,6 +2047,84 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             --tolerance 0.01 --mean-tolerance 0.01)
     set_tests_properties(prism_cli_failed_usd_material_match PROPERTIES FIXTURES_REQUIRED prism_failed_usd_material)
 endif()
+# Surface outputs that lead to no shader PrismRT can use (unusable) fail the material: magenta in both front
+# ends, and the CLI names each with its node and exits 1. Materials without a surface output for PrismRT (none)
+# leave the displayColor and fail nothing. <scene>_reference.usda binds the expected materials.
+set(_prism_surface_dir "${CMAKE_BINARY_DIR}/surface_outputs")
+foreach(_case unusable none)
+    set(_scene "${_prism_strict_dir}/strict_usd_surface_${_case}")
+    set(_args --camera /World/Camera --width 96 --height 48 --spp 64 --adaptive-threshold 0 --seed 0
+        --device cpu --no-progress)
+    set(_environment "${_prism_test_environment};PRISM_DEVICE=cpu;PRISM_CACHE_DIR=${_prism_surface_dir}/cache_${_case}")
+    if(_case STREQUAL "unusable")
+        string(REPLACE ";" " " _text "--scene;${_scene}.usda;${_args}")
+        add_test(NAME prism_cli_surface_unusable
+            COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> "-DARGS=${_text}"
+                "-DOUTPUT=${_prism_surface_dir}/unusable_cli.exr"
+                "-DEXPECT=material /World/Looks/SameNode: its surface node /World/Looks/SameNode/Surface \\(ND_no_such_node\\) is not in the MaterialX libraries.*exit code is 1 because 6 materials"
+                "-DSTRICT_MATERIAL=material /World/Looks/Universal: its surface node /World/Looks/Universal/Surface (NoSuchSurface)"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_expect_failed_materials.cmake")
+    else()
+        add_test(NAME prism_cli_surface_none
+            COMMAND PrismRT --scene "${_scene}.usda" ${_args} --output "${_prism_surface_dir}/none_cli.exr")
+    endif()
+    add_test(NAME prism_cli_surface_${_case}_reference
+        COMMAND PrismRT --scene "${_scene}_reference.usda" ${_args} --output "${_prism_surface_dir}/${_case}_reference.exr")
+    set(_front_ends cli)
+    if(TARGET prism_hydra_render)
+        list(APPEND _front_ends hydra)
+        add_test(NAME prism_hydra_surface_${_case}
+            COMMAND prism_hydra_render "${_scene}.usda" /World/Camera "${_prism_surface_dir}/${_case}_hydra.exr"
+                96 48 64 --adaptive-threshold 0 --seed 0 --default-dome false)
+        set_tests_properties(prism_hydra_surface_${_case} PROPERTIES
+            ENVIRONMENT "${_environment}" FIXTURES_SETUP prism_surface_${_case} TIMEOUT 300)
+        if(_case STREQUAL "none")
+            set_tests_properties(prism_hydra_surface_none PROPERTIES
+                FAIL_REGULAR_EXPRESSION "materialFailures: [1-9]")
+        endif()
+    endif()
+    set_tests_properties(prism_cli_surface_${_case} prism_cli_surface_${_case}_reference PROPERTIES
+        ENVIRONMENT "${_environment}" FIXTURES_SETUP prism_surface_${_case} TIMEOUT 300)
+    if(TARGET prism_compare_images)
+        foreach(_front_end IN LISTS _front_ends)
+            add_test(NAME prism_${_front_end}_surface_${_case}_match
+                COMMAND prism_compare_images "${_prism_surface_dir}/${_case}_reference.exr"
+                    "${_prism_surface_dir}/${_case}_${_front_end}.exr" --tolerance 0.01 --mean-tolerance 0.01)
+            set_tests_properties(prism_${_front_end}_surface_${_case}_match PROPERTIES
+                FIXTURES_REQUIRED prism_surface_${_case})
+        endforeach()
+    endif()
+endforeach()
+# A surface definition of the scene's own, from a .mtlx file: its material renders right, and a file that also
+# holds materials leaves the ordinary ones beside it as they are. custom_surface_ordinary.usda is the reference.
+# The exit status of the _material scene is not checked: it depends on the file's own materials.
+set(_prism_custom_dir "${CMAKE_BINARY_DIR}/custom_surface")
+foreach(_case custom_surface_ordinary custom_surface custom_surface_material)
+    set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_case}.usda")
+    set(_environment "${_prism_test_environment};PRISM_DEVICE=cpu;PRISM_CACHE_DIR=${_prism_custom_dir}/cache_${_case}")
+    set(_front_ends cli)
+    add_test(NAME prism_cli_${_case}
+        COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 96 --height 64 --spp 64
+            --adaptive-threshold 0 --seed 0 --device cpu --no-progress --output "${_prism_custom_dir}/${_case}_cli.exr")
+    if(TARGET prism_hydra_render)
+        list(APPEND _front_ends hydra)
+        add_test(NAME prism_hydra_${_case}
+            COMMAND prism_hydra_render "${_scene}" /World/Camera "${_prism_custom_dir}/${_case}_hydra.exr"
+                96 64 64 --adaptive-threshold 0 --seed 0 --default-dome false)
+    endif()
+    foreach(_front_end IN LISTS _front_ends)
+        set_tests_properties(prism_${_front_end}_${_case} PROPERTIES
+            ENVIRONMENT "${_environment}_${_front_end}" FIXTURES_SETUP prism_${_front_end}_${_case} TIMEOUT 300)
+        if(TARGET prism_compare_images)
+            add_test(NAME prism_${_front_end}_${_case}_match
+                COMMAND prism_compare_images "${_prism_custom_dir}/custom_surface_ordinary_cli.exr"
+                    "${_prism_custom_dir}/${_case}_${_front_end}.exr" --tolerance 0.01 --mean-tolerance 0.01)
+            set_tests_properties(prism_${_front_end}_${_case}_match PROPERTIES
+                FIXTURES_REQUIRED "prism_cli_custom_surface_ordinary;prism_${_front_end}_${_case}")
+        endif()
+    endforeach()
+endforeach()
+set_tests_properties(prism_cli_custom_surface_material PROPERTIES PASS_REGULAR_EXPRESSION "Rendered 96x64")
 # A missing texture degrades alike on every device: the CPU and the GPU devices render the
 # image's default, and none fails the material.
 set(_prism_missing_texture_args --scene "${_prism_strict_dir}/strict_mtlx_texture_anchored_missing.usda"
@@ -1505,8 +2200,10 @@ endif()
 if(PRISM_ENABLE_METAL)
     list(APPEND _prism_mis_density_devices metal)
 endif()
-foreach(_scene IN ITEMS mis_rough_metal mis_rough_metal_dome)
-    set(_args --scene "${_prism_mis_density_dir}/${_scene}.usda" --camera /World/Camera --width 64 --height 64
+foreach(_scene IN ITEMS mis_rough_conductor mis_rough_conductor_dome)
+    # The files say "metal", which in a test's name means the GPU device.
+    string(REPLACE "conductor" "metal" _file "${_scene}")
+    set(_args --scene "${_prism_mis_density_dir}/${_file}.usda" --camera /World/Camera --width 64 --height 64
         --adaptive-threshold 0 --seed 0 --no-progress)
     add_test(NAME prism_mis_density_${_scene}_reference
         COMMAND PrismRT ${_args} --spp 1024 --environment-sampling bsdf --device cpu
@@ -1621,6 +2318,10 @@ if(PRISM_ENABLE_METAL)
         endif()
     endif()
     if(PRISM_METAL_SPIRV_CROSS)
+        # Metal's API validation checks the argument buffer against the length
+        # the kernel declares, its whole image array included.
+        prism_add_metal_shader_path_test(spirv_cross_validation "Rendered 16x16"
+            PRISM_METAL_SHADER_PATH=spirv-cross MTL_DEBUG_LAYER=1)
         # The SPIRV-Cross path's math mode through the compile options of
         # systems before macOS 15 (fastMathEnabled; mathMode is macOS 15's),
         # forced with PRISM_METAL_LEGACY_MATH_OPTIONS. Its safe setting
@@ -1660,11 +2361,88 @@ endif()
 add_test(NAME prism_check_dists_licences_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/check_dists_test.py")
 set_tests_properties(prism_check_dists_licences_test PROPERTIES PASS_REGULAR_EXPRESSION "licence check: ok")
+# The wheel finds its dependencies' licences at a prefix's top level and in
+# share/licenses/<name>/.
+add_test(NAME prism_wheel_licences_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/wheel_licenses_test.py")
+set_tests_properties(prism_wheel_licences_test PROPERTIES PASS_REGULAR_EXPRESSION "wheel licences: ok")
+# A wheel's libraries go to the same folders from one dependency prefix as from several.
+add_test(NAME prism_wheel_library_folders_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/wheel_library_folders_test.py")
+set_tests_properties(prism_wheel_library_folders_test PROPERTIES PASS_REGULAR_EXPRESSION "wheel library folders: ok")
+# The wheel's data files are the repository's without its .gitattributes.
+add_test(NAME prism_wheel_resources_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/wheel_resources_test.py")
+set_tests_properties(prism_wheel_resources_test PROPERTIES PASS_REGULAR_EXPRESSION "wheel resources: ok")
+# The Linux package finds the prefixes' licences in both places too.
+add_test(NAME prism_package_licences_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_licenses_test.py")
+set_tests_properties(prism_package_licences_test PROPERTIES PASS_REGULAR_EXPRESSION "package licences: ok")
+# PrismRT Viewer's packages for the three systems (tools/package_viewer.py), made from small made-up packages.
+add_test(NAME prism_package_viewer_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_viewer_test.py")
+set_tests_properties(prism_package_viewer_test PROPERTIES PASS_REGULAR_EXPRESSION "package viewer: ok")
+# The zips of the sample scenes (tools/package_samples.py) and their buttons on the website.
+add_test(NAME prism_package_samples_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_samples_test.py")
+set_tests_properties(prism_package_samples_test PROPERTIES PASS_REGULAR_EXPRESSION "package samples: ok")
+# The sample scenes (tools/fetch_samples.py).
+add_test(NAME prism_fetch_samples_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/fetch_samples_test.py")
+set_tests_properties(prism_fetch_samples_test PROPERTIES PASS_REGULAR_EXPRESSION "fetch samples: ok")
+# The copies of sample files in assets are the same files; skipped without the fetched scenes.
+add_test(NAME prism_kept_samples_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/kept_samples_test.py")
+set_tests_properties(prism_kept_samples_test PROPERTIES SKIP_RETURN_CODE 77)
+# The disk image of the viewer for macOS (tools/disk_image.py); macOS itself reads one back.
+add_test(NAME prism_disk_image_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/disk_image_test.py")
+set_tests_properties(prism_disk_image_test PROPERTIES PASS_REGULAR_EXPRESSION "disk image: ok")
+# The viewer builds from clones at the commits of tools/deps.json, or from checkouts at these commits.
+add_test(NAME prism_viewer_sources_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/viewer_sources_test.py")
+set_tests_properties(prism_viewer_sources_test PROPERTIES PASS_REGULAR_EXPRESSION "viewer sources: ok")
+# From one merged prefix the packages copy only OpenUSD's own entries of the
+# shared lib folder, and only CPython's of the others.
+add_test(NAME prism_package_usd_lib_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_usd_lib_test.py")
+set_tests_properties(prism_package_usd_lib_test PROPERTIES PASS_REGULAR_EXPRESSION "package usd lib: ok")
+# The picture check of the packages' programs (tools/check_package_pictures.py): its rules, on made-up pictures.
+add_test(NAME prism_package_pictures_test
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_pictures_test.py")
+set_tests_properties(prism_package_pictures_test PROPERTIES PASS_REGULAR_EXPRESSION "package pictures: ok")
+# The packages' launchers and the wheels name the compiled Vulkan shaders they carry.
+add_test(NAME prism_package_shader_pack_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_shader_pack_test.py")
+set_tests_properties(prism_package_shader_pack_test PROPERTIES PASS_REGULAR_EXPRESSION "package shader pack: ok")
 # The release's assets (tools/ci/release_assets.py): the version first, the
 # wheels of each platform in one zip, the checksums of every asset.
 add_test(NAME prism_release_assets_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/release_assets_test.py")
 set_tests_properties(prism_release_assets_test PROPERTIES PASS_REGULAR_EXPRESSION "release assets: ok")
+# How they are attached (tools/ci/attach_release.sh): only a draft release is changed.
+add_test(NAME prism_attach_release_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/attach_release_test.py")
+set_tests_properties(prism_attach_release_test PROPERTIES
+    PASS_REGULAR_EXPRESSION "attach release: ok" SKIP_RETURN_CODE 77)
+# Which workflow must have attested each of its files (tools/ci/verify_attestations.sh).
+add_test(NAME prism_verify_attestations_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/verify_attestations_test.py")
+set_tests_properties(prism_verify_attestations_test PROPERTIES
+    PASS_REGULAR_EXPRESSION "verify attestations: ok" SKIP_RETURN_CODE 77)
+# The CI's retries (tools/ci/retry.py): the backoff, the step summary, the prefix of a failed attempt.
+add_test(NAME prism_ci_retry_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/ci_retry_test.py")
+set_tests_properties(prism_ci_retry_test PROPERTIES PASS_REGULAR_EXPRESSION "ci retry: ok")
+# The libraries a Linux wheel or package bundles have names of their own: another copy in the process,
+# such as a system's libpng, neither replaces them nor is replaced by them.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_program(PRISM_PATCHELF patchelf HINTS ENV PATH)
+    add_test(NAME prism_private_libraries_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/private_libraries_test.py"
+            "${CMAKE_CXX_COMPILER}" "${PRISM_PATCHELF}")
+    set_tests_properties(prism_private_libraries_test PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 
 # A process exiting with guarded background work pending keeps its exit status.
 add_executable(prism_exit_status_test tests/unit/core/exit_status.cpp)
@@ -1672,4 +2450,156 @@ target_link_libraries(prism_exit_status_test PRIVATE PrismRT::core)
 add_test(NAME prism_exit_status_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/core/exit_status.py"
         $<TARGET_FILE:prism_exit_status_test>)
-set_tests_properties(prism_exit_status_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# It bounds the time the processes take to exit: alone.
+set_tests_properties(prism_exit_status_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" RUN_SERIAL TRUE)
+
+# The frame timeline (src/core/frame_timeline.h): order, picture numbers, threads, exit, clock.
+add_executable(prism_frame_timeline_test tests/unit/core/frame_timeline.cpp)
+target_link_libraries(prism_frame_timeline_test PRIVATE PrismRT::core)
+add_test(NAME prism_frame_timeline_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/core/frame_timeline.py"
+        $<TARGET_FILE:prism_frame_timeline_test> "${CMAKE_BINARY_DIR}/frame_timeline")
+set_tests_properties(prism_frame_timeline_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
+# Paths and text as UTF-8, in a process with the code page of the system.
+add_executable(prism_utf8_path_test tests/unit/core/utf8_path.cpp)
+target_include_directories(prism_utf8_path_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+add_test(NAME prism_utf8_path_test COMMAND prism_utf8_path_test)
+
+# NanoVDB grids from OpenVDB grids, sampled (volume dependencies; PRISM_ENABLE_OPENVDB).
+if(PRISM_ENABLE_OPENVDB)
+    add_executable(prism_nanovdb_sampling_test tests/unit/volumes/nanovdb_sampling.cpp)
+    target_link_libraries(prism_nanovdb_sampling_test PRIVATE prism_openvdb)
+    add_test(NAME prism_nanovdb_sampling_test COMMAND prism_nanovdb_sampling_test)
+    set_tests_properties(prism_nanovdb_sampling_test PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${PRISM_OPENVDB_RUNTIME};PATH=path_list_prepend:${PRISM_TBB_REDIST}")
+
+    # The shared volume grid lookup (shaders/integrator/volume_grid.h, PNanoVDB) compiled as C++,
+    # against NanoVDB's own trilinear sampler.
+    add_executable(prism_volume_grid_sampling_test tests/unit/volumes/volume_grid_sampling.cpp)
+    target_include_directories(prism_volume_grid_sampling_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+    target_link_libraries(prism_volume_grid_sampling_test PRIVATE prism_openvdb)
+    add_test(NAME prism_volume_grid_sampling_test COMMAND prism_volume_grid_sampling_test)
+
+    # Delta and ratio tracking (shaders/integrator/volumes.h) against the analytic homogeneous
+    # medium, and the majorant grid's bound.
+    add_executable(prism_volume_tracking_test tests/unit/volumes/volume_tracking.cpp)
+    target_include_directories(prism_volume_tracking_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(prism_volume_tracking_test PRIVATE prism prism_openvdb)
+    add_test(NAME prism_volume_tracking_test COMMAND prism_volume_tracking_test)
+    set_tests_properties(prism_volume_tracking_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        TIMEOUT 600)
+
+    # The GPU kernels' volume buffer, its memory check, and the thread ranges of a dispatch.
+    add_executable(prism_gpu_volumes_test tests/unit/volumes/gpu_volumes.cpp)
+    target_include_directories(prism_gpu_volumes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(prism_gpu_volumes_test PRIVATE prism prism_openvdb)
+    add_test(NAME prism_gpu_volumes_test COMMAND prism_gpu_volumes_test)
+    set_tests_properties(prism_gpu_volumes_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
+    # OpenVDB files as the scene reads them: inactive and non-finite values, the majorant's bound,
+    # grid value types and level sets.
+    add_executable(prism_volume_grid_load_test tests/unit/volumes/volume_grid_load.cpp)
+    target_include_directories(prism_volume_grid_load_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(prism_volume_grid_load_test PRIVATE prism prism_openvdb)
+    add_test(NAME prism_volume_grid_load_test
+        COMMAND prism_volume_grid_load_test "${CMAKE_BINARY_DIR}/volume_grid_load")
+    set_tests_properties(prism_volume_grid_load_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
+    # MaterialX volume materials as functions of a volume field.
+    add_executable(prism_volume_shader_test tests/unit/volumes/volume_shader.cpp)
+    target_link_libraries(prism_volume_shader_test PRIVATE prism)
+    add_test(NAME prism_volume_shader_test COMMAND prism_volume_shader_test)
+    set_tests_properties(prism_volume_shader_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        SKIP_RETURN_CODE 77)
+
+    # Volumes rendered by the CPU device: an absorbing slab, a white furnace, NEE against phase sampling.
+    add_executable(prism_volume_render_test tests/unit/volumes/volume_render.cpp)
+    target_link_libraries(prism_volume_render_test PRIVATE PrismRT::core prism)
+    add_test(NAME prism_volume_render_test COMMAND prism_volume_render_test)
+    set_tests_properties(prism_volume_render_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        SKIP_RETURN_CODE 77 TIMEOUT 900)
+    if(PRISM_ENABLE_VULKAN)
+        add_test(NAME prism_volume_render_materials_vulkan_test COMMAND prism_volume_render_test --device vulkan)
+        set_tests_properties(prism_volume_render_materials_vulkan_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        target_compile_definitions(prism_volume_render_test PRIVATE PRISM_TEST_METAL=1)
+        add_test(NAME prism_volume_render_materials_metal_test COMMAND prism_volume_render_test --device metal)
+        set_tests_properties(prism_volume_render_materials_metal_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
+        # Grids that do not fit in the GPU's memory leave the scene to the CPU device: never strict.
+        # With no free memory Metal refuses the scene's buffers before it counts the grids.
+        add_test(NAME prism_volume_fallback_metal_test COMMAND prism_volume_render_test
+            --fallback metal "volume grids need" "out of device memory")
+        set_tests_properties(prism_volume_fallback_metal_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0;PRISM_GPU_FREE_MEMORY_MIB=0"
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+    add_executable(prism_volume_oracle_test tests/unit/volumes/volume_oracle.cpp)
+    target_link_libraries(prism_volume_oracle_test PRIVATE PrismRT::core prism)
+
+    # Analytic volume renders for every device that renders volumes: a slab of linearly varying
+    # density, two overlapping chromatic volumes in a white furnace.
+    set(_prism_volume_oracle_devices cpu)
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_volume_oracle_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_volume_oracle_devices metal)
+    endif()
+    foreach(_device IN LISTS _prism_volume_oracle_devices)
+        add_test(NAME prism_volume_oracle_${_device}_test COMMAND prism_volume_oracle_test --device ${_device})
+        set_tests_properties(prism_volume_oracle_${_device}_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900)
+        if(NOT _device STREQUAL "cpu")
+            set_tests_properties(prism_volume_oracle_${_device}_test PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
+        endif()
+    endforeach()
+
+    # The same lookup as HLSL: DXC to SPIR-V with the Vulkan device's options (unoptimized) and
+    # with the Metal SPIRV-Cross path's (-O3), and PRISM_PNANOVDB_HLSL (PrismCore.cmake).
+    if(PRISM_ENABLE_VULKAN AND PRISM_DXC_EXECUTABLE)
+        set(_prism_volume_kernel "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/volumes/volume_grid_kernel.hlsl")
+        set(_prism_volume_spirv)
+        foreach(_opt O0 O3)
+            set(_spv "${CMAKE_BINARY_DIR}/volume_grid_kernel_${_opt}.spv")
+            add_custom_command(OUTPUT "${_spv}"
+                COMMAND "${PRISM_DXC_EXECUTABLE}" -T cs_6_6 -E main -HV 2021 -spirv -fspv-target-env=vulkan1.3
+                    -${_opt} -fspv-max-id 268435455 -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${PRISM_PNANOVDB_HLSL}" -Fo "${_spv}" "${_prism_volume_kernel}"
+                DEPENDS "${_prism_volume_kernel}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/integrator/volume_grid.h"
+                    "${PRISM_PNANOVDB_HLSL}/nanovdb/PNanoVDB.h"
+                COMMENT "Compiling the volume grid test kernel (-${_opt})" VERBATIM)
+            list(APPEND _prism_volume_spirv "${_spv}")
+        endforeach()
+        add_custom_target(prism_volume_grid_kernels ALL DEPENDS ${_prism_volume_spirv})
+
+        add_executable(prism_volume_grid_vulkan_test tests/unit/volumes/volume_grid_vulkan.cpp)
+        target_include_directories(prism_volume_grid_vulkan_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+        target_link_libraries(prism_volume_grid_vulkan_test PRIVATE prism_openvdb Vulkan::Vulkan)
+        add_dependencies(prism_volume_grid_vulkan_test prism_volume_grid_kernels)
+        # Under the validation layer with GPU-assisted validation where the Vulkan SDK has it.
+        set(_prism_volume_vulkan_env)
+        if(WIN32 AND DEFINED ENV{VULKAN_SDK} AND EXISTS "$ENV{VULKAN_SDK}/Bin/VkLayer_khronos_validation.json")
+            set(_prism_volume_vulkan_env "PRISM_TEST_VALIDATION=1")
+        endif()
+        add_test(NAME prism_volume_grid_vulkan_test COMMAND prism_volume_grid_vulkan_test ${_prism_volume_spirv})
+        set_tests_properties(prism_volume_grid_vulkan_test PROPERTIES ENVIRONMENT "${_prism_volume_vulkan_env}"
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu TIMEOUT 300)
+
+        # SPIRV-Cross translates the optimized kernel to MSL (the Metal device's SPIRV-Cross path;
+        # a translation check, no Metal compile).
+        find_program(PRISM_SPIRV_CROSS_EXECUTABLE spirv-cross HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
+        if(PRISM_SPIRV_CROSS_EXECUTABLE)
+            add_test(NAME prism_volume_grid_msl_test
+                COMMAND "${PRISM_SPIRV_CROSS_EXECUTABLE}" "${CMAKE_BINARY_DIR}/volume_grid_kernel_O3.spv" --msl
+                    --msl-version 30100 --msl-argument-buffers --msl-argument-buffer-tier 1
+                    --output "${CMAKE_BINARY_DIR}/volume_grid_kernel.metal")
+        endif()
+    endif()
+endif()

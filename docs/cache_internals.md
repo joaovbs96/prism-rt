@@ -39,6 +39,8 @@ How PrismRT stores, locks and removes cache files. For use, see [Caches](caches.
 
 A budget counts only the files that no live session lists. Trims never remove unknown files.
 
+In `materials/`, a texture whose alpha is the opacity of its material has a second name, `<digest>.cutout.<extension>`. It is a hard link where the file system has them, so its size counts once. Trims keep or remove both names together.
+
 ## Stores
 
 A store is one `v2` folder. By default there are two, in the [platform folder](caches.md#location): `cache/v2` (the cache root) and `v2` (the shader root, the platform folder itself). With an explicit cache directory, there is one.
@@ -78,7 +80,7 @@ D <driver tag>            this session uses the pipeline caches of this driver
 
 A device notes its driver tag when it is created; the tag is written with the first entry the process lists in that store.
 
-Code must list an entry with `cache::Use` before it opens or writes it. Temporary files are named `<name>.<session id>.<n>.tmp`.
+Code must list an entry with `cache::Use` before it opens or writes it. `cache::TemporaryPath` names a temporary file `<name>.<session id>.<n>.tmp`: it stays while its session runs. Some writers use `<name>.<process id>.<n>.tmp`, which stays while that process runs. A trim takes a number in that place for a process id, so no other number may stand there. Other `.tmp` files stay for a day. Files in use under any other name, such as the source and the output of a shader compile, are listed like entries.
 
 ## Usage index
 
@@ -138,7 +140,7 @@ Every writer calls `cache::BeginListedWrite`, which returns `Persistent`, `Sessi
 
 ## GPU texture copies
 
-A `<key>.gpu` file holds the mip chain of a texture at the precision of its source, ready for upload (`src/texture/gpu_file.h`).
+A `<key>.gpu` file holds the mip chain of a texture at the precision of its source, ready for upload (`src/texture/gpu_file.h`). sRGB colour maps with 8 bits per channel keep their codes, which the GPU decodes before it filters.
 
 - The payload is compressed with zstd in frames of 256 KiB, so a range of mip levels can be read alone.
 - A damaged file or an old version is written again.
@@ -156,6 +158,8 @@ When it fails:
 
 A new cache key needs a marked region and a line in `CONSTANTS` in that script. Caches of generated code also include the identity of the MDL SDK library in their keys.
 
+`python tools/check_cache_upgrade.py` renders small scenes with an earlier release and a new build that share a cache folder, in both orders, and compares them with renders on new folders. Run it before a release, with the package of the last one.
+
 ## Tests
 
 | Test | Covers |
@@ -165,6 +169,7 @@ A new cache key needs a marked region and a line in `CONSTANTS` in that script. 
 | `prism_cache_format_test` | Format versions |
 | `prism_cache_location_test` | Folders |
 | `prism_cache_disk_guard_test` | Floor and cap |
+| `prism_cache_compile_eviction_test` | Trims for the floor during a shader compile, from the same and another process |
 | `prism_cache_cli_test` | CLI options, identical images with the cache on and off |
 | `prism_cache_first_use_test` | Nothing before the first use; concurrent first uses open one manifest |
 | `prism_cache_lazy_init_test` | Import, plugin load, `--version`, `--help`, `--list-devices` and a renderer leave the default folder untouched; the first render removes the older layout |

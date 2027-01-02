@@ -136,6 +136,7 @@ PARITY = [
     ("subdivision_level.usda", None, 4),
     ("render_settings_binding.usda", "/Render/AllPurpose", None),
     ("dome_camera_visibility.usda", None, None),
+    ("transparent_background.usda", None, None),
     ("color_rendering_space.usda", None, 8),
 ]
 

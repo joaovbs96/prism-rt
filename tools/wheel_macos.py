@@ -13,9 +13,9 @@ writer). The layout follows the Windows wheel:
 - ``prismrt/mdl/lib/``: the MDL SDK (libmdl_sdk.so, nv_openimageio.so), in
   the MDL_SDK_ROOT layout the renderer searches;
 - ``prismrt/usd/``: the USD build prism_usd links (lib, lib/usd plug-in
-  resources, plugin/usd), without the libraries build_wheel.USD_UNUSED lists
-  unless something bundled imports them; plugin/usd also holds the pbrt-v4
-  and Mitsuba 3 scene plugins (build_wheel.SCENE_PLUGINS);
+  resources, plugin/usd), without the libraries build_wheel.USD_UNUSED lists;
+  plugin/usd also holds the pbrt-v4 and Mitsuba 3 plugins, and the glTF and OBJ
+  ones where tools/deps.json ships them (build_wheel.SCENE_PLUGINS);
 - ``prismrt/materialx/libraries``, ``prismrt/resources``, ``prismrt/licenses``.
 
 Every bundled Mach-O file is rewritten as delocate does: its install name
@@ -46,7 +46,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 SYSTEM = ("/usr/lib/", "/System/")
@@ -55,6 +54,9 @@ MDL_LIBRARIES = ("libmdl_sdk.so", "nv_openimageio.so")
 OIDN_LIBRARY = re.compile(r"^libOpenImageDenoise.*\.dylib$")
 DXC_LIBRARY = "libdxcompiler.dylib"
 CONVERTER = "libmetalirconverter.dylib"
+# Of build_wheel.USD_UNUSED, the libraries USD's core needs on macOS (sdf and
+# the Python bindings library link them as shared libraries).
+USD_NEEDED_HERE = {"usd_boost", "usd_pegtl"}
 
 
 def run(*command: str) -> str:
@@ -68,6 +70,16 @@ def is_macho(path: Path) -> bool:
     except OSError:
         return False
     return magic in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca")
+
+
+def is_program(path: Path) -> bool:
+    """Whether the file is a main executable (MH_EXECUTE), for which @executable_path is its own folder."""
+    try:
+        with open(path, "rb") as f:
+            header = f.read(16)
+    except OSError:
+        return False
+    return len(header) == 16 and header[:4] == b"\xcf\xfa\xed\xfe" and int.from_bytes(header[12:16], "little") == 2
 
 
 class LoadCommands:
@@ -267,7 +279,7 @@ def check(root: Path, target: tuple[int, ...] | None = None) -> list[str]:
                             f"newer than the deployment target {'.'.join(map(str, target))}")
         rpaths = []
         for rpath in commands.rpaths:
-            if not rpath.startswith("@loader_path"):
+            if not rpath.startswith(("@loader_path", "@executable_path") if is_program(path) else "@loader_path"):
                 problems.append(f"{name}: rpath {rpath}")
                 continue
             directory = Path(expand(rpath, path, None)).resolve()
@@ -302,7 +314,7 @@ def packaged_config(usd: bool, usd_version, split: bool, version: str, build_whe
         "PXR_MTLX_STDLIB_SEARCH_PATHS": core + "materialx/libraries",
         "PRISM_MATERIALX_MDL": core + "materialx/libraries/mdl",
         "MDL_SDK_ROOT": mdl + "mdl",
-        "PRISM_DXC": core + "bin/dxc",
+        "PRISM_DXC_DEFAULT": core + "bin/dxc",
     }
     companions = {}
     if split:
@@ -406,28 +418,33 @@ def main(args, build_wheel) -> int:
     dxc = dxc.resolve() if dxc.is_file() else None
     if dxc:
         walker.walk(dxc, executable=True)
+    unused = {name.lower() for name in build_wheel.USD_UNUSED} - {name.lower() for name in USD_NEEDED_HERE}
     if with_usd:
         # USD loads plug-in libraries (file formats, schemas) by name; of
         # plugin/usd only build_wheel.USD_PLUGINS.
-        unused = {name.lower() for name in build_wheel.USD_UNUSED}
         for library in sorted(usd_lib.glob("libusd_*.dylib")):
             if library.stem[len("lib"):].lower() not in unused and not library.is_symlink():
                 walker.walk(library)
         for name in build_wheel.USD_PLUGINS:
             if (plugins / f"{name}.dylib").is_file():
                 walker.walk(plugins / f"{name}.dylib")
-    # The pbrt-v4 and Mitsuba 3 scene plugins: installed without rpaths, they
-    # resolve against the USD libraries walked above.
+    # The scene plugins: without an rpath to USD, they resolve against the USD
+    # libraries walked above.
     scene = build_wheel.scene_plugins(cache, ".dylib") if with_usd else []
-    scene_dirs = {(prefix / "plugin/usd").resolve() for _, prefix in scene}
-    for name, prefix in scene:
-        walker.walk(prefix / "plugin/usd" / f"{name}.dylib")
+    scene_dirs = {library.parent for _, library in scene}
+    walker.search += [str(folder) for folder in build_wheel.scene_plugin_library_folders(scene)]
+    for _, library in scene:
+        walker.walk(library)
     linked = [path for path in walker.found if path.name == CONVERTER]
     if linked:
         raise SystemExit(f"{CONVERTER} is linked (by {walker.found[linked[0]]}): it must not be redistributed")
     if walker.missing:
         details = ", ".join(f"{name} (loaded by {loader})" for name, loader in sorted(walker.missing.items()))
         raise SystemExit(f"unresolved dependencies: {details}")
+    reached = sorted(f"{real.name} (loaded by {walker.found[real]})" for real in walker.found
+                     if real.parent == usd_lib and real.stem[len("lib"):].lower() in unused)
+    if reached:
+        raise SystemExit("libraries left out as unused are needed: " + ", ".join(reached))
 
     # 3. Placement (relative to prismrt/): the extensions in the package,
     #    the MDL SDK in mdl/lib, USD's libraries in usd/lib and its plug-ins
@@ -436,16 +453,13 @@ def main(args, build_wheel) -> int:
     for real in walker.found:
         if real.suffix == ".so" and real.name.startswith("_prism"):
             relative = Path(real.name)
-        elif real.parent == mdl_lib:
-            relative = Path("mdl/lib") / real.name
         elif real.parent == plugins or real.parent in scene_dirs:
             relative = Path("usd/plugin/usd") / real.name
-        elif real.parent == usd_lib:
-            relative = Path("usd/lib") / install_name(walker, real)
         elif real == dxc:
             relative = Path("bin/dxc")
         else:
-            relative = Path("bin") / install_name(walker, real)
+            folder = build_wheel.library_folder(real, mdl_lib, usd_lib, MDL_LIBRARIES)
+            relative = Path(folder) / (real.name if folder == "mdl/lib" else install_name(walker, real))
         clash = next((other for other, r in placed.items() if r == relative), None)
         if clash:
             raise SystemExit(f"two libraries placed as {relative}: {clash} and {real}")
@@ -459,6 +473,7 @@ def main(args, build_wheel) -> int:
     if with_usd:
         build_wheel.copy_tree(usd_lib / "usd", package / "usd/lib/usd",
                               skip_dirs=build_wheel.USD_UNUSED_RESOURCES)
+        build_wheel.copy_default_dome_texture(usd_lib, package, build)
         if (plugins / "plugInfo.json").is_file():
             build_wheel.copy(plugins / "plugInfo.json", package / "usd/plugin/usd/plugInfo.json")
         for name in build_wheel.USD_PLUGINS:
@@ -474,23 +489,9 @@ def main(args, build_wheel) -> int:
     (package / "_build_config.py").write_text(
         packaged_config(with_usd, config.get("USD_VERSION", ()), args.split, version, build_wheel), encoding="utf-8")
 
-    # 7. Licences: the shared list, with the oneTBB and Embree installs the
-    #    CMake cache names (the runtime manifest names them on Windows only).
+    # 7. Licences.
     prefix = Path(cache.get("CMAKE_PREFIX_PATH", "").split(";")[0] or ".")
-    absent = build_wheel.licenses(stage, runtime, cache, prefix / "bin", with_usd)
-    for component, directory, names in (
-            ("oneTBB", cache.get("TBB_DIR"), ("LICENSE.txt", "share/doc/TBB/LICENSE.txt")),
-            ("Embree", cache.get("embree_DIR"), ("doc/LICENSE.txt", "LICENSE.txt",
-                                                 "share/doc/embree4/LICENSE.txt"))):
-        if component not in absent or not directory:
-            continue
-        root = Path(directory)
-        while root != root.parent and not (root / "lib").is_dir():
-            root = root.parent
-        found = next((root / name for name in names if (root / name).is_file()), None)
-        if found:
-            build_wheel.copy(found, package / "licenses" / f"{component}-{found.name}")
-            absent.remove(component)
+    build_wheel.licenses(stage, runtime, cache, prefix, with_usd).check()
 
     # 8. The final layout (one site-packages tree), the Mach-O files copied
     #    into it and relinked, checked, and the wheel(s).
@@ -560,7 +561,4 @@ def main(args, build_wheel) -> int:
         print(f"wheel: {wheel}")
         print(f"size: {size / 2**20:.1f} MiB (unpacked {unpacked / 2**20:.1f} MiB)")
     print("libraries: " + ", ".join(sorted(r.as_posix() for r in placed.values())))
-    if absent:
-        print("licences not found: " + ", ".join(absent), file=sys.stderr)
-        return 1
     return 0

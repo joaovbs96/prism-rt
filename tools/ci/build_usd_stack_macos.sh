@@ -109,9 +109,20 @@ echo "OpenUSD $usd_tag -> $usd_prefix (no source patches)"
 echo "oneTBB $tbb_root, Python $found_python $python, OpenColorIO $found_ocio $ocio_root"
 
 clone() { # url tag dest
-    rm -rf "$3"
-    # core.autocrlf=false: the checkout matches the repository byte for byte.
-    git clone --quiet --depth 1 --config core.autocrlf=false --branch "$2" "$1" "$3"
+    local attempt
+    # An unchanged checkout of the tag stays, with its build tree: a repeated run continues there.
+    if [ -d "$3/.git" ] && grep -qxF "$2" <<<"$(git -C "$3" tag --points-at HEAD)" &&
+        [ -z "$(git -C "$3" status --porcelain --untracked-files=no)" ]; then
+        echo "reusing $3 at $2"
+        return 0
+    fi
+    for attempt in 1 2 3 4; do # the network fails now and then
+        rm -rf "$3"
+        # core.autocrlf=false: the checkout matches the repository byte for byte.
+        git clone --quiet --depth 1 --config core.autocrlf=false --branch "$2" "$1" "$3" && return 0
+        [ "$attempt" = 4 ] || sleep $((attempt * 10))
+    done
+    fail "git clone of $1 failed"
 }
 
 # usdview is only built when its Python modules import; pyside6-uic generates
@@ -146,50 +157,16 @@ if [ "$usd_only" = 0 ]; then
     cmake --build "$mtlx_src/build" --target install "${parallel[@]}"
 fi
 
-# OpenColorIO as hdx links it. The image libraries' OpenColorIO is shared; a
-# static one from another prefix needs more: OpenUSD's FindOpenColorIO module
-# links only libOpenColorIO.a, not the static libraries OpenColorIO itself
-# needs (yaml-cpp, pystring, expat, minizip-ng, Imath, zlib...): built with undefined dynamic lookup for
-# Python, libusd_hdx then loads with those symbols unresolved and aborts at
-# run time. The full link closure comes from OpenColorIO's own CMake package,
-# resolved by a probe project. Each static archive is loaded hidden
-# (-load_hidden): hdx keeps a private copy instead of exporting OpenColorIO's
-# symbols, which other libraries in the process (a static OpenColorIO
-# PrismRT links) would otherwise bind to.
-ocio_libraries=""
-if [ "$no_python" = 1 ]; then
-    : # no hdx: OpenUSD needs no OpenColorIO
-elif ls "$ocio_root"/lib/libOpenColorIO*.dylib >/dev/null 2>&1; then
-    ocio_libraries=$(ls "$ocio_root"/lib/libOpenColorIO.dylib)
-else
-    probe="$source_dir/ocio_link_probe"
-    rm -rf "$probe"; mkdir -p "$probe"
-    cat > "$probe/CMakeLists.txt" <<'EOF'
-cmake_minimum_required(VERSION 3.24)
-project(ocio_link_probe C CXX)
-find_package(OpenColorIO REQUIRED CONFIG)
-file(WRITE "${CMAKE_BINARY_DIR}/probe.cpp" "int ocio_link_probe() { return 0; }\n")
-add_library(probe SHARED "${CMAKE_BINARY_DIR}/probe.cpp")
-target_link_libraries(probe PRIVATE OpenColorIO::OpenColorIO)
-EOF
-    cmake -S "$probe" -B "$probe/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_PREFIX_PATH="$ocio_root" >/dev/null
-    link=$(sed -n '/^build [^:]*libprobe\.dylib:/,/^$/s/^[[:space:]]*LINK_LIBRARIES = //p' "$probe/build/build.ninja")
-    [ -n "$link" ] || fail "could not read OpenColorIO's link closure from $probe/build/build.ninja"
-    for item in $link; do
-        case "$item" in
-            *.a) ocio_libraries="$ocio_libraries${ocio_libraries:+;}-Wl,-load_hidden,$item" ;;
-            -framework) framework=1 ;;
-            *) if [ "${framework:-0}" = 1 ]; then
-                   ocio_libraries="$ocio_libraries${ocio_libraries:+;}-Wl,-framework,$item"; framework=0
-               else
-                   ocio_libraries="$ocio_libraries${ocio_libraries:+;}$item"
-               fi ;;
-        esac
-    done
-    case "$ocio_libraries" in *libOpenColorIO.a*) ;; *) fail "OpenColorIO's link closure has no libOpenColorIO.a: $link" ;; esac
+# OpenColorIO for hdx (the openColorIO colour correction of usdview and
+# usdrecord): OpenUSD finds it as a CMake package (OpenColorIO_DIR) and links
+# OpenColorIO::OpenColorIO. Only a shared OpenColorIO, as the image libraries
+# build it: a static one would be linked into hdx with its symbols exported,
+# and other libraries in the process (a static OpenColorIO PrismRT links)
+# would bind to them.
+if [ "$no_python" != 1 ]; then
+    ls "$ocio_root"/lib/libOpenColorIO*.dylib >/dev/null 2>&1 ||
+        fail "no shared OpenColorIO in $ocio_root/lib (hdx links the image libraries' shared OpenColorIO)"
 fi
-[ "$no_python" = 1 ] || echo "OpenColorIO for hdx: $ocio_libraries"
 
 # OpenUSD: Python modules in lib/python (prism_env.sh, the package and the
 # tests expect that layout); undefined dynamic lookup so the modules load in
@@ -206,7 +183,7 @@ else
         -DPXR_PY_UNDEFINED_DYNAMIC_LOOKUP=ON -DPXR_PYTHON_SHEBANG="$python" -DPYSIDEUICBINARY="$uic"
         -DPXR_PYTHON_INSTALL_DIR=lib/python
         -DPXR_ENABLE_PYTHON_SUPPORT=ON -DPXR_BUILD_USDVIEW=ON -DPXR_BUILD_USD_TOOLS=ON -DPXR_BUILD_GPU_SUPPORT=ON
-        -DPXR_BUILD_OPENCOLORIO_PLUGIN=ON -DOCIO_LOCATION="$ocio_root" "-DOCIO_LIBRARY=$ocio_libraries")
+        -DPXR_BUILD_OPENCOLORIO_PLUGIN=ON -DOpenColorIO_DIR="$ocio_root/lib/cmake/OpenColorIO")
 fi
 usd_src="$source_dir/OpenUSD"
 clone https://github.com/PixarAnimationStudios/OpenUSD "$usd_tag" "$usd_src"
@@ -220,6 +197,9 @@ cmake -S "$usd_src" -B "$usd_src/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DPXR_BUILD_DOCUMENTATION=OFF -DPXR_BUILD_HTML_DOCUMENTATION=OFF \
     -DPXR_BUILD_IMAGING=ON -DPXR_BUILD_USD_IMAGING=ON -DPXR_ENABLE_MATERIALX_SUPPORT=ON \
     "${usd_options[@]}"
+# usdzip includes a header that usdUtilsValidators copies into the build tree, without
+# depending on it: that target first.
+cmake --build "$usd_src/build" --target usdUtilsValidators "${parallel[@]}"
 cmake --build "$usd_src/build" --target install "${parallel[@]}"
 
 [ ! -d "$usd_prefix/include/tbb" ] || fail "the OpenUSD install has legacy TBB headers: built against the wrong TBB"
@@ -237,20 +217,15 @@ if [ "$no_python" = 1 ]; then
         fi
     done
 else
-    # Checks: hdx has OpenColorIO, resolves its dependencies inside itself and
-    # exports none of OpenColorIO's symbols; usdview built.
+    # Checks: hdx links the shared OpenColorIO and exports none of its
+    # symbols; usdview built.
     hdx="$usd_prefix/lib/libusd_hdx.dylib"
-    # (Symbol tables read once: grep -q in a pipe would fail it under pipefail.)
-    hdx_defined=$(nm -gU "$hdx"); hdx_undefined=$(nm -u "$hdx")
-    grep -q 'OpenColorIO_v' <<<"$(nm "$hdx" 2>/dev/null)" ||
-        fail "libusd_hdx contains no OpenColorIO: OpenUSD was built without it"
-    if [ -z "${ocio_libraries##*load_hidden*}" ]; then
-        if grep -q -E ' __ZN[KS]?[0-9]+OpenColorIO_v' <<<"$hdx_defined"; then
-            fail "libusd_hdx exports OpenColorIO's symbols"
-        fi
-        if grep -q -E 'OpenColorIO_v|YAML|pystring' <<<"$hdx_undefined"; then
-            fail "libusd_hdx leaves OpenColorIO or its dependencies unresolved"
-        fi
+    # (Read once: grep -q in a pipe would fail it under pipefail.)
+    hdx_links=$(otool -L "$hdx"); hdx_defined=$(nm -gU "$hdx")
+    grep -q 'libOpenColorIO' <<<"$hdx_links" ||
+        fail "libusd_hdx does not link OpenColorIO: OpenUSD was built without it"
+    if grep -q -E ' __ZN[KS]?[0-9]+OpenColorIO_v' <<<"$hdx_defined"; then
+        fail "libusd_hdx exports OpenColorIO's symbols"
     fi
     [ -d "$usd_prefix/lib/python/pxr/Usdviewq" ] || fail "usdview was not built (PySide6 or PyOpenGL missing?)"
     # The package script needs usdview's entry point as a module.

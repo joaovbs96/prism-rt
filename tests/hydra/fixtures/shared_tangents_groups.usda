@@ -6,10 +6,9 @@
 )
 
 # prism:geometry:sharedTangents auto (docs/hydra.md): Plain and Mapped are the same
-# geometry (so the unmerged conversion shares one prototype between them),
-# bound to a material free of the tangent frame and to one with a normal map;
-# Other is distinct geometry with the free material. auto must merge only
-# Other, and never hold more vertices, triangles or meshes than off.
+# geometry (so they share one prototype), bound to a material free of the tangent
+# frame and to one with a normal map; Other is distinct geometry with the free
+# material. auto must merge them all, as on does.
 def Xform "World"
 {
     def Camera "Camera"

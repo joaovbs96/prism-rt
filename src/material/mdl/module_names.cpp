@@ -3,6 +3,7 @@
 
 #include "material_compiler.h"
 #include "material_compiler_internal.h"
+#include "core/utf8_path.h"
 
 #include <cstdint>
 #include <format>
@@ -41,8 +42,8 @@ std::string make_unique_module_name(const std::string& module_name,
         return module_name;
 
     std::error_code error;
-    std::filesystem::path canonical = std::filesystem::weakly_canonical(mtlx_path, error);
-    const std::string path_key = error ? mtlx_path : canonical.generic_string();
+    std::filesystem::path canonical = std::filesystem::weakly_canonical(prism::Utf8Path(mtlx_path), error);
+    const std::string path_key = error ? mtlx_path : prism::Utf8Generic(canonical);
 
     const std::string simple_name = module_name.substr(module_name.rfind("::") + 2);
     return module_name + "_" + fnv1a_hex(path_key + "\n" + simple_name + "\n" + mdl_source);

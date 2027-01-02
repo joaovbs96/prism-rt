@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    subLayers = [
+        @./filtered_glossy_dome.usda@
+    ]
+)
+
+# filtered_glossy_dome.usda's sphere made diffuse only: the filtered
+# preview's diffuse light from the constant dome against the path-traced render
+# of the same frame.
+over "World"
+{
+    over "Metal"
+    {
+        over "Surface"
+        {
+            float inputs:metallic = 0
+            int inputs:useSpecularWorkflow = 1
+            color3f inputs:specularColor = (0, 0, 0)
+            float inputs:roughness = 1
+        }
+    }
+}

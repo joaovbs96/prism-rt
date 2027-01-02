@@ -12,13 +12,17 @@ Both USD loaders use one service (`src/usd/material_service/material_service.cpp
 ## Textures and primvars
 
 - USD's resolver finds the textures, also in USDZ packages and from [memory](in_memory_textures.md).
+- Outside the image, the wrap mode `black` of `UsdUVTexture` gives black with an alpha of 0, before `scale` and `bias`. The image itself ends sharply at its edges. Where the file is missing or is not an image, the texture is its `fallback` everywhere.
+- A `UsdUVTexture` without a wrap mode, or with `useMetadata`, takes the modes that its file names: the attributes `wrapS` and `wrapT` (`black`, `clamp`, `repeat` or `mirror`), or OpenImageIO's `wrapmodes`, as in `.tx` files. Without them, the mode is `black`. Raw pixels from [memory](in_memory_textures.md) cannot name modes. The files of a UDIM set are not asked: a set is black around its tiles.
+- A texture node of a MaterialX document keeps MaterialX's default: the image repeats.
 - A primvar reader whose `varname` is `st`, `st1` or `uv2` reads that coordinate set. Any other name reads the mesh primvar.
 
 ## Failures
 
 | Material | Result |
 | --- | --- |
-| Missing, or with an unsupported network | The geometry uses `displayColor` and `displayOpacity` |
+| Missing, without a surface output for PrismRT or with one connected to nothing, or with an unsupported network, such as a shader without an `info:id` on `outputs:surface` | The geometry uses `displayColor` and `displayOpacity` |
+| Its surface output leads to a prim without a shader, or to a shader whose `info:id` is unknown or, on `outputs:mtlx:surface`, missing | Magenta, with a warning that names the material and the shader |
 | Fails to convert or compile | Magenta, with a warning that names the material |
 
 ## Caching

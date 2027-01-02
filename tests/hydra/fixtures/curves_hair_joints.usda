@@ -1,0 +1,88 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# Two absorbing fibres under a uniform dome, their segments 800 radii long, each before its own
+# camera: at a joint of two segments and at the middle of one. Rays that go on inside a fibre
+# leave it without another hit, so both cameras render the same image.
+def Xform "World"
+{
+    def Camera "Joint"
+    {
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 36
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (-20, 0, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Camera "Middle"
+    {
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 36
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (20, 0, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 1
+    }
+
+    def BasisCurves "JointFibre" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token type = "cubic"
+        uniform token basis = "bspline"
+        uniform token wrap = "pinned"
+        int[] curveVertexCounts = [5]
+        point3f[] points = [(-20, -800, 0), (-20, -400, 0), (-20, 0, 0), (-20, 400, 0), (-20, 800, 0)]
+        float[] widths = [1] (interpolation = "constant")
+        rel material:binding = </World/Looks/Tinted>
+    }
+
+    def BasisCurves "MiddleFibre" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token type = "cubic"
+        uniform token basis = "bspline"
+        uniform token wrap = "pinned"
+        int[] curveVertexCounts = [4]
+        point3f[] points = [(20, -600, 0), (20, -200, 0), (20, 200, 0), (20, 600, 0)]
+        float[] widths = [1] (interpolation = "constant")
+        rel material:binding = </World/Looks/Tinted>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Tinted"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Tinted/Surface.outputs:out>
+
+            def Shader "Hair"
+            {
+                uniform token info:id = "ND_chiang_hair_bsdf"
+                float2 inputs:roughness_R = (0.3, 0.3)
+                float2 inputs:roughness_TT = (0.3, 0.3)
+                float2 inputs:roughness_TRT = (0.4, 0.4)
+                float3 inputs:absorption_coefficient = (0.2, 0.8, 2)
+                token outputs:out
+            }
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_surface"
+                token inputs:bsdf.connect = </World/Looks/Tinted/Hair.outputs:out>
+                token outputs:out
+            }
+        }
+    }
+}

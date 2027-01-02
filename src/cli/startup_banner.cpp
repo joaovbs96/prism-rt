@@ -2,6 +2,7 @@
 
 #include <prism/version.h>
 
+#include "core/utf8_path.h"
 #include "texture/ktx2_image.h"
 
 #include <algorithm>
@@ -15,7 +16,9 @@
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #endif
 
@@ -70,7 +73,7 @@ std::vector<std::string> WrapList(std::vector<std::string> const& items, size_t 
     return lines;
 }
 
-// Four-part versions print as three when the last part is zero ("3.1.14.0"), as the other libraries do.
+// Four-part versions print as three when the last part is zero ("3.1.20.0"), as the other libraries do.
 std::string ShortVersion(std::string version)
 {
     size_t dots = std::count(version.begin(), version.end(), '.');
@@ -184,7 +187,7 @@ std::string SdkWarningRows(MdlSdkDescription const& sdk, std::string const& buil
     if (!sdk.found) {
         out += FormatRow("Warning", {"MDL SDK not loaded (" + sdk.error + ")"});
     } else {
-        const std::string file = sdk.path.empty() ? "(unknown file)" : std::filesystem::path(sdk.path).filename().string();
+        const std::string file = sdk.path.empty() ? "(unknown file)" : Utf8(Utf8Path(sdk.path).filename());
         const size_t build = sdk.version.find(", build ");
         const std::string loaded = sdk.version.substr(0, build);
         if (!builtAgainst.empty() && !loaded.empty() && loaded != builtAgainst)

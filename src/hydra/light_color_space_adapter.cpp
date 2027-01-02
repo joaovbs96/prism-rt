@@ -4,7 +4,9 @@
 // not visible to it at all, so this adapter, which sees each prim with its
 // UsdPrim, reads them. It has no API schema name of its own because the
 // built-in LightAPI already has an adapter: it runs for every prim (a
-// "keyless" adapter) and answers for lights only.
+// "keyless" adapter) and answers for lights only. Being keyless, it loads in
+// every session that images a stage, whatever the renderer: it is built into
+// hdPrismImaging, which links only OpenUSD (src/hydra/CMakeLists.txt).
 
 #include "usd/light_color_space.h"
 

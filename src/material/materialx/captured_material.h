@@ -1,5 +1,6 @@
 #pragma once
 
+#include <pxr/base/gf/vec4f.h>
 #include <pxr/base/vt/value.h>
 #include <pxr/imaging/hd/materialNetworkInterface.h>
 #include <pxr/usd/ar/resolver.h>
@@ -8,6 +9,7 @@
 #include <pxr/usd/sdf/path.h>
 #include "texture/texture_service.h"
 #include "core/internal_export.h"
+#include "cutout_textures.h"
 #include "udim_resource.h"
 #include <MaterialXCore/Document.h>
 
@@ -18,6 +20,9 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
+#include <set>
+#include <string_view>
 #include <vector>
 #include <mutex>
 
@@ -184,6 +189,88 @@ inline CapturedMaterialGraph CaptureMaterialGraph(HdMaterialNetworkInterface& ne
     return result;
 }
 
+// What a texture parameter's value names; empty for other values.
+inline std::string CapturedFile(const VtValue& value) {
+    if (value.IsHolding<std::string>()) return value.UncheckedGet<std::string>();
+    if (!value.IsHolding<SdfAssetPath>()) return {};
+    const auto& asset = value.UncheckedGet<SdfAssetPath>();
+    return asset.GetResolvedPath().empty() ? asset.GetAssetPath() : asset.GetResolvedPath();
+}
+
+// A captured network, for CollectCutoutFiles.
+struct CapturedCutoutGraph {
+    using Node = const CapturedNode*;
+    const CapturedMaterialGraph& graph;
+
+    Node find(const TfToken& name) const {
+        for (const auto& node : graph.nodes) if (node.name == name) return &node;
+        return nullptr;
+    }
+    static const VtValue* value(Node node, const char* input) {
+        for (const auto& parameter : node->parameters)
+            if (parameter.name == input) return &parameter.data.value;
+        return nullptr;
+    }
+    // Of a definition's name: ND_extract_color4, ND_UsdUVTexture_23.
+    static std::string category(Node node) {
+        std::string_view type = node->type.GetString();
+        if (type.starts_with("ND_")) type.remove_prefix(3);
+        for (std::string_view name : {"image", "tiledimage", "hextiledimage", "gltf_image", "gltf_colorimage",
+                                      "UsdUVTexture", "extract", "separate4", "swizzle", "combine2", "combine3",
+                                      "combine4", "convert", "dot", "clamp", "smoothstep", "power", "multiply", "min",
+                                      "ifgreater", "ifgreatereq"})
+            if (type == name || (type.starts_with(name) && type[name.size()] == '_')) return std::string(name);
+        return {};
+    }
+    std::pair<Node, std::string> source(Node node, const char* input) const {
+        for (const auto& connection : node->connections)
+            if (connection.input == input && !connection.connections.empty())
+                return {find(connection.connections.front().upstreamNodeName),
+                        connection.connections.front().upstreamOutputName.GetString()};
+        return {};
+    }
+    bool has(Node node, const char* input) const { return source(node, input).first || value(node, input); }
+    // Of a colour with alpha, that alpha.
+    std::optional<float> number(Node node, const char* input) const {
+        const VtValue* found = source(node, input).first ? nullptr : value(node, input);
+        if (found && found->IsHolding<float>()) return found->UncheckedGet<float>();
+        if (found && found->IsHolding<int>()) return float(found->UncheckedGet<int>());
+        if (found && found->IsHolding<GfVec4f>()) return found->UncheckedGet<GfVec4f>()[3];
+        return std::nullopt;
+    }
+    static std::string text(Node node, const char* input) {
+        const VtValue* found = value(node, input);
+        if (found && found->IsHolding<TfToken>()) return found->UncheckedGet<TfToken>().GetString();
+        return found && found->IsHolding<std::string>() ? found->UncheckedGet<std::string>() : std::string();
+    }
+    static std::string file(Node node) {
+        const VtValue* found = value(node, "file");
+        return found ? CapturedFile(*found) : std::string();
+    }
+};
+
+// The files (CapturedFile) whose alpha is the network's cutout, as
+// MarkCutoutTextures finds them in its document.
+inline std::set<std::string> CutoutFiles(const CapturedMaterialGraph& graph) {
+    std::set<std::string> files;
+    const CapturedCutoutGraph network{graph};
+    for (const auto& terminal : graph.terminals)
+        CollectCutoutFiles(network, network.find(terminal.second.upstreamNodeName), &files);
+    return files;
+}
+
+// A member of a package (a .usdz file's, or an image that a file format plugin reads for its
+// file) has no file of its own: its path and the package's modification stamp identify it, as
+// PrepareMaterialResource keys it.
+inline bool CapturePackageDependency(const ArResolvedPath& path, const ArResolverContext& resolverContext,
+                                     CapturedFileDependency* dependency) {
+    const MaterialResourceReader reader = ArResourceReader(path, resolverContext);
+    if (reader.modification.empty()) return false;
+    dependency->path = Utf8Path(reader.path);
+    dependency->sourceIdentity = "modified:" + reader.modification;
+    return true;
+}
+
 inline bool CaptureFileDependencies(const CapturedMaterialGraph& graph,
                                     std::vector<CapturedFileDependency>* result,
                                     const std::string& resolverIdentity = {},
@@ -212,7 +299,7 @@ inline bool CaptureFileDependencies(const CapturedMaterialGraph& graph,
             for (const auto& tile : tiles) {
                 std::error_code error;
                 CapturedFileDependency dependency;
-                dependency.path = std::filesystem::path(tile.resolved.GetPathString());
+                dependency.path = Utf8Path(tile.resolved.GetPathString());
                 dependency.size = std::filesystem::file_size(dependency.path, error);
                 if (error) return false;
                 dependency.writeTime = std::filesystem::last_write_time(dependency.path, error);
@@ -231,7 +318,12 @@ inline bool CaptureFileDependencies(const CapturedMaterialGraph& graph,
         if (path.empty()) return false;
         std::error_code error;
         CapturedFileDependency dependency;
-        dependency.path = std::filesystem::path(path.GetPathString());
+        if (ArIsPackageRelativePath(path.GetPathString())) {
+            if (!CapturePackageDependency(path, resolver.GetCurrentContext(), &dependency)) return false;
+            result->push_back(std::move(dependency));
+            continue;
+        }
+        dependency.path = Utf8Path(path.GetPathString());
         dependency.size = std::filesystem::file_size(dependency.path, error);
         if (error) return false;
         dependency.writeTime = std::filesystem::last_write_time(dependency.path, error);

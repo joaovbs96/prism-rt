@@ -2,8 +2,13 @@
 # exits 0; a run prints the one-line header and the dependency line on stderr
 # (not stdout), and --no-banner leaves them out. Both name the MDL SDK library
 # the materials compile with, and a PRISM_MDL_SDK_ROOT naming another SDK than
-# the build's is a warning on stderr.
-# -DPRISMRT=<exe> -DVERSION=<x.y.zsuffix> -DOUTPUT=<dir> [-DMDL_SDK_DIR=<the build's MDL SDK>]
+# the build's is a warning on stderr. CITATION.cff names the same version.
+# -DPRISMRT=<exe> -DVERSION=<x.y.zsuffix> -DCITATION=<CITATION.cff> -DOUTPUT=<dir>
+# [-DMDL_SDK_DIR=<the build's MDL SDK>]
+file(STRINGS "${CITATION}" citation REGEX "^version: ")
+if(NOT citation STREQUAL "version: ${VERSION}")
+    message(FATAL_ERROR "CITATION.cff has \"${citation}\", not \"version: ${VERSION}\"")
+endif()
 file(MAKE_DIRECTORY "${OUTPUT}")
 # The configured SDK unless a case below sets another.
 unset(ENV{PRISM_MDL_SDK_ROOT})

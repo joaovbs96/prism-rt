@@ -6,7 +6,7 @@ PrismRT compiles the materials and shaders and prepares the textures. The result
 
 ## Why is a material magenta?
 
-The material did not load or compile. The log names it and gives the reason. `PRISM_MDL_VERBOSE=1` prints all MaterialX and MDL messages, in a source build or in your own Python (the package launchers clear it). `--strict` stops with an error instead.
+The material did not load or compile. The log names it and gives the reason. `PRISM_MDL_VERBOSE=1` prints all MaterialX and MDL messages. `--strict` stops with an error instead.
 
 <figure markdown="span">
   ![A magenta shaderball](../images/guides/preview_error.jpg){ loading=lazy width="240" }
@@ -18,7 +18,7 @@ The material did not load or compile. The log names it and gives the reason. `PR
 
 ## Why is my scene lit without lights?
 
-A scene with no lights, no dome light and no emissive geometry gets the [default dome](usd_support.md#default-dome). Use `--default-dome false`, or turn off **Lights > Enable Default Dome Light** in usdview.
+A scene with no lights, no dome light and no emissive geometry or volume gets the [default dome](usd_support.md#default-dome). Use `--default-dome false`, or turn off **Lights > Enable Default Dome Light** in usdview.
 
 <figure markdown="span">
   ![An orange chair lit by a soft grey environment](../images/guides/cli_light_default.jpg){ loading=lazy width="400" }
@@ -29,6 +29,10 @@ A scene with no lights, no dome light and no emissive geometry gets the [default
     <span data-k="Source">SheenChair, from the [Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/SheenChair)</span>
   </figcaption>
 </figure>
+
+## Should I use usdview or PrismRT Viewer?
+
+Both render with PrismRT's Hydra delegate. usdview is OpenUSD's own viewer: it shows the prims, properties and layers of a stage and plays its animation. It is in the PrismRT package. [PrismRT Viewer](../viewer.md) is a small window for one scene or material, with PrismRT's settings in a menu. It is a preview, and a download of its own.
 
 ## Which device renders my scene?
 
@@ -67,13 +71,13 @@ EXR files hold linear colour. PNG and JPEG files go through a display and view: 
 
 ## Can usdview open glTF and OBJ files?
 
-Not the usdview in the PrismRT packages: they include no OpenUSD file format plugin for glTF or OBJ. An OpenUSD build with a glTF or OBJ file format plugin opens them, and PrismRT's Hydra delegate (hdPrism) renders them. Otherwise use the command line, C++ or Python for [glTF](../gltf.md) and [OBJ](../obj.md).
+Only with [a file format plugin of your own](../gltf.md#loaders). PrismRT's Hydra delegate (hdPrism) then renders them. The command line, C++ and Python open [glTF](../gltf.md) and [OBJ](../obj.md) files without a plugin.
 
 ## Why does usdview look wrong with an ACES 2.0 view?
 
-OpenUSD 26.08 cannot display OpenColorIO views that use lookup textures: the viewport is black on Windows and Linux, and darker on macOS. This affects every renderer in usdview and usdrecord. The images that PrismRT writes are correct.
+OpenUSD 26.08 and 26.11.1 cannot display OpenColorIO views that use lookup textures: the viewport is black on Windows and Linux, and darker on macOS. This affects every renderer in usdview and usdrecord. The images that PrismRT writes are correct.
 
-- Use the `Un-tone-mapped` view, the default of the launchers and of PrismRT's written images.
+- Use the `Un-tone-mapped` view, the default of the launchers and of PrismRT's written images. With your own `OCIO` config, the launchers start on a view that OpenUSD can display.
 - Or use the `sRGB` colour correction mode.
 - Or render the final image with the command line.
 

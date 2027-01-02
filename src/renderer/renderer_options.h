@@ -48,6 +48,9 @@ struct DeviceResources : DeviceOptions {
     // finishes its destruction on a teardown thread (device_teardown.h)
     // holds it until then. Null: the device is destroyed where it is dropped.
     std::shared_ptr<const void> owner;
+    // Whether a Vulkan device may be a software one
+    // (device::TakesSoftwareVulkan, set by CreateDevice).
+    bool softwareVulkan = true;
 };
 
 } // namespace prism

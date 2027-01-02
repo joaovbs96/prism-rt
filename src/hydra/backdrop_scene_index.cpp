@@ -1,9 +1,13 @@
 #include "backdrop_scene_index.h"
 
 #include "hydra/bridge/snapshot.h"
+#include "hydra/scene_filters.h"
 #include "scene/backdrop_geometry.h"
+#include "scene/curve_conversion.h"
+#include "usd/gf_convert.h"
 #include "usd/light_color_space.h"
 
+#include <pxr/imaging/hd/basisCurvesSchema.h>
 #include <pxr/imaging/hd/instancedBySchema.h>
 #include <pxr/imaging/hd/light.h>
 #include <pxr/imaging/hd/lightSchema.h>
@@ -25,7 +29,9 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
+using prism::hydra::bridge::_CurvesDescOf;
 using prism::hydra::bridge::_InstancePlacements;
+using prism::hydra::bridge::_IsShadowCatcher;
 using prism::hydra::bridge::_PlacementEligible;
 using prism::hydra::bridge::_Primvar;
 using prism::hydra::bridge::_WorldTransform;
@@ -68,6 +74,21 @@ void ExtendCorners(prism::Bounds& bounds, prism::Bounds const& local, GfMatrix4d
         Extend(bounds, matrix.Transform(GfVec3d((k & 1) ? local.max[0] : local.min[0],
                                                 (k & 2) ? local.max[1] : local.min[1],
                                                 (k & 4) ? local.max[2] : local.min[2])));
+}
+
+// The curves' description, without points for curves that no front end renders
+// (the conversion warns about them).
+prism::CurvesDesc CurvesOf(SdfPath const& path, HdSceneIndexPrim const& prim)
+{
+    prism::CurvesDesc desc;
+    std::vector<std::string> warnings;
+    if (!_CurvesDescOf(prim, path, &desc, &warnings)) return {};
+    try {
+        prism::curves::Convert(desc, 1.0, true);
+    } catch (prism::Error const&) {
+        return {};
+    }
+    return desc;
 }
 
 HdContainerDataSourceHandle Xform(GfMatrix4d const& matrix)
@@ -174,6 +195,8 @@ TfRefPtr<PrismBackdropSceneIndex> PrismBackdropSceneIndex::New(HdSceneIndexBaseR
 PrismBackdropSceneIndex::PrismBackdropSceneIndex(HdSceneIndexBaseRefPtr const& input)
     : HdSingleInputFilteringSceneIndexBase(input), _state(std::make_shared<State>())
 {
+    // The delegate and the scene bridge find it by its tag (scene_filters.h).
+    AddTag(PrismSceneFilterTag(PrismSceneFilter::Backdrop));
 }
 
 SdfPath const& PrismBackdropSceneIndex::RootPath()
@@ -243,17 +266,23 @@ void PrismBackdropSceneIndex::_Measure(SdfPath const& root)
 {
     HdSceneIndexBaseRefPtr const& input = _GetInputSceneIndex();
     std::vector<SdfPath> pending{root};
+    prism::hydra::bridge::ShadowCatcherValues catchers;
     while (!pending.empty()) {
         const SdfPath path = pending.back();
         pending.pop_back();
         _bounds.erase(path);
         const HdSceneIndexPrim prim = input->GetPrim(path);
         const bool mesh = prim.primType == HdPrimTypeTokens->mesh;
-        if ((mesh || prim.primType == HdPrimTypeTokens->sphere) && prim.dataSource) {
-            // The prim's own box: its points, or the sphere's.
+        const bool curves = prim.primType == HdPrimTypeTokens->basisCurves;
+        if ((mesh || curves || prim.primType == HdPrimTypeTokens->sphere) && prim.dataSource) {
+            // The prim's own box: its points, or the sphere's. Curves have
+            // none: each placement takes all their control points.
             prism::Bounds local;
             VtVec3fArray points;
-            if (mesh) {
+            prism::CurvesDesc desc;
+            if (curves) {
+                desc = CurvesOf(path, prim);
+            } else if (mesh) {
                 const VtValue value = _Primvar(HdPrimvarsSchema::GetFromParent(prim.dataSource), HdTokens->points).value;
                 if (value.IsHolding<VtVec3fArray>()) points = value.UncheckedGet<VtVec3fArray>();
                 for (GfVec3f const& p : points) Extend(local, GfVec3d(p));
@@ -266,17 +295,26 @@ void PrismBackdropSceneIndex::_Measure(SdfPath const& root)
             }
             prism::Bounds world;
             if (!HdInstancedBySchema::GetFromParent(prim.dataSource)) {
-                if (_PlacementEligible(input, path, prim.dataSource, {}, {})) {
+                if (_PlacementEligible(input, path, prim.dataSource, {}, {}) &&
+                    !_IsShadowCatcher(input, path, {}, &catchers)) {
                     const GfMatrix4d matrix = _WorldTransform(input, path);
-                    if (mesh)
+                    if (curves)
+                        prism::backdrop::ExtendByCurves(world, desc, _defaultCurveWidth, prism::usd::ToMatrix4d(matrix));
+                    else if (mesh)
                         for (GfVec3f const& p : points) Extend(world, matrix.Transform(GfVec3d(p)));
                     else
                         ExtendCorners(world, local, matrix);
                 }
             } else {
-                for (auto const& placement : _InstancePlacements(input, path, prim.dataSource))
-                    if (_PlacementEligible(input, path, prim.dataSource, placement.chain, {}))
+                for (auto const& placement : _InstancePlacements(input, path, prim.dataSource)) {
+                    if (!_PlacementEligible(input, path, prim.dataSource, placement.chain, {}) ||
+                        _IsShadowCatcher(input, path, placement.chain, &catchers)) continue;
+                    if (curves)
+                        prism::backdrop::ExtendByCurves(world, desc, _defaultCurveWidth,
+                                                        prism::usd::ToMatrix4d(placement.transform));
+                    else
                         ExtendCorners(world, local, placement.transform);
+                }
             }
             if (!world.empty()) _bounds[path] = world;
         }
@@ -292,10 +330,12 @@ void PrismBackdropSceneIndex::_MeasureAll()
 }
 
 void PrismBackdropSceneIndex::SetBackdrop(prism::BackdropStyle style, prism::UpAxis upAxis, double azimuth,
-                                       prism::BackdropShape shape)
+                                       prism::BackdropShape shape, double defaultCurveWidth)
 {
     const std::shared_ptr<const State> before = _State();
-    if (style != prism::BackdropStyle::None && !_measured) _MeasureAll();
+    const bool widthChanged = _defaultCurveWidth != defaultCurveWidth;
+    _defaultCurveWidth = defaultCurveWidth;
+    if (style != prism::BackdropStyle::None && (!_measured || widthChanged)) _MeasureAll();
     if (style == prism::BackdropStyle::None) {
         _bounds.clear();
         _measured = false;
@@ -311,7 +351,9 @@ void PrismBackdropSceneIndex::SetBackdrop(prism::BackdropStyle style, prism::UpA
     } else if (!after->present && before->present) {
         _SendPrimsRemoved({{RootPath()}});
     } else if (after->present && (after->style != before->style || after->upAxis != before->upAxis ||
-                                   after->azimuth != before->azimuth || after->shape != before->shape)) {
+                                   after->azimuth != before->azimuth || after->shape != before->shape ||
+                                   after->bounds.min != before->bounds.min ||
+                                   after->bounds.max != before->bounds.max)) {
         const HdDataSourceLocatorSet all{HdDataSourceLocator::EmptyLocator()};
         _SendPrimsDirtied({{MeshPath(), all}, {KeyPath(), all}, {DomePath(), all}});
     }
@@ -431,7 +473,8 @@ void PrismBackdropSceneIndex::_PrimsDirtied(HdSceneIndexBase const&,
                                                 HdVisibilitySchema::GetDefaultLocator(),
                                                 HdPurposeSchema::GetDefaultLocator()};
     static const HdDataSourceLocatorSet own{HdPrimvarsSchema::GetDefaultLocator(), HdSphereSchema::GetDefaultLocator(),
-                                            HdMeshSchema::GetDefaultLocator()};
+                                            HdMeshSchema::GetDefaultLocator(),
+                                            HdBasisCurvesSchema::GetDefaultLocator()};
     bool changed = false, all = false;
     std::vector<SdfPath> roots;
     for (auto const& entry : entries) {

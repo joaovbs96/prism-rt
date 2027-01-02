@@ -45,10 +45,12 @@ public:
     // is built (ColorManagement::Create).
     std::shared_ptr<const color::ColorManagement> setColor(color::Options const& options, bool view = true);
     // Like setColor, but never throws: unusable options warn through `warn`
-    // and fall back (ColorManagement::CreateOrFallback). For hosts an
-    // exception must not reach (the Hydra delegate).
+    // and fall back, and what is no failure goes to `info`
+    // (ColorManagement::CreateOrFallback). For hosts an exception must not
+    // reach (the Hydra delegate).
     std::shared_ptr<const color::ColorManagement> setColorOrFallback(
-        color::Options const& options, bool view, std::function<void(std::string const&)> const& warn);
+        color::Options const& options, bool view, std::function<void(std::string const&)> const& warn,
+        std::function<void(std::string const&)> const& info = {});
 
     // Whether subsurface scattering renders its diffuse lobe (initially
     // options().materials.sssFallback; the Hydra delegate's prism:materials:sssFallback

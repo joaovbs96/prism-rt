@@ -46,6 +46,8 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
                 FIXTURES_SETUP ${_prefix}
                 FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
         endforeach()
+        # The full kernel is a long compile: room for a machine that runs other builds.
+        set_tests_properties(${_prefix}_all PROPERTIES TIMEOUT 1200)
         if(_check STREQUAL "exact")
             set(_compare --exact)
         else()
@@ -296,6 +298,139 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
                 "${_prism_kf}/dispatch_denoise_rows.exr" --exact --layer denoised)
         set_tests_properties(${_prefix}_denoise_match_denoised PROPERTIES FIXTURES_REQUIRED ${_prefix}_denoise)
     endif()
+    # Images are traced in parts of the pixel list: a tiny target time cuts
+    # them into the smallest parts, a huge one into none. The images are
+    # bit-identical, with adaptive lists, scattering media, texture streaming,
+    # the denoiser's guides, the caustic pass's light paths, motion blur and volumes.
+    set(_prism_part_cases surfaces media streaming guides caustic motion)
+    if(PRISM_ENABLE_OPENVDB)
+        list(APPEND _prism_part_cases volumes)
+    endif()
+    foreach(_case IN LISTS _prism_part_cases)
+        set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/sss_glossy_cube.usda")
+        set(_extra --denoise none)
+        if(_case STREQUAL "surfaces")
+            set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
+        elseif(_case STREQUAL "streaming")
+            set(_scene "${CMAKE_BINARY_DIR}/hydra/texture_plan/streaming_media.usda")
+        elseif(_case STREQUAL "guides")
+            set(_extra --denoise aov)
+        elseif(_case STREQUAL "caustic")
+            set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_tumbler.usda")
+            list(APPEND _extra --caustic-pass on)
+        elseif(_case STREQUAL "motion")
+            set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_transform.usda")
+            list(APPEND _extra --time 1)
+        elseif(_case STREQUAL "volumes")
+            set(_scene "${CMAKE_BINARY_DIR}/volume_fixture/volume_material.usda")
+        endif()
+        foreach(_variant parts whole)
+            set(_env "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache")
+            set(_fail "magenta error material;cannot render the scene on the GPU")
+            if(_case STREQUAL "streaming")
+                list(APPEND _env "PRISM_GPU_TEXTURE_BUDGET_MIB=64") # the levels of the view
+            endif()
+            if(_variant STREQUAL "parts")
+                list(APPEND _env "PRISM_GPU_BATCH_TARGET_MS=0.001" "PRISM_GPU_VERBOSE=1")
+                list(APPEND _fail " [0-9]?[0-9] dispatches")
+            else()
+                list(APPEND _env "PRISM_GPU_BATCH_TARGET_MS=10000")
+            endif()
+            add_test(NAME ${_prefix}_${_case}_${_variant}
+                COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 160 --height 160 --spp 48
+                    --adaptive-threshold 0.05 --adaptive-min-samples 16 --seed 0 ${_extra} --device vulkan
+                    --output "${_prism_kf}/dispatch_${_case}_${_variant}.exr")
+            set_tests_properties(${_prefix}_${_case}_${_variant} PROPERTIES ENVIRONMENT "${_env}"
+                FIXTURES_SETUP ${_prefix}_${_case} FAIL_REGULAR_EXPRESSION "${_fail}")
+        endforeach()
+        add_test(NAME ${_prefix}_${_case}_match
+            COMMAND prism_compare_images "${_prism_kf}/dispatch_${_case}_whole.exr"
+                "${_prism_kf}/dispatch_${_case}_parts.exr" --exact)
+        set_tests_properties(${_prefix}_${_case}_match PROPERTIES FIXTURES_REQUIRED ${_prefix}_${_case})
+    endforeach()
+    set_tests_properties(${_prefix}_streaming_parts ${_prefix}_streaming_whole PROPERTIES
+        FIXTURES_REQUIRED prism_texture_plan_fixture)
+    if(PRISM_ENABLE_OPENVDB)
+        set_tests_properties(${_prefix}_volumes_parts ${_prefix}_volumes_whole PROPERTIES
+            FIXTURES_REQUIRED prism_volume_fixture)
+    endif()
+    if(PRISM_ENABLE_VK_OIDN)
+        add_test(NAME ${_prefix}_guides_match_denoised
+            COMMAND prism_compare_images "${_prism_kf}/dispatch_guides_whole.exr"
+                "${_prism_kf}/dispatch_guides_parts.exr" --exact --layer denoised)
+        set_tests_properties(${_prefix}_guides_match_denoised PROPERTIES FIXTURES_REQUIRED ${_prefix}_guides)
+    endif()
+endif()
+
+# Work that is stopped between its parts leaves nothing behind: the image, the
+# passes and the preview after it are bit-identical to undisturbed ones, also
+# with textures loaded for the view and with volumes.
+if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images AND (PRISM_ENABLE_VULKAN OR PRISM_ENABLE_METAL))
+    add_executable(prism_gpu_stopped_parts_test tests/unit/devices/gpu_stopped_parts_test.cpp)
+    target_link_libraries(prism_gpu_stopped_parts_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
+    foreach(_device vulkan metal)
+        string(TOUPPER ${_device} _option)
+        if(PRISM_ENABLE_${_option})
+            add_test(NAME prism_gpu_stopped_parts_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
+            set(_stopped_parts_tests prism_gpu_stopped_parts_${_device})
+            add_test(NAME prism_gpu_stopped_parts_streaming_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
+                "${CMAKE_BINARY_DIR}/hydra/texture_plan/streaming_media.usda" planned)
+            set_tests_properties(prism_gpu_stopped_parts_streaming_${_device} PROPERTIES
+                FIXTURES_REQUIRED prism_texture_plan_fixture)
+            list(APPEND _stopped_parts_tests prism_gpu_stopped_parts_streaming_${_device})
+            set_tests_properties(${_stopped_parts_tests} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache"
+                LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900)
+            if(PRISM_ENABLE_OPENVDB)
+                add_test(NAME prism_gpu_stopped_parts_volumes_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
+                    "${CMAKE_BINARY_DIR}/volume_fixture/volume_material.usda")
+                set_tests_properties(prism_gpu_stopped_parts_volumes_${_device} PROPERTIES
+                    ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache"
+                    LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900 FIXTURES_REQUIRED prism_volume_fixture)
+            endif()
+        endif()
+    endforeach()
+endif()
+
+# Previews that stay on the card (device/card_picture.h) against the way through host memory, their
+# memory, their copies into OpenGL textures, and a device that is lost while a viewport holds them.
+set(_prism_card_preview_gl "")
+if(WIN32)
+    set(_prism_card_preview_gl opengl32 user32 gdi32)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(OpenGL QUIET COMPONENTS EGL)
+    if(TARGET OpenGL::EGL)
+        set(_prism_card_preview_gl OpenGL::EGL ${CMAKE_DL_LIBS})
+    endif()
+endif()
+if(_prism_card_preview_gl AND PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN)
+    add_executable(prism_card_preview_test tests/unit/devices/card_preview_test.cpp src/hydra/vulkan_to_gl.cpp)
+    target_link_libraries(prism_card_preview_test PRIVATE
+        PrismRT::core prism_usd hgi garch ${PXR_LIBRARIES} ${_prism_card_preview_gl})
+    foreach(_case kept opengl lost)
+        add_test(NAME prism_card_preview_${_case}_vulkan COMMAND prism_card_preview_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" ${_case})
+        set_tests_properties(prism_card_preview_${_case}_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache"
+            LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endforeach()
+    # The previews go on through host memory, on the CPU device.
+    set_property(TEST prism_card_preview_lost_vulkan APPEND PROPERTY
+        ENVIRONMENT PRISM_GPU_SIMULATE_DEVICE_LOST=5 PRISM_GPU_STRICT=0)
+elseif(PRISM_ENABLE_METAL AND PRISM_BUILD_HYDRA)
+    # The Metal device's; prism_hydra_stock_presentation_* has their copies into HgiMetal's textures.
+    add_executable(prism_card_preview_test tests/unit/devices/card_preview_test.cpp)
+    target_link_libraries(prism_card_preview_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
+    foreach(_case kept lost)
+        add_test(NAME prism_card_preview_${_case}_metal COMMAND prism_card_preview_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" ${_case})
+        set_tests_properties(prism_card_preview_${_case}_metal PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache"
+            LABELS gpu RESOURCE_LOCK gpu SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endforeach()
+    set_property(TEST prism_card_preview_lost_metal APPEND PROPERTY
+        ENVIRONMENT PRISM_GPU_SIMULATE_DEVICE_LOST=5 PRISM_GPU_STRICT=0)
 endif()
 
 # MDL layout parity: one material set in the compute kernel and as callable
@@ -566,9 +701,10 @@ endif()
 
 # The caustic pass on the GPU devices (--caustic-pass on): the light paths of
 # each fixture (an area light over a mirror, a glass tumbler, a point light
-# over a mirror, and a sphere light in a glass globe whose paths MNEE owns)
-# against the CPU's at the noise floor (the devices share the seeds of the
-# light paths, so they agree far below it), through the CLI's rounds per
+# over a mirror, and a sphere light in a glass globe whose paths MNEE owns;
+# the mirror with the default pixel filter too) against the CPU's at the noise
+# floor (the devices share the seeds of the light paths, so they agree far
+# below it), through the CLI's rounds per
 # sample and through Hydra's pass. And on the GPU alone, the pass's image
 # against the path tracer's at many samples: the same mean (consistency).
 # Vulkan runs both layouts: the compute kernel and the raygen shader with
@@ -594,6 +730,7 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images)
         file(MAKE_DIRECTORY "${_prism_cpm}")
         set(_prism_cpm_env "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_cpm}/cache")
         foreach(_case "mirror;caustic_mirror;" "tumbler;caustic_tumbler;" "point;caustic_point;"
+                      "filtered;caustic_mirror;--pixel-filter;blackmanHarris"
                       "mnee;mnee_caustic;--mnee;on;--default-dome;false")
             list(GET _case 0 _name)
             list(GET _case 1 _scene)
@@ -847,6 +984,28 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_METAL AND TARGET prism_compare_images)
         FIXTURES_REQUIRED prism_metal_callables_edit_clear SKIP_RETURN_CODE 77 TIMEOUT 900)
 endif()
 
+# The compute kernel compiled in the background of a progressive render: from an empty cache, then
+# with the raygen shaders in it.
+if(PRISM_ENABLE_VULKAN)
+    add_executable(prism_background_kernel_test tests/unit/devices/background_kernel_test.cpp)
+    target_link_libraries(prism_background_kernel_test PRIVATE prism)
+    set(_dir "${CMAKE_BINARY_DIR}/background_kernel")
+    add_test(NAME prism_background_kernel_vulkan_clear COMMAND ${CMAKE_COMMAND} -E rm -rf "${_dir}/cache")
+    add_test(NAME prism_background_kernel_vulkan_cold COMMAND prism_background_kernel_test cold)
+    add_test(NAME prism_background_kernel_vulkan_raygen COMMAND prism_background_kernel_test raygen)
+    add_test(NAME prism_background_kernel_vulkan COMMAND prism_background_kernel_test)
+    set_tests_properties(prism_background_kernel_vulkan_clear PROPERTIES FIXTURES_SETUP prism_background_kernel_cold)
+    set_tests_properties(prism_background_kernel_vulkan_cold prism_background_kernel_vulkan_raygen PROPERTIES
+        FIXTURES_SETUP prism_background_kernel_vulkan)
+    set_tests_properties(prism_background_kernel_vulkan_raygen PROPERTIES DEPENDS prism_background_kernel_vulkan_cold)
+    set_tests_properties(prism_background_kernel_vulkan_cold prism_background_kernel_vulkan_raygen PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_dir}/cache;PRISM_GPU_VERBOSE=1"
+        FIXTURES_REQUIRED prism_background_kernel_cold SKIP_RETURN_CODE 77 TIMEOUT 900)
+    set_tests_properties(prism_background_kernel_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_dir}/cache;PRISM_GPU_VERBOSE=1"
+        FIXTURES_REQUIRED prism_background_kernel_vulkan SKIP_RETURN_CODE 77 TIMEOUT 1800)
+endif()
+
 # Link-unit translations on each GPU device: a render of the prune gallery with an empty cache,
 # then one that reuses the stored translation, give the same image, and neither leaves a
 # database element referenced when the translation's transaction commits.
@@ -876,3 +1035,29 @@ foreach(_device vulkan metal)
         set_tests_properties(${_prefix}_match PROPERTIES FIXTURES_REQUIRED "${_prefix}_cold;${_prefix}_warm")
     endif()
 endforeach()
+
+# A texture of more UDIM tiles than a fixed table of 4096 image bindings holds
+# (the tiles are generated into the build tree) renders on Vulkan, within the
+# noise floor of a CPU render.
+if(PRISM_ENABLE_VULKAN AND TARGET prism_compare_images AND Python3_EXECUTABLE)
+    set(_dir "${CMAKE_BINARY_DIR}/udim_many_tiles")
+    add_test(NAME prism_udim_many_tiles_generate
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gpu/fixtures/udim_many/generate.py" "${_dir}")
+    set_tests_properties(prism_udim_many_tiles_generate PROPERTIES FIXTURES_SETUP prism_udim_many_tiles_scene)
+    foreach(_device cpu vulkan)
+        add_test(NAME prism_udim_many_tiles_${_device}_render
+            COMMAND PrismRT --scene "${_dir}/udim_many.usda" --camera /World/Camera --width 128 --height 128
+                --spp 16 --device ${_device} ${_prism_fixed_sampling} --seed 0 --denoise none --no-progress
+                --output "${_dir}/${_device}.exr")
+        set_tests_properties(prism_udim_many_tiles_${_device}_render PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_dir}/cache_${_device}"
+            FIXTURES_REQUIRED prism_udim_many_tiles_scene FIXTURES_SETUP prism_udim_many_tiles_${_device}
+            FAIL_REGULAR_EXPRESSION "too many images;magenta error material;cannot render the scene on the GPU"
+            TIMEOUT 1800)
+    endforeach()
+    set_tests_properties(prism_udim_many_tiles_vulkan_render PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
+    add_test(NAME prism_udim_many_tiles_vulkan_parity
+        COMMAND prism_compare_images "${_dir}/cpu.exr" "${_dir}/vulkan.exr")
+    set_tests_properties(prism_udim_many_tiles_vulkan_parity PROPERTIES
+        FIXTURES_REQUIRED "prism_udim_many_tiles_cpu;prism_udim_many_tiles_vulkan")
+endif()

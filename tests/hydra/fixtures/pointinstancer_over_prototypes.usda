@@ -1,0 +1,264 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+    startTimeCode = 0
+    endTimeCode = 2
+    timeCodesPerSecond = 24
+)
+
+# Prims below an `over` draw only through a PointInstancer that lists them. "Slider", which is
+# listed itself and through "Group", moves over the shutter (rendered at time 1). Green cards
+# aren't listed, or lie below a further `over` or a class, and must not show.
+class Mesh "Card"
+{
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    point3f[] points = [(-0.35, -0.35, 0), (0.35, -0.35, 0), (0.35, 0.35, 0), (-0.35, 0.35, 0)]
+    color3f[] primvars:displayColor = [(0.1, 0.8, 0.1)]
+    uniform token subdivisionScheme = "none"
+}
+
+class "Library"
+{
+    def Xform "Tile"
+    {
+        def Mesh "Face" (
+            prepend inherits = </Card>
+        )
+        {
+            color3f[] primvars:displayColor = [(0.8, 0.8, 0.1)]
+        }
+    }
+
+    def Xform "GreenTile"
+    {
+        def Mesh "Face" (
+            prepend inherits = </Card>
+        )
+        {
+        }
+    }
+
+    def "InClass" (
+        instanceable = true
+        prepend references = </Library/GreenTile>
+    )
+    {
+        double3 xformOp:translate = (1.5, -0.7, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 20
+        float verticalAperture = 20
+        float2 clippingRange = (0.1, 100)
+        double shutter:open = 0
+        double shutter:close = 0.5
+        double3 xformOp:translate = (0, 0, 7)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def PointInstancer "Field"
+    {
+        point3f[] positions = [(-1.5, 1.5, 0), (-0.5, 1.5, 0), (0.5, 1.5, 0), (1.5, 1.5, 0), (-1.5, 0.3, 0), (1.5, 0.3, 0)]
+        int[] protoIndices = [0, 1, 2, 3, 4, 5]
+        rel prototypes = [
+            </World/Field/Prototypes/Bound>,
+            </World/Field/Prototypes/Tile>,
+            </World/Field/Prototypes/Cluster>,
+            </World/Field/Prototypes/Rig>,
+            </World/Shelf/Group/Slider>,
+            </World/Shelf/Group>,
+        ]
+
+        over "Prototypes"
+        {
+            def Mesh "Bound" (
+                prepend inherits = </Card>
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                int[] faceVertexCounts = [3, 3]
+                int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+                rel material:binding = </World/Field/Prototypes/Looks/Red>
+
+                def GeomSubset "Half" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    uniform token elementType = "face"
+                    uniform token familyName = "materialBind"
+                    int[] indices = [1]
+                    rel material:binding = </World/Field/Prototypes/Bound/Blue>
+                }
+
+                def Material "Blue"
+                {
+                    token outputs:surface.connect = </World/Field/Prototypes/Bound/Blue/Surface.outputs:surface>
+
+                    def Shader "Surface"
+                    {
+                        uniform token info:id = "UsdPreviewSurface"
+                        color3f inputs:diffuseColor = (0.05, 0.1, 0.8)
+                        float inputs:roughness = 1
+                        token outputs:surface
+                    }
+                }
+
+                over "Hidden"
+                {
+                    def Mesh "Card" (
+                        prepend inherits = </Card>
+                    )
+                    {
+                        double3 xformOp:translate = (0.6, -0.6, 0)
+                        uniform token[] xformOpOrder = ["xformOp:translate"]
+                    }
+                }
+            }
+
+            def Scope "Looks"
+            {
+                def Material "Red"
+                {
+                    token outputs:surface.connect = </World/Field/Prototypes/Looks/Red/Surface.outputs:surface>
+
+                    def Shader "Surface"
+                    {
+                        uniform token info:id = "UsdPreviewSurface"
+                        color3f inputs:diffuseColor = (0.8, 0.05, 0.05)
+                        float inputs:roughness = 1
+                        token outputs:surface
+                    }
+                }
+            }
+
+            def "Tile" (
+                instanceable = true
+                prepend references = </Library/Tile>
+            )
+            {
+            }
+
+            def PointInstancer "Cluster"
+            {
+                point3f[] positions = [(-0.2, 0, 0), (0.2, 0, 0)]
+                float3[] scales = [(0.5, 0.5, 0.5), (0.5, 0.5, 0.5)]
+                int[] protoIndices = [0, 0]
+                rel prototypes = </World/Field/Prototypes/Cluster/Parts/Part>
+
+                over "Parts"
+                {
+                    def Mesh "Part" (
+                        prepend inherits = </Card>
+                    )
+                    {
+                        color3f[] primvars:displayColor = [(0.1, 0.8, 0.8)]
+                    }
+                }
+            }
+
+            def SkelRoot "Rig" (
+                prepend apiSchemas = ["SkelBindingAPI"]
+            )
+            {
+                rel skel:skeleton = <Skeleton>
+                rel skel:animationSource = <Animation>
+
+                def Skeleton "Skeleton"
+                {
+                    uniform token[] joints = ["Root"]
+                    uniform matrix4d[] bindTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))]
+                    uniform matrix4d[] restTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))]
+                }
+
+                def SkelAnimation "Animation"
+                {
+                    uniform token[] joints = ["Root"]
+                    float3[] translations = [(0, 0, 0)]
+                    quatf[] rotations = [(0.9238795, 0, 0, 0.3826834)]
+                    half3[] scales = [(1, 1, 1)]
+                }
+
+                def Mesh "Card" (
+                    prepend inherits = </Card>
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    color3f[] primvars:displayColor = [(0.8, 0.1, 0.8)]
+                    int[] primvars:skel:jointIndices = [0, 0, 0, 0] (
+                        elementSize = 1
+                        interpolation = "vertex"
+                    )
+                    float[] primvars:skel:jointWeights = [1, 1, 1, 1] (
+                        elementSize = 1
+                        interpolation = "vertex"
+                    )
+                }
+            }
+        }
+    }
+
+    over "Shelf"
+    {
+        def Xform "Group"
+        {
+            def Xform "Slider"
+            {
+                def Mesh "Card" (
+                    prepend inherits = </Card>
+                )
+                {
+                    color3f[] primvars:displayColor = [(0.9, 0.5, 0.1)]
+                    double3 xformOp:translate.timeSamples = {
+                        0: (0, -0.8, 0),
+                        2: (0, 0.8, 0),
+                    }
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+
+        def Mesh "Stray" (
+            prepend inherits = </Card>
+        )
+        {
+            double3 xformOp:translate = (-1.5, -0.7, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def "StrayInstance" (
+            instanceable = true
+            prepend references = </Library/GreenTile>
+        )
+        {
+            double3 xformOp:translate = (-0.5, -0.7, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def PointInstancer "StrayNested"
+        {
+            point3f[] positions = [(0.5, -0.7, 0)]
+            int[] protoIndices = [0]
+            rel prototypes = </World/Shelf/StrayNested/Card>
+
+            def Mesh "Card" (
+                prepend inherits = </Card>
+            )
+            {
+            }
+        }
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 1
+    }
+}

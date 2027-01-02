@@ -6,14 +6,12 @@
 
 #include "cache/cache.h"
 #include "cache/disk_guard.h"
+#include "cache/store.h"
 
-#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <format>
 #include <fstream>
-#include <thread>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -131,7 +129,6 @@ void WriteCacheFile(std::filesystem::path const& path, void const* data, size_t 
     // The driver's pipeline caches stay in memory while the persistent caches
     // are off (src/cache/cache.h).
     if (path.extension() == ".vkpc" && !prism::cache::Enabled()) return;
-    static std::atomic<uint64_t> serial{0};
     std::vector<char> bytes(static_cast<const char*>(data), static_cast<const char*>(data) + size);
     CacheTrailer trailer{};
     std::memcpy(trailer.magic, kCacheMagic, sizeof(kCacheMagic));
@@ -145,8 +142,7 @@ void WriteCacheFile(std::filesystem::path const& path, void const* data, size_t 
     if (!ticket.write()) return;
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
-    const auto temporary = std::filesystem::path(path.string() + std::format(".{}.{}.tmp",
-        std::hash<std::thread::id>{}(std::this_thread::get_id()), ++serial));
+    const auto temporary = prism::cache::TemporaryPath(path);
     if (!WriteDurably(temporary, bytes)) {
         std::filesystem::remove(temporary, error);
         return;

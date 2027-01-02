@@ -281,6 +281,10 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
     // The renderer adapts the normal a material sets (TargetCode::texture_handler).
     const bool setsNormals = SetsNormals(compiled.compiled_material.get());
     backend->set_option("use_renderer_adapt_normal", setsNormals ? "on" : "off");
+    // libbsdf's hair code tests an angle for NaN before a loop that a NaN never leaves. Level 2 inlines
+    // the test into fast-math code, which drops it.
+    const bool hasHair = HasHairBsdf(compiled.compiled_material.get());
+    if (hasHair) backend->set_option("opt_level", "1");
 
     if (VerboseMdl()) std::cout << "[OK] Native backend acquired and configured\n";
 
@@ -379,10 +383,13 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
         compiled.compiled_material->lookup_sub_expression("surface.scattering"));
     mi::base::Handle<const mi::neuraylib::IExpression> backfaceScattering(
         compiled.compiled_material->lookup_sub_expression("backface.scattering"));
-    const bool reflectionOnly = surfaceScattering &&
+    const bool reflectionOnly = !hasHair && surfaceScattering &&
         IsReflectionOnlyBsdf(surfaceScattering.get(), compiled.compiled_material.get(), compiled.transaction.get()) &&
         (thinWalledNever || !backfaceScattering ||
          IsReflectionOnlyBsdf(backfaceScattering.get(), compiled.compiled_material.get(), compiled.transaction.get()));
+    // Solids scatter with surface.scattering on both sides.
+    const bool refractionOnly = !reflectionOnly && surfaceScattering &&
+        IsReflectionOnlyBsdf(surfaceScattering.get(), compiled.compiled_material.get(), compiled.transaction.get(), 0, true);
     // Scattering that does not vary over the surface (both sides when the
     // material may be thin-walled, and the IOR): the load-time probes of one
     // shading point (MDLMaterial::evaluateTransmission) hold everywhere.
@@ -407,7 +414,8 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
         prism::material::TextureSpacesClassSuffix(compiled.texture_spaces);
     const std::string materialHash = std::format("{}:{}", static_cast<const void*>(&m_ctx), classHash) +
         ":native-deriv-textures-v3:mdl-" MI_NEURAYLIB_PRODUCT_VERSION_STRING
-        ":callables-init-bsdf-edf-cutout-thin-volume-displacement-cutoutinit-v5:spaces-1:results-128";
+        ":callables-init-bsdf-edf-cutout-thin-volume-displacement-cutoutinit-v5:spaces-1:results-128" +
+        std::string(hasHair ? ":hair" : "");
     if (VerboseMdl())
         std::cout << "  class cache key: " << materialHash
                   << " reusable=" << compiled.allowTargetCodeReuse << "\n";
@@ -665,6 +673,13 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
         descs.push_back(mi::neuraylib::Target_function_description("backface.emission.intensity"));
     }
 
+    // The hair BSDF (curve hits), last, so programs without one keep their functions.
+    size_t hair_idx = 0;
+    if (hasHair) {
+        hair_idx = descs.size();
+        descs.push_back(mi::neuraylib::Target_function_description("hair"));
+    }
+
     if (VerboseMdl()) std::cout << std::format("  Registering {} sub-expressions with link unit\n", descs.size());
 
     // A cutout that varies over the surface gets its own init and function
@@ -744,6 +759,7 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
         program->functions.backface_emission_intensity_function_index =
             descs[backface_emission_intensity_idx].function_index;
     }
+    if (hair_idx) program->functions.hair_bsdf_function_index = descs[hair_idx].function_index;
 
     if (VerboseMdl()) std::cout << "[OK] All sub-expressions added to link unit\n";
 
@@ -909,6 +925,7 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
     program->uniform_emission = uniformEmission;
     program->directional_emission = uniformEmission && directionalEmission;
     program->reflection_only = reflectionOnly;
+    program->refraction_only = refractionOnly;
     program->uniform_scattering = uniformScattering;
     program->sets_normals = setsNormals;
     program->dispersive = NativeTextureRuntime::DispersionWavelengthId(program->target_code.get()) != 0;

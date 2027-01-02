@@ -1,7 +1,6 @@
 // prism:geometry:sharedTangents auto: an edited scene converts its meshes the way a fresh load of
-// the edited scene does. A mesh converted again after an edit (geometry, material binding,
-// material network, structure) must not come back unmerged whatever its group's decision,
-// and a material edit must convert it again, or the merge decision of the load goes stale.
+// the edited scene does, after an edit of their geometry, material binding, material network or
+// structure. Every mesh merges, whether or not its material reads the tangent frame.
 //
 // Each step edits the scene through the bridge and compares vertex counts and the image
 // (bit for bit) with a fresh bridge that loads the scene in its edited state.
@@ -165,23 +164,7 @@ Reference Fresh(State const &state)
     return {Stat(fixture.bridge->GetStats(), "vertexCount"), Read<float>(fixture.color)};
 }
 
-void Check(Fixture &edited, State const &state, int64_t *previousVertices, char const *step)
-{
-    const Reference fresh = Fresh(state);
-    const int64_t vertices = Stat(edited.bridge->GetStats(), "vertexCount");
-    const std::string what = step;
-    Require(vertices == fresh.vertices,
-            (what + ": the edited scene holds " + std::to_string(vertices) + " vertices, a fresh load of it " +
-             std::to_string(fresh.vertices)).c_str());
-    Require(Read<float>(edited.color) == fresh.image, (what + ": the edited image differs from a fresh load's").c_str());
-    // The step has to change what the load decides, or it proves nothing.
-    Require(vertices != *previousVertices,
-            (what + ": the step did not change the vertex count (the check is vacuous)").c_str());
-    *previousVertices = vertices;
-}
-
-// Steps whose edit leaves the decision alone check the image only.
-void CheckSame(Fixture &edited, State const &state, char const *step)
+void Check(Fixture &edited, State const &state, char const *step)
 {
     int64_t unchanged = Stat(edited.bridge->GetStats(), "vertexCount");
     const Reference fresh = Fresh(state);
@@ -209,39 +192,37 @@ int RunSharedTangentsEditTests()
                     "two loads of the same scene differ");
         }
 
-        // 1. A geometry edit: B's points change; every mesh is still free, so all merge.
+        // 1. A geometry edit: B's points change.
         state.variantB = 3;
         edited.scene->AddPrims({{SdfPath("/B"), HdPrimTypeTokens->mesh, Grid(.9f, state.variantB, state.materialB)}});
         edited.bridge->MarkSceneDirty(SceneDirtyKind::Prototype, SdfPath("/B"));
         edited.Render();
-        CheckSame(edited, state, "geometry edit");
+        Check(edited, state, "geometry edit");
         vertices = Stat(edited.bridge->GetStats(), "vertexCount");
 
-        // 2. B is bound to a material that reads the tangent frame: B converts unmerged.
+        // 2. B is bound to a material that reads the tangent frame.
         state.materialB = SdfPath("/Reading");
         edited.scene->AddPrims({{SdfPath("/B"), HdPrimTypeTokens->mesh, Grid(.9f, state.variantB, state.materialB)}});
         edited.bridge->MarkScenePathsDirty(SceneDirtyKind::Material, {SdfPath("/B")});
         edited.Render();
-        Check(edited, state, &vertices, "binding to a tangent-reading material");
+        Check(edited, state, "binding to a tangent-reading material");
 
-        // 3. A geometry edit of the unmerged B must keep it unmerged.
+        // 3. A geometry edit of B: it now has the geometry of A and A2.
         state.variantB = 1;
         edited.scene->AddPrims({{SdfPath("/B"), HdPrimTypeTokens->mesh, Grid(.9f, state.variantB, state.materialB)}});
         edited.bridge->MarkSceneDirty(SceneDirtyKind::Prototype, SdfPath("/B"));
         edited.Render();
-        // B now has the geometry of A and A2: the group is blocked by B's material.
-        Check(edited, state, &vertices, "geometry edit of a tangent-reading mesh joining a group");
+        Check(edited, state, "geometry edit of a mesh whose material reads the frame");
 
-        // 4. The material that read the frame stops reading it: B and its group merge again.
+        // 4. The material that read the frame stops reading it.
         state.readingReads = false;
         edited.scene->AddPrims({{SdfPath("/Reading"), HdPrimTypeTokens->material,
                                  PreviewSurface(SdfPath("/Reading"), false, .8f)}});
         edited.bridge->MarkScenePathsDirty(SceneDirtyKind::Material, {SdfPath("/Reading")});
         edited.Render();
-        Check(edited, state, &vertices, "material network edit");
+        Check(edited, state, "material network edit");
 
-        // 5. It reads the frame again, and A2 is bound to it: A and A2 share their geometry
-        // with B, so the whole group is unmerged (the other members flip).
+        // 5. It reads the frame again, and A2 is bound to it.
         state.readingReads = true;
         state.materialA2 = SdfPath("/Reading");
         edited.scene->AddPrims({{SdfPath("/Reading"), HdPrimTypeTokens->material,
@@ -249,23 +230,23 @@ int RunSharedTangentsEditTests()
                                 {SdfPath("/A2"), HdPrimTypeTokens->mesh, Grid(0.f, 1, state.materialA2)}});
         edited.bridge->MarkScenePathsDirty(SceneDirtyKind::Material, {SdfPath("/Reading"), SdfPath("/A2")});
         edited.Render();
-        Check(edited, state, &vertices, "binding that blocks a group");
+        Check(edited, state, "binding of a second mesh to it");
 
-        // 6. Everything is free again by one rebinding of B and A2, while A keeps its material.
+        // 6. One rebinding of B and A2, while A keeps its material.
         state.materialB = SdfPath("/Free");
         state.materialA2 = SdfPath("/Free");
         edited.scene->AddPrims({{SdfPath("/B"), HdPrimTypeTokens->mesh, Grid(.9f, state.variantB, state.materialB)},
                                 {SdfPath("/A2"), HdPrimTypeTokens->mesh, Grid(0.f, 1, state.materialA2)}});
         edited.bridge->MarkScenePathsDirty(SceneDirtyKind::Material, {SdfPath("/B"), SdfPath("/A2")});
         edited.Render();
-        Check(edited, state, &vertices, "binding that frees a group");
+        Check(edited, state, "binding of both to another material");
 
-        // 7. A structural removal of the blocking member frees the group.
+        // 7. A structural removal of the mesh whose material reads the frame.
         state.materialB = SdfPath("/Reading");
         edited.scene->AddPrims({{SdfPath("/B"), HdPrimTypeTokens->mesh, Grid(.9f, state.variantB, state.materialB)}});
         edited.bridge->MarkScenePathsDirty(SceneDirtyKind::Material, {SdfPath("/B")});
         edited.Render();
-        Check(edited, state, &vertices, "binding that blocks the group again");
+        Check(edited, state, "binding to it again");
         edited.scene->RemovePrims({SdfPath("/B")});
         edited.bridge->MarkSceneDirtyBatch({{SceneDirtyKind::Structure, {SdfPath("/B")}, {},
             {{StructuralChange::Operation::Remove, SdfPath("/B"), HdPrimTypeTokens->mesh, {}}}}});

@@ -133,6 +133,36 @@ def test_progressive_pause_resume_and_context(renderer, scene):
     assert session.status().state == prism.SessionState.Cancelled
 
 
+def _blocky(image):
+    """Every aligned 2x2 block holds one value: a 16x12 preview upscaled to 32x24."""
+    pixels = np.asarray(image)
+    return bool((pixels == np.repeat(np.repeat(pixels[::2, ::2], 2, axis=0), 2, axis=1)).all())
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_progressive_preview_enabled(renderer, scene, enabled):
+    assert prism.ProgressiveOptions().preview_enabled is True
+    options = prism.ProgressiveOptions()
+    options.adaptive_preview = False
+    options.preview_max_dimension = 16
+    options.refinement_delay_ms = 2000  # holds the passes after a preview
+    options.preview_enabled = enabled
+    session = cpu_session(renderer, scene, progressive=options, **LONG)
+    session.start()
+    deadline = time.monotonic() + 60
+    while session.aov("color").empty and time.monotonic() < deadline:
+        time.sleep(0.002)
+    first = session.aov("color")
+    assert not first.empty
+    # The preview first, or with previews off a full-resolution pass.
+    assert _blocky(first) == enabled
+    while session.status().samples < 2 and time.monotonic() < deadline:
+        session.wait(0.01)
+    assert session.status().samples >= 2 and not _blocky(session.aov("color"))
+    session.cancel()
+    assert session.wait(60).state == prism.SessionState.Cancelled
+
+
 def test_cancelled_commit_keeps_edits(renderer):
     scene = quad_scene(renderer)
     with pytest.raises(prism.CancelledError):

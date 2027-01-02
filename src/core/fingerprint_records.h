@@ -14,6 +14,7 @@
 #include <OpenImageIO/hash.h>
 
 #include "module_state.h"
+#include "utf8_path.h"
 
 #include <algorithm>
 #include <atomic>
@@ -144,8 +145,8 @@ inline void Write(std::filesystem::path const &directory, std::string const &ide
 #else
     const auto process = getpid();
 #endif
-    const auto temporary = std::filesystem::path(path.string() + "." + std::to_string(process) + "." +
-                                                 std::to_string(prism::NextTemporaryFileSerial()) + ".tmp");
+    const auto temporary = Utf8Path(Utf8(path) + "." + std::to_string(process) + "." +
+                                    std::to_string(prism::NextTemporaryFileSerial()) + ".tmp");
     const std::string body = detail::Body(identity, record);
     {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);

@@ -3,6 +3,9 @@
 
 #pragma once
 
+// Rays leaving long, thin triangles start further off them (gpu_hit.hlsl).
+#define PRISM_SLIVER_RAY_OFFSET 1
+
 StructuredBuffer<GpuFrame> frameBuffer() { return ResourceDescriptorHeap[kSlotFrame]; }
 StructuredBuffer<float> positionsBuffer() { return ResourceDescriptorHeap[kSlotPositions]; }
 StructuredBuffer<float> normalsBuffer() { return ResourceDescriptorHeap[kSlotNormals]; }
@@ -36,6 +39,9 @@ RWStructuredBuffer<float4> accumulationBuffer() { return ResourceDescriptorHeap[
 RaytracingAccelerationStructure sceneStructure() { return ResourceDescriptorHeap[kSlotAccel]; }
 Texture2D<float4> imageTexture(uint image) { return ResourceDescriptorHeap[NonUniformResourceIndex(kSlotImageBase + image)]; }
 SamplerState imageSampler(uint index) { return SamplerDescriptorHeap[index]; }
+// PRISM_VOLUME_GRID (kernels with volumes only): the volume buffer at the heap entry after the images, frame.dispatch.w.
+StructuredBuffer<uint> volumesBuffer() { return ResourceDescriptorHeap[frameBuffer()[0].dispatch.w]; } // PRISM_VOLUME_GRID
+RWStructuredBuffer<uint> volumeCountersBuffer() { return ResourceDescriptorHeap[frameBuffer()[0].dispatch.w]; } // PRISM_VOLUME_GRID
 
 #ifdef PRISM_CALL_MATERIALS
 // Material programs are callable shaders (visible functions linked into the

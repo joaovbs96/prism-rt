@@ -52,7 +52,7 @@ mkdir -p "$work/downloads"
 # fetch <url> <file> <algorithm> <digest>: downloaded once, checked every time.
 fetch() {
     if [ ! -f "$2" ]; then
-        curl -fsSL --retry 2 -o "$2.part" "$1"
+        curl -fsSL --retry 5 -o "$2.part" "$1"
         mv "$2.part" "$2"
     fi
     echo "$4  $2" | "${3}sum" -c --status ||

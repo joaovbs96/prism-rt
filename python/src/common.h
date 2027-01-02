@@ -6,7 +6,10 @@
 
 #include <nanobind/nanobind.h>
 
+#include <prism/obj.h>
 #include <prism/renderer.h>
+
+#include "core/utf8_path.h"
 
 #include <atomic>
 #include <chrono>
@@ -128,6 +131,16 @@ struct PySession {
     prism::Session& get() { return *session; }
 };
 
+// prism::obj::LoadResult with all of the file's meshes and instances: loaded
+// through OpenUSD's plugin, the displaced ones are not part of the first mesh.
+struct ObjLoadResult {
+    std::vector<MeshId> meshes;
+    std::vector<InstanceId> instances;
+    MeshId mesh;
+    InstanceId instance;
+    size_t triangles = 0, materials = 0, failedMaterials = 0;
+};
+
 // A Python progress callable as a prism::ProgressCallback: it takes the GIL,
 // passes a ProgressInfo, and reads a false result as a cancel. An exception
 // cancels too and is kept in `error`.
@@ -179,7 +192,7 @@ R RunInterruptible(std::function<R()> work, std::function<void()> const& cancel)
     }
     if (interrupt) {
         try {
-            future.get();
+            (void)future.get(); // the interrupt replaces the result
         } catch (...) {
         }
         throw std::move(*interrupt);

@@ -79,6 +79,18 @@ int main()
     check(options.devices.disableVulkan && options.devices.disableMetal, "disabled devices");
     check(options.CacheRoot() == std::filesystem::path("/cache-root"), "PRISM_CACHE_DIR is the cache root");
 
+    // Folders outside the code page of the process: the text is UTF-8.
+#ifdef _WIN32
+    _wputenv_s(L"OCIO", L"/\u5834\u9762/config.ocio");
+    _wputenv_s(L"PRISM_CACHE_DIR", L"/\u5834\u9762");
+#else
+    setEnv("OCIO", "/\xE5\xA0\xB4\xE9\x9D\xA2/config.ocio");
+    setEnv("PRISM_CACHE_DIR", "/\xE5\xA0\xB4\xE9\x9D\xA2");
+#endif
+    const auto named = prism::RendererOptions::FromEnvironment();
+    check(named.color.config == "/\xE5\xA0\xB4\xE9\x9D\xA2/config.ocio", "OCIO with any characters");
+    check(named.CacheRoot() == std::filesystem::path(u8"/\u5834\u9762"), "PRISM_CACHE_DIR with any characters");
+
     // Without FromEnvironment nothing reads the environment.
     const prism::RendererOptions defaults;
     check(defaults.CacheRoot() == prism::DefaultCacheDirectory(), "default cache root");

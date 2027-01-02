@@ -124,6 +124,8 @@ PRISM_INTERNAL_API std::string DirectionalBiasPath(mi::neuraylib::ICompiled_mate
 // (CompiledProgram::volume_notes); each material with a medium reports them
 // once (MDLMaterial::volumeNotes).
 PRISM_INTERNAL_API std::vector<std::string> VolumePhaseWarnings(mi::neuraylib::ICompiled_material const* material);
+// A hair BSDF other than the empty hair_bsdf(): curve hits scatter with it.
+PRISM_INTERNAL_API bool HasHairBsdf(mi::neuraylib::ICompiled_material const* material);
 
 // Stores the function indices for the generated target code.
 // These indices are used with ITarget_code::execute_*() methods.
@@ -192,6 +194,9 @@ struct MaterialFunctions {
     // to geometry at load time).
     mi::Size displacement_function_index = ~mi::Size(0);
 
+    // The material's hair BSDF base index (curve hits; absent when hair is hair_bsdf()).
+    mi::Size hair_bsdf_function_index = ~mi::Size(0);
+
     // Convenience: DF sub-function offset constants
     static constexpr mi::Size DF_SAMPLE    = 0;
     static constexpr mi::Size DF_EVALUATE  = 1;
@@ -238,6 +243,8 @@ struct CompiledProgram {
     bool directional_emission = false;
     // The BSDF only reflects (IsReflectionOnlyBsdf): light from below the geometric surface never scatters.
     bool reflection_only = false;
+    // Solid, the BSDF transmits by refraction alone: RefractionScale applies to its density too.
+    bool refraction_only = false;
     // surface.scattering, backface.scattering and ior do not vary over the
     // surface (IsUniformScattering): what the load-time probes of one shading
     // point find about transmission holds at every point.

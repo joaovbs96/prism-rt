@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace prism::device {
@@ -166,6 +167,27 @@ namespace {
 std::atomic<uint64_t> gCreationsRunning{0};
 } // namespace
 
+bool TakesSoftwareVulkan(DevicePreference preference)
+{
+    if (preference == DevicePreference::Vulkan) return true;
+    if (preference != DevicePreference::Auto) return false;
+    for (const char* name : {"VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_LOADER_DRIVERS_SELECT"})
+        if (const char* value = std::getenv(name); value && *value) return true;
+    return false;
+}
+
+std::string VulkanRefusal(std::string const& best, bool software, bool takesSoftware,
+                          std::string const& withoutRayQueries)
+{
+    if (best.empty())
+        return withoutRayQueries.empty() ? "no Vulkan device"
+                                         : "no Vulkan device supports ray queries (" + withoutRayQueries + ")";
+    if (!software || takesSoftware) return {};
+    // The machine's card first: it is what the user expects to render on.
+    return (withoutRayQueries.empty() ? "" : "no GPU supports ray queries (" + withoutRayQueries + "); ") + best +
+           " is a software device, not a GPU; name the vulkan device to use it";
+}
+
 uint64_t DeviceCreationsRunning() { return gCreationsRunning.load(); }
 
 void RequestTextureCopiesFor(DevicePreference preference)
@@ -194,13 +216,15 @@ std::unique_ptr<RenderDevice> CreateDevice(DevicePreference preference, DeviceRe
     case DevicePreference::Vulkan: order = {DeviceKind::Vulkan}; break;
     case DevicePreference::Metal: order = {DeviceKind::Metal}; break;
     }
+    DeviceResources resources = options;
+    resources.softwareVulkan = TakesSoftwareVulkan(preference);
     std::string reasons;
     // A device that was turned off (PRISM_DISABLE_VULKAN) or is not built in
     // is no failure, even in strict mode.
     bool failed = false;
     for (DeviceKind kind : order) {
         std::string reason;
-        if (auto device = TryCreate(kind, options, &reason)) return device;
+        if (auto device = TryCreate(kind, resources, &reason)) return device;
         if (!reason.starts_with("disabled by ") && !reason.ends_with("is not part of this build")) failed = true;
         if (!reasons.empty()) reasons += "; ";
         reasons += std::string(ToString(kind)) + ": " + reason;

@@ -1,0 +1,217 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# Volume materials with a warning on both front ends: an output of another
+# render context, a node that is no MaterialX node, two fields multiplied and
+# a field the volume does not have.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Karma"
+        {
+            token outputs:kma:volume.connect = </World/Looks/Karma/Volume.outputs:out>
+
+            def Shader "Volume"
+            {
+                uniform token info:id = "kma_pyroshader"
+                float inputs:density = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Unknown"
+        {
+            token outputs:mtlx:volume.connect = </World/Looks/Unknown/Volume.outputs:out>
+
+            def Shader "Volume"
+            {
+                uniform token info:id = "kma_pyroshader"
+                float inputs:density = 1
+                token outputs:out
+            }
+        }
+
+        def Material "TwoFields"
+        {
+            token outputs:mtlx:volume.connect = </World/Looks/TwoFields/Volume.outputs:out>
+
+            def Shader "Density"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                string inputs:geomprop = "density"
+                float outputs:out
+            }
+
+            def Shader "Temperature"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                string inputs:geomprop = "temperature"
+                float outputs:out
+            }
+
+            def Shader "Product"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/TwoFields/Density.outputs:out>
+                float inputs:in2.connect = </World/Looks/TwoFields/Temperature.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "Scattering"
+            {
+                uniform token info:id = "ND_multiply_vector3FA"
+                float3 inputs:in1 = (1, 1, 1)
+                float inputs:in2.connect = </World/Looks/TwoFields/Product.outputs:out>
+                float3 outputs:out
+            }
+
+            def Shader "Vdf"
+            {
+                uniform token info:id = "ND_anisotropic_vdf"
+                float3 inputs:scattering.connect = </World/Looks/TwoFields/Scattering.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Volume"
+            {
+                uniform token info:id = "ND_volume"
+                token inputs:vdf.connect = </World/Looks/TwoFields/Vdf.outputs:out>
+                token outputs:out
+            }
+        }
+
+        def Material "Missing"
+        {
+            token outputs:mtlx:volume.connect = </World/Looks/Missing/Volume.outputs:out>
+
+            def Shader "Flame"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                string inputs:geomprop = "flame"
+                float inputs:default = 0.5
+                float outputs:out
+            }
+
+            def Shader "Scattering"
+            {
+                uniform token info:id = "ND_multiply_vector3FA"
+                float3 inputs:in1 = (1, 1, 1)
+                float inputs:in2.connect = </World/Looks/Missing/Flame.outputs:out>
+                float3 outputs:out
+            }
+
+            def Shader "Vdf"
+            {
+                uniform token info:id = "ND_anisotropic_vdf"
+                float3 inputs:scattering.connect = </World/Looks/Missing/Scattering.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Volume"
+            {
+                uniform token info:id = "ND_volume"
+                token inputs:vdf.connect = </World/Looks/Missing/Vdf.outputs:out>
+                token outputs:out
+            }
+        }
+    }
+
+    def Volume "Karma" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/Karma>
+        rel field:density = </World/Karma/density>
+        rel field:temperature = </World/Karma/temperature>
+
+        def OpenVDBAsset "density"
+        {
+            asset filePath = @./volume_cloud.vdb@
+            token fieldName = "density"
+        }
+
+        def OpenVDBAsset "temperature"
+        {
+            asset filePath = @./volume_cloud.vdb@
+            token fieldName = "temperature"
+        }
+    }
+
+    def Volume "Unknown" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/Unknown>
+        rel field:density = </World/Unknown/density>
+        rel field:temperature = </World/Unknown/temperature>
+
+        def OpenVDBAsset "density"
+        {
+            asset filePath = @./volume_cloud.vdb@
+            token fieldName = "density"
+        }
+
+        def OpenVDBAsset "temperature"
+        {
+            asset filePath = @./volume_cloud.vdb@
+            token fieldName = "temperature"
+        }
+    }
+
+    def Volume "TwoFields" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/TwoFields>
+        rel field:density = </World/TwoFields/density>
+        rel field:temperature = </World/TwoFields/temperature>
+
+        def OpenVDBAsset "density"
+        {
+            asset filePath = @./volume_cloud.vdb@
+            token fieldName = "density"
+        }
+
+        def OpenVDBAsset "temperature"
+        {
+            asset filePath = @./volume_cloud.vdb@
+            token fieldName = "temperature"
+        }
+    }
+
+    def Volume "Missing" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/Missing>
+        rel field:density = </World/Missing/density>
+        rel field:temperature = </World/Missing/temperature>
+
+        def OpenVDBAsset "density"
+        {
+            asset filePath = @./volume_cloud.vdb@
+            token fieldName = "density"
+        }
+
+        def OpenVDBAsset "temperature"
+        {
+            asset filePath = @./volume_cloud.vdb@
+            token fieldName = "temperature"
+        }
+    }
+}

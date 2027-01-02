@@ -35,6 +35,12 @@ struct SampleSettings {
     float indirectClamp;
     float exposureScale;
     bool transparentEscapes;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    // The domes are no light where the camera sees them, directly or through
+    // glass: the coverage is 1 minus what gets through to them
+    // (PathState::clear).
+    bool transparentBackground;
+#endif
     uint contributions;     // kContribution* mask
     // Probabilistic NEE: from neeFromDepth on, NEE happens with probability
     // clamp(path weight, neeProbabilityMin, 1). 0 disables.
@@ -59,6 +65,9 @@ struct SampleSettings {
     // Camera rays go through the pixel centre instead of a random point of
     // the pixel (PathTracer::cameraSample); every dimension is still drawn.
     bool pixelCenters;
+    // How the camera rays are spread around their pixel (kPixelFilter*,
+    // pixel_filter.h); without effect with pixelCenters.
+    uint pixelFilter;
 #if PRISM_FEATURE_SAMPLING_OPTIONS
     // Where next-event estimation chooses one light and the table holds a dome
     // and other lights: the dome is sampled at every such vertex and one other
@@ -66,7 +75,8 @@ struct SampleSettings {
     bool separateDome;
     // Russian roulette (continuePath): 0 survival clamp(path weight, 0.05,
     // 0.95); 1 the same without the upper bound, so paths of weight 1 or more
-    // always survive.
+    // always survive. Scattering in media and volumes has no upper bound in either
+    // (walkSurvival).
     uint rouletteMode;
     // Sampler groups that are Sobol points (Sampler::sobolGroups).
     uint sobolGroups;
@@ -109,8 +119,35 @@ static const uint kMaxAllLights = 3u;
 static const int kAllLightsDepth = 8;
 static const float kAllLightsSharpPdf = 100.0f;
 
+// The filtered preview (PreviewRequest::filtered): the path's depth limit.
+static const int kFilteredPreviewDepth = 5;
+
 // Spatial light selection loops over the analytic lights: at most this many.
 static const uint kMaxSpatialLights = 64u;
+
+#if PRISM_FEATURE_SHADOW_CATCHER
+// The objects a shadow ray meets (PathTracer::visible): all, the shadow
+// catchers alone, or the others alone.
+static const uint kBlockersAll = 0u;
+static const uint kBlockersCatchers = 1u;
+static const uint kBlockersObjects = 2u;
+// The shadow on a catcher (PathTracer::catcherShadow): the light samples of
+// the smallest groups, the probability of one more doubling, the most
+// doublings, the draws one light sample is chosen from, and the sampler
+// group of that choice. Beyond kMaxSpatialLights a light is drawn by its power
+// alone, and one draw for kCatcherLightsPerDraw lights or fewer, up to the
+// most, lets each group find the few that reach the point. kCatcherPathDraws
+// is the most draws of the largest groups together.
+static const uint kCatcherGroup = 4u;
+static const float kCatcherContinue = 0.25f;
+static const uint kCatcherLevels = 5u;
+static const uint kCatcherDraws = 2u;
+static const uint kCatcherLightsPerDraw = 4u;
+static const uint kCatcherMostDraws = 256u;
+static const uint kCatcherPathDraws = 4096u;
+static const uint kCatcherChoiceGroup = 3u;
+static const uint kCatcherSalt = 0x5c47c8e1u;
+#endif
 
 // Sums over the analytic lights at one shading point.
 struct AnalyticLightSums {
@@ -154,6 +191,9 @@ struct LightAovSample {
 struct SampleResult {
     float3 color;
     float coverage;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    float3 through; // what gets through to the background, per channel
+#endif
 #if PRISM_LIGHT_AOVS
     LightAovSample aovs;
 #endif

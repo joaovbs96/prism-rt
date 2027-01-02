@@ -5,7 +5,7 @@
 // before compiles once more. After each edit the image equals, bit for bit, a
 // fresh class mode engine's image of the same stage, and an engine that opens
 // the edited stage in auto mode folds it again.
-//   prism_hydra_edit_promotion <cpu|metal|vulkan> <edits|refold|time>
+//   prism_hydra_edit_promotion <cpu|metal|vulkan> <edits|refold|failure|time>
 // (a process each: sessions of one process share compiled materials)
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/imaging/hd/renderBuffer.h>
@@ -172,6 +172,15 @@ double Mean(std::vector<float> const& rgba)
     return sum / double(std::max<size_t>(rgba.size() / 4 * 3, 1));
 }
 
+void SetEnvironment(const char* name, const char* value)
+{
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+
 int64_t Stat(UsdImagingGLEngine& engine, const char* name)
 {
     const VtDictionary stats = engine.GetRenderStats();
@@ -284,7 +293,7 @@ int main(int argc, char** argv)
         }
     }
     if (argc < 3) {
-        std::cerr << "usage: prism_hydra_edit_promotion <cpu|metal|vulkan> <edits|refold|time>\n";
+        std::cerr << "usage: prism_hydra_edit_promotion <cpu|metal|vulkan> <edits|refold|failure|time>\n";
         return 2;
     }
     gDevice = argv[1];
@@ -320,6 +329,42 @@ int main(int argc, char** argv)
             check(Stat(*session, "materialCompilations") == 0,
                   "an edit of the same value after folding again compiles (" +
                       std::to_string(Stat(*session, "materialCompilations")) + " compilations)");
+        }
+        // A scene that could not be prepared is left alone while an edited material waits to fold:
+        // the material folds once an edit can be prepared.
+        if (scenario == "failure") {
+            constexpr float kDelay = 0.1f;
+            auto session = MakeEngine("auto", 0.0f, 20000);
+            auto snapshotError = [&] {
+                const VtDictionary stats = session->GetRenderStats();
+                const auto found = stats.find("snapshotError");
+                return found != stats.end() && found->second.IsHolding<std::string>()
+                    ? found->second.UncheckedGet<std::string>() : std::string();
+            };
+            RenderUntil(*session, stage, [&] { return Stat(*session, "completedSamples") > 0; });
+            set("base_color", GfVec3f(0.65f, 0.4f, 0.25f));
+            RenderUntil(*session, stage, [&] { return Stat(*session, "materialsForEditing") == 1; });
+            SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", "1");
+            UsdGeomSphere sphere(stage->GetPrimAtPath(SdfPath("/World/Sphere")));
+            sphere.GetRadiusAttr().Set(0.9);
+            RenderUntil(*session, stage, [&] { return !snapshotError().empty(); });
+            const int64_t failed = Stat(*session, "preparationGeneration");
+            session->SetRendererSetting(TfToken("prism:materials:refoldDelay"), VtValue(kDelay));
+            const auto start = std::chrono::steady_clock::now();
+            const int64_t samples = Stat(*session, "completedSamples");
+            RenderUntil(*session, stage, [&] {
+                return Stat(*session, "preparationGeneration") != failed ||
+                    (std::chrono::steady_clock::now() - start > std::chrono::duration<float>(10 * kDelay) &&
+                     (Stat(*session, "completedSamples") > samples || session->IsConverged()));
+            });
+            check(Stat(*session, "preparationGeneration") == failed && !snapshotError().empty(),
+                  "a scene that could not be prepared is prepared again without a change");
+            check(Stat(*session, "materialsForEditing") == 1, "a material of a scene that could not be prepared folded");
+            SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", "");
+            sphere.GetRadiusAttr().Set(0.8);
+            RenderUntil(*session, stage, [&] {
+                return snapshotError().empty() && Stat(*session, "materialsForEditing") == 0;
+            });
         }
         // A step in time is not an edit.
         if (scenario == "time") {

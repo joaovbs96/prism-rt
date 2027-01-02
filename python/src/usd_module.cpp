@@ -15,6 +15,7 @@
 #include <nanobind/stl/vector.h>
 
 #include "usd_stage.h"
+#include "cli_program.h"
 
 #include <prism/backdrop.h>
 #include <prism/usd_render_settings.h>
@@ -45,9 +46,11 @@ using MaterialOverrides = std::vector<std::pair<std::string, prism::MaterialId>>
 
 LoadArgs Args(std::optional<double> time, std::vector<std::string> const& bindingPurposes,
               std::vector<std::string> const& includedPurposes, bool domes, bool cameras,
-              std::optional<prism::Shutter> shutter, bool cameraShutters, MaterialOverrides const& overrides)
+              std::optional<prism::Shutter> shutter, bool cameraShutters, MaterialOverrides const& overrides,
+              std::vector<std::string> const& shadowCatchers)
 {
-    return LoadArgs{time, bindingPurposes, includedPurposes, domes, shutter, cameras, cameraShutters, overrides};
+    return LoadArgs{time, bindingPurposes, includedPurposes, domes, shutter, cameras, cameraShutters, overrides,
+                    shadowCatchers};
 }
 
 StageSource File(std::string const& path)
@@ -84,10 +87,10 @@ std::vector<std::string> LoadedModules(std::string const& name)
     if (!EnumProcessModules(GetCurrentProcess(), modules, sizeof(modules), &needed)) return paths;
     const size_t count = std::min<size_t>(needed / sizeof(HMODULE), 2048);
     for (size_t i = 0; i < count; ++i) {
-        char file[MAX_PATH * 2];
-        const DWORD length = GetModuleFileNameA(modules[i], file, DWORD(sizeof(file)));
+        wchar_t file[MAX_PATH * 2];
+        const DWORD length = GetModuleFileNameW(modules[i], file, DWORD(std::size(file)));
         if (!length) continue;
-        std::string path(file, length);
+        std::string path = Utf8(std::wstring(file, length));
         const size_t slash = path.find_last_of("\\/");
         std::string base = slash == std::string::npos ? path : path.substr(slash + 1);
         for (char& c : base) c = char(std::tolower((unsigned char)c));
@@ -167,9 +170,11 @@ void BindRenderSettings(nb::module_& m)
     PRISM_RESOLVED_FIELD("adaptive_min_samples", adaptiveMinSamples);
     PRISM_RESOLVED_FIELD("time_limit_seconds", timeLimitSeconds);
     PRISM_RESOLVED_FIELD("pixel_centers", pixelCenters);
+    PRISM_RESOLVED_FIELD("pixel_filter", pixelFilter);
     PRISM_RESOLVED_FIELD("sobol_groups", sobolGroups);
     PRISM_RESOLVED_FIELD("max_depth", maxDepth);
     PRISM_RESOLVED_FIELD("roulette_depth", rouletteDepth);
+    PRISM_RESOLVED_FIELD("max_volume_depth", maxVolumeDepth);
     PRISM_RESOLVED_FIELD("nee_min_probability", neeMinProbability);
     PRISM_RESOLVED_FIELD("nee_from_depth", neeFromDepth);
     PRISM_RESOLVED_FIELD("light_selection", lightSelection);
@@ -185,6 +190,7 @@ void BindRenderSettings(nb::module_& m)
     PRISM_RESOLVED_FIELD("honor_double_sided", honorDoubleSided);
     PRISM_RESOLVED_FIELD("texture_filtering", textureFiltering);
     PRISM_RESOLVED_FIELD("texture_streaming", textureStreaming);
+    PRISM_RESOLVED_FIELD("texture_size_limit", textureSizeLimit);
     PRISM_RESOLVED_FIELD("gpu_texture_budget_mib", gpuTextureBudgetMiB);
     PRISM_RESOLVED_FIELD("gpu_texture_precision", gpuTexturePrecision);
     PRISM_RESOLVED_FIELD("gpu_texture_filter", gpuTextureFilter);
@@ -192,11 +198,16 @@ void BindRenderSettings(nb::module_& m)
     PRISM_RESOLVED_FIELD("denoise", denoise);
     PRISM_RESOLVED_FIELD("denoise_quality", denoiseQuality);
     PRISM_RESOLVED_FIELD("denoise_prefilter", denoisePrefilter);
+    PRISM_RESOLVED_FIELD("denoise_memory_budget_mib", denoiseMemoryBudgetMiB);
+    PRISM_RESOLVED_FIELD("cpu_worker_priority", cpuWorkerPriority);
+    PRISM_RESOLVED_FIELD("cpu_reserved_threads", cpuReservedThreads);
     PRISM_RESOLVED_FIELD("subdivision_level", subdivisionLevel);
     PRISM_RESOLVED_FIELD("subdivision_max_faces", subdivisionMaxFaces);
     PRISM_RESOLVED_FIELD("subdivision_budget_faces", subdivisionBudgetFaces);
     PRISM_RESOLVED_FIELD("displacement_level", displacementLevel);
     PRISM_RESOLVED_FIELD("displacement_max_faces", displacementMaxFaces);
+    PRISM_RESOLVED_FIELD("default_curve_width", defaultCurveWidth);
+    PRISM_RESOLVED_FIELD("curve_acceleration", curveAcceleration);
     PRISM_RESOLVED_FIELD("shared_tangents", sharedTangents);
     PRISM_RESOLVED_FIELD("bvh_quality", bvhQuality);
     PRISM_RESOLVED_FIELD("meters_per_unit", metersPerUnit);
@@ -226,6 +237,11 @@ void BindRenderSettings(nb::module_& m)
                      [](R const& r) -> std::optional<std::string> {
                          if (!r.backdropShape) return std::nullopt;
                          return std::string(prism::BackdropShapeName(*r.backdropShape));
+                     })
+        .def_prop_ro("backdrop_light_bounce",
+                     [](R const& r) -> std::optional<std::string> {
+                         if (!r.backdropLightBounce) return std::nullopt;
+                         return std::string(prism::BackdropLightBounceName(*r.backdropLightBounce));
                      })
         .def_prop_ro("backdrop_up_axis",
                      [](R const& r) -> std::optional<std::string> {
@@ -305,9 +321,23 @@ NB_MODULE(_prism_usd, m)
         usdstage::WaitForBackgroundWork();
     }));
 
+    // The `prismrt` command (prismrt._cli): the PrismRT program, run with
+    // these arguments (the first is the program name), its exit status returned.
+    m.def(
+        "_cli_main",
+        [](std::vector<std::string> args) {
+            std::vector<char*> argv;
+            for (std::string& arg : args) argv.push_back(arg.data());
+            argv.push_back(nullptr);
+            return RunCliProgram(int(args.size()), argv.data());
+        },
+        "argv"_a, nb::call_guard<nb::gil_scoped_release>(),
+        "Runs the PrismRT command line with `argv` (program name first); returns its exit status.");
+
     nb::class_<UsdLoadResult>(m, "LoadResult")
         .def_prop_ro("mesh_placements", [](UsdLoadResult const& r) { return r.counts.meshPlacements; })
         .def_prop_ro("spheres", [](UsdLoadResult const& r) { return r.counts.spheres; })
+        .def_prop_ro("volumes", [](UsdLoadResult const& r) { return r.counts.volumes; })
         .def_prop_ro("lights", [](UsdLoadResult const& r) { return r.counts.lights; })
         .def_prop_ro("domes", [](UsdLoadResult const& r) { return r.counts.domes; })
         .def_prop_ro("materials", [](UsdLoadResult const& r) { return r.counts.materials; })
@@ -325,16 +355,37 @@ NB_MODULE(_prism_usd, m)
         [](PyScene& scene, std::string const& path, std::optional<double> time,
            std::vector<std::string> const& bindingPurposes, std::vector<std::string> const& includedPurposes,
            bool domes, bool cameras, std::optional<prism::Shutter> shutter, bool cameraShutters,
-           MaterialOverrides const& overrides) {
-            const LoadArgs args =
-                Args(time, bindingPurposes, includedPurposes, domes, cameras, shutter, cameraShutters, overrides);
+           MaterialOverrides const& overrides, std::vector<std::string> const& shadowCatchers) {
+            const LoadArgs args = Args(time, bindingPurposes, includedPurposes, domes, cameras, shutter, cameraShutters,
+                                       overrides, shadowCatchers);
             nb::gil_scoped_release release;
             return usdstage::Load(scene.get(), File(path), args);
         },
         "scene"_a, "path"_a, "time"_a = nb::none(), "binding_purposes"_a = std::vector<std::string>(),
         "included_purposes"_a = std::vector<std::string>(), "domes"_a = true, "cameras"_a = true,
         "shutter"_a = nb::none(), "camera_shutters"_a = true, "material_overrides"_a = MaterialOverrides(),
+        "shadow_catchers"_a = std::vector<std::string>(),
         "Opens a USD file and adds its gprims, materials, lights, domes and cameras to the scene.");
+    // prismrt.gltf.load and prismrt.obj.load through OpenUSD's plugins (_scene_files.py).
+    m.def("uses_scene_file_plugin", &usdstage::UsesSceneFilePlugin, "extension"_a,
+          "Whether .gltf, .glb or .obj files load through OpenUSD's file format plugin for the extension, as the "
+          "command line loads them, instead of the built-in loader.");
+    m.def(
+        "load_gltf",
+        [](PyScene& scene, std::string const& path, float lightScale, std::string const& variant, bool merge) {
+            return usdstage::LoadSceneFile(scene.get(), path, {lightScale, variant}, merge);
+        },
+        "scene"_a, "path"_a, "light_scale"_a = 1.0f, "variant"_a = std::string(), "merge"_a = true,
+        nb::call_guard<nb::gil_scoped_release>(), "prismrt._prism.load_gltf through OpenUSD's plugin.");
+    m.def(
+        "load_obj",
+        [](PyScene& scene, std::string const& path, bool merge) {
+            prism::gltf::LoadResult r = usdstage::LoadSceneFile(scene.get(), path, {}, merge);
+            return ObjLoadResult{std::move(r.meshes), std::move(r.instances), r.mesh, r.instance, r.triangles,
+                                 r.materials, r.failedMaterials};
+        },
+        "scene"_a, "path"_a, "merge"_a = true, nb::call_guard<nb::gil_scoped_release>(),
+        "prismrt._prism.load_obj through OpenUSD's plugin.");
     BindRenderSettings(m);
     m.def(
         "resolve_render_settings",
@@ -375,31 +426,33 @@ NB_MODULE(_prism_usd, m)
         "load_cached",
         [](PyScene& scene, long stageId, std::optional<double> time, std::vector<std::string> const& bindingPurposes,
            std::vector<std::string> const& includedPurposes, bool domes, bool cameras,
-           std::optional<prism::Shutter> shutter, bool cameraShutters, MaterialOverrides const& overrides) {
-            const LoadArgs args =
-                Args(time, bindingPurposes, includedPurposes, domes, cameras, shutter, cameraShutters, overrides);
+           std::optional<prism::Shutter> shutter, bool cameraShutters, MaterialOverrides const& overrides,
+           std::vector<std::string> const& shadowCatchers) {
+            const LoadArgs args = Args(time, bindingPurposes, includedPurposes, domes, cameras, shutter, cameraShutters,
+                                       overrides, shadowCatchers);
             nb::gil_scoped_release release;
             return usdstage::Load(scene.get(), Cached(stageId), args);
         },
         "scene"_a, "stage_id"_a, "time"_a = nb::none(), "binding_purposes"_a = std::vector<std::string>(),
         "included_purposes"_a = std::vector<std::string>(), "domes"_a = true, "cameras"_a = true,
         "shutter"_a = nb::none(), "camera_shutters"_a = true, "material_overrides"_a = MaterialOverrides(),
+        "shadow_catchers"_a = std::vector<std::string>(),
         "As load(), for a stage of UsdUtils.StageCache (UsdStageCache.Id.ToLongInt()).");
     m.def(
         "load_layers",
         [](PyScene& scene, std::string const& root, std::string const& session, std::optional<double> time,
            std::vector<std::string> const& bindingPurposes, std::vector<std::string> const& includedPurposes,
            bool domes, bool cameras, std::optional<prism::Shutter> shutter, bool cameraShutters,
-           MaterialOverrides const& overrides) {
-            const LoadArgs args =
-                Args(time, bindingPurposes, includedPurposes, domes, cameras, shutter, cameraShutters, overrides);
+           MaterialOverrides const& overrides, std::vector<std::string> const& shadowCatchers) {
+            const LoadArgs args = Args(time, bindingPurposes, includedPurposes, domes, cameras, shutter, cameraShutters,
+                                       overrides, shadowCatchers);
             nb::gil_scoped_release release;
             return usdstage::Load(scene.get(), Layers(root, session), args);
         },
         "scene"_a, "root_layer"_a, "session_layer"_a, "time"_a = nb::none(),
         "binding_purposes"_a = std::vector<std::string>(), "included_purposes"_a = std::vector<std::string>(),
         "domes"_a = true, "cameras"_a = true, "shutter"_a = nb::none(), "camera_shutters"_a = true,
-        "material_overrides"_a = MaterialOverrides(),
+        "material_overrides"_a = MaterialOverrides(), "shadow_catchers"_a = std::vector<std::string>(),
         "As load(), for a stage over open layers (identifiers; their unsaved edits included).");
     m.def(
         "load_camera_layers",
@@ -455,7 +508,7 @@ NB_MODULE(_prism_usd, m)
         [] { return prism::DefaultDomeTexture(); },
 
         "usdview's default dome texture (hdx's StinsonBeach.hdr), as the CLI uses it for "
-        "SceneOptions.default_dome_texture; empty when hdx is not found.");
+        "SceneOptions.default_dome_texture; PrismRT's own when USD's is not found.");
     m.def("pxr_version",
           [] {
               const std::array<int, 3> version = usdstage::PxrVersion();

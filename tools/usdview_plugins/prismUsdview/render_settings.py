@@ -28,7 +28,8 @@ _REFRESH_MS = 1000
 
 def load_descriptors(view):
     """The renderer's settings as a list of dicts (key, group, label, type,
-    default, everyday, choices), or [] when the view's renderer does not
+    default, everyday, choices and, for numbers, the optional min, max, softMin,
+    softMax and step), or [] when the view's renderer does not
     report them."""
     if view is None:
         return []
@@ -76,6 +77,13 @@ def coerce(descriptor, value):
         return None
 
 
+def _bounds(descriptor, low, high):
+    """The editor's range: the descriptor's min and max when it has them (both
+    optional), else the editor's own."""
+    return (descriptor["min"] if descriptor.get("min") is not None else low,
+            descriptor["max"] if descriptor.get("max") is not None else high)
+
+
 def is_default(descriptor, value):
     default = coerce(descriptor, descriptor.get("default"))
     value = coerce(descriptor, value)
@@ -114,13 +122,17 @@ def window_class():
                 self.editor.toggled.connect(self._edited)
             elif kind == "int":
                 self.editor = QtWidgets.QSpinBox()
-                self.editor.setRange(-2 ** 31, 2 ** 31 - 1)
+                self.editor.setRange(*_bounds(descriptor, -2 ** 31, 2 ** 31 - 1))
+                if descriptor.get("step"):
+                    self.editor.setSingleStep(int(descriptor["step"]))
                 self.editor.setKeyboardTracking(False)
                 self.editor.valueChanged.connect(self._edited)
             elif kind == "float":
                 self.editor = QtWidgets.QDoubleSpinBox()
                 self.editor.setDecimals(4)
-                self.editor.setRange(-1.0e9, 1.0e9)
+                self.editor.setRange(*_bounds(descriptor, -1.0e9, 1.0e9))
+                if descriptor.get("step"):
+                    self.editor.setSingleStep(float(descriptor["step"]))
                 self.editor.setKeyboardTracking(False)
                 self.editor.valueChanged.connect(self._edited)
             elif choices:

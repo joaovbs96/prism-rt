@@ -159,7 +159,8 @@
      Images link to their file (tools/site/hooks.py writes the links; the home
      page template writes its own). With JavaScript a link opens a dialog with
      the image and its caption. The images of a page are one group, the home
-     page's strip another, and the images of a comparison a third. */
+     page's strip another, and the images of a comparison a third.
+     On the samples page each scene is a group. */
 
   // A caption's own sentence, without its credit fields.
   function sentence(caption) {
@@ -212,10 +213,13 @@
       var item = items[current];
       var thumb = item.img;
       image.removeAttribute("src");  // never the previous picture under the new caption
-      image.width = thumb.getAttribute("width");
-      image.height = thumb.getAttribute("height");
-      image.style.setProperty("--pr-w", thumb.getAttribute("width"));
-      image.style.setProperty("--pr-r", thumb.getAttribute("width") / thumb.getAttribute("height"));
+      // The size of the file: data-size where the page gives the image a width of its own.
+      var size = thumb.dataset.size ? thumb.dataset.size.split("x") :
+        [thumb.getAttribute("width"), thumb.getAttribute("height")];
+      image.width = size[0];
+      image.height = size[1];
+      image.style.setProperty("--pr-w", size[0]);
+      image.style.setProperty("--pr-r", size[0] / size[1]);
       image.alt = thumb.alt;
       image.src = item.href;
       title.textContent = item.title;
@@ -285,10 +289,10 @@
   }
 
   function gallery(links) {
-    // The strip and the hero are groups of their own; the other images share the page's.
+    // The strip, the hero and each sample scene are groups of their own; the other images share the page's.
     var groups = new Map();
     links.forEach(function (link) {
-      var key = link.closest(".pr-strip, .pr-hero") || document;
+      var key = link.closest(".pr-strip, .pr-hero, .pr-scene") || document;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(link);
     });
@@ -308,7 +312,7 @@
   }
 
   /* ---- Download buttons --------------------------------------------------
-     Marks the package for the visitor's system (the buttons are plain links
+     Marks the packages for the visitor's system (the buttons are plain links
      and work without this). */
 
   function system() {
@@ -376,6 +380,15 @@
       if (!root.contains(e.target)) show(false);
     });
   });
+
+  // Videos have controls (tools/site/hooks.py). They start by themselves only
+  // for visitors who did not ask their system for less motion.
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    document.querySelectorAll("video[autoplay]").forEach(function (video) {
+      video.autoplay = false;
+      video.pause();
+    });
+  }
 
   document.querySelectorAll(".pr-compare").forEach(compare);
   // Figures in the documents open in the viewer too: wrap each image that has no link of its own.

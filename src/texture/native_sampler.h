@@ -16,7 +16,9 @@
 
 #include "texture_service.h"
 
+#include <OpenImageIO/imagecache.h>
 #include <OpenImageIO/imageio.h>
+#include <OpenImageIO/texture.h>
 
 #include <atomic>
 #include <cstdint>
@@ -28,6 +30,9 @@
 
 namespace prism::texture_detail {
 
+// The tile side of the files the texture service prepares.
+inline constexpr int kPreparedTileSize = 64;
+
 class NativeTexture {
 public:
     // The sampler of the prepared texture at `path`, or null when the file
@@ -38,13 +43,20 @@ public:
     // `bytesRead`, if given, accumulates the texel bytes of the tiles read.
     static std::unique_ptr<NativeTexture> Open(std::filesystem::path const &path,
                                                std::atomic<uint64_t> *bytesRead, std::string *why);
+    // The sampler of a prepared texture (64 x 64 tiles, levels down to one
+    // texel, black wrap modes) through the tiles of the texture system's own
+    // cache: for the lookups OpenImageIO has no option for, those that start
+    // below the finest level (TextureLookup::finestLevel). `system` outlives it.
+    static std::unique_ptr<NativeTexture> FromCache(OIIO::TextureSystem &system, OIIO::ustring name,
+                                                    int width, int height, int channels);
     ~NativeTexture();
     NativeTexture(NativeTexture const &) = delete;
     NativeTexture &operator=(NativeTexture const &) = delete;
 
     // TextureSystem::texture() of `query` with TextureService::lookup's
-    // options, `nchannels` results. False when a tile cannot be read
-    // (`error` says why).
+    // options, `nchannels` results. A finestLevel above 0 gives what
+    // OpenImageIO's max_mip_res attribute gives a whole texture system. False
+    // when a tile cannot be read (`error` says why).
     bool lookup(TextureLookup const &query, int nchannels, float *result, std::string *error) const;
 
     // Tiles read so far and their bytes as decoded.
@@ -59,6 +71,8 @@ public:
 private:
     NativeTexture() = default;
     bool lookup4(TextureLookup const &query, int nchannels, float *result, std::string *error) const;
+    void addLevel(int width, int height);
+    class Tiles;
     // The tile of `level` holding texel (x, y), read on first use; null on failure.
     const float *tile(int level, int x, int y, std::string *error) const;
 
@@ -73,6 +87,9 @@ private:
     std::filesystem::path m_path;
     mutable std::atomic<uint64_t> m_tilesRead{0}, m_bytesRead{0};
     std::atomic<uint64_t> *m_serviceBytesRead = nullptr;
+    // FromCache: where the tiles are; null: read from m_path and kept.
+    OIIO::ImageCache *m_cache = nullptr;
+    OIIO::ImageCache::ImageHandle *m_cached = nullptr;
 };
 
 } // namespace prism::texture_detail

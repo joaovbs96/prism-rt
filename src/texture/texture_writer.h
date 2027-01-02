@@ -1,6 +1,6 @@
 #pragma once
 
-// Writing prepared textures: the mip chain OIIO's make_texture computes, and
+// Writing prepared textures: the mip chain of OIIO's make_texture, and
 // a tiled, mipmapped OpenEXR writer that stops at the first failed write.
 //
 // OpenEXR's TiledOutputFile::writeTiles waits for a tile buffer's semaphore,
@@ -28,11 +28,13 @@ struct Level {
     std::vector<float> pixels; // width * height * channels, row major
 };
 
-// Appends the mip levels below levels.back() (the top level on entry) until
-// a 1x1 level, exactly as make_texture's box filter (resize_block) computes
-// them: a 2x2 average when both dimensions are even, otherwise a bilinear
-// sample of the previous level at each texel center with clamped edges.
-PRISM_INTERNAL_API void BuildMipChain(std::vector<Level> &levels, int channels);
+// Appends the mip levels below levels.back() (the top level on entry) until a
+// 1x1 level, by area average (mip_filter.h): make_texture's box filter where
+// both sizes are even; its bilinear sample for odd sizes would drop texels.
+// `alphaWeighted`: the other channels are averaged weighted by the alpha, in the
+// same space as without it (linear once decoded). Texels without alpha take the
+// average of the covered ones around them, from the next level.
+PRISM_INTERNAL_API void BuildMipChain(std::vector<Level> &levels, int channels, bool alphaWeighted = false);
 
 // Writes `levels` (a full chain from BuildMipChain) to `path` as a tiled,
 // mipmapped float OpenEXR texture with `spec`'s channel names, alpha

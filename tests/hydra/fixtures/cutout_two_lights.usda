@@ -1,0 +1,110 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# A floor with a leaning mapped normal and a primvar's colour, lit by two
+# lights through a canopy whose cutout opacity (a primvar) is 0: the image is
+# that of the scene without the canopy (cutout_two_lights_open.usda).
+def Xform "World"
+{
+    def Mesh "Floor" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-3, 0, 3), (3, 0, 3), (3, 0, -3), (-3, 0, -3)]
+        color3f[] primvars:tint = [(0.8, 0.2, 0.1), (0.1, 0.7, 0.2), (0.2, 0.3, 0.9), (0.8, 0.8, 0.1)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Floor>
+    }
+
+    def Mesh "Canopy" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform bool doubleSided = 1
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-4, 1.5, 4), (4, 1.5, 4), (4, 1.5, -4), (-4, 1.5, -4)]
+        float[] primvars:cover = [0, 0, 0, 0] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Canopy>
+    }
+
+    def SphereLight "Left"
+    {
+        float inputs:intensity = 60
+        float inputs:radius = 0.2
+        double3 xformOp:translate = (-1.5, 3, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "Right"
+    {
+        float inputs:intensity = 60
+        float inputs:radius = 0.2
+        double3 xformOp:translate = (1.5, 3, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Camera "Camera"
+    {
+        float focalLength = 57
+        float horizontalAperture = 36
+        float verticalAperture = 18
+        double3 xformOp:translate = (0, 0.6, 4)
+        float3 xformOp:rotateXYZ = (-14, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Floor"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Floor/Surface.outputs:out>
+
+            def Shader "Tint"
+            {
+                uniform token info:id = "ND_geompropvalue_color3"
+                string inputs:geomprop = "tint"
+                color3f outputs:out
+            }
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/Floor/Tint.outputs:out>
+                vector3f inputs:geometry_normal = (0, 0.8191520, -0.5735764)
+                float inputs:specular_roughness = 0.4
+                token outputs:out
+            }
+        }
+
+        def Material "Canopy"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Canopy/Surface.outputs:out>
+
+            def Shader "Cover"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                string inputs:geomprop = "cover"
+                float outputs:out
+            }
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:geometry_opacity.connect = </World/Looks/Canopy/Cover.outputs:out>
+                token outputs:out
+            }
+        }
+    }
+}

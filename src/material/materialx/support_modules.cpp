@@ -6,6 +6,7 @@
 #include "core/exit_guard.h"
 #include "core/load_profile.h"
 #include "core/numeric_locale.h"
+#include "core/utf8_path.h"
 #include "material/mdl/context.h"
 
 #include <MaterialXCore/Document.h>
@@ -78,7 +79,7 @@ void WriteSupportModuleList(const std::filesystem::path& file, const std::string
     for (const std::string& module : modules) listBytes += module.size() + 1;
     auto ticket = prism::cache::BeginListedWrite(file, listBytes, prism::cache::WriteClass::Optional);
     if (!ticket.write()) return;
-    const auto temporary = std::filesystem::path(file.string() + "." + std::to_string(ProcessIdValue()) + ".tmp");
+    const auto temporary = Utf8Path(Utf8(file) + "." + std::to_string(ProcessIdValue()) + ".tmp");
     std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
     out << key << "\n";
     for (const std::string& module : modules) out << module << "\n";
@@ -171,7 +172,7 @@ std::string EnsureSupportModules(mdl::Context& context, const std::string& libra
     // Leaked: a load may still be referenced while the process exits.
     static auto& loads = *new std::map<std::string, std::shared_future<std::string>>();
     const std::string key = std::to_string(reinterpret_cast<std::uintptr_t>(&context)) + "\n" + libraries + "\n" +
-                            mdlPath + "\n" + cacheDir.string();
+                            mdlPath + "\n" + Utf8(cacheDir);
     std::promise<std::string> promise;
     std::shared_future<std::string> load;
     {

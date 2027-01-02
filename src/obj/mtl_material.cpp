@@ -1,5 +1,6 @@
 #include <prism/obj.h>
 
+#include "core/utf8_path.h"
 #include "obj/mtl_library.h"
 #include "renderer/logger.h"
 #include "renderer/renderer_context.h"
@@ -23,7 +24,7 @@ std::string ExportedMap(std::filesystem::path const& map, std::filesystem::path 
 {
     const std::filesystem::path file = std::filesystem::absolute(map).lexically_normal();
     const std::filesystem::path relative = file.lexically_relative(directory);
-    return (relative.empty() ? file : relative).generic_string();
+    return Utf8Generic(relative.empty() ? file : relative);
 }
 
 // Writes the converted document with its maps named as the MTL's files, not
@@ -33,7 +34,7 @@ void ExportDocument(std::filesystem::path const& file, std::filesystem::path con
 {
     std::error_code error;
     if (std::filesystem::equivalent(file, source, error))
-        throw Error(ErrorCode::InvalidArgument, "the exported document would replace '" + source.string() + "'");
+        throw Error(ErrorCode::InvalidArgument, "the exported document would replace '" + Utf8(source) + "'");
     const std::filesystem::path directory = std::filesystem::absolute(file).lexically_normal().parent_path();
     std::filesystem::create_directories(directory, error);
     MaterialX::DocumentPtr document = MaterialX::createDocument();
@@ -54,14 +55,14 @@ void ExportDocument(std::filesystem::path const& file, std::filesystem::path con
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     out << xml;
     out.close();
-    if (!out) throw Error(ErrorCode::InvalidArgument, "cannot write the MaterialX document '" + file.string() + "'");
+    if (!out) throw Error(ErrorCode::InvalidArgument, "cannot write the MaterialX document '" + Utf8(file) + "'");
 }
 
 } // namespace
 
 bool IsMtlFile(std::filesystem::path const& path)
 {
-    std::string extension = path.extension().string();
+    std::string extension = Utf8(path.extension());
     for (char& c : extension) c = char(std::tolower(static_cast<unsigned char>(c)));
     return extension == ".mtl";
 }
@@ -73,14 +74,14 @@ MtlMaterial LoadMtlMaterial(Scene& scene, std::filesystem::path const& path, Mtl
     prism::logging::Bind logBinding(&renderer.logger());
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error))
-        throw Error(ErrorCode::NotFound, "MTL file '" + path.string() + "' does not exist");
+        throw Error(ErrorCode::NotFound, "MTL file '" + Utf8(path) + "' does not exist");
     const std::filesystem::path file = std::filesystem::absolute(path);
     MaterialFiles reader(file.parent_path());
     std::vector<tinyobj::material_t> materials;
     std::map<std::string, int> indices;
     std::string warnings, errors;
-    if (!reader(file.string(), &materials, &indices, &warnings, &errors))
-        throw Error(ErrorCode::InvalidArgument, "cannot read the MTL file '" + path.string() + "'");
+    if (!reader(Utf8(file), &materials, &indices, &warnings, &errors))
+        throw Error(ErrorCode::InvalidArgument, "cannot read the MTL file '" + Utf8(path) + "'");
     // The parser returns one unnamed material for a file without newmtl.
     std::erase_if(materials, [](tinyobj::material_t const& material) { return material.name.empty(); });
     MtlMaterial result;
@@ -88,7 +89,7 @@ MtlMaterial LoadMtlMaterial(Scene& scene, std::filesystem::path const& path, Mtl
         if (std::find(result.names.begin(), result.names.end(), material.name) == result.names.end())
             result.names.push_back(material.name);
     if (materials.empty())
-        throw Error(ErrorCode::InvalidArgument, "the MTL file '" + path.string() + "' has no material");
+        throw Error(ErrorCode::InvalidArgument, "the MTL file '" + Utf8(path) + "' has no material");
     auto material = materials.begin();
     if (!options.name.empty()) {
         material = std::find_if(materials.begin(), materials.end(),
@@ -96,7 +97,7 @@ MtlMaterial LoadMtlMaterial(Scene& scene, std::filesystem::path const& path, Mtl
         if (material == materials.end()) {
             std::string names;
             for (auto const& name : result.names) names += (names.empty() ? "" : ", ") + name;
-            throw Error(ErrorCode::NotFound, "the MTL file '" + path.string() + "' has no material '" + options.name +
+            throw Error(ErrorCode::NotFound, "the MTL file '" + Utf8(path) + "' has no material '" + options.name +
                         "' (its materials: " + names + ")");
         }
     }
@@ -109,7 +110,7 @@ MtlMaterial LoadMtlMaterial(Scene& scene, std::filesystem::path const& path, Mtl
         // Maps the conversion cannot use name this material (strict mode).
         prism::logging::ProblemScope problemScope("'" + material->name + "'");
         const MaterialConversion conversion = converter.convert(*material, reader.statementsOf(material->name), directories);
-        for (auto const& warning : conversion.warnings) std::cerr << "PrismRT OBJ: " << warning << "\n";
+        for (auto const& warning : conversion.warnings) std::cerr << "PrismRT OBJ: " << Utf8Text(warning) << "\n";
         for (auto const& statement : conversion.unsupported)
             std::cerr << "PrismRT OBJ: MTL " << statement << " is not supported; ignored (first in material '"
                       << material->name << "')\n";
@@ -120,7 +121,7 @@ MtlMaterial LoadMtlMaterial(Scene& scene, std::filesystem::path const& path, Mtl
         throw;
     } catch (std::exception const& failure) {
         throw Error(ErrorCode::InvalidArgument, "cannot convert material '" + material->name + "' of '" +
-                    path.string() + "': " + failure.what());
+                    Utf8(path) + "': " + failure.what());
     }
     return result;
 }

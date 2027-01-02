@@ -8,6 +8,7 @@
 #include "cache/cache.h"
 
 #include <pxr/base/tf/diagnostic.h>
+#include <pxr/base/tf/stringUtils.h>
 #include <pxr/usd/ar/resolvedPath.h>
 #include <pxr/usd/sdf/assetPath.h>
 
@@ -36,8 +37,9 @@ inline std::string ResolveLightTextureFile(const PXR_NS::SdfAssetPath& asset,
     if (source) *source = resolved;
     if (resolved.empty()) return resolved;
     std::error_code error;
-    if (std::filesystem::exists(resolved, error)) return resolved;
+    if (std::filesystem::exists(Utf8Path(resolved), error)) return resolved;
 
+    PXR_NAMESPACE_USING_DIRECTIVE
     const PXR_NS::ArResolvedPath path(resolved);
     try {
         const std::string extension = "." + PXR_NS::ArGetResolver().GetExtension(resolved);
@@ -47,9 +49,14 @@ inline std::string ResolveLightTextureFile(const PXR_NS::SdfAssetPath& asset,
         const std::string version = stamp.IsValid() ? TimestampKey(stamp.GetTime()) : std::string();
         const auto result = PrepareMaterialResource(path, resolverContext, version,
                                                     prism::cache::Root() / "materials", extension);
-        if (result.resource) return result.resource->path.string();
+        if (!result.resource) return {};
+        const std::string copy = Utf8(result.resource->path);
+        // What fails to read the copy names the copy: name the asset first.
+        if (result.resource->unreadable)
+            if (const std::string problem = prism::TextureFileProblem(result.resource->path); !problem.empty())
+                TF_WARN("PrismRT: %s", TfStringReplace(problem, copy, resolved).c_str());
+        return copy;
     } catch (const std::exception& e) {
-        PXR_NAMESPACE_USING_DIRECTIVE
         TF_WARN("PrismRT: cannot read light texture '%s': %s", resolved.c_str(), e.what());
     }
     return {};

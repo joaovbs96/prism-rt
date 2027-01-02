@@ -2,9 +2,14 @@
 // and UV layouts, on the session's device.
 
 #include "session_impl.h"
+#include "background_tint.h"
+#include "device/cpu/worker_priority.h"
+#include "device/denoiser.h"
 #include "device/pixel_center_hit.h"
 
+#include <tbb/global_control.h>
 #include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
 
 namespace prism {
 
@@ -59,6 +64,25 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
         DumpCameraRayDiagnostics(rays, width, height, settings.seed, "session");
     }
 
+    // The CPU device's work runs in an arena of its own when it is to leave threads free or to run
+    // at another priority, else in the calling thread's, with every thread.
+    std::optional<tbb::task_arena> arena;
+    std::unique_ptr<tbb::task_scheduler_observer> priorityObserver;  // ends before its arena
+    const bool cpu = device->Info().kind == DeviceKind::Cpu;
+    if (cpu && (reservedThreads > 0 || workerPriority != CpuWorkerPriority::Normal)) {
+        arena.emplace(std::max(1, tbb::this_task_arena::max_concurrency() - reservedThreads));
+        priorityObserver = device::ObserveWorkerPriority(*arena, workerPriority);
+    }
+    auto onRenderThreads = [&](auto&& work) {
+        if (arena) arena->execute(work);
+        else work();
+    };
+    onRenderThreads([&] {
+        renderThreads.concurrency = std::min(tbb::this_task_arena::max_concurrency(),
+            int(tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism)));
+    });
+    renderThreads.priority = cpu ? workerPriority : CpuWorkerPriority::Normal;
+
     RenderResult result;
     result.width = options.width;
     result.height = options.height;
@@ -78,7 +102,9 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
     std::exception_ptr callbackError;
     auto snapshot = [&] {
         ProgressInfo info;
-        info.phase = phase;
+        const bool preparing = phase == "rendering" && !imageProgress.started.load(std::memory_order_relaxed);
+        info.phase = preparing ? "device" : phase;
+        if (preparing) info.detail = context->progress().Read().detail;
         info.samples = imageProgress.samples.load(std::memory_order_relaxed);
         info.targetSamples = imageProgress.target.load(std::memory_order_relaxed);
         info.activeFraction = imageProgress.activeFraction.load(std::memory_order_relaxed);
@@ -149,12 +175,21 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
         request.directClamp = settings.directClamp;
         request.indirectClamp = settings.indirectClamp;
         request.pixelCenters = settings.pixelSampling == PixelSampling::Center;
+        request.pixelFilter = settings.pixelFilter;
         // The colour's alpha: escaped camera rays of a scene with no
         // environment, or whose domes the camera does not see, are
         // transparent, as the Hydra delegate's.
         request.transparentEscapes = manager.noEnvironment || !settings.domeCameraVisibility;
         std::vector<float> coverage;
         request.coverage = &coverage;
+        // Glass before a transparent background: its alpha and tint (background_tint.h).
+        const bool glass = manager.transparentBackground();
+        std::vector<Color3> through;
+        float backgroundLight = 0.0f;
+        if (glass) {
+            request.through = &through;
+            request.backgroundLight = &backgroundLight;
+        }
         request.adaptive.threshold = settings.adaptiveThreshold;
         request.adaptive.minSamples = settings.adaptiveMinSamples;
         request.contributions = settings.debugContributions;
@@ -176,21 +211,24 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             request.denoiseMilliseconds = &result.denoiseMilliseconds;
             request.denoiser = &result.denoiser;
         }
-        std::vector<float> color = device->RenderImage(manager, request);
+        std::vector<float> color;
+        onRenderThreads([&] { color = device->RenderImage(manager, request); });
+        session::WarnVolumeLimits(manager);
         throwIfCancelled();
         // Applied after the sample clamp; adaptive sampling measures its
         // error relative to the image's brightness, so scaling afterwards is
         // the same.
         if (scale != 1.0f)
             for (float& value : color) value *= scale;
+        backgroundLight *= scale;
         // RGBA: the colour (premultiplied by its coverage) and the coverage.
-        auto adopt = [&](std::vector<float> const& rgb) {
+        auto adopt = [&](std::vector<float> const& rgb, std::vector<float> const& alpha) {
             Image image(width, height, 4);
             float* dst = image.floats();
             const size_t pixels = size_t(width) * height;
             for (size_t p = 0; p < pixels; ++p) {
                 for (int c = 0; c < 3; ++c) dst[4 * p + c] = rgb[3 * p + c];
-                dst[4 * p + 3] = p < coverage.size() ? coverage[p] : 1.0f;
+                dst[4 * p + 3] = p < alpha.size() ? alpha[p] : 1.0f;
             }
             return image;
         };
@@ -199,10 +237,46 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             // training range), so the exposure applies after.
             if (scale != 1.0f)
                 for (float& value : denoised) value *= scale;
-            if (options.denoisedColor) color = denoised;
-            if (wants(Aov::Denoised)) result.aovs[Aov::Denoised] = adopt(denoised);
+            // The denoised RGB takes the colour's coverage as its alpha.
+            const size_t pixels = size_t(width) * height;
+            const bool bounded = coverage.size() == pixels && color.size() == 3 * pixels && denoised.size() == 3 * pixels;
+            if (bounded && !glass)
+                device::LimitDenoisedToCoverage(color.data(), 3, coverage.data(), 1, denoised.data(), 3, pixels);
+            // The shadows and the glass in the alpha are as noisy as the colour's.
+            std::vector<float> alpha = coverage;
+            if (manager.noisyCoverage() && request.transparentEscapes && bounded) {
+                device::DenoiseRequest shadows;
+                shadows.width = width;
+                shadows.height = height;
+                shadows.settings = request.denoise;
+                shadows.cancel = &cancelRequested;
+                const auto denoiser = device->CreateDenoiser(nullptr);
+                try {
+                    if (glass)
+                        session::TintDenoised(denoiser.get(), shadows, color.data(), 3, &through.front()[0],
+                                              backgroundLight, denoised.data(), 3, alpha.data(), 1);
+                    else if (denoiser)
+                        device::DenoiseCoverage(*denoiser, shadows, alpha.data(), 1);
+                } catch (device::DenoiseCancelled const&) {
+                }
+                throwIfCancelled();
+            }
+            if (wants(Aov::Denoised)) result.aovs[Aov::Denoised] = adopt(denoised, alpha);
+            if (options.denoisedColor) {
+                color = std::move(denoised);
+                coverage = std::move(alpha);
+            }
         }
-        if (wants(Aov::Color)) result.aovs[Aov::Color] = adopt(color);
+        if (glass)
+            for (size_t p = 0; p < through.size(); ++p) {
+                const session::BackgroundTint tint = session::TintOf(through[p], backgroundLight);
+                // The light AOVs add up to the noisy colour.
+                if (lightAovs && scale != 0.0f) lightPixels[p].specular += tint.color / scale;
+                if (denoise && options.denoisedColor) continue;
+                coverage[p] = std::clamp(tint.alpha, 0.0f, 1.0f);
+                for (int c = 0; c < 3; ++c) color[3 * p + c] += tint.color[c];
+            }
+        if (wants(Aov::Color)) result.aovs[Aov::Color] = adopt(color, coverage);
         if (lightAovs) {
             // Radiance AOVs take the colour's exposure; the albedo does not.
             for (Aov aov : {Aov::Albedo, Aov::Diffuse, Aov::Specular, Aov::Emission}) {
@@ -254,13 +328,11 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
         // triangle; spheres: none).
         auto resolveId = [&](output::AovKind kind, RayHit const& hit) -> int32_t {
             if (hit.geomid == int(RTC_INVALID_GEOMETRY_ID)) return -1;
-            auto const* ids = detail::SceneAccess::placement(scene, unsigned(hit.geomid));
+            auto const ids = detail::SceneAccess::placement(scene, unsigned(hit.geomid));
             if (!ids) return -1;
             if (kind == output::AovKind::PrimId) return ids->primId;
             if (kind == output::AovKind::InstanceId) return ids->instanceId;
-            if (ids->triangleList && ids->coarseFaces.size() == 0) return hit.primid;
-            return hit.primid >= 0 && size_t(hit.primid) < ids->coarseFaces.size()
-                ? int32_t(ids->coarseFaces[size_t(hit.primid)]) : -1;
+            return ids->element(hit.primid);
         };
         if (options.uvLayout) {
             // The texel centres' surface points (src/bake/surface_points.h):
@@ -269,14 +341,11 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             std::unique_ptr<bake::SurfacePointSource> source;
             if (layout.instance) {
                 const detail::CommittedRevision revision = detail::SceneAccess::committedRevision(scene);
-                int placement = -1;
+                const int placement = revision.placementOf(layout.instance);
                 bake::PlacementIds ids;
-                for (auto const& [id, info] : *revision.placements)
-                    if (info.instance == layout.instance) {
-                        placement = int(id);
-                        ids = {info.primId, info.instanceId, info.coarseFaces, info.triangleList};
-                        break;
-                    }
+                if (auto const info = revision.placement(unsigned(placement)))
+                    ids = {info->primId, info->instanceId,
+                           info->coarseFaces ? *info->coarseFaces : mesh::SharedFaceTable(), info->triangleList};
                 Check(placement >= 0, "the UV layout's instance is not placed in the committed scene "
                                       "(not committed, hidden or removed)");
                 source = std::make_unique<bake::MeshUvLayout>(manager, placement, std::move(ids), layout.uvSet,
@@ -292,7 +361,7 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             RTCRayHit missQuery{};
             missQuery.hit.geomID = RTC_INVALID_GEOMETRY_ID;
             const RayHit miss(missQuery);
-            tbb::parallel_for(0u, height, [&](unsigned y) {
+            onRenderThreads([&] { tbb::parallel_for(0u, height, [&](unsigned y) {
                 if (cancelRequested.load(std::memory_order_relaxed)) return;
                 MaterialAovPlanes::Cursor cursor;
                 bake::Surface surface;
@@ -312,8 +381,8 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
                     }
                     if (found) materialPlanes.evaluate(surface.material, hit, pixel, cursor);
                 }
-            });
-        } else tbb::parallel_for(0u, height, [&](unsigned y) {
+            }); });
+        } else onRenderThreads([&] { tbb::parallel_for(0u, height, [&](unsigned y) {
             if (cancelRequested.load(std::memory_order_relaxed)) return;
             MaterialAovPlanes::Cursor cursor;
             for (unsigned x = 0; x < width; ++x) {
@@ -329,7 +398,7 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
                 }
                 materialPlanes.evaluate(manager, hit, pixel, cursor);
             }
-        });
+        }); });
         throwIfCancelled();
         for (size_t i = 0; i < geometric.size(); ++i) result.aovs[geometric[i]] = std::move(planes[i].image);
         if (!materialPlanes.empty())

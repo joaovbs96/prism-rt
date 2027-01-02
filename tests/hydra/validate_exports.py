@@ -68,9 +68,11 @@ def main():
                 "--spp", samples, "--adaptive-threshold", 0, "--max-sample-radiance", 0,
                 "--max-indirect-radiance", 0, "--seed", 0,
                 "--output", output / f"{name}-standalone-{repetition}.exr"])
+            # No host dome: the standalone renderer adds none to these scenes.
             run(f"{name}-hydra-{repetition}", [hydra, scene, "/World/Camera",
                 output / f"{name}-hydra-{repetition}.exr", 128, 128, samples,
-                "--sample-clamp", 0, "--indirect-clamp", 0, "--adaptive-threshold", 0])
+                "--sample-clamp", 0, "--indirect-clamp", 0, "--adaptive-threshold", 0,
+                "--default-dome", "false"])
         for renderer in ("standalone", "hydra"):
             run(f"{name}-{renderer}-determinism", [compare,
                 output / f"{name}-{renderer}-1.exr", output / f"{name}-{renderer}-2.exr", "--exact"])

@@ -87,6 +87,7 @@ prism::mesh::MeshSource UsdMeshSource::View() const
     view.faceVertexIndices = Span(faceVertexIndices);
     view.holeIndices = Span(holeIndices);
     view.points = prism::usd::View(points);
+    view.cutPoints = prism::usd::View(cutPoints);
     view.normals = prism::usd::View(normals);
     view.uvs = prism::usd::View(uvs);
     view.multipleUvSets = multipleUvSets;

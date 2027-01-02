@@ -34,7 +34,7 @@ foreach(_kind IN LISTS _prism_contract_kinds)
     endif()
     add_test(NAME prism_contract_${_kind} COMMAND "${Python3_EXECUTABLE}" "${_prism_contract_check}" ${_args})
     set_tests_properties(prism_contract_${_kind} PROPERTIES LABELS contract TIMEOUT 300
-        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_PIXEL_FILTER=")
 endforeach()
 
 # The settings coverage table (tests/contract/setting_coverage.json): every

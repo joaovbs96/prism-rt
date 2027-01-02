@@ -1,0 +1,125 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """A normal map that ends before the surface, with the scale 2 and the bias -1. Outside the image UsdUVTexture reads (0, 0, 0, 0), so the specification gives the normal (-1, -1, -1) there (left), as the authored normal in the middle. Right: the normal (-0.6, 0, 0.8), which faces the light more."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 30
+        float verticalAperture = 10
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (1.5, 0.5, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DistantLight "Light"
+    {
+        float inputs:angle = 0
+        float inputs:intensity = 3.1415927
+        bool inputs:normalize = 1
+        float3 xformOp:rotateXYZ = (0, -30, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+
+    def Mesh "Outside" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(2, 2), (3, 2), (3, 3), (2, 3)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/OutsideMaterial>
+    }
+
+    def Material "OutsideMaterial"
+    {
+        token outputs:surface.connect = </World/OutsideMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+            float inputs:ior = 1
+            normal3f inputs:normal.connect = </World/OutsideMaterial/Texture.outputs:rgb>
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @texture_wrap_modes.ppm@
+            token inputs:sourceColorSpace = "raw"
+            float4 inputs:scale = (2, 2, 2, 2)
+            float4 inputs:bias = (-1, -1, -1, -1)
+            float2 inputs:st.connect = </World/OutsideMaterial/Reader.outputs:result>
+            float3 outputs:rgb
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+
+    def Mesh "Value" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(1, 0, 0), (2, 0, 0), (2, 1, 0), (1, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/ValueMaterial>
+    }
+
+    def Material "ValueMaterial"
+    {
+        token outputs:surface.connect = </World/ValueMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+            float inputs:ior = 1
+            normal3f inputs:normal = (-1, -1, -1)
+            token outputs:surface
+        }
+    }
+
+    def Mesh "Tilted" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/TiltedMaterial>
+    }
+
+    def Material "TiltedMaterial"
+    {
+        token outputs:surface.connect = </World/TiltedMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+            float inputs:ior = 1
+            normal3f inputs:normal = (-0.6, 0, 0.8)
+            token outputs:surface
+        }
+    }
+}

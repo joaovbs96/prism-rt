@@ -55,6 +55,7 @@ struct MdlMaterialRecord {
     uint32_t stringTable = 0;
     std::optional<float> constantCutout;
     bool reflectionOnly = false;
+    bool refractionOnly = false;   // kMaterialRefractionOnly
     bool setsNormals = false;      // kMaterialSetsNormals
     bool dispersive = false;       // Material::dispersive: the program reads the path's wavelength
     bool thinWall = false;         // Material::thinTransmissive (kMaterialThinWall)
@@ -139,7 +140,8 @@ struct MdlShaderCode {
     // The kernel features (kernel_features.h) the device compiles the
     // kernel or raygen shader with: a device's variant of the scene's code,
     // as lightAovs. kAllKernelFeatures leaves the source as it was.
-    uint32_t kernelFeatures = 0xffffffffu;
+    static constexpr uint32_t kAllFeatures = ~(7u << 26); // kAllKernelFeatures: all but volumes and cubic curves
+    uint32_t kernelFeatures = kAllFeatures;
     // The kernel or raygen shader also gathers the light AOVs
     // (PRISM_LIGHT_AOVS, defined before the integrator): a device's variant
     // of the scene's code, built when a render asks for them.

@@ -3,7 +3,10 @@
 #include "spirv_shader_clock.h"
 #include "cache/cache.h"
 #include "cache/cache_formats.h"
+#include "cache/store.h"
 #include "core/df_table_filter.h"
+#include "core/exit_guard.h"
+#include "core/utf8_path.h"
 #include "renderer/runtime.h"
 
 #include <algorithm>
@@ -14,6 +17,7 @@
 #include <string_view>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <thread>
 #include <vector>
 
@@ -86,7 +90,7 @@ int RunLimited(std::string command, uint64_t memoryLimit, std::string* log, bool
     HANDLE inherited[] = {writeEnd};
     UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited),
                               nullptr, nullptr);
-    STARTUPINFOEXA startup{};
+    STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     startup.StartupInfo.hStdOutput = writeEnd;
@@ -96,7 +100,8 @@ int RunLimited(std::string command, uint64_t memoryLimit, std::string* log, bool
     // A caller running above normal priority (a compile others wait for) passes it on.
     const DWORD priority = GetThreadPriority(GetCurrentThread()) > THREAD_PRIORITY_NORMAL
         ? ABOVE_NORMAL_PRIORITY_CLASS : 0;
-    const bool started = CreateProcessA(nullptr, command.data(), nullptr, nullptr, TRUE,
+    std::wstring wideCommand = Utf8Path(command).wstring();
+    const bool started = CreateProcessW(nullptr, wideCommand.data(), nullptr, nullptr, TRUE,
                                         EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW |
                                             priority,
                                         nullptr, nullptr, &startup.StartupInfo, &process);
@@ -218,10 +223,11 @@ int WaitExit(pid_t pid)
 
 // The Windows RunLimited's contract: the command (no shell) in its own
 // process group, address space limited to `memoryLimit`, output captured,
-// the exit code returned (-1 if it did not start or was cancelled).
+// the exit code returned (-1 if it did not start or was cancelled). The
+// command runs in `directory`.
 int RunLimited(std::string command, uint64_t memoryLimit, std::string* log, bool* overMemory,
                uint64_t* peakBytes, std::atomic<bool> const* cancel, bool* cancelled,
-               std::vector<std::filesystem::path> cleanup = {})
+               std::vector<std::filesystem::path> cleanup, std::string const& directory)
 {
     *overMemory = false;
     *cancelled = false;
@@ -249,7 +255,7 @@ int RunLimited(std::string command, uint64_t memoryLimit, std::string* log, bool
         dup2(output[1], STDOUT_FILENO);
         dup2(output[1], STDERR_FILENO);
         setrlimit(RLIMIT_AS, &limit);
-        execv(argv[0], argv.data());
+        if (chdir(directory.c_str()) == 0) execv(argv[0], argv.data());
         const int code = errno;
         (void)!write(execError[1], &code, sizeof(code));
         _exit(127);
@@ -286,12 +292,14 @@ int RunLimited(std::string command, uint64_t memoryLimit, std::string* log, bool
             else if (bytes == 0 || errno != EINTR) break; // end of output: DXC exited
         }
         if (const uint64_t peak = PeakAddressSpace(pid)) *peakBytes = peak;
-        if (cancel && cancel->load(std::memory_order_relaxed)) {
+        if (cancel && (cancel->load(std::memory_order_relaxed) || exit_guard::HostExiting())) {
             *cancelled = true;
             kill(-pid, SIGKILL);
             // The pipe and the files go once it has exited; the caller does
-            // not wait for that.
-            std::thread([pid, fd = output[0], cleanup = std::move(cleanup)] {
+            // not wait for that, the exit of a host does (core/exit_guard.h).
+            std::thread([pid, fd = output[0], cleanup = std::move(cleanup),
+                         work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+                const exit_guard::Work running = std::move(work);
                 WaitExit(pid);
                 close(fd);
                 std::error_code ignored;
@@ -315,9 +323,10 @@ int PCloseProcess(FILE* pipe) { return pclose(pipe); }
 std::string DxcExecutable()
 {
 #ifdef PRISM_DXC_EXECUTABLE
-    return ResolveDxcExecutable(std::getenv("PRISM_DXC"), PRISM_DXC_EXECUTABLE, std::getenv("PATH"));
+    return ResolveDxcExecutable(Utf8Getenv("PRISM_DXC"), Utf8Getenv("PRISM_DXC_DEFAULT"), PRISM_DXC_EXECUTABLE,
+                                Utf8Getenv("PATH"));
 #else
-    return ResolveDxcExecutable(std::getenv("PRISM_DXC"), nullptr, std::getenv("PATH"));
+    return ResolveDxcExecutable(Utf8Getenv("PRISM_DXC"), Utf8Getenv("PRISM_DXC_DEFAULT"), nullptr, Utf8Getenv("PATH"));
 #endif
 }
 
@@ -417,6 +426,14 @@ std::string HlslCompilerSignature(HlslTarget target, HlslStage const& stage)
     return signature;
 }
 
+std::string HlslPackKey(std::string const& source, HlslTarget target, HlslStage const& stage)
+{
+    std::string text = StageOptions(stage) + " -HV 2021 " + TargetOptions(target) + "\n" + DfTableDefines();
+    text.reserve(text.size() + source.size());
+    std::copy_if(source.begin(), source.end(), std::back_inserter(text), [](char c) { return c != '\r'; });
+    return SourceDigest(text);
+}
+
 bool HlslTooLarge(std::string const& error) { return error.find(kTooLarge) != std::string::npos; }
 
 namespace {
@@ -431,7 +448,7 @@ bool CompileHlsl(std::string const& sourceText, HlslTarget target, std::filesyst
 {
     const std::string source = DfTableDefines() + sourceText;
     const auto start = std::chrono::steady_clock::now();
-    if (cancel && cancel->load(std::memory_order_relaxed)) {
+    if (cancel && (cancel->load(std::memory_order_relaxed) || exit_guard::HostExiting())) {
         if (error) *error = kCancelled;
         return false;
     }
@@ -440,16 +457,30 @@ bool CompileHlsl(std::string const& sourceText, HlslTarget target, std::filesyst
         if (error) *error = "no DXC found: set PRISM_DXC to the dxc executable, or put its folder on PATH";
         return false;
     }
-    // Unique per compile: a cancelled one's files are removed later (RunLimited).
+    // Unique per compile: a cancelled one's files are removed later (RunLimited),
+    // and thread ids repeat between processes that share the folder.
     static std::atomic<uint64_t> serial{0};
     const std::string stem = SourceDigest(source) +
-        std::format(".{}.{}", std::hash<std::thread::id>{}(std::this_thread::get_id()), ++serial);
+        std::format(".{}.{}.{}", prism::cache::CurrentProcessId(),
+                    std::hash<std::thread::id>{}(std::this_thread::get_id()), ++serial);
     const auto input = workDirectory / (stem + ".hlsl");
     const auto output = workDirectory / (stem + (target == HlslTarget::Dxil ? ".dxil" : ".spv"));
+    // Listed before they exist: a trim of any process, such as one for the
+    // free-space floor, could remove them while DXC runs.
+    prism::cache::Use(std::vector<std::filesystem::path>{input, output});
     std::ofstream(input, std::ios::binary).write(source.data(), std::streamsize(source.size()));
     const std::string targetOptions = TargetOptions(target);
-    const std::string command = std::format("\"{}\" {} -HV 2021 {} -Fo \"{}\" \"{}\"", dxc,
-                                            StageOptions(stage), targetOptions, output.string(), input.string());
+#ifdef __linux__
+    // The pinned DXC opens no file on Linux whose path has more than one byte
+    // beyond one per character (two accented letters, one Japanese one): it
+    // runs in the work directory and gets the bare names.
+    const std::string program = std::filesystem::absolute(dxc).string();
+    const std::string outputName = output.filename().string(), inputName = input.filename().string();
+#else
+    const std::string program = dxc, outputName = Utf8(output), inputName = Utf8(input);
+#endif
+    const std::string command = std::format("\"{}\" {} -HV 2021 {} -Fo \"{}\" \"{}\"", program,
+                                            StageOptions(stage), targetOptions, outputName, inputName);
     std::string log;
 #if PRISM_DXC_RUN_LIMITED
     const uint64_t memoryLimit = DxcMemoryLimit();
@@ -458,7 +489,11 @@ bool CompileHlsl(std::string const& sourceText, HlslTarget target, std::filesyst
     // A cancelled run removes neither the partial output nor the source
     // itself: RunLimited does once DXC has exited.
     const int status = RunLimited(command, memoryLimit, &log, &overMemory, &peakBytes, cancel, &cancelled,
-                                  {output, input});
+                                  {output, input}
+#ifdef __linux__
+                                  , workDirectory.empty() ? std::string(".") : workDirectory.string()
+#endif
+                                  );
     if (cancelled) {
         binary->clear();
         if (error) *error = kCancelled;

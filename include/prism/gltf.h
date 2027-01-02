@@ -46,10 +46,12 @@ struct LoadResult {
     size_t failedMaterials = 0; // rendered with the error material
 };
 
-// Adds the default scene of a .gltf or .glb file: one mesh of all its
+// Adds the default scene of a .gltf or .glb file, through the loader that docs/gltf.md
+// ("Loaders") names: OpenUSD's plugin or the built-in one. One mesh of all its
 // triangles, an instance of it, and its materials (MaterialX gltf_pbr
 // documents, compiled at commit). Throws prism::Error (NotFound, or
 // InvalidArgument for a file that does not parse or has no triangles).
+// The plugin also opens a file with lines only; `mesh` is then empty.
 LoadResult Load(Scene& scene, std::filesystem::path const& path, LoadOptions const& options = {});
 
 // The camera the command line's --camera names: the first whose name is `name`, else (for a

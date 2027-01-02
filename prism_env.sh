@@ -2,16 +2,27 @@
 # configured macOS/Linux build. Optional per-machine overrides belong in the
 # ignored prism_local_env.sh or the PRISM_* environment variables documented
 # in docs/hydra_settings.md.
+# PRISM_BUILD_DIR names the build directory whose plugin, binaries and resources
+# are used, relative to this script or absolute; default: the first of build-mac,
+# build-linux and build that is configured. An installed copy, with its own
+# prism-runtime.json beside it, ignores the variable.
 if [ -n "${BASH_SOURCE:-}" ]; then _prism_script="${BASH_SOURCE[0]}"; else _prism_script="${(%):-%x}"; fi
 _prism_root="$(cd "$(dirname "$_prism_script")" && pwd)"
 [ -f "$_prism_root/prism_local_env.sh" ] && . "$_prism_root/prism_local_env.sh"
 
 # Runtime roots recorded at configure time (prism-runtime.json).
 _prism_config="$_prism_root/prism-runtime.json"
-for _candidate in "$_prism_root/build-mac/prism-runtime.json" "$_prism_root/build-linux/prism-runtime.json" \
-    "$_prism_root/build/prism-runtime.json"; do
-    [ -f "$_prism_config" ] || _prism_config="$_candidate"
-done
+_prism_build=""
+if [ -n "${PRISM_BUILD_DIR:-}" ] && [ ! -f "$_prism_config" ]; then
+    case "$PRISM_BUILD_DIR" in /*) _prism_build="$PRISM_BUILD_DIR" ;; *) _prism_build="$_prism_root/$PRISM_BUILD_DIR" ;; esac
+    _prism_config="$_prism_build/prism-runtime.json"
+    [ -f "$_prism_config" ] || echo "prism_env.sh: PRISM_BUILD_DIR: no prism-runtime.json in $_prism_build" >&2
+else
+    for _candidate in "$_prism_root/build-mac/prism-runtime.json" "$_prism_root/build-linux/prism-runtime.json" \
+        "$_prism_root/build/prism-runtime.json"; do
+        [ -f "$_prism_config" ] || _prism_config="$_candidate"
+    done
+fi
 _prism_json_raw() {  # a value of prism-runtime.json as written
     if command -v plutil >/dev/null 2>&1; then
         plutil -extract "$1" raw -o - "$_prism_config" 2>/dev/null
@@ -40,8 +51,10 @@ if [ -f "$_prism_config" ]; then
 fi
 
 # The build those roots came from: its binaries, Hydra plug-in and resources.
-_prism_build="$(dirname "$_prism_config")"
-[ "$_prism_build" = "$_prism_root" ] && _prism_build="$_prism_root/build-mac"
+if [ -z "$_prism_build" ]; then
+    _prism_build="$(dirname "$_prism_config")"
+    [ "$_prism_build" = "$_prism_root" ] && _prism_build="$_prism_root/build-mac"
+fi
 
 # Command Line Tools work without an accepted Xcode license.
 if [ "$(uname)" = "Darwin" ] && [ -z "${DEVELOPER_DIR:-}" ] &&

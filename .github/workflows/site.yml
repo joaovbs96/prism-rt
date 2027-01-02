@@ -22,12 +22,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: pip install -r tools/site/requirements.txt
       # The images repository pinned in docs/images.lock, checked out into docs/images/.
       - run: python tools/docs/fetch_images.py
+      # The sample scenes pinned in external/samples.lock, for their downloads.
+      - run: python tools/fetch_samples.py
       - run: mkdocs build --strict
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

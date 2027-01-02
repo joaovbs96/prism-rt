@@ -7,6 +7,7 @@
 // references or pointers.
 
 #include "features.h"
+#include "finite.h"
 
 static const float kPi = 3.14159265358979323846f;
 
@@ -201,6 +202,11 @@ inline Sobol4 sobol4(uint index)
 // weighs ~1e8). Every other value stays on the 24-bit grid, which the
 // environment's sampling relies on (it rebuilds 24-bit integers).
 inline float uintToUnit(uint x) { return max(float(x >> 8u), 0.5f) / 16777216.0f; }
+
+// A BSDF's sample point, w at most 1 - 2^-20: a smooth microfacet lobe's weight
+// can round to just below 1, and a larger w then makes MDL sample the lobe's
+// multiple-scattering part at a grazing direction of a very large weight.
+inline float4 bsdfPoint(float4 u) { return float4(u.x, u.y, u.z, min(u.w, 0.99999905f)); }
 
 // Sobol points pay off in the first dimensions (pixel, lens, first bounce);
 // later groups use cheaper hashed random points.

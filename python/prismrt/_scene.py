@@ -10,7 +10,7 @@ import numpy as np
 from . import _prism
 from ._buffers import (
     _FLOATS, _INDICES, buffer, _buffer_or_empty, _is_samples, _samples, _matrix, _output_descs, _set_fields, _copy)
-from .errors import InvalidArgumentError, NotFoundError
+from .errors import InvalidArgumentError, NotFoundError, UnsupportedError
 
 if TYPE_CHECKING:
     from ._renderer import Renderer
@@ -19,8 +19,9 @@ if TYPE_CHECKING:
 # ── Scene objects by name ───────────────────────────────────────────────
 
 _KINDS = {
-    _prism.MeshId: "mesh", _prism.SpheresId: "spheres", _prism.InstanceId: "instance",
+    _prism.MeshId: "mesh", _prism.SpheresId: "spheres", _prism.CurvesId: "curves", _prism.InstanceId: "instance",
     _prism.MaterialId: "material", _prism.LightId: "light", _prism.EnvironmentId: "environment",
+    _prism.VolumeId: "volume",
     _prism.CameraId: "camera",
 }
 
@@ -34,7 +35,13 @@ class _Entry:
 
 
 _KIND_SUFFIX = {"material": "mat", "mesh": "mesh", "instance": "inst", "spheres": "spheres", "light": "light",
-                "environment": "env", "camera": "cam"}
+                "environment": "env", "camera": "cam", "volume": "vol"}
+_KIND_PLURAL = {"mesh": "meshes", "spheres": "spheres", "curves": "curves"}
+
+
+def _parameter_fields(entry) -> list[str]:
+    # A mesh's name is the scene's name for it, which stays.
+    return [field for field in type(entry.desc)._fields if (entry.kind, field) != ("mesh", "name")]
 
 
 class SceneParameters:
@@ -50,13 +57,13 @@ class SceneParameters:
     def _split(self, key: str):
         name, _, field = key.rpartition(".")
         entry = self._scene._entries.get(name)
-        if entry is None or entry.desc is None or field not in type(entry.desc)._fields:
+        if entry is None or entry.desc is None or field not in _parameter_fields(entry):
             raise KeyError(key)
         return entry, field
 
     def keys(self) -> list[str]:
         return [f"{entry.name}.{field}" for entry in self._scene._entries.values() if entry.desc is not None
-                for field in type(entry.desc)._fields]
+                for field in _parameter_fields(entry)]
 
     def __iter__(self):
         return iter(self.keys())
@@ -76,7 +83,7 @@ class SceneParameters:
 
     def __getitem__(self, key: str):
         entry, field = self._split(key)
-        if field in entry.arrays:
+        if entry.arrays.get(field) is not None:
             return np.array(entry.arrays[field], copy=True)
         value = getattr(entry.desc, field)
         if field in ("transform", "camera_to_world") and len(value) == 1:
@@ -118,16 +125,19 @@ class Scene:
     # Names and handles.
     def _register(self, kind, handle, desc, name, arrays=None) -> None:
         if name is None:
-            n = self._counters.get(kind, 0)
-            while f"{kind}{n}" in self._entries:
-                n += 1
-            self._counters[kind] = n + 1
-            name = f"{kind}{n}"
+            name = self._free_name(kind)
+            self._counters[kind] = int(name[len(kind):]) + 1
         else:
             self._check_name(name)
         entry = _Entry(name, kind, handle, desc, arrays)
         self._entries[name] = entry
         self._by_handle[(kind, handle.value)] = entry
+
+    def _free_name(self, kind) -> str:
+        n = self._counters.get(kind, 0)
+        while f"{kind}{n}" in self._entries:
+            n += 1
+        return f"{kind}{n}"
 
     def _check_name(self, name) -> None:
         if name is not None and name in self._entries:
@@ -147,12 +157,12 @@ class Scene:
         raise InvalidArgumentError(f"expected a {cls.__name__} or a name, got {type(value).__name__}")
 
     def _prototype(self, value):
-        if isinstance(value, (_prism.MeshId, _prism.SpheresId)):
+        kinds = (_prism.MeshId, _prism.SpheresId, _prism.CurvesId, _prism.VolumeId)
+        if isinstance(value, kinds):
             return value
-        if isinstance(value, str) and value in self._entries and \
-                isinstance(self._entries[value].handle, (_prism.MeshId, _prism.SpheresId)):
+        if isinstance(value, str) and value in self._entries and isinstance(self._entries[value].handle, kinds):
             return self._entries[value].handle
-        raise NotFoundError(f"no mesh or spheres named '{value}' in this scene")
+        raise NotFoundError(f"no mesh, spheres, curves or volume named '{value}' in this scene")
 
     def _materials(self, values):
         if values is None:
@@ -193,6 +203,8 @@ class Scene:
             "face_vertex_counts": lambda v: _buffer_or_empty(v, np.int32, 1, "face_vertex_counts"),
             "face_vertex_indices": lambda v: _buffer_or_empty(v, np.int32, 1, "face_vertex_indices", _INDICES),
             "normals": lambda v: _buffer_or_empty(v, np.float32, 3, "normals", _FLOATS),
+            "normal_samples": lambda v: _samples(v, lambda a: buffer(a, np.float32, components=3, name="normal_samples",
+                                                                     accept=_FLOATS)),
             "uvs": lambda v: _buffer_or_empty(v, np.float32, 2, "uvs", _FLOATS),
             "tangents": lambda v: _buffer_or_empty(v, np.float32, 4, "tangents"),
             "velocities": lambda v: _buffer_or_empty(v, np.float32, 3, "velocities", _FLOATS),
@@ -209,7 +221,7 @@ class Scene:
                 value = convert[key](value)
             elif key == "primvars":
                 value = [p if isinstance(p, _prism.Primvar) else _primvar(*p) for p in (value or [])]
-            setattr(desc, key, value)
+            _prism._set_field(desc, key, value)
         return desc
 
     def add_mesh(self, points=None, indices=None, counts=None, *, desc: _prism.MeshDesc | None = None,
@@ -239,6 +251,8 @@ class Scene:
         if uvs_interpolation is not None:
             d.uvs_interpolation = uvs_interpolation
         self._check_name(name)
+        if name is not None or not d.name:
+            d.name = name or self._free_name("mesh")  # the commit's diagnostics name the mesh
         handle = self._native.add_mesh(d)
         self._register("mesh", handle, d, name, arrays)
         return handle
@@ -261,9 +275,52 @@ class Scene:
         self._register("spheres", handle, d, name, arrays)
         return handle
 
+    @staticmethod
+    def _curves_desc(d, fields, arrays):
+        for key, value in fields.items():
+            if key == "points":
+                if not _is_samples(value):
+                    arrays[key] = value
+                d.points = _samples(value, lambda a: buffer(a, np.float32, components=3, name="points",
+                                                            accept=(np.float32, np.float64)))
+            elif key in ("counts", "curve_vertex_counts"):
+                arrays["curve_vertex_counts"] = value
+                d.curve_vertex_counts = _buffer_or_empty(value, np.int32, 1, "counts")
+            elif key in ("indices", "curve_indices"):
+                arrays["curve_indices"] = value
+                d.curve_indices = _buffer_or_empty(value, np.int32, 1, "indices")
+            elif key in ("widths", "normals"):
+                arrays[key] = value
+                setattr(d, key, _buffer_or_empty(value, np.float32, 1 if key == "widths" else 3, key))
+            elif key == "primvars":
+                d.primvars = [p if isinstance(p, _prism.Primvar) else _primvar(*p) for p in (value or [])]
+            else:
+                _set_fields(d, {key: value}, "add_curves")
+
+    def add_curves(self, points=None, counts=None, *, desc: _prism.CurvesDesc | None = None,
+                   name: str | None = None, **fields) -> _prism.CurvesId:
+        """BasisCurves rendered as round tubes: ``points`` (N, 3) float32/float64
+        (or (time, points) pairs), ``counts`` vertices per curve (int32).
+        Other CurvesDesc fields as keywords (``type``, ``basis``, ``wrap``,
+        ``indices``, ``widths`` (diameters), ``widths_interpolation``,
+        ``primvars``, ...). Without widths the curves are
+        ``SceneOptions.default_curve_width`` wide."""
+        d = _copy(desc) if desc is not None else _prism.CurvesDesc()
+        arrays = {}
+        given = dict(fields)
+        if points is not None:
+            given["points"] = points
+        if counts is not None:
+            given["counts"] = counts
+        self._curves_desc(d, given, arrays)
+        self._check_name(name)
+        handle = self._native.add_curves(d)
+        self._register("curves", handle, d, name, arrays)
+        return handle
+
     def add_instance(self, prototype, transform=None, materials=None, *, desc: _prism.InstanceDesc | None = None,
                      name: str | None = None, **fields) -> _prism.InstanceId:
-        """A placement of a mesh or spheres (handle or name): ``transform``
+        """A placement of a mesh, spheres, curves or a volume (handle or name): ``transform``
         (4x4 local-to-world, or (time, matrix) pairs), ``materials`` (handles
         or names; slot 0 is the default). Other InstanceDesc fields as
         keywords (``visible``, ``prim_id``, ``light_link_categories``, ...)."""
@@ -347,6 +404,40 @@ class Scene:
         self._register("light", handle, d, name)
         return handle
 
+    def add_volume(self, file: str | None = None, *, grid_name: str = "density", values=None,
+                   index_to_object=None, desc: _prism.VolumeDesc | None = None,
+                   name: str | None = None, **fields) -> _prism.VolumeId:
+        """A heterogeneous volume rendered under its
+        instance's MaterialX ``volumematerial``, or as the default volume of
+        its density field: an OpenVDB ``file`` (``grid_name``), or a
+        dense float32 grid ``values`` of shape (z, y, x) placed by
+        ``index_to_object`` (4x4, voxel (i, j, k) at the point (i, j, k)).
+        ``add_instance`` places the volume; for the default volume ``extinction`` (per unit density per
+        scene unit), ``albedo`` and ``anisotropy`` are keywords."""
+        if not self.renderer.capabilities().volumes:
+            raise UnsupportedError("add_volume: this build reads no volume grids (built without PRISM_ENABLE_OPENVDB)")
+        d = _copy(desc) if desc is not None else _prism.VolumeDesc()
+        arrays = {}
+        if file is not None or values is not None:
+            field = _prism.VolumeFieldDesc()
+            if values is not None:
+                a = np.ascontiguousarray(values, dtype=np.float32)
+                if a.ndim != 3:
+                    raise InvalidArgumentError(f"add_volume: values must be a 3D array, got shape {a.shape}")
+                arrays["values"] = a
+                field.dims = [a.shape[2], a.shape[1], a.shape[0]]
+                field.values = buffer(a, np.float32, components=1, name="values")
+                field.index_to_object = _matrix(index_to_object)
+            else:
+                field.file = str(file)
+                field.grid_name = grid_name
+            d.fields = [field]
+        _set_fields(d, fields, "add_volume")
+        self._check_name(name)
+        handle = self._native.add_volume(d)
+        self._register("volume", handle, d, name, arrays)
+        return handle
+
     def add_environment(self, kind=None, *, desc: _prism.EnvironmentDesc | None = None, transform=None,
                         name: str | None = None, **fields) -> _prism.EnvironmentId:
         """An environment: ``kind`` "dome" (a lat-long ``texture`` placed by
@@ -410,6 +501,8 @@ class Scene:
         if entry.desc is None:
             raise InvalidArgumentError(f"'{entry.name}' was added by a loader: only its transform, visibility "
                                        "and materials (instances) can change through prismrt")
+        if entry.kind == "mesh" and "name" in fields:
+            raise TypeError("update_mesh: a mesh keeps the name it was added with")
         if entry.kind == "mesh" and set(fields) == {"points"}:
             arrays = {}
             self._mesh_desc(entry.desc, fields, arrays)
@@ -431,6 +524,10 @@ class Scene:
                     raise TypeError(f"update: unexpected field '{key}'")
                 if not _is_samples(value):
                     entry.arrays[key] = value
+        elif entry.kind == "curves":
+            arrays = {}
+            self._curves_desc(desc, fields, arrays)
+            entry.arrays.update(arrays)
         else:
             fields = dict(fields)
             for key in ("transform", "camera_to_world"):
@@ -441,6 +538,8 @@ class Scene:
                     fields["prototype"] = self._prototype(fields["prototype"])
                 if "materials" in fields:
                     fields["materials"] = self._materials(fields["materials"])
+            if entry.kind == "volume" and "fields" in fields:
+                entry.arrays = {}  # the grid given to add_volume is replaced
             _set_fields(desc, fields, f"update {entry.kind}")
         getattr(native, f"update_{entry.kind}")(handle, desc)
         entry.desc = desc
@@ -454,6 +553,9 @@ class Scene:
 
     def update_spheres(self, spheres, **fields) -> None:
         self._update(self._entry(spheres, "spheres"), fields)
+
+    def update_curves(self, curves, **fields) -> None:
+        self._update(self._entry(curves, "curves"), fields)
 
     def update_instance(self, instance, **fields) -> None:
         self._update(self._entry(instance, "instance"), fields)
@@ -469,6 +571,10 @@ class Scene:
 
     def update_material(self, material, **fields) -> None:
         self._update(self._entry(material, "material"), fields)
+
+    def update_volume(self, volume, **fields) -> None:
+        """Changes fields of a volume (``extinction``, ``albedo``, ``anisotropy``)."""
+        self._update(self._entry(volume, "volume"), fields)
 
     def update_light(self, light, **fields) -> None:
         self._update(self._entry(light, "light"), fields)
@@ -543,7 +649,7 @@ class Scene:
         counts: dict[str, int] = {}
         for entry in self._entries.values():
             counts[entry.kind] = counts.get(entry.kind, 0) + 1
-        text = ", ".join(f"{kind if kind.endswith('s') else kind + 's'}={n}" for kind, n in counts.items())
+        text = ", ".join(f"{_KIND_PLURAL.get(kind, kind + 's')}={n}" for kind, n in counts.items())
         return f"Scene(revision={self.revision}, {text or 'empty'}, pending_edits={self.pending_edits})"
 
 

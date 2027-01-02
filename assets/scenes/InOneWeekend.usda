@@ -14634,7 +14634,7 @@ def Xform "World"
     {
         color3f inputs:color = (1, 1, 1)
         float inputs:intensity = 1
-        asset inputs:texture:file = @InOneWeekend_sky.exr@
+        asset inputs:texture:file = @./InOneWeekend_sky.exr@
         token inputs:texture:format = "latlong"
     }
 }

@@ -6,9 +6,11 @@
 # for example one for a different Python; default: prism_local_env.ps1.
 # -BuildDir (or PRISM_BUILD_DIR) names the build directory whose plugin, binaries
 # and resources are used, relative to this script or absolute; default: build.
+# An installed copy, with prism-runtime.json beside it, ignores PRISM_BUILD_DIR.
 param([string] $LocalEnv = "", [string] $BuildDir = "")
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (-not $BuildDir) { $BuildDir = $env:PRISM_BUILD_DIR }
+$runtimeConfig = Join-Path $projectRoot "prism-runtime.json"
+if (-not $BuildDir -and -not (Test-Path -LiteralPath $runtimeConfig)) { $BuildDir = $env:PRISM_BUILD_DIR }
 if (-not $BuildDir) { $BuildDir = "build" }
 $buildRoot = if ([IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $projectRoot $BuildDir }
 if (-not $LocalEnv) { $LocalEnv = $env:PRISM_LOCAL_ENV }
@@ -24,7 +26,6 @@ if ($LocalEnv) {
 }
 if (Test-Path -LiteralPath $localEnv) { . $localEnv }
 
-$runtimeConfig = Join-Path $projectRoot "prism-runtime.json"
 if (-not (Test-Path -LiteralPath $runtimeConfig)) {
     $runtimeConfig = Join-Path $buildRoot "prism-runtime.json"
 }
@@ -42,7 +43,8 @@ if (Test-Path -LiteralPath $runtimeConfig) {
         @{ Name = "PRISM_EMBREE_BUILD_RUNTIME"; Value = $runtime.embreeBuildRuntime },
         @{ Name = "PRISM_IMAGE_DEPS_BIN"; Value = $runtime.imageDepsRuntime },
         @{ Name = "PRISM_PYTHON_ROOT"; Value = $runtime.pythonRoot },
-        @{ Name = "PRISM_OIDN_RUNTIME"; Value = $runtime.oidnRuntime }
+        @{ Name = "PRISM_OIDN_RUNTIME"; Value = $runtime.oidnRuntime },
+        @{ Name = "PRISM_OPENVDB_RUNTIME"; Value = $runtime.openvdbRuntime }
     )) {
         if (-not [Environment]::GetEnvironmentVariable($setting.Name) -and $setting.Value) {
             # An installed prism-runtime.json names its roots relative to its own directory.
@@ -79,7 +81,7 @@ $runtimeRoots = @(
     (Join-Path $buildRoot "RelWithDebInfo"),
     (Get-PrismSubPath $mtlxRoot "bin"), (Get-PrismSubPath $mtlxRoot "lib"),
     $env:PRISM_TBB_REDIST, $env:PRISM_EMBREE_BUILD_RUNTIME,
-    $env:PRISM_EMBREE_RUNTIME_DIR, $env:PRISM_OIDN_RUNTIME,
+    $env:PRISM_EMBREE_RUNTIME_DIR, $env:PRISM_OIDN_RUNTIME, $env:PRISM_OPENVDB_RUNTIME,
     (Get-PrismSubPath $mdlRoot "bin"), (Get-PrismSubPath $mdlRoot "nt-x86-64\lib")
 ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
 $env:PATH = (($runtimeRoots + @($env:PATH)) -join ";")
@@ -107,6 +109,9 @@ if ($pythonRoot) {
     if (Test-Path -LiteralPath $qtPlugins) { $env:QT_PLUGIN_PATH = $qtPlugins }
     $env:PYTHONPATH = @((Get-PrismSubPath $site "PySide6"), $env:PYTHONPATH) -join ";"
 }
+# Python runs the sitecustomize.py found here when it starts.
+$pythonSite = Join-Path $projectRoot "tools\python_site"
+if (Test-Path -LiteralPath $pythonSite) { $env:PYTHONPATH = @($pythonSite, $env:PYTHONPATH) -join ";" }
 $sourceUsdviewPlugins = Join-Path $projectRoot "tools\usdview_plugins"
 $installedPluginRoot = Join-Path (Split-Path -Parent $projectRoot) "lib\usd\plugins\prism"
 $pluginRoots = @()

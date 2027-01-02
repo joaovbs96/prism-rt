@@ -15,6 +15,7 @@
 #include "integrator/path_tracer.h"
 #include "resources.hlsl"
 #include "accessors.hlsl"
+#include "gpu/gpu_volumes.hlsl" // PRISM_VOLUME_GRID: kernels with volumes only
 #include "geometry.hlsl"
 #include "gpu/material/mdl_types.hlsl"
 #ifndef PRISM_CALL_MATERIALS
@@ -26,10 +27,12 @@
 typedef PathTracer<GpuBackend, GpuHit, GpuShading> GpuPathTracer;
 
 // Tests of shader failures (PRISM_TEST_BROKEN_SHADER, AssembleShader):
-// a name that is not defined, in every kernel (1) or in the light AOV
-// variants only (2). Never defined otherwise.
+// a name that is not defined, in every kernel (1), in the light AOV
+// variants only (2) or in the kernels that hold their materials (3). Never
+// defined otherwise.
 #if defined(PRISM_TEST_BROKEN_SHADER)
-#if PRISM_TEST_BROKEN_SHADER == 1 || (PRISM_TEST_BROKEN_SHADER == 2 && PRISM_LIGHT_AOVS)
+#if PRISM_TEST_BROKEN_SHADER == 1 || (PRISM_TEST_BROKEN_SHADER == 2 && PRISM_LIGHT_AOVS) || \
+    (PRISM_TEST_BROKEN_SHADER == 3 && !defined(PRISM_CALL_MATERIALS))
 static const uint prismTestBrokenShader = kPrismTestUndefinedName;
 #endif
 #endif
@@ -64,7 +67,7 @@ CameraParams frameCamera(GpuFrame frame)
 float3 debugView(inout GpuPathTracer tracer, CameraParams camera, uint x, uint y, uint width, uint height,
                  uint mode)
 {
-    const GpuHit hit = tracer.backend.intersect(tracer.cameraSample(camera, x, y, width, height, false));
+    const GpuHit hit = tracer.backend.intersect(tracer.cameraSample(camera, x, y, width, height, false, kPixelFilterBox));
     if (!hit.surface.valid) return float3(0.0f, 0.0f, 0.2f);
     if (mode == 1u) return hit.surface.n * 0.5f + 0.5f;
     if (mode == 2u) return float3(frac(hit.surface.u), frac(hit.surface.v), 0.0f);
@@ -83,6 +86,9 @@ void renderThread(uint thread)
     const CameraParams camera = frameCamera(frame);
     const SampleSettings settings = {frame.shading.x, frame.clamps.x, frame.clamps.y, frame.shading.y,
                                      (flags & kFrameTransparentEscapes) != 0u,
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+                                     (flags & kFrameTransparentBackground) != 0u,
+#endif
                                      frame.counts.w != 0u ? frame.counts.w : kContributionAll,
                                      frame.shading.z, int(frame.shading.w),
                                      (flags & kFrameSpatialLights) != 0u, (flags & kFrameAllLights) != 0u,
@@ -90,6 +96,7 @@ void renderThread(uint thread)
                                      float3(frame.color.x, frame.color.y, frame.color.z), frame.color.w,
 #if PRISM_FEATURE_SAMPLING_OPTIONS
                                      (flags & kFramePixelCenters) != 0u,
+                                     (flags & kFrameBlackmanHarris) != 0u ? kPixelFilterBlackmanHarris : kPixelFilterBox,
                                      (flags & kFrameSeparateDome) != 0u,
                                      (flags & kFrameRouletteUnclamped) != 0u ? 1u : 0u,
                                      frame.lights.w != 0u ? frame.lights.w : kSobolGroups,
@@ -102,7 +109,8 @@ void renderThread(uint thread)
 #endif
                                      };
 #else
-                                     (flags & kFramePixelCenters) != 0u
+                                     (flags & kFramePixelCenters) != 0u,
+                                     (flags & kFrameBlackmanHarris) != 0u ? kPixelFilterBlackmanHarris : kPixelFilterBox
 #if PRISM_FEATURE_CAUSTIC_PASS
                                      , asuint(frame.clamps.w), frame.clamps.z,
                                      (flags & kFrameCausticPathTracer) != 0u    ? kCausticDebugPathTracer
@@ -121,7 +129,7 @@ void renderThread(uint thread)
 #endif
 
 #if PRISM_FEATURE_CAUSTIC_PASS
-    // The caustic pass: thread t traces light path t of sample index
+    // The caustic pass: thread t traces light path work.y + t of sample index
     // counts.z (caustic.h's seeds), splatting into the film.
     if (mode == kModeCausticResolve) {
         gpu_caustic_resolve(asuint(frame.motion.w), gpu_pixel(thread), (frame.counts.z & 1u) == 0u,
@@ -129,15 +137,21 @@ void renderThread(uint thread)
         return;
     }
     if (mode == kModeCaustic) {
-        const uint pathSeed = causticPathSeed(thread, frame.settings.w);
+        const uint pathSeed = causticPathSeed(frame.work.y + thread, frame.settings.w);
 #if PRISM_FEATURE_SAMPLING_OPTIONS
         const Sampler lightSampler = {frame.counts.z, pathSeed, 0u, settings.sobolGroups};
 #else
         const Sampler lightSampler = {frame.counts.z, pathSeed, 0u};
 #endif
         tracer.path.sampler = lightSampler;
+#if PRISM_FEATURE_VOLUMES
+        gpu_volume_begin_path();
+#endif
         tracer.backend.rng.state = causticPathRng(pathSeed, frame.counts.z);
         tracer.traceCausticPath(camera, width, height, settings);
+#if PRISM_FEATURE_VOLUMES
+        gpu_volume_end_path();
+#endif
         return;
     }
 #endif
@@ -150,6 +164,7 @@ void renderThread(uint thread)
     bool replicated = false;
     uint sampleIndex = 0u;
     if (preview) {
+        if (frame.work.y != 0u) thread = gpu_pixel(thread); // a part of the preview
         const uint previewWidth = frame.size.z;
         const uint previewHeight = frame.size.w;
         const uint px = thread % previewWidth;
@@ -196,14 +211,6 @@ void renderThread(uint thread)
         else
             tracer.backend.rng.state = gpu_load_rng(pixel);
     }
-#if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
-    // Texture feedback: one pixel of each stride x stride block records the
-    // levels its lookups ask for; the phase moves it from pass to pass.
-    if ((flags & kFrameTextureFeedback) != 0u) {
-        const uint s = max(frame.streaming.w, 1u);
-        g_prism_feedback = (x % s) + (y % s) * s == frame.streaming.z % (s * s) ? 1u : 0u;
-    }
-#endif
     // Image mode without listed pixels may trace work.w consecutive samples of
     // the thread's pixel (the host's sample batch): each is accumulated as its
     // own dispatch would, in sample order, and the white-noise state carries
@@ -225,6 +232,9 @@ void renderThread(uint thread)
     if (!preview && frame.counts.y != 0u) {
         result.color = debugView(tracer, camera, x, y, width, height, frame.counts.y);
         result.coverage = 1.0f;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        result.through = (float3)0.0f;
+#endif
 #if PRISM_LIGHT_AOVS
         result.aovs.albedo = (float3)0.0f;
         result.aovs.diffuse = (float3)0.0f;
@@ -234,7 +244,13 @@ void renderThread(uint thread)
 #endif
     } else {
         PRISM_COST_BEGIN_SAMPLE(costSample);
+#if PRISM_FEATURE_VOLUMES
+        gpu_volume_begin_path();
+#endif
         result = tracer.renderSample(camera, x, y, width, height, settings);
+#if PRISM_FEATURE_VOLUMES
+        gpu_volume_end_path();
+#endif
         PRISM_COST_END_SAMPLE(costSample);
     }
     PRISM_COST_STORE(!preview && mode == kModeImage && frame.counts.y == 0u, pixel);
@@ -243,17 +259,36 @@ void renderThread(uint thread)
     // the frame here, after the path, so it adds no state live across it.
     const bool guides = (gpu_frame().settings.z & kFrameGuidesOnly) != 0u;
 #endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    const bool through = (gpu_frame().settings.z & kFrameTransparentBackground) != 0u;
+#if PRISM_LIGHT_AOVS
+    const uint aovEntries = guides ? 2u : 4u;
+#else
+    const uint aovEntries = 0u;
+#endif
+#endif
     if (replicated) {
         gpu_store_output(2u * thread, float4(result.color, result.coverage));
+#if PRISM_FEATURE_SHADOW_CATCHER || PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        gpu_store_output(2u * thread + 1u, (sampleIndex & 1u) == 0u ? float4(result.color, result.coverage) : (float4)0.0f);
+#else
         gpu_store_output(2u * thread + 1u, (sampleIndex & 1u) == 0u ? float4(result.color, 0.0f) : (float4)0.0f);
+#endif
 #if PRISM_LIGHT_AOVS
         gpu_store_aovs(2u * frame.work.x, thread, frame.work.x, result.aovs, guides);
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        if (through) gpu_store_output((2u + aovEntries) * frame.work.x + thread, float4(result.through, 0.0f));
 #endif
         return;
     }
     if (preview) gpu_store_output(thread, float4(result.color, result.coverage));
 #if PRISM_LIGHT_AOVS
     if (preview) gpu_store_aovs(frame.size.z * frame.size.w, thread, frame.size.z * frame.size.w, result.aovs, guides);
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    if (preview && through)
+        gpu_store_output((1u + aovEntries) * frame.size.z * frame.size.w + thread, float4(result.through, 0.0f));
 #endif
     if ((preview || mode == kModePass) && (flags & kFramePrimaryHits) != 0u)
         gpu_store_primary_hit(preview ? thread : pixel, preview ? frame.size.z * frame.size.w : width * height,
@@ -270,6 +305,12 @@ void renderThread(uint thread)
 #if PRISM_LIGHT_AOVS
     if (mode == kModeImage) gpu_accumulate_aovs(2u * width * height, pixel, width * height, result.aovs, guides);
     else gpu_store_aovs(width * height, pixel, width * height, result.aovs, guides);
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    if (through && mode == kModeImage)
+        gpu_accumulate_through((2u + aovEntries) * width * height + pixel, result.through);
+    else if (through)
+        gpu_store_output((1u + aovEntries) * width * height + pixel, float4(result.through, 0.0f));
 #endif
 #ifdef PRISM_SAMPLE_BATCHES
     }
@@ -314,13 +355,24 @@ void renderThreads(uint thread)
 #endif
 #endif
 
+// Dispatches of scenes with volumes run in ranges of threads, one submission
+// each (frame.dispatch: y the first thread, z the end).
+#if PRISM_FEATURE_VOLUMES
+#define PRISM_RANGE_FIRST + gpu_frame().dispatch.y
+#define PRISM_RANGE_END(thread) if (thread >= gpu_frame().dispatch.z) return;
+#else
+#define PRISM_RANGE_FIRST
+#define PRISM_RANGE_END(thread)
+#endif
+
 #if defined(PRISM_CALL_MATERIALS) && !defined(PRISM_MATERIAL_FUNCTIONS)
 [shader("raygeneration")]
 void raygen()
 {
     // Launches wider than the device allows continue in further rows; the
     // indices past the thread count (work.x) return.
-    const uint thread = DispatchRaysIndex().x + DispatchRaysIndex().y * DispatchRaysDimensions().x;
+    const uint thread = DispatchRaysIndex().x + DispatchRaysIndex().y * DispatchRaysDimensions().x PRISM_RANGE_FIRST;
+    PRISM_RANGE_END(thread)
 #ifdef PRISM_PERSISTENT_THREADS
     renderThreads(thread);
 #else
@@ -334,7 +386,8 @@ void main(uint3 id : SV_DispatchThreadID)
     // Dispatches with more groups than the device allows in x continue in
     // further rows of dispatch.x threads; the indices past the thread count
     // (work.x) return.
-    const uint thread = id.x + id.y * gpu_frame().dispatch.x;
+    const uint thread = id.x + id.y * gpu_frame().dispatch.x PRISM_RANGE_FIRST;
+    PRISM_RANGE_END(thread)
 #ifdef PRISM_PERSISTENT_THREADS
     renderThreads(thread);
 #else

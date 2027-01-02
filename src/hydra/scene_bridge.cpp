@@ -14,12 +14,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <set>
 #include <thread>
 #include <type_traits>
 #include <unordered_set>
+#include <utility>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -70,6 +72,10 @@ SceneBridge::SceneBridge(HdSceneIndexBaseRefPtr sceneIndex, HdRenderThread *thre
     _impl->renderer->setMediaUnits(_impl->settings.mediaUnits);
     _impl->renderer->setCacheEnabled(_impl->settings.cacheEnabled);
 }
+void SceneBridge::SetCardPresentation(std::shared_ptr<CardPresentation> presentation)
+{
+    _impl->cardPresentation = std::move(presentation);
+}
 SceneBridge::~SceneBridge()
 {
     Shutdown();
@@ -103,7 +109,53 @@ void SceneBridge::Stop()
         std::lock_guard lock(_impl->mutex);
         _impl->hostStopped = true;
     }
+    _impl->hostBoost.Restore();
     _impl->renderThread->StopRender();
+}
+
+void SceneBridge::NoteHostExecute()
+{
+    HostThreadPriority priority;
+    bool interactive;
+    {
+        std::lock_guard lock(_impl->mutex);
+        priority = _impl->settings.hostThreadPriority;
+        interactive = _impl->settings.enableInteractive;
+    }
+    // Render() restores the thread after it marks the render converged.
+    _impl->hostBoost.NoteExecute(priority, [&] {
+        return interactive && !_converged.load() && !_impl->renderThread->IsPauseRequested();
+    });
+}
+
+void SceneBridge::RestoreHostThread() { _impl->hostBoost.Restore(); }
+
+void SceneBridge::WaitForPreview()
+{
+    // PRISM_HYDRA_WAIT_FOR_PREVIEW=0: the host draws what is published, the
+    // preview of an earlier camera while the camera moves.
+    const char *value = std::getenv("PRISM_HYDRA_WAIT_FOR_PREVIEW");
+    const bool enabled = !value || std::strcmp(value, "0") != 0;
+    std::unique_lock lock(_impl->mutex);
+    if (!std::exchange(_impl->previewWaitDue, false) || !enabled || !_impl->previewWait.Waits() ||
+        _impl->renderThread->IsPauseRequested())
+        return;
+    const uint64_t wanted = _impl->cameraRevision;
+    auto const start = std::chrono::steady_clock::now();
+    // The run publishes the preview, or ends without one (a failure, a stop,
+    // a newer camera from another thread). A start or a stop that never
+    // becomes a run, and a device that hangs, end at the limit.
+    const bool ended = _impl->previewWake.wait_until(lock, start + PreviewWaitPolicy::kLimit, [&] {
+        return _impl->endedCameraRevision >= wanted ||
+            (_impl->lastPublishedFrame && _impl->lastPublishedFrame->cameraRevision >= wanted);
+    });
+    ++_impl->previewWaits;
+    if (!ended) {
+        ++_impl->previewWaitTimeouts;
+        _impl->previewWait.TimedOut();
+    }
+    _impl->previewWaitMilliseconds = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
 }
 
 void SceneBridge::MarkSceneDirty()
@@ -151,7 +203,18 @@ void SceneBridge::MarkSceneDirtyBatch(std::vector<SceneDirtyNotice> const &notic
     // A sleeping preparation worker has work again, once the host is quiet.
     _impl->lastHostActivity = std::chrono::steady_clock::now();
     _impl->workerWake.notify_all();
-    if (_impl->buildCancel)
+    // A running lighting-only build finishes: Prepare publishes it even
+    // when newer dome edits follow, so a dome dragged faster than a build
+    // takes still shows its intermediate states. A running spare bank
+    // finishes too: without it the next lighting build converts the whole
+    // scene, and so does every build of a drag whose edits keep cancelling
+    // the spare each full build launches. Any other edit cancels either.
+    const bool lightingOnlyEdit = groups.size() == 1 &&
+        groups.begin()->first == SceneDirtyKind::Environment;
+    // The first scene's build also finishes: a host light that follows the
+    // camera is edited with every move, and nothing shows until that build ends.
+    const bool finishes = _impl->buildLightingOnly || _impl->buildIsSpare || !_impl->snapshot;
+    if (_impl->buildCancel && !(lightingOnlyEdit && finishes))
         _impl->buildCancel->store(true, std::memory_order_relaxed);
     _impl->sceneDirty = true;
     ++_impl->requestedGeneration;
@@ -190,6 +253,15 @@ void SceneBridge::MarkSceneDirtyBatch(std::vector<SceneDirtyNotice> const &notic
         case SceneDirtyKind::Material:
             ++_impl->materialInvalidations;
             _impl->lastMaterialEdit = std::chrono::steady_clock::now();
+            if (!_impl->hostMaterialEditKnown || _impl->hostMaterialEditPrepare != _impl->prepareCalls) {
+                // A new edit: the notices of one Prepare interval are one.
+                _impl->rapidMaterialEdits = _impl->hostMaterialEditKnown &&
+                    _impl->lastMaterialEdit - _impl->lastHostMaterialEdit <
+                        std::chrono::milliseconds(_impl->settings.refinementDelayMs);
+                _impl->lastHostMaterialEdit = _impl->lastMaterialEdit;
+                _impl->hostMaterialEditPrepare = _impl->prepareCalls;
+                _impl->hostMaterialEditKnown = true;
+            }
             break;
         case SceneDirtyKind::Environment: ++_impl->environmentInvalidations; break;
         default: ++_impl->conservativeRebuilds; break;
@@ -258,10 +330,11 @@ bool SceneBridge::ReloadResource(std::string const &path)
                 // the next preparation hashes its bytes again whatever its
                 // size and modification time.
                 if (_impl->materialService) {
+                    // A back-surface variant (a property path) refreshes as its material.
                     for (SdfPath const &material : _impl->materialService->ReloadResource(spelling))
-                        materials.insert(material);
+                        materials.insert(material.GetPrimPath());
                 } else {
-                    prism::TextureService::Acquire()->invalidate(spelling);
+                    prism::TextureService::Acquire()->invalidate(prism::Utf8Path(spelling));
                 }
             } catch (std::exception const &error) {
                 TF_WARN("PrismRT: reloading '%s' failed: %s", spelling.c_str(), error.what());
@@ -302,6 +375,15 @@ void SceneBridge::RestartAccumulation()
     // The host's Restart ends its Stop.
     _impl->hostStopped = false;
     _impl->lastHostActivity = std::chrono::steady_clock::now();
+    // A scene that could not be prepared is prepared again: the host's
+    // Restart is an explicit request to retry. This holds the mutex of the
+    // worker's failure path, so it cannot race the worker's own retry.
+    if (_impl->PreparationFailedLocked()) {
+        _impl->generationFailure.clear();
+        _impl->failedBuildAttempts = 0;
+        _impl->sceneDirty = true;
+        _impl->lastRebuildReason = "host restart after a failed preparation";
+    }
     _impl->workerWake.notify_all();
     SessionAccess::restartAccumulation(_impl->session);
     // A restart starts over as for a new view: a preview, then the
@@ -369,12 +451,14 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
         if (current.samples == settings.samples &&
             current.maxDepth == settings.maxDepth &&
             current.rouletteDepth == settings.rouletteDepth &&
+            current.maxVolumeDepth == settings.maxVolumeDepth &&
             current.seed == settings.seed &&
             current.sampleClamp == settings.sampleClamp &&
             current.exposure == settings.exposure &&
             current.directClamp == settings.directClamp &&
             current.indirectClamp == settings.indirectClamp &&
             current.pixelCenters == settings.pixelCenters &&
+            current.pixelFilter == settings.pixelFilter &&
             current.adaptiveThreshold == settings.adaptiveThreshold &&
             current.adaptiveMinSamples == settings.adaptiveMinSamples &&
             current.timeLimitSeconds == settings.timeLimitSeconds &&
@@ -383,6 +467,10 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.subdivisionBudgetFaces == settings.subdivisionBudgetFaces &&
             current.displacementLevel == settings.displacementLevel &&
             current.displacementMaxFaces == settings.displacementMaxFaces &&
+            current.defaultCurveWidth == settings.defaultCurveWidth &&
+            current.curveAcceleration == settings.curveAcceleration &&
+            current.textureSizeLimit == settings.textureSizeLimit &&
+            current.viewportTextureSizeLimit == settings.viewportTextureSizeLimit &&
             current.gpuTextureBudgetMiB == settings.gpuTextureBudgetMiB &&
             current.gpuTexturePrecision == settings.gpuTexturePrecision &&
             current.gpuTextureFilter == settings.gpuTextureFilter &&
@@ -406,10 +494,20 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.domeFolding == settings.domeFolding &&
             current.mnee == settings.mnee &&
             current.causticPass == settings.causticPass &&
+            current.previewEnabled == settings.previewEnabled &&
+            current.enableInteractive == settings.enableInteractive &&
             current.adaptivePreview == settings.adaptivePreview &&
             current.previewTargetMs == settings.previewTargetMs &&
             current.previewMaxDimension == settings.previewMaxDimension &&
             current.refinementDelayMs == settings.refinementDelayMs &&
+            current.previewMode == settings.previewMode &&
+            current.previewMinScale == settings.previewMinScale &&
+            current.previewHoldSamples == settings.previewHoldSamples &&
+            current.previewHoldMs == settings.previewHoldMs &&
+            current.cpuReservedThreads == settings.cpuReservedThreads &&
+            current.cpuWorkerPriority == settings.cpuWorkerPriority &&
+            current.keepPassScratch == settings.keepPassScratch &&
+            current.hostThreadPriority == settings.hostThreadPriority &&
             current.resourceRevision == settings.resourceRevision &&
             current.sphereBatching == settings.sphereBatching &&
             current.honorDoubleSided == settings.honorDoubleSided &&
@@ -420,6 +518,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.backdropUpAxis == settings.backdropUpAxis &&
             current.backdropShape == settings.backdropShape &&
             current.backdropAzimuth == settings.backdropAzimuth &&
+            current.backdropLightBounce == settings.backdropLightBounce &&
             current.hiddenGeometryBudgetMiB == settings.hiddenGeometryBudgetMiB &&
             current.textureFiltering == settings.textureFiltering &&
             current.textureStreaming == settings.textureStreaming &&
@@ -438,11 +537,15 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.materialBindingPurposes == settings.materialBindingPurposes)
             return;
         bindingsChanged = current.materialBindingPurposes != settings.materialBindingPurposes;
+        // Without a backdrop, its up axis, shape and azimuth change nothing.
         backdropChanged = current.backdrop != settings.backdrop ||
-            current.backdropUpAxis != settings.backdropUpAxis ||
-            current.backdropShape != settings.backdropShape ||
-            current.backdropAzimuth != settings.backdropAzimuth;
-        geometryChanged = _SubdivisionSettingsFrom(current) != _SubdivisionSettingsFrom(settings);
+            (settings.backdrop != prism::BackdropStyle::None &&
+             (current.backdropUpAxis != settings.backdropUpAxis ||
+              current.backdropShape != settings.backdropShape ||
+              current.backdropAzimuth != settings.backdropAzimuth));
+        geometryChanged = _SubdivisionSettingsFrom(current) != _SubdivisionSettingsFrom(settings) ||
+            current.defaultCurveWidth != settings.defaultCurveWidth ||
+            current.curveAcceleration != settings.curveAcceleration;
         sssChanged = current.sssFallback != settings.sssFallback;
         repairsChanged = current.materialxRepairs != settings.materialxRepairs;
         mediaUnitsChanged = current.mediaUnits != settings.mediaUnits;
@@ -460,12 +563,14 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
         const bool outputChanged = !(_impl->output == output);
         imageChanged = current.maxDepth != settings.maxDepth ||
             current.rouletteDepth != settings.rouletteDepth ||
+            current.maxVolumeDepth != settings.maxVolumeDepth ||
             current.seed != settings.seed ||
             current.sampleClamp != settings.sampleClamp ||
             current.exposure != settings.exposure ||
             current.directClamp != settings.directClamp ||
             current.indirectClamp != settings.indirectClamp ||
             current.pixelCenters != settings.pixelCenters ||
+            current.pixelFilter != settings.pixelFilter ||
             current.adaptiveThreshold != settings.adaptiveThreshold ||
             current.adaptiveMinSamples != settings.adaptiveMinSamples ||
             current.neeProbabilityMin != settings.neeProbabilityMin ||
@@ -480,12 +585,14 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.domeFolding != settings.domeFolding ||
             current.mnee != settings.mnee ||
             current.causticPass != settings.causticPass ||
+            current.backdropLightBounce != settings.backdropLightBounce ||
             current.resourceRevision != settings.resourceRevision ||
             current.sphereBatching != settings.sphereBatching ||
             current.honorDoubleSided != settings.honorDoubleSided ||
             MediaScale(current) != MediaScale(settings) ||
             current.textureFiltering != settings.textureFiltering ||
             current.textureStreaming != settings.textureStreaming ||
+            current.EffectiveTextureSizeLimit() != settings.EffectiveTextureSizeLimit() ||
             current.gpuTextureBudgetMiB != settings.gpuTextureBudgetMiB ||
             current.gpuTexturePrecision != settings.gpuTexturePrecision ||
             current.gpuTextureFilter != settings.gpuTextureFilter ||
@@ -517,10 +624,11 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
     // Presentation controls are read at preview boundaries and need no stop.
     if (imageChanged || budgetChanged) _impl->renderThread->StopRender();
     std::lock_guard lock(_impl->mutex);
+    const bool built = _impl->SceneBuiltLocked();
     if (_impl->materialService)
         _impl->materialService->SetResourceRevision(
             static_cast<uint64_t>(settings.resourceRevision));
-    if (_impl->snapshot &&
+    if (built &&
         _impl->settings.resourceRevision != settings.resourceRevision) {
         if (_impl->materialService) _impl->materialService->InvalidateAll();
         _impl->sceneDirty = true;
@@ -541,7 +649,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
     if (bindingsChanged) {
         // Every prim may bind another material (snapshots resolve bindings
         // for their settings' purposes, Snapshot::bindingPurposes).
-        if (_impl->snapshot) {
+        if (built) {
             _impl->sceneDirty = true;
             if (_impl->buildCancel)
                 _impl->buildCancel->store(true, std::memory_order_relaxed);
@@ -555,7 +663,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             _impl->lastRebuildReason = "material binding purposes changed";
         }
     }
-    if (backdropChanged && _impl->snapshot) {
+    if (backdropChanged && built) {
         // The scene's lights and domes come and go with the backdrop's
         // (Snapshot::backdropLighting); its prims arrive as notices.
         _impl->sceneDirty = true;
@@ -573,7 +681,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
     // A new working space changes every converted colour: materials (their
     // generated colour transforms), lights, domes and their textures.
     if (colorChanged) _impl->renderer->setUntaggedColors(settings.untaggedColors);
-    if (_impl->snapshot && colorChanged) {
+    if (built && colorChanged) {
         if (_impl->materialService) _impl->materialService->InvalidateAll();
         _impl->sceneDirty = true;
         if (_impl->buildCancel)
@@ -588,7 +696,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
         ++_impl->conservativeRebuilds;
         _impl->lastRebuildReason = "colour management changed";
     }
-    if (_impl->snapshot &&
+    if (built &&
         _impl->settings.sphereBatching != settings.sphereBatching) {
         _impl->sceneDirty = true;
         if (_impl->buildCancel)
@@ -608,7 +716,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             std::lock_guard poolLock(_impl->prototypePool->mutex);
             _impl->prototypePool->conversions.clear();
         }
-        if (_impl->snapshot) {
+        if (built) {
             _impl->sceneDirty = true;
             if (_impl->buildCancel)
                 _impl->buildCancel->store(true, std::memory_order_relaxed);
@@ -631,7 +739,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
     if (sssChanged || repairsChanged || mediaUnitsChanged) {
         _impl->renderer->setSssFallback(settings.sssFallback);
         _impl->renderer->setMediaUnits(settings.mediaUnits);
-        if (_impl->snapshot) {
+        if (built) {
             if (_impl->materialService) _impl->materialService->InvalidateAll();
             _impl->sceneDirty = true;
             if (_impl->buildCancel)
@@ -651,7 +759,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
     // parameters, or none).
     if (compileModeChanged) {
         if (_impl->materialService) _impl->materialService->SetCompileMode(settings.compileMode);
-        if (_impl->snapshot) {
+        if (built) {
             if (_impl->materialService) _impl->materialService->InvalidateAll();
             _impl->sceneDirty = true;
             if (_impl->buildCancel)
@@ -665,7 +773,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             _impl->lastRebuildReason = "material compile mode changed";
         }
     }
-    if (_impl->snapshot &&
+    if (built &&
         _impl->settings.honorDoubleSided != settings.honorDoubleSided) {
         _impl->sceneDirty = true;
         if (_impl->buildCancel)
@@ -679,7 +787,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
         _impl->lastRebuildReason = "honorDoubleSided changed";
     }
     // The scene's media are scaled by it (SceneManager::metersPerUnit).
-    if (_impl->snapshot && MediaScale(_impl->settings) != MediaScale(settings)) {
+    if (built && MediaScale(_impl->settings) != MediaScale(settings)) {
         _impl->sceneDirty = true;
         if (_impl->buildCancel)
             _impl->buildCancel->store(true, std::memory_order_relaxed);
@@ -731,7 +839,7 @@ bool SceneBridge::Prepare(CameraState const &hostCamera,
     CameraState camera = hostCamera;
     // The studio backdrop turns its open side to the render camera; a new
     // quarter turn arrives as the backdrop prims' notices.
-    if (auto *backdrop = dynamic_cast<PXR_NS::PrismBackdropSceneIndex *>(_impl->sceneIndex.operator->()))
+    if (auto *backdrop = dynamic_cast<PXR_NS::PrismBackdropSceneIndex *>(get_pointer(_impl->backdropScene)))
         backdrop->SetFacing(hostCamera.worldToView.GetInverse().ExtractTranslation());
     if (_impl->PrepareMotion(camera))
         MarkSceneDirtyBatch({{SceneDirtyKind::Unknown, {}, "motion blur shutter changed", {}}});
@@ -812,6 +920,7 @@ void SceneBridge::_PreparationWorker()
         using Mode = RenderSettings::BackgroundPreparation;
         const Mode mode = _impl->settings.backgroundPreparation;
         const bool pending = mode != Mode::Off && _impl->hostPrepared && !_impl->hostStopped &&
+            !prism::exit_guard::Exiting() &&
             (mode == Mode::Full
                 ? (_impl->sceneDirty || _impl->captureActive || _impl->buildFuture.valid())
                 : (_impl->buildFuture.valid() || (_impl->captureActive && _impl->captureQueue.empty())));
@@ -844,6 +953,10 @@ void SceneBridge::_PreparationWorker()
 bool SceneBridge::_BackgroundStep()
 {
     auto drive = _impl->drive->WorkerLock();
+    // The exit of the process waits for a step, and none begins after it (core/exit_guard.h).
+    // Taken after the drive, which a host call that exits may hold.
+    const prism::exit_guard::Work work;
+    if (prism::exit_guard::Exiting()) return false;
     ArResolverContext context;
     {
         std::lock_guard lock(_impl->mutex);

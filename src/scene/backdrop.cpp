@@ -3,6 +3,7 @@
 #include "backdrop_geometry.h"
 #include "scene_impl.h"
 
+#include <algorithm>
 #include <cctype>
 
 namespace prism {
@@ -31,6 +32,22 @@ void Extend(Bounds& bounds, Vec3d const& p)
 }
 
 } // namespace
+
+void backdrop::ExtendByCurves(Bounds& bounds, CurvesDesc const& desc, double defaultWidth, Matrix4d const& transform)
+{
+    if (desc.points.empty()) return;
+    BufferView const& points = Nearest(desc.points);
+    double r = desc.widths.empty() ? 0.5 * defaultWidth : 0.0;
+    // As they render: negative and non-finite widths count as 0.
+    for (size_t i = 0; i < desc.widths.count; ++i)
+        if (const double width = FloatAt(desc.widths, i); std::isfinite(width)) r = std::max(r, 0.5 * width);
+    for (size_t i = 0; i < points.count; ++i) {
+        const Vec3d c(FloatAt(points, 3 * i), FloatAt(points, 3 * i + 1), FloatAt(points, 3 * i + 2));
+        for (int k = 0; k < 8; ++k)
+            Extend(bounds, transform.transform(Vec3d(c[0] + ((k & 1) ? r : -r), c[1] + ((k & 2) ? r : -r),
+                                                     c[2] + ((k & 4) ? r : -r))));
+    }
+}
 
 const char* BackdropStyleName(BackdropStyle style)
 {
@@ -64,6 +81,21 @@ bool ParseBackdropShape(std::string_view name, BackdropShape* shape)
     return false;
 }
 
+const char* BackdropLightBounceName(BackdropLightBounce bounce)
+{
+    return bounce == BackdropLightBounce::Neutral ? "neutral" : "color";
+}
+
+bool ParseBackdropLightBounce(std::string_view name, BackdropLightBounce* bounce)
+{
+    for (BackdropLightBounce b : {BackdropLightBounce::Color, BackdropLightBounce::Neutral})
+        if (Same(name, BackdropLightBounceName(b))) {
+            *bounce = b;
+            return true;
+        }
+    return false;
+}
+
 const char* UpAxisName(UpAxis axis) { return axis == UpAxis::Z ? "z" : "y"; }
 
 bool ParseUpAxis(std::string_view name, UpAxis* axis)
@@ -79,11 +111,14 @@ Bounds SceneBounds(Scene const& scene)
     Scene::Impl& impl = detail::SceneAccess::impl(scene);
     Bounds bounds;
     const uint64_t backdrop = impl.backdrop ? impl.backdrop->instance : 0;
-    impl.instances.forEach([&](uint64_t handle, InstanceDesc& instance) {
-        if (!instance.visible || handle == backdrop || instance.transform.empty()) return;
-        const Matrix4d& transform = Nearest(instance.transform);
-        if (auto const* mesh = std::get_if<MeshId>(&instance.prototype)) {
-            MeshDesc const& desc = impl.meshes.get(mesh->v, "mesh").desc;
+    impl.instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
+        if (!instance.visible() || instance.shadowCatcher() || handle == backdrop) return;
+        const PrototypeId prototype = instance.prototype();
+        // Volumes are not measured (their grids load at commit).
+        if (prototype.kind() == PrototypeId::Kind::Volume) return;
+        const Matrix4d transform = instance.world();
+        if (prototype.kind() == PrototypeId::Kind::Mesh) {
+            MeshDesc const& desc = impl.meshes.get(prototype.value(), "mesh").desc;
             if (desc.points.empty()) return;
             BufferView const& points = Nearest(desc.points);
             if (points.components < 3) return;
@@ -102,8 +137,11 @@ Bounds SceneBounds(Scene const& scene)
                     Extend(bounds, transform.transform(Vec3d((k & 1) ? local.max[0] : local.min[0],
                                                              (k & 2) ? local.max[1] : local.min[1],
                                                              (k & 4) ? local.max[2] : local.min[2])));
+        } else if (prototype.kind() == PrototypeId::Kind::Curves) {
+            backdrop::ExtendByCurves(bounds, impl.curves.get(prototype.value(), "curves").desc,
+                                     impl.options.defaultCurveWidth, transform);
         } else {
-            SpheresDesc const& desc = impl.spheres.get(std::get<SpheresId>(instance.prototype).v, "spheres").desc;
+            SpheresDesc const& desc = impl.spheres.get(prototype.value(), "spheres").desc;
             if (desc.centers.empty()) return;
             BufferView const& centers = Nearest(desc.centers);
             for (size_t i = 0; i < centers.count; ++i) {
@@ -144,6 +182,7 @@ Backdrop AddBackdrop(Scene& scene, BackdropOptions const& options)
     Backdrop result;
     result.style = options.style;
     result.shape = options.shape;
+    result.lightBounce = options.lightBounce;
     result.upAxis = options.upAxis;
     result.azimuth = azimuth;
     result.bounds = bounds;
@@ -199,7 +238,9 @@ Backdrop AddBackdrop(Scene& scene, BackdropOptions const& options)
     for (LightId light : result.lights) state.lights.insert(light.v);
     if (result.environment) state.environments.insert(result.environment.v);
     state.sceneEnvironments = !options.dome;
+    state.neutral = options.lightBounce == BackdropLightBounce::Neutral;
     impl.backdrop = std::move(state);
+    impl.instances.leaveOutCatchers(true);
     impl.edited(DirtyKind::Light | DirtyKind::Environment);
     return result;
 }
@@ -213,7 +254,34 @@ void RemoveBackdrop(Scene& scene, Backdrop const& backdrop)
     for (LightId light : backdrop.lights) scene.remove(light);
     if (backdrop.environment) scene.remove(backdrop.environment);
     impl.backdrop.reset();
+    impl.instances.leaveOutCatchers(false);
     impl.edited(DirtyKind::Light | DirtyKind::Environment);
 }
 
 } // namespace prism
+
+bool SceneManager::transparentBackground(BackgroundView const& view) const
+{
+    return view.alpha && (!view.domeVisible || noEnvironment) && !view.backdrop &&
+        std::ranges::any_of(placements(), [&](auto const& placed) {
+            return !disabled_placements.contains(placed.first) && transmits(placed.first, placed.second);
+        });
+}
+
+bool SceneManager::transmits(int id, Geometry* geometry) const
+{
+    bool found = false;
+    auto visit = [&](Material const* material) { found = found || (material && material->transmissive()); };
+    if (!geometry || !(triangles(id) || spheres(id))) return false;
+    if (auto const* bound = binding(id)) {
+        visit(bound->fallback);
+        bound->triangles.forEach(visit);
+    }
+    if (auto const* mesh = dynamic_cast<Mesh const*>(geometry)) {
+        visit(mesh->material_override);
+        for (auto const& [index, material] : mesh->materials) visit(material);
+    } else {
+        for (int i = 0; i < geometry->vertex_count && !found; ++i) visit(geometry->getMaterial(unsigned(i), 0u));
+    }
+    return found;
+}

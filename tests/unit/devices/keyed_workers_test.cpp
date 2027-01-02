@@ -36,7 +36,10 @@ int main()
         check(workers.Start(1, [first] { first.wait(); }), "a first worker starts");
         check(workers.Start(2, [second] { second.wait(); }), "a worker of another key starts");
         releaseFirst.set_value();
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        // Until key 1's worker has returned, however late its thread runs.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (workers.Finished() < 1 && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+        check(workers.Finished() == 1, "the released worker finishes");
         // Key 2 is listed (running) and key 1 finished: nothing starts, key 1 is joined.
         check(!workers.Start(2, [] {}), "a second worker of a listed key starts");
         check(workers.Listed() == 1, "the finished worker was not joined: " + std::to_string(workers.Listed()));

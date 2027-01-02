@@ -7,6 +7,7 @@
 #include "progress_printer.h"
 #include "startup_banner.h"
 #include "cache_commands.h"
+#include "usd_messages.h"
 #include <prism/backdrop.h>
 #include <prism/gltf.h>
 #include <prism/io.h>
@@ -23,19 +24,25 @@
 // Internal: option parsing helpers (device and denoise names), the loading
 // progress model and the GPU program report (diagnostic hooks).
 #include "scene/scene_internal.h"
+#include "scene/scene_manager.h"
 #include "color/color_management.h"
 #include "renderer/renderer_context.h"
 #include "renderer/install_paths.h"
+#include "usd/open_stage.h"
+#include "usd/plugin_scene_files.h"
 #include "usd/render_products.h"
 #include "usd/usd_load_deferred.h"
 #include "session/session_internal.h"
 #include "core/load_profile.h"
-#include "material/program/program_events.h"
+#include "core/scene_file_loader.h"
 #include "usd/material_service/material_service.h"
 #include "material/material_environment.h"
+#include "selftest/self_test.h"
+#include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdRender/settings.h>
+#include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/sdf/fileFormat.h>
 #include <pxr/base/plug/plugin.h>
@@ -55,12 +62,18 @@
 #include <set>
 #include <tuple>
 #include <type_traits>
+#include <OpenImageIO/imageio.h>
 #include <condition_variable>
-#include <future>
 #include <mutex>
 #include <thread>
 #include "core/progress.h"
+#include "core/utf8_path.h"
 #include "core/render_profile.h"
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 PXR_NAMESPACE_USING_DIRECTIVE
 
 using namespace cli;
@@ -75,6 +88,72 @@ const char* DeviceName(prism::DeviceKind kind)
     case prism::DeviceKind::Metal: return "metal";
     }
     return "unknown";
+}
+
+// A glTF scene's --camera on the plugin's stage: a prim path, else a name or an
+// index as prism::gltf::FindCamera takes them.
+SdfPath FindGltfStageCamera(UsdStageRefPtr const& stage, std::string const& name)
+{
+    const std::vector<prism::usd::GltfStageCamera> cameras = prism::usd::GltfStageCameras(stage);
+    std::vector<prism::gltf::CameraInfo> infos;
+    for (auto const& camera : cameras) {
+        if (camera.path.GetString() == name) return camera.path;
+        infos.push_back(camera.info);
+    }
+    return cameras[size_t(&prism::gltf::FindCamera(infos, name) - infos.data())].path;
+}
+
+// " (its cameras: ...)" with the prim paths of the stage's cameras, for a message.
+std::string ListCameras(UsdStageRefPtr const& stage)
+{
+    if (!stage) return {};
+    constexpr size_t kListed = 20;
+    std::vector<std::string> names;
+    for (UsdPrim const& prim : stage->Traverse(UsdTraverseInstanceProxies()))
+        if (prim.IsA<UsdGeomCamera>()) names.push_back(prim.GetPath().GetString());
+    if (names.empty()) return " (it has no cameras)";
+    std::string list;
+    for (size_t i = 0; i < std::min(names.size(), kListed); ++i) list += (i ? ", " : "") + names[i];
+    if (names.size() > kListed) list += " and " + std::to_string(names.size() - kListed) + " more";
+    return " (its cameras: " + list + ")";
+}
+
+// Whether the process may write the file or the folder. On Windows only a file's read-only
+// attribute counts: its access rights show when the image is written.
+bool MayWrite(std::filesystem::path const& path)
+{
+#ifdef _WIN32
+    return _waccess(path.c_str(), 2) == 0;
+#else
+    return access(path.c_str(), W_OK) == 0;
+#endif
+}
+
+// Throws when an image cannot be written to `output`: its extension names no format, or the
+// file or the nearest folder that exists cannot be written. The missing folders are made when
+// the image is written.
+void CheckOutput(std::string const& output)
+{
+    const std::filesystem::path path = prism::Utf8Path(output);
+    auto fail = [&](std::string const& why) { throw std::runtime_error("Cannot write image " + output + ": " + why); };
+    std::error_code error;
+    if (std::filesystem::is_directory(path, error)) fail("it is a folder");
+    if (!OIIO::ImageOutput::create(output)) {
+        (void)OIIO::geterror();
+        const std::string extension = prism::Utf8(path.extension());
+        std::string formats;
+        for (auto const& format : prism::cli::ImageOutputFormats()) formats += (formats.empty() ? "" : ", ") + format;
+        fail((extension.empty() ? "the name has no extension" : "'" + extension + "' is not an image format it can write") +
+             " (formats: " + formats + ")");
+    }
+    if (std::filesystem::exists(path, error)) {
+        if (!MayWrite(path)) fail("the file cannot be written");
+        return;
+    }
+    std::filesystem::path folder = std::filesystem::absolute(path, error).parent_path();
+    while (!std::filesystem::exists(folder, error) && folder.has_relative_path()) folder = folder.parent_path();
+    if (!std::filesystem::is_directory(folder, error)) fail(prism::Utf8(folder) + " is not a folder");
+    if (!MayWrite(folder)) fail("the folder " + prism::Utf8(folder) + " cannot be written");
 }
 
 }
@@ -100,7 +179,7 @@ int runStandaloneCli(int argc, char** argv) {
                 if (!sdk.found) {
                     std::cout << "mdl sdk: not loaded (" << sdk.error << ")\n";
                 } else {
-                    std::cout << "mdl sdk: " << std::filesystem::path(sdk.path).filename().string() << '\n'
+                    std::cout << "mdl sdk: " << prism::Utf8(prism::Utf8Path(sdk.path).filename()) << '\n'
                               << "  version: " << (sdk.version.empty() ? "unknown" : sdk.version) << '\n'
                               << "  fixes: ";
                     if (!sdk.fixesKnown) std::cout << "n/a (no SDK install around the library)";
@@ -111,6 +190,15 @@ int runStandaloneCli(int argc, char** argv) {
                 for (auto const& warning : sdk.warnings) std::cerr << "Warning: " << warning << '\n';
                 return 0;
             }
+        }
+        // --self-test runs alone, and reports an install problem itself.
+        for (int i = 1; i < argc; ++i) {
+            if (std::string(argv[i]) != "--self-test") continue;
+            if (i != 1 || argc > 3 || (argc == 3 && std::string(argv[2]).rfind("--", 0) == 0))
+                throw std::runtime_error("--self-test takes only an optional report file (PrismRT --self-test [FILE])");
+            const auto report = argc == 3 ? prism::Utf8Path(argv[2]) : std::filesystem::path();
+            const auto result = prism::selftest::RunSelfTest(report, std::cout);
+            return result.exitCode;
         }
         // An install path past Windows' 260-character limit: one clear message
         // instead of material loading failures (docs/deployment.md).
@@ -164,14 +252,17 @@ int runStandaloneCli(int argc, char** argv) {
         auto seconds =[&] { return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count(); };
         // --material: the built-in preview scene (prism::usd::LoadMaterialPreview).
         const bool preview = !o.material.empty();
-        const auto extension = std::filesystem::path(o.scene).extension().string();
+        const std::string extension = prism::SceneFileExtension(prism::Utf8Path(o.scene));
         const bool isGltf = extension == ".gltf" || extension == ".glb";
         const bool isObj = extension == ".obj";
+        // Their plugins write USD: such a scene then loads as a USD one.
+        const bool pluginFile = !preview && (isGltf || isObj) && prism::usd::UsesSceneFilePlugin(extension);
+        const bool nativeGltf = isGltf && !pluginFile;
         // Every other extension goes to the USD loader when OpenUSD has a file format registered for it
         // (built in or from a plugin on PXR_PLUGINPATH_NAME).
-        const bool isUsd = !isGltf && !isObj && !extension.empty()
+        const bool isUsd = pluginFile || (!isGltf && !isObj && !extension.empty()
             && (extension == ".usd" || extension == ".usda" || extension == ".usdc" || extension == ".usdz"
-                || static_cast<bool>(PXR_NS::SdfFileFormat::FindByExtension(extension.substr(1))));
+                || static_cast<bool>(PXR_NS::SdfFileFormat::FindByExtension(extension.substr(1)))));
         // The MDL context and the material pre-warm start now, overlapping the stage open (not with the caches
         // off: its resource path is the persistent cache's); the loader's pre-warm joins this one. Both are
         // waited for on leaving, after the renderer: on macOS and Linux exit() tears the SDK down under them.
@@ -187,8 +278,22 @@ int runStandaloneCli(int argc, char** argv) {
         UsdStageRefPtr stage;
         std::optional<prism::output::RenderJob> job;
         if (isUsd) {
-            stage = UsdStage::Open(o.scene);
-            if (!stage) throw std::runtime_error("Cannot open USD scene: " + o.scene);
+            {
+                prism::load_profile::Scope openProfile("usd.stage_open");
+                if (pluginFile) {
+                    // The options and errors of the built-in loaders (prism/gltf.h, prism/obj.h).
+                    if (!o.renderSettings.empty()) throw std::runtime_error("--render-settings requires a USD scene");
+                    if (isObj && !o.camera.empty())
+                        throw std::runtime_error("--camera prim paths require a USD scene");
+                    const prism::cli::UsdMessagesPause pause;
+                    stage = prism::usd::OpenSceneFile(prism::Utf8Path(o.scene), o.gltfVariant, o.strict);
+                    if (isGltf && !o.camera.empty()) o.camera = FindGltfStageCamera(stage, o.camera).GetString();
+                } else {
+                    stage = prism::usd::OpenStage(o.scene);
+                    if (!stage) throw std::runtime_error("Cannot open USD scene: " + o.scene);
+                }
+            }
+            prism::usd::ScaleGltfLights(stage, o.gltfLightScale);
             // RenderSettings, products and vars, as prism_hydra_render
             // resolves them (src/usd/render_products.h), and the prism:*
             // settings through the SDK's resolver
@@ -216,6 +321,9 @@ int runStandaloneCli(int argc, char** argv) {
         const bool explicitCamera = o.cameraPosition.has_value() && o.cameraTarget.has_value();
         // --backdrop without a camera option: its framing camera, set once the scene is loaded.
         const bool backdrop = o.backdrop != prism::BackdropStyle::None;
+        if (!o.shadowCatchers.empty() && (preview || !isUsd))
+            throw std::runtime_error("--shadow-catcher names prims of a scene that OpenUSD reads: a USD file, or a "
+                                     "glTF or OBJ file through OpenUSD's plugin for it");
         if (backdrop && preview) throw std::runtime_error("--backdrop does not apply to --material");
         const bool backdropCamera = backdrop && o.camera.empty() && !explicitCamera;
         if (backdropCamera && job && (!job->base.camera.IsEmpty() || !job->products.empty()))
@@ -238,9 +346,13 @@ int runStandaloneCli(int argc, char** argv) {
             if (job) view = job->base;
             if (!preview && !backdropCamera && o.camera.empty() && !explicitCamera) o.camera = view.camera.GetString();
             if (!preview && !backdropCamera && o.camera.empty() && !explicitCamera)
-                throw std::runtime_error("--scene and an explicit camera source are required (see --help)");
+                throw std::runtime_error("The scene names no camera to render" + ListCameras(stage) + ". Give " +
+                    (isObj ? "" : "--camera with a camera of the file, ") + "--camera-position x,y,z with "
+                    "--camera-target x,y,z, or --backdrop light, which frames the scene by itself");
             // A glTF scene's --camera names one of its cameras (picked after it loads).
-            view.camera = o.camera.empty() || isGltf ? SdfPath() : SdfPath(o.camera);
+            if (stage && !o.camera.empty() && !SdfPath::IsValidPathString(o.camera))
+                throw std::runtime_error("--camera takes a prim path: " + o.camera + ListCameras(stage));
+            view.camera = o.camera.empty() || nativeGltf ? SdfPath() : SdfPath(o.camera);
             // The authored data window applies to the requested size.
             view.width = o.width;
             view.height = o.height;
@@ -283,6 +395,11 @@ int runStandaloneCli(int argc, char** argv) {
             const std::string clipped = prism::output::ClipDataWindowToImage(view);
             if (!clipped.empty()) std::cerr << "PrismRT: " << clipped << '\n';
         }
+        // Before the scene loads: a render whose image cannot be written is lost. The GPU program
+        // report writes none.
+        const char* programReport = std::getenv("PRISM_GPU_PROGRAM_REPORT");
+        if (!(programReport && *programReport == '1'))
+            for (auto const& view : views) CheckOutput(view.output);
         const UsdTimeCode time = o.time ? UsdTimeCode(*o.time) : UsdTimeCode::Default();
         // Colour options from the flags and render settings; the config
         // defaults to the renderer's ($OCIO).
@@ -340,6 +457,14 @@ int runStandaloneCli(int argc, char** argv) {
         // Before anything loads: materials, lights and textures convert into
         // the working space as they are read.
         const prism::ColorInfo color = renderer.color();
+        // A display or view the config lacks falls back to a default, with a warning that lists
+        // the known ones: right for a scene's settings, not for a mistyped option.
+        if (o.given.count("--display") && !o.color.display.empty() && color.display != o.color.display)
+            throw std::runtime_error("--display: the OpenColorIO config has no display '" + o.color.display +
+                                     "' (its displays are listed above)");
+        if (o.given.count("--view") && !o.color.view.empty() && color.view != o.color.view)
+            throw std::runtime_error("--view: the display '" + color.display + "' has no view '" + o.color.view +
+                                     "' (its views are listed above)");
         if (o.banner) prism::cli::WriteBanner(prism::cli::BannerColorBlock(color));
         const double stageSeconds = seconds();
         for (auto const& view : views) {
@@ -347,19 +472,28 @@ int runStandaloneCli(int argc, char** argv) {
                 static_cast<uint64_t>(view.dataWidth) * view.dataHeight > std::numeric_limits<unsigned>::max() / 4)
                 throw std::runtime_error("Authored render resolution is invalid or too large");
             if (view.camera.IsEmpty() && !explicitCamera && !preview && !backdropCamera &&
-                !(isGltf && !o.camera.empty()))
+                !(nativeGltf && !o.camera.empty()))
                 throw std::runtime_error("Render product <" + view.path.GetString() + "> has no camera");
         }
         // The cameras, checked before the scene loads: USD cameras with their
         // exposure (UsdGeomCamera exposure, exposure:iso, :time, :fStop and
         // :responsivity, which scales the colour as the Hydra delegate's
         // exposure compensation does), or the explicit look-at camera.
+        auto stageCamera = [&](prism::output::RenderProductRequest const& view, prism::Shutter const& motion) {
+            const UsdPrim prim = stage->GetPrimAtPath(view.camera);
+            if (!prim || !prim.IsA<UsdGeomCamera>())
+                throw std::runtime_error("The scene has no camera " + view.camera.GetString() + ListCameras(stage));
+            prism::CameraDesc desc = prism::usd::LoadCamera(stage, view.camera, time, motion);
+            // The file's vertical field of view (or magnification) with the image's aspect ratio.
+            if (isGltf) desc.horizontalAperture = desc.verticalAperture * float(view.width) / float(view.height);
+            return desc;
+        };
         auto cameraFor = [&](prism::output::RenderProductRequest const& view) {
             // A glTF camera or the backdrop's, set after the scene loads.
-            if ((isGltf && !o.camera.empty()) || backdropCamera) return prism::CameraDesc{};
+            if ((nativeGltf && !o.camera.empty()) || backdropCamera) return prism::CameraDesc{};
             if (!view.camera.IsEmpty()) {
                 if (!stage) throw std::runtime_error("--camera prim paths require a USD scene");
-                return prism::usd::LoadCamera(stage, view.camera, time);
+                return stageCamera(view, {});
             }
             GfCamera camera;
             auto asGf = [](Float3 v) { return GfVec3d(v.x(),v.y(),v.z()); };
@@ -397,56 +531,23 @@ int runStandaloneCli(int argc, char** argv) {
         }
         for (size_t i = 0; i < cameras.size(); ++i) {
             if (prism::motion::Open(shutters[i]) && !views[i].camera.IsEmpty())
-                cameras[i] = prism::usd::LoadCamera(stage, views[i].camera, time, shutters[i]);
+                cameras[i] = stageCamera(views[i], shutters[i]);
             cameras[i].shutter = shutters[i];
         }
-        // A GPU device is created while the scene loads: it then translates and compiles material shaders as the
-        // materials compile, and its raygen shader, instead of after the load.
-        // The session takes it below; its fallback (the CPU device and the
-        // note why) and errors are those createSession has. --device cpu, the
-        // GPU program report and PRISM_CLI_EARLY_DEVICE=0 create none here.
-        struct EarlyDevice {
-            std::unique_ptr<prism::device::RenderDevice> device;
-            std::string note;
-        };
-        struct EarlyDeviceJob {
-            std::future<EarlyDevice> job;
-            // Not taken (the load failed): its background compiles stop before it goes.
-            ~EarlyDeviceJob()
-            {
-                if (!job.valid()) return;
-                try {
-                    if (EarlyDevice created = job.get(); created.device) created.device->CancelPreparation();
-                } catch (...) {
-                }
-            }
-        } earlyDevice;
         // Before the scene loads its textures (GPU texture copies).
         prism::device::RequestTextureCopiesFor(o.device);
-        // The render settings that select GPU kernel features, known before
-        // the scene loads: a GPU device compiles the matching raygen shader
-        // while the materials still compile.
-        if (auto const& signal = context.varyingEmitters())
-            signal->NoteSettings({o.honorDoubleSided, o.textureStreaming});
-        const char* programReport = std::getenv("PRISM_GPU_PROGRAM_REPORT");
         const char* earlySetting = std::getenv("PRISM_CLI_EARLY_DEVICE");
-        if (o.device != prism::device::DevicePreference::Cpu && !(programReport && *programReport == '1') &&
-            !(earlySetting && std::string_view(earlySetting) == "0")) {
-            // Classes the materials compile while the device is created are
-            // translated early and kept for it (ProgramEvents::Hold): the
-            // device subscribes only at the end of its creation.
-            auto programHold = prism::material::ProgramEvents::Hold(renderer.context()->programEvents());
-            earlyDevice.job = std::async(std::launch::async, [preference = o.device, context = renderer.context(),
-                                                              programHold = std::move(programHold)]() mutable {
-                prism::logging::Bind logBinding(&context->logger());
-                prism::progress::Bind progressBinding(&context->progress());
-                prism::load_profile::Scope profile("device.create");
-                EarlyDevice created;
-                created.device = prism::device::CreateDevice(preference, context->deviceOptions(), &created.note);
-                programHold.reset();
-                return created;
-            });
-        }
+        // A GPU device is created while the scene loads: it then compiles
+        // shaders as the materials compile. PRISM_CLI_EARLY_DEVICE=0 and the
+        // GPU program report create none here.
+        prism::RenderSettings earlySettings;
+        earlySettings.honorDoubleSided = o.honorDoubleSided;
+        earlySettings.textureStreaming = o.textureStreaming;
+        earlySettings.textureSizeLimit = o.textureSizeLimit;
+        earlySettings.nee = o.nee;
+        earlySettings.domeCameraVisibility = o.domeCameraVisibility;
+        if (!(programReport && *programReport == '1') && !(earlySetting && std::string_view(earlySetting) == "0"))
+            renderer.prepareDevice(o.device, earlySettings);
         progress.Stage("Loading scene");
         // The scene, through the public API: the loaders add to it and its
         // commit converts meshes, compiles materials and builds the
@@ -459,6 +560,8 @@ int runStandaloneCli(int argc, char** argv) {
         sceneOptions.subdivisionBudgetFaces = uint64_t(prism::defaults::ClampFaces(o.subdivisionBudgetFaces));
         sceneOptions.displacementLevel = prism::defaults::ClampSubdivisionLevel(o.displacementLevel);
         sceneOptions.displacementMaxFaces = uint64_t(prism::defaults::ClampFaces(o.displacementMaxFaces));
+        sceneOptions.defaultCurveWidth = o.defaultCurveWidth;
+        sceneOptions.curveAcceleration = o.curveAcceleration;
         sceneOptions.sharedTangents = o.sharedTangents;
         sceneOptions.bvhQuality = o.bvhQuality;
         // Auto media units convert with the scene's metres per unit (the USD
@@ -467,8 +570,9 @@ int runStandaloneCli(int argc, char** argv) {
         sceneOptions.strict = o.strict;
         sceneOptions.materialOutputs = o.materialAovs;
         // A scene with no lights, emissive geometry or environment would render
-        // black: usdview's default dome, which the Hydra delegate applies by
-        // the same rule (scene_bridge.cpp _ApplyDefaultDome).
+        // black: usdview's default dome. The Hydra delegate applies the host's
+        // dome whenever the stage has no lights (scene_bridge.cpp
+        // _ApplyDefaultDome), since the host asked for it.
         // Its texture is USD's default dome texture (prism::DefaultDomeTexture).
         sceneOptions.defaultDome = o.defaultDome;
         prism::Scene scene = renderer.createScene(sceneOptions);
@@ -482,11 +586,11 @@ int runStandaloneCli(int argc, char** argv) {
             previewOptions.time = time;
             // A .mtl file: one of its materials, converted to MaterialX.
             std::optional<prism::obj::MtlMaterial> mtl;
-            if (prism::obj::IsMtlFile(o.material)) {
+            if (prism::obj::IsMtlFile(prism::Utf8Path(o.material))) {
                 prism::obj::MtlMaterialOptions mtlOptions;
                 mtlOptions.name = o.materialName;
-                mtlOptions.exportFile = o.exportMtlx;
-                mtl = prism::obj::LoadMtlMaterial(scene, o.material, mtlOptions);
+                mtlOptions.exportFile = prism::Utf8Path(o.exportMtlx);
+                mtl = prism::obj::LoadMtlMaterial(scene, prism::Utf8Path(o.material), mtlOptions);
                 material = mtl->desc;
             } else if (!o.exportMtlx.empty()) {
                 throw std::runtime_error("--export-mtlx: only the material of a .mtl file can be exported");
@@ -520,6 +624,7 @@ int runStandaloneCli(int argc, char** argv) {
             load.cameras = false;
             // --env and --env-color replace the scene's domes.
             load.domes = !o.environmentColor && o.environment.empty();
+            for (std::string const& path : o.shadowCatchers) load.shadowCatchers.emplace_back(path);
             // The materials compile while the scene is built and its geometry converts.
             if (prism::usd::LoadDeferringMaterials(scene, stage, load).renderablePlacements() == 0)
                 throw std::runtime_error("Scene contains no renderable geometry");
@@ -528,7 +633,7 @@ int runStandaloneCli(int argc, char** argv) {
             prism::gltf::LoadOptions gltfOptions;
             gltfOptions.lightScale = o.gltfLightScale;
             gltfOptions.variant = o.gltfVariant;
-            const prism::gltf::LoadResult loaded = prism::gltf::Load(scene, o.scene, gltfOptions);
+            const prism::gltf::LoadResult loaded = prism::gltf::Load(scene, prism::Utf8Path(o.scene), gltfOptions);
             if (!o.camera.empty()) {
                 // By name (the camera's, else its node's), else by index in the file.
                 prism::gltf::CameraInfo const& chosen = prism::gltf::FindCamera(loaded.cameras, o.camera);
@@ -542,7 +647,7 @@ int runStandaloneCli(int argc, char** argv) {
             }
         }
         else if (isObj)
-            prism::obj::Load(scene, o.scene);
+            prism::obj::Load(scene, prism::Utf8Path(o.scene));
         else throw std::runtime_error("Unsupported scene format: '" + extension + "'. Supported: .gltf, .glb, .obj, "
             "and every format OpenUSD can read (.usd, .usda, .usdc, .usdz, plus formats from OpenUSD file-format "
             "plugins found through PXR_PLUGINPATH_NAME).");
@@ -552,6 +657,7 @@ int runStandaloneCli(int argc, char** argv) {
             prism::BackdropOptions backdropOptions;
             backdropOptions.style = o.backdrop;
             backdropOptions.shape = o.backdropShape;
+            backdropOptions.lightBounce = o.backdropLightBounce;
             backdropOptions.upAxis = o.backdropUpAxis.value_or(
                 stage && UsdGeomGetStageUpAxis(stage) == UsdGeomTokens->z ? prism::UpAxis::Z : prism::UpAxis::Y);
             backdropOptions.azimuth = o.backdropAzimuth;
@@ -596,6 +702,13 @@ int runStandaloneCli(int argc, char** argv) {
         }
         progress.Stage("Building the scene");
         const prism::CommitResult committed = scene.commit();
+        // --output holds alpha when the domes are hidden from the camera, and for
+        // a scene without one that has shadow catchers.
+        if (!productMode) {
+            SceneManager const& manager = prism::detail::SceneAccess::committed(scene);
+            if (!o.domeCameraVisibility || (manager.noEnvironment && manager.shadowCatchers))
+                for (auto& var : views.front().vars) var.components = 4;
+        }
         // The scene has listed its cache entries: the start trim may run.
         prism::cache::ScheduleStartTrim();
         // Materials that failed to load render magenta; the run still writes its
@@ -631,6 +744,7 @@ int runStandaloneCli(int argc, char** argv) {
         settings.adaptiveMinSamples = o.adaptiveMinSamples;
         settings.maxDepth = o.depth;
         settings.rouletteDepth = o.roulette;
+        settings.maxVolumeDepth = o.volumeDepth;
         settings.seed = o.seed;
         settings.sampleClamp = o.clamp;
         settings.exposure = o.renderExposure;
@@ -642,8 +756,10 @@ int runStandaloneCli(int argc, char** argv) {
         settings.honorDoubleSided = o.honorDoubleSided;
         settings.domeCameraVisibility = o.domeCameraVisibility;
         settings.pixelSampling = o.pixelCenters ? prism::PixelSampling::Center : prism::PixelSampling::Random;
+        settings.pixelFilter = o.pixelFilter;
         settings.nee = o.nee;
         settings.textureStreaming = o.textureStreaming;
+        settings.textureSizeLimit = o.textureSizeLimit;
         settings.gpuTextureBudgetMiB = o.gpuTextureBudgetMiB;
         settings.gpuTexturePrecision = o.gpuTexturePrecision;
         prism::defaults::ParseGpuTextureFilter(o.gpuTextureFilter, &settings.gpuTextureFilter);
@@ -653,14 +769,8 @@ int runStandaloneCli(int argc, char** argv) {
         for (auto const& output : o.materialAovs) materialAovNames.push_back(output.name);
         sessionOptions.materialAovs = materialAovNames;
         progress.Stage("Creating the render device");
-        prism::Session session = earlyDevice.job.valid()
-            ? prism::detail::SessionAccess::createWithDevice(renderer.context(), scene, sessionOptions,
-                  [&](std::string* note) {
-                      EarlyDevice created = earlyDevice.job.get();
-                      *note = std::move(created.note);
-                      return std::move(created.device);
-                  })
-            : renderer.createSession(scene, sessionOptions);
+        prism::Session session = renderer.createSession(scene, sessionOptions);
+        prism::detail::SessionAccess::setRenderThreads(session, o.ReservedThreads(), o.cpuWorkerPriority);
         progress.Stage("");
         const prism::DeviceInfo deviceInfo = session.device();
         std::cout << "Rendering on " << DeviceName(deviceInfo.kind) << " device: " << deviceInfo.name << '\n';
@@ -670,17 +780,27 @@ int runStandaloneCli(int argc, char** argv) {
         double denoiseMilliseconds = 0;
         std::string denoiserName; // the last denoise's (for the profile)
         bool timeLimitReached = false;
+        bool allWritten = true;
         prism::RenderResult result;
+        // Glass before a transparent background needs an output with alpha.
+        const bool seeThrough = prism::detail::SceneAccess::committed(scene).transparentBackground(
+            {true, o.domeCameraVisibility, o.backdrop != prism::BackdropStyle::None});
+        auto keepsAlpha = [&](auto const& view) {
+            return !seeThrough || (prism::output::HoldsAlpha(view.output) &&
+                std::ranges::any_of(view.vars, [](auto const& var) {
+                    return prism::output::ColorAov(var.kind) && var.components == 4; }));
+        };
+        auto shareRender = [&](auto const& a, auto const& b) { return a.SameView(b) && keepsAlpha(a) == keepsAlpha(b); };
         for (size_t index = 0; index < views.size(); ++index) {
             auto const& view = views[index];
             // Products that differ only in their vars share one render: the
             // first renders what all of them ask for.
-            const bool newView = index == 0 || !view.SameView(views[index - 1]);
+            const bool newView = index == 0 || !shareRender(view, views[index - 1]);
             std::vector<prism::Aov> aovs;
             bool denoise = o.denoise == "replace";
             bool traced = false;
             if (newView) {
-                for (size_t other = index; other < views.size() && views[other].SameView(view); ++other)
+                for (size_t other = index; other < views.size() && shareRender(views[other], view); ++other)
                     for (auto const& var : views[other].vars) {
                         auto const* info = prism::output::FindAov(var.kind);
                         const auto aov = prism::output::PublicAov(var.kind);
@@ -711,6 +831,7 @@ int runStandaloneCli(int argc, char** argv) {
                 prism::RenderSettings viewSettings = settings;
                 viewSettings.timeLimitSeconds = o.timeLimit > 0 ? std::max(1e-6, o.timeLimit - renderSeconds) : 0.0;
                 session.setSettings(viewSettings);
+                prism::detail::SessionAccess::setOutputAlpha(session, keepsAlpha(view));
                 if (traced)
                     progress.BeginRender(o.adaptiveThreshold > 0,
                         views.size() > 1 ? "view " + std::to_string(index + 1) + "/" + std::to_string(views.size()) : "",
@@ -745,6 +866,7 @@ int runStandaloneCli(int argc, char** argv) {
                                           &warnings)) {
                 for (auto const& warning : warnings) std::cerr << "PrismRT: " << warning << '\n';
                 std::cerr << "PrismRT: nothing to write to " << view.output << '\n';
+                allWritten = false;
                 continue;
             }
             for (auto const& warning : warnings) std::cerr << "PrismRT: " << warning << '\n';
@@ -762,6 +884,7 @@ int runStandaloneCli(int argc, char** argv) {
         const prism::RendererStats stats = renderer.stats();
         const char* profileEnv = std::getenv("PRISM_PROFILE");
         if (o.profile || (profileEnv && *profileEnv == '1')) {
+        const auto renderThreads = prism::detail::SessionAccess::renderThreads(session);
         std::cout << "[PrismProfile] {\"stageSeconds\":" << stageSeconds
                   << ",\"loadSeconds\":" << loadSeconds
                   << ",\"renderSeconds\":" << renderSeconds
@@ -771,6 +894,8 @@ int runStandaloneCli(int argc, char** argv) {
                   << ",\"outputSeconds\":" << outputSeconds
                   << ",\"denoiseMilliseconds\":" << denoiseMilliseconds
                   << ",\"denoiser\":\"" << denoiserName << "\""
+                  << ",\"renderThreads\":" << renderThreads.concurrency
+                  << ",\"renderThreadPriority\":\"" << prism::CpuWorkerPriorityName(renderThreads.priority) << "\""
                   << ",\"textureFiltering\":\"" << o.textureFiltering << "\""
                   << ",\"texturePrepareCalls\":" << stats.texturePrepareCalls
                   << ",\"textureMemoryCacheHits\":" << stats.textureMemoryCacheHits
@@ -800,7 +925,7 @@ int runStandaloneCli(int argc, char** argv) {
                       << "material); the image was written (see the errors above)\n";
             return 1;
         }
-        return 0;
+        return allWritten ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << "PrismRT: " << error.what() << '\n';
         return 1;

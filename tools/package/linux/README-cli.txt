@@ -16,6 +16,7 @@ Quick start
    the bundled Cornell box to cornell_box.png in the current folder. To
    render your own scene:
        ./prism_render.sh --scene my.usd --camera /Camera --spp 256 --output out.png
+   More sample scenes are in the folders of bin/assets/scenes.
    Run ./prism_render.sh --help for all options. USD (.usd, .usda, .usdc,
    .usdz), glTF (.gltf, .glb), OBJ, pbrt-v4 (.pbrt) and Mitsuba 3 (.xml)
    scenes open directly.
@@ -74,7 +75,7 @@ Known limits
   - The first render of a new scene can pause while shaders compile.
   - The launchers clear LD_LIBRARY_PATH, so the package's libraries are the
     ones loaded.
-  - This is the first public release; please report issues on GitHub:
+  - Please report issues on GitHub:
     https://github.com/joaovbs96/prism-rt/issues
 
 Third-party software
@@ -96,6 +97,8 @@ lists them all.
   - Intel Embree, Apache 2.0
   - Intel Open Image Denoise (CPU device), Apache 2.0
   - Intel oneTBB, Apache 2.0
+  - OpenVDB with NanoVDB (Academy Software Foundation), Apache 2.0, with Blosc
+    and Imath's half (BSD 3-clause), LZ4 (BSD 2-clause) and FastLZ (MIT)
   - OpenImageIO, OpenColorIO, OpenEXR/Imath, libktx and the image libraries
     they read (BSD / Apache 2.0 / MIT / zlib-style, see
     licenses/image-libraries). libjpeg-turbo: this software is based in part

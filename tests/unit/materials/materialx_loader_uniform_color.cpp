@@ -15,6 +15,7 @@
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -146,12 +147,14 @@ void LibraryUniformColors()
 void Untouched()
 {
     // Already in the working space, data, or a space the generator has no
-    // transform for: no conversion, the tag stays.
-    for (auto const& [space, name] : std::vector<std::pair<std::string, std::string>>{
-             {"acescg", "uniform_target"}, {"none", "uniform_none"}, {"unknown_space", "uniform_unknown"}}) {
+    // transform for: no conversion. The tag stays; an unknown space is read
+    // as data (color-space-names).
+    for (auto const& [space, tag, name] : std::vector<std::tuple<std::string, std::string, std::string>>{
+             {"acescg", "acescg", "uniform_target"}, {"none", "none", "uniform_none"},
+             {"unknown_space", "none", "uniform_unknown"}}) {
         auto doc = Load(name, Gltf("    <input name=\"attenuation_color\" type=\"color3\" value=\"0.5, 0.25, 0.125\""
                                    " colorspace=\"" + space + "\" />\n"));
-        Expect(Input(doc, "S", "attenuation_color"), "0.5, 0.25, 0.125", space, name);
+        Expect(Input(doc, "S", "attenuation_color"), "0.5, 0.25, 0.125", tag, name);
         require(gCalls.empty(), name + ": no conversion expected");
     }
     // Untagged, without a document colour space: linear Rec.709 by default

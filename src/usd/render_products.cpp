@@ -1,5 +1,7 @@
 #include "render_products.h"
 
+#include "core/utf8_path.h"
+
 #include <prism/io.h>
 #include <prism/usd_render_settings.h>
 
@@ -269,10 +271,10 @@ std::optional<RenderJob> ResolveRenderJob(UsdStageRefPtr const &stage,
         }
         std::string name = source.name.GetString();
         if (name.empty()) name = product.path.GetName() + ".exr";
-        std::filesystem::path output(name);
+        std::filesystem::path output = Utf8Path(name);
         if (output.is_relative() && !outputDirectory.empty())
-            output = std::filesystem::path(outputDirectory) / output;
-        product.output = output.string();
+            output = Utf8Path(outputDirectory) / output;
+        product.output = Utf8(output);
         product.camera = source.cameraPath;
         product.width = source.resolution[0];
         product.height = source.resolution[1];

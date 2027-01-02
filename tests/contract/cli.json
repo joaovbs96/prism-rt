@@ -19,6 +19,7 @@
     "backdrop": "none",
     "backdropAzimuth": 0,
     "backdropBounds": null,
+    "backdropLightBounce": "color",
     "backdropShape": "cyclorama",
     "backdropUpAxis": null,
     "banner": true,
@@ -47,12 +48,17 @@
     ],
     "causticPass": "off",
     "compileMode": "auto",
+    "cpuReservedThreads": 0,
+    "cpuWorkerPriority": "normal",
+    "curveAcceleration": "balanced",
     "dataWindow": null,
     "debugContributions": 7,
+    "defaultCurveWidth": 1,
     "defaultDome": true,
     "defocusAngle": 0,
     "denoise": "none",
     "denoiseHdr": true,
+    "denoiseMemoryBudgetMiB": 1024,
     "denoisePrefilter": true,
     "denoiseQuality": "high",
     "device": "auto",
@@ -82,6 +88,7 @@
     "materialName": "",
     "materialxRepairs": "all",
     "maxDepth": 32,
+    "maxVolumeDepth": 1024,
     "mediaUnits": "scene",
     "mediumGuiding": true,
     "metersPerUnit": 0,
@@ -95,6 +102,7 @@
     "outputDirectory": "",
     "outputSpace": "",
     "pixelCenters": false,
+    "pixelFilter": "blackmanHarris",
     "profile": false,
     "progress": true,
     "renderExposure": 0,
@@ -110,6 +118,7 @@
     "sessionCacheGiB": null,
     "shaderCacheBudgetGiB": null,
     "shaderCacheMaxAgeDays": null,
+    "shadowCatchers": [],
     "sharedTangents": "auto",
     "shutter": null,
     "sobolGroups": 4,
@@ -120,6 +129,7 @@
     "subdivisionLevel": 2,
     "subdivisionMaxFaces": 65536,
     "textureFiltering": "filtered",
+    "textureSizeLimit": 0,
     "textureStreaming": true,
     "threads": null,
     "time": null,
@@ -145,6 +155,7 @@
     "backdrop": "none",
     "backdropAzimuth": 0,
     "backdropBounds": null,
+    "backdropLightBounce": "color",
     "backdropShape": "cyclorama",
     "backdropUpAxis": null,
     "banner": true,
@@ -165,12 +176,17 @@
     ],
     "causticPass": "off",
     "compileMode": "auto",
+    "cpuReservedThreads": 0,
+    "cpuWorkerPriority": "normal",
+    "curveAcceleration": "balanced",
     "dataWindow": null,
     "debugContributions": 7,
+    "defaultCurveWidth": 1,
     "defaultDome": true,
     "defocusAngle": 0,
     "denoise": "none",
     "denoiseHdr": true,
+    "denoiseMemoryBudgetMiB": 1024,
     "denoisePrefilter": true,
     "denoiseQuality": "high",
     "device": "auto",
@@ -200,6 +216,7 @@
     "materialName": "",
     "materialxRepairs": "all",
     "maxDepth": 32,
+    "maxVolumeDepth": 1024,
     "mediaUnits": "scene",
     "mediumGuiding": true,
     "metersPerUnit": 0,
@@ -213,6 +230,7 @@
     "outputDirectory": "",
     "outputSpace": "",
     "pixelCenters": false,
+    "pixelFilter": "blackmanHarris",
     "profile": false,
     "progress": true,
     "renderExposure": 0,
@@ -228,6 +246,7 @@
     "sessionCacheGiB": null,
     "shaderCacheBudgetGiB": null,
     "shaderCacheMaxAgeDays": null,
+    "shadowCatchers": [],
     "sharedTangents": "auto",
     "shutter": null,
     "sobolGroups": 4,
@@ -238,6 +257,7 @@
     "subdivisionLevel": 2,
     "subdivisionMaxFaces": 65536,
     "textureFiltering": "filtered",
+    "textureSizeLimit": 0,
     "textureStreaming": true,
     "threads": null,
     "time": null,
@@ -265,6 +285,7 @@
     "backdrop": "none",
     "backdropAzimuth": 0,
     "backdropBounds": null,
+    "backdropLightBounce": "color",
     "backdropShape": "cyclorama",
     "backdropUpAxis": null,
     "banner": true,
@@ -285,12 +306,17 @@
     ],
     "causticPass": "off",
     "compileMode": "auto",
+    "cpuReservedThreads": 0,
+    "cpuWorkerPriority": "normal",
+    "curveAcceleration": "balanced",
     "dataWindow": null,
     "debugContributions": 7,
+    "defaultCurveWidth": 1,
     "defaultDome": true,
     "defocusAngle": 0,
     "denoise": "none",
     "denoiseHdr": true,
+    "denoiseMemoryBudgetMiB": 1024,
     "denoisePrefilter": true,
     "denoiseQuality": "high",
     "device": "auto",
@@ -320,6 +346,7 @@
     "materialName": "",
     "materialxRepairs": "all",
     "maxDepth": 32,
+    "maxVolumeDepth": 1024,
     "mediaUnits": "scene",
     "mediumGuiding": true,
     "metersPerUnit": 0,
@@ -333,6 +360,7 @@
     "outputDirectory": "",
     "outputSpace": "",
     "pixelCenters": false,
+    "pixelFilter": "blackmanHarris",
     "profile": false,
     "progress": true,
     "renderExposure": 0,
@@ -348,6 +376,7 @@
     "sessionCacheGiB": null,
     "shaderCacheBudgetGiB": null,
     "shaderCacheMaxAgeDays": null,
+    "shadowCatchers": [],
     "sharedTangents": "auto",
     "shutter": null,
     "sobolGroups": 4,
@@ -358,6 +387,7 @@
     "subdivisionLevel": 2,
     "subdivisionMaxFaces": 65536,
     "textureFiltering": "filtered",
+    "textureSizeLimit": 0,
     "textureStreaming": true,
     "threads": null,
     "time": null,
@@ -477,6 +507,34 @@
      1,
      1
     ]
+   }
+  },
+  "--backdrop-light-bounce color": {
+   "flag": "--backdrop-light-bounce",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--backdrop-light-bounce",
+    "color"
+   ],
+   "effects": {}
+  },
+  "--backdrop-light-bounce neutral": {
+   "flag": "--backdrop-light-bounce",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--backdrop-light-bounce",
+    "neutral"
+   ],
+   "effects": {
+    "backdropLightBounce": "neutral"
    }
   },
   "--backdrop-shape cyclorama": {
@@ -849,6 +907,92 @@
     "compileMode": "shared"
    }
   },
+  "--cpu-reserved-threads 3": {
+   "flag": "--cpu-reserved-threads",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--cpu-reserved-threads",
+    "3"
+   ],
+   "effects": {
+    "cpuReservedThreads": 3
+   }
+  },
+  "--cpu-worker-priority below": {
+   "flag": "--cpu-worker-priority",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--cpu-worker-priority",
+    "below"
+   ],
+   "effects": {
+    "cpuWorkerPriority": "below"
+   }
+  },
+  "--cpu-worker-priority normal": {
+   "flag": "--cpu-worker-priority",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--cpu-worker-priority",
+    "normal"
+   ],
+   "effects": {}
+  },
+  "--curve-acceleration balanced": {
+   "flag": "--curve-acceleration",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--curve-acceleration",
+    "balanced"
+   ],
+   "effects": {}
+  },
+  "--curve-acceleration compact": {
+   "flag": "--curve-acceleration",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--curve-acceleration",
+    "compact"
+   ],
+   "effects": {
+    "curveAcceleration": "compact"
+   }
+  },
+  "--curve-acceleration fast": {
+   "flag": "--curve-acceleration",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--curve-acceleration",
+    "fast"
+   ],
+   "effects": {
+    "curveAcceleration": "fast"
+   }
+  },
   "--data-window 0,0,1,1": {
    "flag": "--data-window",
    "base": "scene",
@@ -925,6 +1069,21 @@
    ],
    "effects": {
     "debugContributions": 1
+   }
+  },
+  "--default-curve-width 3": {
+   "flag": "--default-curve-width",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--default-curve-width",
+    "3"
+   ],
+   "effects": {
+    "defaultCurveWidth": 3
    }
   },
   "--default-dome false": {
@@ -1013,6 +1172,21 @@
    ],
    "effects": {
     "denoise": "replace"
+   }
+  },
+  "--denoise-memory-budget-mib 3": {
+   "flag": "--denoise-memory-budget-mib",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--denoise-memory-budget-mib",
+    "3"
+   ],
+   "effects": {
+    "denoiseMemoryBudgetMiB": 3
    }
   },
   "--denoise-prefilter false": {
@@ -1732,6 +1906,21 @@
     "sampleClamp": 3
    }
   },
+  "--max-volume-depth 3": {
+   "flag": "--max-volume-depth",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--max-volume-depth",
+    "3"
+   ],
+   "effects": {
+    "maxVolumeDepth": 3
+   }
+  },
   "--media-units auto": {
    "flag": "--media-units",
    "base": "scene",
@@ -2069,6 +2258,34 @@
     "pixelCenters": true
    }
   },
+  "--pixel-filter blackmanHarris": {
+   "flag": "--pixel-filter",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--pixel-filter",
+    "blackmanHarris"
+   ],
+   "effects": {}
+  },
+  "--pixel-filter box": {
+   "flag": "--pixel-filter",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--pixel-filter",
+    "box"
+   ],
+   "effects": {
+    "pixelFilter": "box"
+   }
+  },
   "--profile": {
    "flag": "--profile",
    "base": "scene",
@@ -2242,6 +2459,23 @@
    ],
    "effects": {
     "shaderCacheMaxAgeDays": 3
+   }
+  },
+  "--shadow-catcher /Path": {
+   "flag": "--shadow-catcher",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--shadow-catcher",
+    "/Path"
+   ],
+   "effects": {
+    "shadowCatchers": [
+     "/Path"
+    ]
    }
   },
   "--shared-tangents auto": {
@@ -2464,6 +2698,21 @@
     "filtered"
    ],
    "effects": {}
+  },
+  "--texture-size-limit 3": {
+   "flag": "--texture-size-limit",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--texture-size-limit",
+    "3"
+   ],
+   "effects": {
+    "textureSizeLimit": 3
+   }
   },
   "--texture-streaming false": {
    "flag": "--texture-streaming",

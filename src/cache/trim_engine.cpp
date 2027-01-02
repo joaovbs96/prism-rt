@@ -4,6 +4,7 @@
 #include "usage_index.h"
 
 #include "core/exit_guard.h"
+#include "core/utf8_path.h"
 #include "prism/options.h"
 #include "renderer/logger.h"
 #include "renderer/runtime.h"
@@ -182,7 +183,7 @@ std::vector<fs::path> Legacy(testing::StoreAccess const& access, fs::path const&
         }
         if (first)
             logging::Default().warning(
-                "cache", "the cache folder " + root.string() +
+                "cache", "the cache folder " + Utf8(root) +
                              " holds files of an older PrismRT cache layout; PrismRT removes them only from its "
                              "default folders, so delete them yourself if this folder holds nothing else of yours");
     }
@@ -398,17 +399,18 @@ private:
             ScannedFile file;
             file.store = s;
             file.path = path;
-            file.relative = path.lexically_relative(scan.store).generic_string();
-            file.info = Classify(file.relative);
+            file.relative = Utf8Generic(path.lexically_relative(scan.store));
+            file.info = Classify(Utf8Path(file.relative));
             if (file.info.cls == EntryClass::Housekeeping) continue;
             file.bytes = it->file_size(fileError);
             if (fileError) continue;
+            file.bytes = CountedBytes(file.info, path, file.bytes);
             file.time = it->last_write_time(fileError);
             if (fileError) continue;
             scan.present.insert(file.relative);
             const int64_t modified = std::min(FileSeconds(file.time), m_now);
 
-            const std::string name = path.filename().string();
+            const std::string name = Utf8(path.filename());
             const std::string session = TemporarySession(name);
             const bool temporary = !session.empty() || file.info.cls == EntryClass::Temporary ||
                                    (name.find("tmp") != std::string::npos && AbandonedTemporary(name));
@@ -435,6 +437,7 @@ private:
             m_files.push_back(std::move(file));
         }
         if (ec) m_scanComplete = false;
+        pairNames(scan);
 
         // An older flat layout beside the store, once no older build uses it
         // (only below PrismRT's default folders: store.h LegacyEntries).
@@ -444,6 +447,24 @@ private:
                 std::error_code entryError;
                 if (fs::is_regular_file(fs::symlink_status(entry, entryError))) addLegacy(s, entry);
             }
+        }
+    }
+
+    // Two names of one content (CountedBytes) free it when both are gone: the
+    // first stays as long as the second and is removed right after it.
+    void pairNames(StoreScan const& scan)
+    {
+        for (auto const& [relative, index] : scan.files) {
+            ScannedFile& second = m_files[index];
+            if (!second.info.cutout || second.bytes > 0) continue;
+            std::string name = relative;
+            name.erase(name.rfind(kCutoutMark), kCutoutMark.size());
+            const auto found = scan.files.find(name);
+            if (found == scan.files.end()) continue;
+            ScannedFile& first = m_files[found->second];
+            first.locked = first.locked || second.locked;
+            first.lastUse = std::max(first.lastUse, second.lastUse);
+            second.lastUse = first.lastUse - 1;
         }
     }
 
@@ -501,7 +522,7 @@ private:
             ScannedFile const& file = m_files[f];
             if (file.kind != FileKind::Entry || file.locked || file.queued || !file.info.pipelineCache) continue;
             if (!m_stores[file.store].ageExpiry) continue;
-            const std::string tag = PipelineCacheTag(file.path.filename().string());
+            const std::string tag = PipelineCacheTag(Utf8(file.path.filename()));
             if (tag.empty()) continue;
             const auto seen = m_drivers.find(tag);
             const int64_t lastSeen = seen != m_drivers.end() ? std::max(seen->second, file.lastUse) : file.lastUse;
@@ -608,7 +629,7 @@ private:
     bool stillAbandoned(ScannedFile const& file) const
     {
         StoreScan const& scan = m_stores[file.store];
-        const std::string name = file.path.filename().string();
+        const std::string name = Utf8(file.path.filename());
         const std::string session = TemporarySession(name);
         if (!session.empty()) {
             if (scan.liveIds.contains(session)) return false;
@@ -764,7 +785,7 @@ private:
                 if (!m_scanComplete) return true;
                 // Gone at the scan, or made after it.
                 std::error_code ec;
-                return fs::exists(scan.store / fs::path(relative), ec);
+                return fs::exists(scan.store / Utf8Path(relative), ec);
             });
             for (auto it = index.drivers.begin(); it != index.drivers.end();)
                 it = m_now - it->second > kDriverForgetSeconds ? index.drivers.erase(it) : std::next(it);
@@ -779,7 +800,7 @@ private:
                 bool done = true;
                 for (auto const& relative : manifest.sessionScoped) {
                     std::error_code ec;
-                    if (!live.contains(relative) && fs::exists(scan.store / fs::path(relative), ec)) done = false;
+                    if (!live.contains(relative) && fs::exists(scan.store / Utf8Path(relative), ec)) done = false;
                 }
                 if (done) RemoveManifest(m_access, manifest);
             }
@@ -867,7 +888,7 @@ bool OnNetwork(PolicyTrimRequest const& request)
     const bool network = OnNetworkFileSystem(request.cacheStore) ||
                          (!request.shaderStore.empty() && OnNetworkFileSystem(request.shaderStore));
     if (network && !G().networkNoted.exchange(true))
-        logging::Default().warning("cache", "the cache folder " + request.cacheStore.parent_path().string() +
+        logging::Default().warning("cache", "the cache folder " + Utf8(request.cacheStore.parent_path()) +
                                                 " is on a network file system, whose locks cannot protect files "
                                                 "other processes use; automatic cache clean-ups are off (PrismRT "
                                                 "--cache-trim and --clear-cache still work)");
@@ -1046,11 +1067,12 @@ void Release()
         std::set<std::string> entries(own.used.begin(), own.used.end());
         entries.insert(own.sessionScoped.begin(), own.sessionScoped.end());
         for (auto const& relative : entries) {
-            const EntryInfo info = Classify(relative);
+            const EntryInfo info = Classify(Utf8Path(relative));
             if (info.cls != EntryClass::Entry || info.pool != Pool::Scene) continue;
             std::error_code ec;
-            const auto bytes = fs::file_size(store / fs::path(relative), ec);
-            if (!ec) ownSceneBytes += bytes;
+            const fs::path file = store / Utf8Path(relative);
+            const auto bytes = fs::file_size(file, ec);
+            if (!ec) ownSceneBytes += CountedBytes(info, file, bytes);
         }
         auto lock = ExclusiveLock(access, store);
         if (!lock) return false;
@@ -1066,7 +1088,7 @@ void Release()
             AddLocked(manifests, &others);
             for (auto const& relative : own.sessionScoped) {
                 if (others.contains(relative)) continue;
-                const fs::path path = store / fs::path(relative);
+                const fs::path path = store / Utf8Path(relative);
                 DispatchEviction(path);
                 std::error_code ec;
                 if (fs::remove(path, ec)) index.lastUse.erase(relative);

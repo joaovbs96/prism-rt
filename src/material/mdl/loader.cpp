@@ -46,7 +46,7 @@ std::string LoadFailureReason(const std::string& path) {
 // Directories below MDL_SDK_ROOT that may contain the SDK library and plugins.
 std::vector<std::string> SdkRootCandidates(const std::string& name) {
     std::vector<std::string> paths;
-    const char* root = std::getenv("MDL_SDK_ROOT");
+    const char* root = prism::Utf8Getenv("MDL_SDK_ROOT");
     if (root && root[0] != '\0') {
         paths.push_back(std::string(root) + "/lib/" + name);
         paths.push_back(std::string(root) + "/bin/" + name);
@@ -106,7 +106,7 @@ bool Loader::open(const char* library_path) {
     // Determine library name
     // PRISM_MDL_SDK_LIBRARY names the library to load instead of the default
     // (a file name or a path).
-    const char* configured = std::getenv("PRISM_MDL_SDK_LIBRARY");
+    const char* configured = prism::Utf8Getenv("PRISM_MDL_SDK_LIBRARY");
     std::string lib_name = (library_path && library_path[0] != '\0')
         ? library_path
         : (configured && configured[0] != '\0') ? configured : DEFAULT_LIB_NAME;
@@ -114,11 +114,11 @@ bool Loader::open(const char* library_path) {
     
     // Try loading from different locations; an absolute path only from there.
     std::vector<std::string> search_paths;
-    if (std::filesystem::path(lib_name).has_parent_path()) {
+    if (prism::Utf8Path(lib_name).has_parent_path()) {
         search_paths.push_back(lib_name);
     } else {
 #ifdef _WIN32
-        const bool loaded = GetModuleHandleA(lib_name.c_str()) != nullptr;
+        const bool loaded = GetModuleHandleW(prism::Utf8Path(lib_name).c_str()) != nullptr;
 #else
         void* existing = dlopen(lib_name.c_str(), RTLD_LAZY | RTLD_NOLOAD);
         const bool loaded = existing != nullptr;
@@ -156,16 +156,16 @@ void* Loader::factory() const {
 std::string Loader::library_file() const {
     if (!m_library_handle) return {};
 #ifdef _WIN32
-    char path[MAX_PATH * 4];
-    const DWORD length = GetModuleFileNameA(m_library_handle, path, DWORD(sizeof(path)));
-    return length > 0 && length < sizeof(path) ? std::string(path, length) : std::string();
+    wchar_t path[MAX_PATH * 4];
+    const DWORD length = GetModuleFileNameW(m_library_handle, path, DWORD(std::size(path)));
+    return length > 0 && length < std::size(path) ? prism::Utf8(path) : std::string();
 #else
     Dl_info info{};
     void* symbol = factory();
     if (!symbol || dladdr(symbol, &info) == 0 || !info.dli_fname) return {};
     std::error_code error;
     const auto canonical = std::filesystem::weakly_canonical(info.dli_fname, error);
-    return error ? std::string(info.dli_fname) : canonical.string();
+    return error ? std::string(info.dli_fname) : prism::Utf8(canonical);
 #endif
 }
 
@@ -260,9 +260,9 @@ mi::Sint32 Loader::load_plugin(const char* plugin_name) {
     // MDL_SDK_ROOT, then the system search path (which can include the
     // working directory, so it comes last).
     std::vector<std::string> search_paths;
-    const std::filesystem::path sdk_file = library_file();
+    const std::filesystem::path sdk_file = prism::Utf8Path(library_file());
     if (sdk_file.has_parent_path()) {
-        search_paths.push_back((sdk_file.parent_path() / plugin_name).string());
+        search_paths.push_back(prism::Utf8(sdk_file.parent_path() / plugin_name));
     }
     for (const auto& path : SdkRootCandidates(plugin_name)) {
         search_paths.push_back(path);  // MDL_SDK_ROOT install layout

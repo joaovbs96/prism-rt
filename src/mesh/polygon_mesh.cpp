@@ -1,4 +1,5 @@
 #include "polygon_mesh.h"
+#include "triangulation.h"
 
 #include <algorithm>
 #include <array>
@@ -65,22 +66,25 @@ Float3 TransformNormal(Vec3f const& n, Matrix4d const& normalMatrix)
     return Float3(static_cast<float>(tn[0]), static_cast<float>(tn[1]), static_cast<float>(tn[2]));
 }
 
-// Fan triangulation of a face given its corner vertex indices; `reverse`
-// swaps the winding.
-void Triangulate(std::vector<unsigned int>& out, std::vector<unsigned int> const& corners, bool reverse)
+// The triangles of one face, as positions among its corners: ears clipped as the Hydra conversion
+// clips them, so a concave face is not filled outside its outline. A face that cannot be cut (no
+// area, self-intersecting) keeps the fan, as a triangle does. `reverse` swaps the winding.
+void Triangulate(std::vector<std::array<int, 3>>& out, std::vector<Vec3d> const& points, bool reverse)
 {
-    const int count = static_cast<int>(corners.size());
-    for (int i = 1; i + 1 < count; ++i) {
-        out.push_back(corners[0]);
-        out.push_back(corners[reverse ? i + 1 : i]);
-        out.push_back(corners[reverse ? i : i + 1]);
-    }
+    const size_t count = points.size();
+    out.resize(count - 2);
+    size_t written = count > 3 ? TriangulatePolygon(points.data(), count, out.data()) : 0;
+    if (written == 0)
+        for (int i = 1; i + 1 < static_cast<int>(count); ++i) out[written++] = {0, i, i + 1};
+    out.resize(written);
+    if (reverse)
+        for (auto& triangle : out) std::swap(triangle[1], triangle[2]);
 }
 
 } // namespace
 
 bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out, std::vector<int>& coarseFaces,
-                      bool mergeCorners)
+                      bool mergeCorners, PrimvarView const* cutPoints, bool mergePoints)
 {
     const std::vector<float> pointData = FloatArray(source.points, 3);
     const size_t pointCount = pointData.size() / 3;
@@ -202,9 +206,27 @@ bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out
         return Float3(static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2]));
     };
 
-    std::vector<unsigned int> corners, local, triangles;
+    std::vector<float> cutData = cutPoints ? FloatArray(*cutPoints, 3) : std::vector<float>();
+    if (cutData.size() != pointData.size()) cutData.clear();
+    std::vector<float> const& shape = cutData.empty() ? pointData : cutData;
+    std::vector<Vec3d> facePoints;
+    std::vector<std::array<int, 3>> triangles;
+    // Fills `triangles` for the face of `count` corners starting at `first`.
+    auto triangulate = [&](size_t first, int count) {
+        facePoints.clear();
+        for (int k = 0; k < count; ++k) {
+            const size_t i = 3 * size_t(indices[first + size_t(k)]);
+            facePoints.emplace_back(shape[i], shape[i + 1], shape[i + 2]);
+        }
+        Triangulate(triangles, facePoints, reverse);
+    };
+
+    std::vector<unsigned int> corners;
     size_t corner = 0;
     if (expand) {
+        // As ConvertMesh's: the corners of a deforming mesh merge by point, except where
+        // the normal is their triangle's.
+        std::vector<uint64_t> identities;
         // The arrays' final sizes, reserved: grown corner by corner they would hold up to twice
         // their size until merged, for every mesh converting at the same time.
         size_t expandedVertices = 0, expandedTriangles = 0;
@@ -224,22 +246,22 @@ bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out
         for (size_t face = 0; face < counts.size(); ++face) {
             const int count = counts[face];
             if (valid[face] && facetedFace[face]) {
-                local.resize(size_t(count));
-                for (int k = 0; k < count; ++k) local[size_t(k)] = static_cast<unsigned int>(k);
-                triangles.clear();
-                Triangulate(triangles, local, reverse);
-                for (size_t t = 0; t < triangles.size(); t += 3) {
+                triangulate(corner, count);
+                for (auto const& triangle : triangles) {
                     Vec3d p[3];
                     for (int v = 0; v < 3; ++v) {
-                        const Float3 q = position(size_t(indices[corner + triangles[t + size_t(v)]]));
+                        const Float3 q = position(size_t(indices[corner + size_t(triangle[size_t(v)])]));
                         p[v] = Vec3d(q.x(), q.y(), q.z());
                     }
                     Vec3d geometric = cross(p[1] - p[0], p[2] - p[0]);
                     const double length = geometric.length();
                     for (int v = 0; v < 3; ++v) {
-                        const size_t k = triangles[t + size_t(v)];
+                        const size_t k = size_t(triangle[size_t(v)]);
                         const size_t point = size_t(indices[corner + k]);
                         out.indices.push_back(static_cast<unsigned int>(out.vertices.size()));
+                        if (source.deforms)
+                            identities.push_back(authoredAt(point, corner + k, face) ? uint64_t(point)
+                                                                                     : ~uint64_t(out.vertices.size()));
                         out.vertices.push_back(position(point));
                         out.texcoords.push_back(uvAt(point, corner + k, face));
                         if (authoredAt(point, corner + k, face) || !(length > 0.0) || !std::isfinite(length))
@@ -251,26 +273,29 @@ bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out
                         if (stride) appendExtras(point, corner + k, face);
                     }
                 }
-                coarseFaces.insert(coarseFaces.end(), triangles.size() / 3, int(face));
+                coarseFaces.insert(coarseFaces.end(), triangles.size(), int(face));
             } else if (valid[face]) {
                 corners.clear();
                 for (int k = 0; k < count; ++k) {
                     const size_t point = size_t(indices[corner + k]);
                     corners.push_back(static_cast<unsigned int>(out.vertices.size()));
+                    if (source.deforms) identities.push_back(uint64_t(point));
                     out.vertices.push_back(position(point));
                     out.texcoords.push_back(uvAt(point, corner + k, face));
                     out.normals.push_back(normalAt(point, corner + k, face));
                     if (stride) appendExtras(point, corner + k, face);
                 }
-                const size_t before = out.indices.size();
-                Triangulate(out.indices, corners, reverse);
-                coarseFaces.insert(coarseFaces.end(), (out.indices.size() - before) / 3, int(face));
+                triangulate(corner, count);
+                for (auto const& triangle : triangles)
+                    for (int k : triangle) out.indices.push_back(corners[size_t(k)]);
+                coarseFaces.insert(coarseFaces.end(), triangles.size(), int(face));
             }
             corner += size_t(std::max(0, count));
         }
         // One vertex per distinct corner; the tangents are derived over them later.
         if (mergeCorners && !out.indices.empty())
-            MergeVertices(out, nullptr, std::min(out.vertices.size(), pointCount), CornerHandedness(out));
+            MergeVertices(out, nullptr, std::min(out.vertices.size(), pointCount), CornerHandedness(out),
+                          identities);
     } else {
         out.vertices.reserve(pointCount);
         for (size_t point = 0; point < pointCount; ++point) {
@@ -282,13 +307,17 @@ bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out
         for (size_t face = 0; face < counts.size(); ++face) {
             const int count = counts[face];
             if (valid[face]) {
-                corners.assign(indices.begin() + corner, indices.begin() + corner + count);
-                const size_t before = out.indices.size();
-                Triangulate(out.indices, corners, reverse);
-                coarseFaces.insert(coarseFaces.end(), (out.indices.size() - before) / 3, int(face));
+                triangulate(corner, count);
+                for (auto const& triangle : triangles)
+                    for (int k : triangle) out.indices.push_back(static_cast<unsigned int>(indices[corner + size_t(k)]));
+                coarseFaces.insert(coarseFaces.end(), triangles.size(), int(face));
             }
             corner += size_t(std::max(0, count));
         }
+        // As the merge above: a point between mirrored UVs gets a vertex per handedness.
+        if (mergeCorners) SplitMirroredVertices(out);
+        if (mergeCorners && mergePoints && !source.deforms)
+            MergeVertices(out, nullptr, out.vertices.size(), CornerHandedness(out));
     }
     out.single_sided_all = source.doubleSided ? !*source.doubleSided : true;
     return !out.indices.empty();

@@ -16,6 +16,7 @@
 #include "pxr/imaging/hd/light.h"
 #include "pxr/imaging/hd/lightSchema.h"
 #include "pxr/imaging/hd/materialBindingsSchema.h"
+#include "pxr/imaging/hd/materialSchema.h"
 #include "pxr/imaging/hd/purposeSchema.h"
 #include "pxr/imaging/hd/retainedDataSource.h"
 #include "pxr/imaging/hd/tokens.h"
@@ -63,6 +64,7 @@ HdDataSourceBaseHandle _RetainSampled(
     PRISM_RETAIN_VALUE(std::string);
     PRISM_RETAIN_VALUE(TfToken);
     PRISM_RETAIN_VALUE(SdfPath);
+    PRISM_RETAIN_VALUE(SdfPathExpression);
     PRISM_RETAIN_VALUE(SdfAssetPath);
     PRISM_RETAIN_VALUE(ArResolverContext);
     PRISM_RETAIN_VALUE(GfMatrix4d);
@@ -269,8 +271,12 @@ _LightTokenSet const &_LightTokens()
 // already ignores). Copying them cost about a third of the capture time on
 // many-prim stages. A converter that starts reading one of these must remove
 // it from this list.
-bool _SkipCapturedContainer(TfToken const &name)
+// Nor does it read the shader network that UsdImaging gives lights and mesh
+// lights: only material prims keep theirs. OpenUSD warns about a light without
+// info:implementationSource each time a node of that network is read.
+bool _SkipCapturedContainer(TfToken const &primType, TfToken const &name)
 {
+    if (name == HdMaterialSchemaTokens->material) return primType != HdPrimTypeTokens->material;
     static const TfToken skipped[] = {
         TfToken("__usdPrimInfo"), TfToken("__usdUpAxis"),
         TfToken("usdMaterialBindings"), TfToken("primOrigin"),
@@ -287,9 +293,10 @@ HdContainerDataSourceHandle _MakeStaticPrimCopy(
     _MotionContext const *motion, HdContainerDataSourceHandle const &resolved)
 {
     if (!source) return {};
+    auto const skip = [&primType](TfToken const &name) { return _SkipCapturedContainer(primType, name); };
     if (!HdPrimTypeIsLight(primType)) {
         TfTokenVector names = source->GetNames();
-        std::erase_if(names, _SkipCapturedContainer);
+        std::erase_if(names, skip);
         std::vector<HdDataSourceBaseHandle> values;
         values.reserve(names.size());
         for (TfToken const &name : names)
@@ -303,7 +310,7 @@ HdContainerDataSourceHandle _MakeStaticPrimCopy(
     // Get(name), but intentionally omits them from GetNames(). Preserve the
     // inputs consumed by _SetDomeEnvironment while we still own the live DS.
     TfTokenVector names = source->GetNames();
-    std::erase_if(names, _SkipCapturedContainer);
+    std::erase_if(names, skip);
     if (std::find(names.begin(), names.end(), HdLightSchemaTokens->light) ==
         names.end())
         names.push_back(HdLightSchemaTokens->light);

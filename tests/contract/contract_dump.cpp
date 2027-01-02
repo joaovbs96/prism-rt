@@ -12,6 +12,7 @@
 #include "material/materialx/media_units.h"
 
 #include <prism/bvh_quality.h>
+#include <prism/curve_acceleration.h>
 #include <prism/settings.h>
 #include <prism/shared_tangents.h>
 
@@ -88,10 +89,15 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["renderSettings"] = Quote(o.renderSettings);
     d["outputDirectory"] = Quote(o.outputDirectory);
     d["device"] = Quote(prism::device::ToString(o.device));
+    d["cpuWorkerPriority"] = Quote(prism::CpuWorkerPriorityName(o.cpuWorkerPriority));
+    d["cpuReservedThreads"] = std::to_string(o.ReservedThreads());
     d["cameraPosition"] = o.cameraPosition ? Triple(*o.cameraPosition) : "null";
     d["cameraTarget"] = o.cameraTarget ? Triple(*o.cameraTarget) : "null";
     d["gltfLightScale"] = Number(o.gltfLightScale);
     d["gltfVariant"] = Quote(o.gltfVariant);
+    std::string catchers = "[";
+    for (std::string const &path : o.shadowCatchers) catchers += (catchers.size() > 1 ? ", " : "") + Quote(path);
+    d["shadowCatchers"] = catchers + "]";
     d["environmentColor"] = o.environmentColor ? Triple(*o.environmentColor) : "null";
     d["cameraUp"] = Triple(o.cameraUp);
     d["verticalFov"] = Number(o.verticalFov);
@@ -100,11 +106,13 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["honorDoubleSided"] = Bool(o.honorDoubleSided);
     d["domeCameraVisibility"] = Bool(o.domeCameraVisibility);
     d["pixelCenters"] = Bool(o.pixelCenters);
+    d["pixelFilter"] = Quote(prism::defaults::PixelFilterName(o.pixelFilter));
     d["defaultDome"] = Bool(o.defaultDome);
     d["width"] = std::to_string(o.width);
     d["height"] = std::to_string(o.height);
     d["samples"] = std::to_string(o.samples);
     d["maxDepth"] = std::to_string(o.depth);
+    d["maxVolumeDepth"] = std::to_string(o.volumeDepth);
     d["rouletteDepth"] = std::to_string(o.roulette);
     d["seed"] = std::to_string(o.seed);
     d["exposure"] = Number(o.exposure);
@@ -116,6 +124,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["adaptiveMinSamples"] = std::to_string(o.adaptiveMinSamples);
     d["timeLimitSeconds"] = Number(o.timeLimit);
     d["textureStreaming"] = Bool(o.textureStreaming);
+    d["textureSizeLimit"] = std::to_string(o.textureSizeLimit);
     d["gpuTextureBudgetMiB"] = std::to_string(o.gpuTextureBudgetMiB);
     d["gpuTexturePrecision"] = std::to_string(o.gpuTexturePrecision);
     d["gpuTextureFilter"] = Quote(o.gpuTextureFilter);
@@ -132,6 +141,8 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["subdivisionBudgetFaces"] = std::to_string(o.subdivisionBudgetFaces);
     d["displacementLevel"] = std::to_string(o.displacementLevel);
     d["displacementMaxFaces"] = std::to_string(o.displacementMaxFaces);
+    d["defaultCurveWidth"] = Number(o.defaultCurveWidth);
+    d["curveAcceleration"] = Quote(prism::CurveAccelerationName(o.curveAcceleration));
     d["time"] = o.time ? Number(*o.time) : "null";
     d["shutter"] = o.shutter ? "[" + Number(o.shutter->open) + ", " + Number(o.shutter->close) + "]" : "null";
     d["motionBlur"] = Bool(o.motionBlur);
@@ -162,6 +173,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["denoise"] = Quote(o.denoise);
     d["denoiseQuality"] = Quote(prism::device::ToString(o.denoiseSettings.quality));
     d["denoisePrefilter"] = Bool(o.denoiseSettings.prefilter);
+    d["denoiseMemoryBudgetMiB"] = std::to_string(o.denoiseSettings.memoryBudgetMiB);
     d["denoiseHdr"] = Bool(o.denoiseSettings.hdr);
     d["debugContributions"] = std::to_string(o.contributions);
     d["neeProbabilityMin"] = Number(o.nee.probabilityMin);
@@ -188,6 +200,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["materialAovs"] = aovs + "]";
     d["backdrop"] = Quote(prism::BackdropStyleName(o.backdrop));
     d["backdropShape"] = Quote(prism::BackdropShapeName(o.backdropShape));
+    d["backdropLightBounce"] = Quote(prism::BackdropLightBounceName(o.backdropLightBounce));
     d["backdropUpAxis"] = o.backdropUpAxis ? Quote(prism::UpAxisName(*o.backdropUpAxis)) : "null";
     d["backdropAzimuth"] = Number(o.backdropAzimuth);
     d["backdropBounds"] = o.backdropBounds

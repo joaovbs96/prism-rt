@@ -9,22 +9,100 @@
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imageio.h>
 
+#include <pxr/imaging/hd/overlayContainerDataSource.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
+
 namespace prism::materials {
 using namespace service_detail;
 
 namespace {
 
+// The prim data source field of a back-surface variant
+// (MaterialService::BackSurfaceVariant), and the entry Prepare adds to its
+// captured network's configuration, so every cache and template key built from
+// the network tells the variant from the material.
+TfToken const& BackSurfaceField()
+{
+    static const TfToken token("prismBackSurface");
+    return token;
+}
+
+TfToken const& BackSurfaceConfigKey()
+{
+    static const TfToken token("prism:backSurface");
+    return token;
+}
+
+bool RequestsBackSurface(HdContainerDataSourceHandle const& prim)
+{
+    if (!prim) return false;
+    const auto value = HdTypedSampledDataSource<bool>::Cast(prim->Get(BackSurfaceField()));
+    return value && value->GetTypedValue(0.0f);
+}
+
+// The converted document's material also names its surface shader as its
+// backsurfaceshader.
+void ShareBackSurfaceShader(mx::DocumentPtr const& doc)
+{
+    for (auto const& material : doc->getMaterialNodes()) {
+        auto front = material->getInput("surfaceshader");
+        if (!front || !front->hasNodeName() || material->getInput("backsurfaceshader")) continue;
+        material->addInput("backsurfaceshader", "surfaceshader")->setNodeName(front->getNodeName());
+    }
+}
+
 using prism::materialx::AddDisplacementShader;
 using prism::materialx::FixPreviewSurfaceNormalOutput;
 using prism::materialx::IsPreviewSurfaceNetwork;
+using prism::materialx::RewritePreviewNodes;
 using prism::materialx::RewritePreviewSurfaceNetwork;
 using prism::materialx::SurfaceTerminalName;
 
-// UsdPreviewSurface's sourceColorSpace "auto" for a UsdUVTexture file (an
-// SdfAssetPath or a path): an 8-bit image with three or four channels, read
-// from its header (the first tile of a UDIM family). A file that cannot be
-// opened counts as 8-bit colour only for JPEG.
-bool EightBitColorImage(const VtValue& value)
+// What the header of a UsdUVTexture file (an SdfAssetPath or a path) decides.
+struct PreviewTextureHeader {
+    // UsdPreviewSurface's sourceColorSpace "auto" is sRGB: an 8-bit image with
+    // three or four channels (the first tile of a UDIM family). A file that
+    // cannot be opened counts as 8-bit colour only for JPEG.
+    bool eightBitColor = false;
+    // Nothing where the file is not an image that can be read.
+    std::optional<prism::materialx::TextureWrapModes> wrapModes;
+};
+
+// The wrap modes an image names for itself: the attributes wrapS and wrapT, which
+// the UsdPreviewSurface specification names, else OpenImageIO's "wrapmodes" (one
+// mode, or one for each direction: "black,periodic"), which .tx files and
+// OpenEXR textures hold.
+prism::materialx::TextureWrapModes FileWrapModes(const OIIO::ImageSpec& spec)
+{
+    auto word = [](std::string mode) -> std::string {
+        mode = TfStringToLower(TfStringTrim(mode));
+        if (mode.starts_with("periodic")) return "repeat";
+        return mode == "black" || mode == "clamp" || mode == "repeat" || mode == "mirror" ? mode : std::string();
+    };
+    const std::string both = spec.get_string_attribute("wrapmodes");
+    const size_t comma = both.find(',');
+    prism::materialx::TextureWrapModes modes{word(spec.get_string_attribute("wrapS")),
+                                             word(spec.get_string_attribute("wrapT"))};
+    if (modes.s.empty()) modes.s = word(both.substr(0, comma));
+    if (modes.t.empty()) modes.t = word(comma == std::string::npos ? both : both.substr(comma + 1));
+    return modes;
+}
+
+// Whether a file that OpenImageIO does not open is published as an image all the
+// same: KTX2 is decoded, and another image stands in for a RenderMan texture.
+bool PublishedAsImage(const std::string& path, std::string_view bytes)
+{
+    char start[16] = {};
+    if (bytes.empty()) {
+        std::ifstream file(Utf8Path(path), std::ios::binary);
+        file.read(start, sizeof(start));
+        bytes = {start, static_cast<size_t>(file.gcount())};
+    }
+    return (prism::ktx2::Supported() && prism::ktx2::IsKtx2(bytes.data(), bytes.size())) ||
+        !ReadableImageSubstitute(path).empty();
+}
+
+PreviewTextureHeader ReadPreviewTextureHeader(const VtValue& value)
 {
     std::string authored, path;
     if (value.IsHolding<SdfAssetPath>()) {
@@ -33,7 +111,7 @@ bool EightBitColorImage(const VtValue& value)
     } else if (value.IsHolding<std::string>()) {
         authored = value.UncheckedGet<std::string>();
     }
-    if (authored.empty() && path.empty()) return false;
+    if (authored.empty() && path.empty()) return {};
     ArResolver& resolver = ArGetResolver();
     auto udim = [](std::string text) {
         if (const size_t at = text.find("<UDIM>"); at != std::string::npos) text.replace(at, 6, "1001");
@@ -42,34 +120,38 @@ bool EightBitColorImage(const VtValue& value)
     if (path.empty() || path.find("<UDIM>") != std::string::npos)
         path = resolver.Resolve(udim(path.empty() ? authored : path)).GetPathString();
     std::unique_ptr<OIIO::ImageInput> input;
-    std::shared_ptr<const char> buffer;
+    prism::materialx::MaterialResourceReader::Bytes bytes;
     std::unique_ptr<OIIO::Filesystem::IOMemReader> reader;
     std::error_code error;
-    if (!path.empty() && std::filesystem::is_regular_file(path, error)) {
+    if (!path.empty() && std::filesystem::is_regular_file(Utf8Path(path), error)) {
         input = OIIO::ImageInput::open(path);
     } else if (!path.empty()) {
         // A file inside a package (usdz): its bytes through Ar.
         if (std::shared_ptr<ArAsset> asset = resolver.OpenAsset(ArResolvedPath(path))) {
-            buffer = asset->GetBuffer();
-            if (buffer) {
-                reader = std::make_unique<OIIO::Filesystem::IOMemReader>(buffer.get(), asset->GetSize());
+            bytes = prism::materialx::AssetBytes(asset);
+            if (bytes.first) {
+                reader = std::make_unique<OIIO::Filesystem::IOMemReader>(bytes.first.get(), bytes.second);
                 input = OIIO::ImageInput::open(path, nullptr, reader.get());
             }
         }
     }
     if (!input) {
         (void)OIIO::geterror();
-        // Raw pixels a resolver serves from memory: what Hio's `auto` decides
-        // for them, as Storm reads them.
-        if (!path.empty() && !std::filesystem::is_regular_file(path, error))
-            if (const auto srgb = prism::materialx::HioAutoColorSpaceIsSrgb(path)) return *srgb;
-        std::string extension = std::filesystem::path(authored).extension().string();
+        // Raw pixels a resolver serves from memory, or a format OpenImageIO has
+        // no reader for: what Hio's `auto` decides, as Storm reads them.
+        if (!path.empty() && !std::filesystem::is_regular_file(Utf8Path(path), error))
+            if (const auto srgb = prism::materialx::HioAutoColorSpaceIsSrgb(path))
+                return {*srgb, prism::materialx::TextureWrapModes{}};
+        std::string extension = Utf8(Utf8Path(authored).extension());
         std::transform(extension.begin(), extension.end(), extension.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return extension == ".jpg" || extension == ".jpeg";
+        PreviewTextureHeader header{extension == ".jpg" || extension == ".jpeg", {}};
+        if (!path.empty() && PublishedAsImage(path, {bytes.first.get(), bytes.first ? bytes.second : 0}))
+            header.wrapModes.emplace();
+        return header;
     }
     const OIIO::ImageSpec& spec = input->spec();
-    return spec.format == OIIO::TypeDesc::UINT8 && (spec.nchannels == 3 || spec.nchannels == 4);
+    return {spec.format == OIIO::TypeDesc::UINT8 && (spec.nchannels == 3 || spec.nchannels == 4), FileWrapModes(spec)};
 }
 
 // A URI ("memtex:/name", "https://..."): a scheme of two or more characters
@@ -87,10 +169,10 @@ bool IsUri(const std::string& text)
 std::string ResourcePathKey(const std::filesystem::path& path)
 {
     // A resolver's URI names its asset as it is (case included).
-    if (const std::string text = path.generic_string(); IsUri(text)) return text;
+    if (const std::string text = Utf8Generic(path); IsUri(text)) return text;
     std::error_code error;
     auto canonical = std::filesystem::weakly_canonical(path, error);
-    std::string key = (error ? path.lexically_normal() : canonical).generic_string();
+    std::string key = Utf8Generic(error ? path.lexically_normal() : canonical);
 #ifdef _WIN32
     std::transform(key.begin(), key.end(), key.begin(),
         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -143,22 +225,19 @@ std::vector<std::string> ResolvedTexturePaths(const NetworkSnapshot& network)
     return result;
 }
 
-// Material conversions run on several workers. They read hdMtlx's shared
-// standard library (HdMtlxStdLibraries), which hdMtlx extends itself when a
-// network uses a node definition the library lacks (an Sdr-registered
-// asset implementation, or a v1.38 swizzle). Readers share this lock; a
-// network that may extend the library converts alone.
-std::shared_mutex& HdMtlxLibraryMutex()
+// For the nodes the terminal nodes in `pending` read, themselves included: the
+// ones hdMtlx converts. Call with HdMtlxLibraryMutex held at least shared.
+bool MayExtendHdMtlxLibrary(HdMaterialNetworkInterface& net, const mx::DocumentPtr& library,
+                            TfTokenVector pending, std::string* why = nullptr)
 {
-    static std::shared_mutex mutex;
-    return mutex;
-}
-
-// Call with HdMtlxLibraryMutex held at least shared.
-bool MayExtendHdMtlxLibrary(HdMaterialNetworkInterface& net, std::string* why = nullptr)
-{
-    const mx::DocumentPtr& library = HdMtlxStdLibraries();
-    for (const TfToken& node : net.GetNodeNames()) {
+    std::unordered_set<TfToken, TfToken::HashFunctor> seen;
+    while (!pending.empty()) {
+        const TfToken node = pending.back();
+        pending.pop_back();
+        if (node.IsEmpty() || !seen.insert(node).second) continue;
+        for (const TfToken& input : net.GetNodeInputConnectionNames(node))
+            for (const auto& upstream : net.GetNodeInputConnection(node, input))
+                pending.push_back(upstream.upstreamNodeName);
         const std::string type = net.GetNodeType(node).GetString();
         // hdMtlx looks definitions up under their current names.
         if (type.starts_with("ND_swizzle_") ||
@@ -170,15 +249,35 @@ bool MayExtendHdMtlxLibrary(HdMaterialNetworkInterface& net, std::string* why = 
     return false;
 }
 
+// Whether a MaterialX library defines a node type (true without any library, which
+// MaterialEnvironmentProblem reports). hdMtlx imports a custom node's whole file into
+// the document it is given: a scratch one, because all materials read the library.
+bool HasDefinition(const TfToken& type, const mx::DocumentPtr& library)
+{
+    if (type.IsEmpty()) return false;
+    {
+        std::shared_lock lock(HdMtlxLibraryMutex());
+        if (library->getNodeDef(HdMtlxGetNodeDefName(type.GetString()))) return true;
+    }
+    // Alone: hdMtlx adds the definitions of removed swizzle nodes to a document that it shares.
+    std::unique_lock lock(HdMtlxLibraryMutex());
+    return HdMtlxGetNodeDef(type, mx::createDocument()) || library->getNodeDefs().empty();
+}
+
 // How a network becomes a MaterialX document: directly (NetworkDocument, with
 // hdMtlx for what that leaves out), or as PRISM_MATERIAL_CONVERSION says:
 // "hdmtlx" converts with hdMtlx alone, "check" with both and warns where the
 // documents differ (the conversion test runs the fixtures this way).
 enum class NetworkConversion { Direct, HdMtlx, Check };
-// Whether a node feeds itself through its connections, from any terminal. Both
-// conversions (NetworkDocument, hdMtlx's) walk upstream connections
-// recursively and would not end on a cycle.
-bool HasConnectionCycle(HdMaterialNetworkInterface const& net)
+} // namespace
+
+std::string UnknownSurfaceNode(std::string const& node, std::string const& id)
+{
+    if (node.empty()) return "its surface output leads to no shader";
+    return "its surface node " + node + (id.empty() ? " has no info:id" : " (" + id + ") is not in the MaterialX libraries");
+}
+
+bool service_detail::HasConnectionCycle(HdMaterialNetworkInterface const& net)
 {
     enum class Mark { InProgress, Done };
     std::unordered_map<TfToken, Mark, TfToken::HashFunctor> marks;
@@ -217,6 +316,8 @@ bool HasConnectionCycle(HdMaterialNetworkInterface const& net)
     return false;
 }
 
+namespace {
+
 NetworkConversion NetworkConversionMode()
 {
     static const NetworkConversion mode = [] {
@@ -250,8 +351,9 @@ MaterialService::Impl::Impl(mdl::Context* context, prism::RendererOptions const&
     materialIdentity = materials.Identity();
     identityKey = HashText(materialIdentity);
     if (this->mdlPath.empty() && !this->libraries.empty())
-        this->mdlPath = (std::filesystem::path(this->libraries) / "mdl").string();
-    prewarmKey = PrewarmContextPrefix(context) + this->libraries + "\n" + this->mdlPath;
+        this->mdlPath = Utf8(Utf8Path(this->libraries) / "mdl");
+    // The front ends spell the default MDL path with either separator.
+    prewarmKey = PrewarmContextPrefix(context) + this->libraries + "\n" + Utf8Generic(Utf8Path(this->mdlPath));
     std::lock_guard<std::mutex> cacheLock(gMaterialCacheMutex);
     ++gAssociationScopeUsers[associationScope];
 }
@@ -318,18 +420,39 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     // Edits below must not reorder what hdMtlx reads (ordered_network_interface.h).
     prism::materialx::OrderedMaterialNetworkInterface netInterface(
         materialPath, network.GetContainer(), primDataSource);
+    prism::materialx::DropPreviewDisplacement(netInterface);
     // A referenced .mtlx document's colorspace, which composition drops
     // (src/usd/mtlx_color_space.h): tag before capture so the captured
     // network, and every cache key built from it, carries it.
     prism::usd::ApplyMtlxDocumentColorSpace(netInterface,
         prism::usd::MtlxDocumentColorSpace(primDataSource));
+    // The headers read so far, as a file's colour space and wrap modes may both ask.
+    std::vector<std::pair<VtValue, PreviewTextureHeader>> headers;
+    auto header = [&headers](const VtValue& file) {
+        for (const auto& [known, read] : headers)
+            if (known == file) return read;
+        // Isolated like ArResourceReader's reads: this may open the file through the resolver.
+        auto read = tbb::this_task_arena::isolate([&] { return ReadPreviewTextureHeader(file); });
+        headers.emplace_back(file, read);
+        return read;
+    };
     // UsdUVTexture files take their sourceColorSpace, or the untagged
     // reading of the policy, resolved from the file for "auto": also before
     // capture, so templates never share a program across decodes.
     prism::materialx::ApplyPreviewTextureColorSpaces(netInterface,
         prism::color::UntaggedColorSpace(prism::color::UntaggedColorInput::PreviewTexture, materials.untaggedColors),
-        EightBitColorImage);
+        [&](const VtValue& file) { return header(file).eightBitColor; });
+    // Their wrap modes, before capture for the same reason.
+    prism::materialx::ApplyPreviewTextureWrapModes(netInterface,
+        [&](const VtValue& file) { return header(file).wrapModes; });
+    prism::materialx::ApplyPreviewTextureCoordinates(netInterface);
     result.network = CaptureNetwork(netInterface, contextName, materialPath);
+    const bool backSurface = RequestsBackSurface(primDataSource);
+    if (backSurface) {
+        auto& config = result.network.config;
+        config.emplace_back(BackSurfaceConfigKey(), VtValue(true));
+        std::sort(config.begin(), config.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
     result.conversionNetwork = result.network;
     result.resolverContext = ArGetResolver().GetCurrentContext();
     result.resourceRevision = resourceRevision;
@@ -368,11 +491,11 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
             resourceSourcePaths[key]=dependency.path;
         }
         for (size_t i = 0; i < texturePaths.size(); ++i) {
-            const auto key = ResourcePathKey(texturePaths[i]);
+            const auto key = ResourcePathKey(Utf8Path(texturePaths[i]));
             if (fromMemory[i]) memoryResourceKeys.insert(key);
             if (!previous.insert(key).second) continue;
             resourceDependents[key].insert(materialPath);
-            resourceSourcePaths.emplace(key, texturePaths[i]);
+            resourceSourcePaths.emplace(key, Utf8Path(texturePaths[i]));
         }
     }
     if (result.earlyCacheEligible) {
@@ -494,6 +617,29 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     }
 
     const bool previewSurface = IsPreviewSurfaceNetwork(netInterface);
+    const TfToken surfaceNode = terminal.second.upstreamNodeName;
+    const TfToken surfaceType = netInterface.GetNodeType(surfaceNode);
+    // A shader without an id on the universal output is another renderer's: unsupported, below.
+    const bool otherRenderer = contextName == HdMaterialSchemaTokens->universalRenderContext &&
+        !surfaceNode.IsEmpty() && surfaceType.IsEmpty();
+    if (!previewSurface && !otherRenderer && !HasDefinition(surfaceType, StandardLibrary(libraries))) {
+        if (documentOnly) return result;
+        // Nothing to compile: the path keeps the error material until its next edit.
+        std::string node = surfaceNode.GetString();
+        if (!node.empty() && node.front() != '/') node = materialPath.GetString() + "/" + node;
+        const std::string problem = UnknownSurfaceNode(node, surfaceType.GetString());
+        ++failures;
+        prism::logging::ReportProblem("", problem);
+        TF_WARN("[Hydra Material] %s: %s; using the magenta error material",
+                materialPath.GetText(), problem.c_str());
+        result.cached = std::shared_ptr<Material>(std::shared_ptr<Material>(), ErrorMaterial::Shared());
+        result.valid = true;
+        std::lock_guard<std::mutex> lock(mutex);
+        pathCache[materialPath] = {primDataSource, result.cached,
+            result.reloadGeneration, result.associationReloadGeneration,
+            result.associationGeneration};
+        return result;
+    }
     if (contextName == HdMaterialSchemaTokens->universalRenderContext &&
         !previewSurface) {
         TF_WARN("[Hydra Material] Unsupported universal material network at %s",
@@ -501,8 +647,8 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
         return result;
     }
 
-    if (previewSurface && !RewritePreviewSurfaceNetwork(netInterface))
-        return result;
+    if (!previewSurface) RewritePreviewNodes(netInterface, terminalName);
+    else if (!RewritePreviewSurfaceNetwork(netInterface)) return result;
     uint64_t resolvedTextureBytes = 0;
     prism::load_profile::Scope conversionProfile("material.convert");
     auto profileClock = std::chrono::steady_clock::now();
@@ -514,10 +660,14 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     };
     std::string profileDetail = materialPath.GetString();
     const auto resourceStart = std::chrono::steady_clock::now();
+    bool droppedTexture = false;
     const std::string resourceFingerprint =
         ResolveTextureAssets(netInterface, CacheDir(), result.resolverContext,
             std::to_string(result.resourceRevision),
-            &resolvedTextureBytes);
+            &resolvedTextureBytes, &droppedTexture);
+    // The document then has no colour transform for that texture, which the
+    // captured network doesn't show: no other material may use its program.
+    if (droppedTexture) result.earlyCacheEligible = false;
     resourceNanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now() - resourceStart).count();
     profileDetail += " resources_ms=" + profileLap();
@@ -527,14 +677,15 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     // Conversions run concurrently; see HdMtlxLibraryMutex.
     std::shared_lock sharedLibrary(HdMtlxLibraryMutex());
     std::unique_lock exclusiveLibrary(HdMtlxLibraryMutex(), std::defer_lock);
+    const mx::DocumentPtr& library = StandardLibrary(libraries);
     std::string extendingType;
-    if (MayExtendHdMtlxLibrary(netInterface, &extendingType)) {
+    if (MayExtendHdMtlxLibrary(netInterface, library, {surfaceNode,
+                                              prism::materialx::DisplacementTerminalNode(netInterface)},
+                               &extendingType)) {
         sharedLibrary.unlock();
         exclusiveLibrary.lock();
         profileDetail += " exclusive=" + extendingType;
     }
-    const mx::DocumentPtr& library = HdMtlxStdLibraries();
-    const TfToken surfaceNode = terminal.second.upstreamNodeName;
     mx::DocumentPtr doc = prism::materialx::SimpleOpenPbrDocument(netInterface, surfaceNode, library);
     const bool simpleDocument = bool(doc);
     // hdMtlx's validation report (DocumentLoader repairs what it lists).
@@ -604,6 +755,7 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
         // preserving all graph nodes.
         const auto materialNodes = converted->getMaterialNodes();
         if (!materialNodes.empty()) materialNodes.front()->setName("PrismMaterial");
+        if (backSurface) ShareBackSurfaceShader(converted);
     };
     finish(doc);
     if (checkedDocument) finish(checkedDocument);
@@ -673,8 +825,13 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     std::error_code ec;
     if (!PublishImmutableText(CacheDir(), artifactKey, result.xml,
                               &result.mtlxPath)) {
-        TF_WARN("[Hydra Material] Cannot create material cache '%s'",
-                CacheDir().string().c_str());
+        // Once for the folder, not for each material: all of them need it.
+        const std::string folder = Utf8(CacheDir());
+        prism::logging::Current().warnOnce("cache", "materials|" + folder, std::format(
+            "cannot write to the cache folder '{}', which every material needs: the scene's materials are lost. "
+            "The folder must be writable, with more than {:g} GiB free. Name another one with PRISM_CACHE_DIR "
+            "(command line: --cache-dir), or render without the cache with PRISM_CACHE=off (--no-cache)",
+            folder, prism::defaults::kCacheHardMinFreeGiB));
         return result;
     }
 
@@ -830,9 +987,47 @@ bool MaterialService::MayDisplace(const HdContainerDataSourceHandle& materialPri
         HdMaterialNetworkSchema network = material.GetMaterialNetwork(context);
         if (!network) continue;
         HdMaterialConnectionSchema terminal = network.GetTerminals().Get(TfToken("displacement"));
-        if (terminal) return true;
+        if (!terminal) continue;
+        // As DisplacementTerminalNode: UsdPreviewSurface does not displace.
+        HdTokenDataSourceHandle path = terminal.GetUpstreamNodePath();
+        HdMaterialNodeSchema node = network.GetNodes().Get(path ? path->GetTypedValue(0.0f) : TfToken());
+        HdTokenDataSourceHandle type = node ? node.GetNodeIdentifier() : nullptr;
+        if (!type || !prism::materialx::IsPreviewSurfaceType(type->GetTypedValue(0.0f))) return true;
     }
     return false;
+}
+
+size_t MaterialService::DisplacementDigest(const HdContainerDataSourceHandle& materialPrimDataSource,
+                                           const SdfPath& materialPath)
+{
+    HdMaterialSchema material = HdMaterialSchema::GetFromParent(materialPrimDataSource);
+    if (!material) return 0;
+    // The network Prepare converts.
+    HdMaterialNetworkSchema network = material.GetMaterialNetwork(TfToken("mtlx"));
+    if (!network) network = material.GetMaterialNetwork(HdMaterialSchemaTokens->universalRenderContext);
+    if (!network) return 0;
+    prism::materialx::OrderedMaterialNetworkInterface net(materialPath, network.GetContainer(), materialPrimDataSource);
+    const TfToken terminal = prism::materialx::DisplacementTerminalNode(net);
+    if (terminal.IsEmpty()) return 0;
+    size_t digest = 1;
+    TfTokenVector pending{terminal};
+    std::unordered_set<TfToken, TfToken::HashFunctor> visited;
+    while (!pending.empty()) {
+        const TfToken node = pending.back();
+        pending.pop_back();
+        if (!visited.insert(node).second) continue;
+        digest = TfHash::Combine(digest, node, net.GetNodeType(node));
+        for (const TfToken& name : net.GetAuthoredNodeParameterNames(node)) {
+            const auto parameter = net.GetNodeParameterData(node, name);
+            digest = TfHash::Combine(digest, name, parameter.value, parameter.colorSpace);
+        }
+        for (const TfToken& name : net.GetNodeInputConnectionNames(node))
+            for (const auto& connection : net.GetNodeInputConnection(node, name)) {
+                digest = TfHash::Combine(digest, name, connection.upstreamNodeName, connection.upstreamOutputName);
+                pending.push_back(connection.upstreamNodeName);
+            }
+    }
+    return digest;
 }
 
 bool MaterialService::TangentFrameFree(const HdContainerDataSourceHandle& materialPrimDataSource,
@@ -850,6 +1045,7 @@ bool MaterialService::TangentFrameFree(const HdContainerDataSourceHandle& materi
         if (!network) return false;
         prism::materialx::OrderedMaterialNetworkInterface netInterface(
             materialPath, network.GetContainer(), materialPrimDataSource);
+        prism::materialx::DropPreviewDisplacement(netInterface);
         std::string why;
         const bool free = prism::materialx::TangentFrameFree(
             prism::materialx::CaptureMaterialGraph(netInterface, contextName, materialPath), &why);
@@ -862,8 +1058,55 @@ bool MaterialService::TangentFrameFree(const HdContainerDataSourceHandle& materi
     }
 }
 
+HdContainerDataSourceHandle MaterialService::BackSurfaceVariant(const HdContainerDataSourceHandle& materialPrimDataSource,
+                                                                const SdfPath& materialPath)
+{
+    try {
+        HdMaterialSchema material = HdMaterialSchema::GetFromParent(materialPrimDataSource);
+        if (!material || !materialPath.IsPrimPath() || RequestsBackSurface(materialPrimDataSource)) return nullptr;
+        // The network Prepare converts.
+        HdMaterialNetworkSchema network = material.GetMaterialNetwork(TfToken("mtlx"));
+        if (!network) network = material.GetMaterialNetwork(HdMaterialSchemaTokens->universalRenderContext);
+        if (!network) return nullptr;
+        prism::materialx::OrderedMaterialNetworkInterface net(materialPath, network.GetContainer(),
+                                                              materialPrimDataSource);
+        const TfToken terminalName = SurfaceTerminalName(net);
+        if (terminalName.IsEmpty()) return nullptr;
+        const auto terminal = net.GetTerminalConnection(terminalName);
+        if (!terminal.first) return nullptr;
+        const TfToken surface = terminal.second.upstreamNodeName;
+        if (net.GetNodeType(surface) != TfToken("ND_gltf_pbr_surfaceshader")) return nullptr;
+        auto connected = [&](const char* input) {
+            return !net.GetNodeInputConnection(surface, TfToken(input)).empty();
+        };
+        // As the glTF loader decides it: emissive (whatever the strength),
+        // and no volume thickness.
+        bool emissive = connected("emissive");
+        if (!emissive) {
+            const VtValue value = net.GetNodeParameterValue(surface, TfToken("emissive"));
+            emissive = value.IsHolding<GfVec3f>() && value.UncheckedGet<GfVec3f>() != GfVec3f(0.0f);
+        }
+        if (!emissive || connected("thickness")) return nullptr;
+        const VtValue thickness = net.GetNodeParameterValue(surface, TfToken("thickness"));
+        if (thickness.IsHolding<float>() && thickness.UncheckedGet<float>() != 0.0f) return nullptr;
+        if (thickness.IsHolding<double>() && thickness.UncheckedGet<double>() != 0.0) return nullptr;
+        return HdOverlayContainerDataSource::New(
+            HdRetainedContainerDataSource::New(BackSurfaceField(), HdRetainedTypedSampledDataSource<bool>::New(true)),
+            materialPrimDataSource);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+SdfPath MaterialService::BackSurfaceVariantPath(const SdfPath& materialPath)
+{
+    static const TfToken name("prism:backSurface");
+    return materialPath.IsPrimPath() ? materialPath.AppendProperty(name) : SdfPath();
+}
+
 std::vector<std::shared_ptr<prism::MaterialOutputs>> MaterialService::ResolveOutputs(
-    const std::vector<Request>& requests, const std::vector<prism::MaterialOutputDesc>& outputs)
+    const std::vector<Request>& requests, const std::vector<prism::MaterialOutputDesc>& outputs,
+    const std::function<bool()>& cancelled)
 {
     std::vector<std::shared_ptr<prism::MaterialOutputs>> results(requests.size());
     if (requests.empty() || outputs.empty() || !m_impl->context) return results;
@@ -880,33 +1123,42 @@ std::vector<std::shared_ptr<prism::MaterialOutputs>> MaterialService::ResolveOut
         m_impl->context->add_mdl_path(m_impl->mdlPath);
         m_impl->context->add_resource_path(m_impl->mdlPath);
     }
-    m_impl->context->add_resource_path(m_impl->CacheDir().string());
+    m_impl->context->add_resource_path(Utf8(m_impl->CacheDir()));
     // The documents on this thread (data sources are read here only), then
     // the compiles on a bounded pool, as Prefetch's.
-    std::vector<Impl::Prepared> documents;
-    documents.reserve(requests.size());
-    for (const Request& request : requests)
-        documents.push_back(m_impl->Prepare(request.dataSource, request.path, false, false, true));
+    std::vector<Impl::Prepared> documents(requests.size());
+    // As a material's compile: a failure leaves this material without
+    // values, never the process.
+    auto fail = [&](size_t index, const char* reason) {
+        results[index] = std::make_shared<prism::FailedMaterialOutputs>(outputs, reason);
+    };
+    for (size_t i = 0; i < requests.size(); ++i) {
+        if (cancelled && cancelled()) return results;
+        try {
+            documents[i] = m_impl->Prepare(requests[i].dataSource, requests[i].path, false, false, true);
+            if (!documents[i].valid || documents[i].mtlxPath.empty()) fail(i, "the material has no document");
+        } catch (const std::exception& error) {
+            fail(i, error.what());
+        }
+    }
     const unsigned workers = std::max(1u, std::min<unsigned>(m_impl->materialWorkers, unsigned(requests.size())));
     std::atomic<size_t> next{0};
     auto work = [&] {
         prism::progress::Bind workerProgress(progressModel);
         prism::logging::Bind workerLog(logger);
         for (;;) {
+            if (cancelled && cancelled()) break;
             const size_t index = next.fetch_add(1);
             if (index >= documents.size()) break;
+            if (results[index]) continue;
             const Impl::Prepared& document = documents[index];
-            if (!document.valid || document.mtlxPath.empty()) continue;
-            // As a material's compile: a failure leaves this material without
-            // outputs, never the process.
             try {
                 prism::logging::ProblemScope problemScope(document.path.GetString());
                 results[index] = MDLMaterial::CompileOutputs(
-                    document.mtlxPath.string(), *m_impl->context, m_impl->libraries, m_impl->mdlPath,
+                    Utf8(document.mtlxPath), *m_impl->context, m_impl->libraries, m_impl->mdlPath,
                     m_impl->materials, document.materialName, outputs, document.path.GetString());
             } catch (const std::exception& error) {
-                TF_WARN("[Hydra Material] Material outputs failed for %s: %s", document.path.GetText(),
-                        error.what());
+                fail(index, error.what());
             }
         }
     };
@@ -1011,7 +1263,7 @@ void MaterialService::InvalidateResources(const SdfPath& path, bool subtree)
 
 std::vector<SdfPath> MaterialService::ReloadResource(const std::string& resolvedPath)
 {
-    const auto key = ResourcePathKey(resolvedPath);
+    const auto key = ResourcePathKey(Utf8Path(resolvedPath));
     std::vector<SdfPath> affected;
     {
         std::lock_guard lock(m_impl->mutex);
@@ -1021,7 +1273,7 @@ std::vector<SdfPath> MaterialService::ReloadResource(const std::string& resolved
     }
     // Advance source identity before the next capture. Old snapshots retain
     // their immutable prepared resources and argument blocks.
-    prism::TextureService::Acquire()->invalidate(resolvedPath);
+    prism::TextureService::Acquire()->invalidate(Utf8Path(resolvedPath));
     std::sort(affected.begin(), affected.end());
     for (const auto& path : affected) InvalidateAssociations(path);
     return affected;
@@ -1029,7 +1281,7 @@ std::vector<SdfPath> MaterialService::ReloadResource(const std::string& resolved
 
 std::string MaterialService::ResourceKey(const std::string& path)
 {
-    return ResourcePathKey(path);
+    return ResourcePathKey(Utf8Path(path));
 }
 
 uint64_t MaterialService::ResourceGeneration() const
@@ -1046,7 +1298,7 @@ std::vector<std::string> MaterialService::MemoryResources(uint64_t* generation) 
     result.reserve(m_impl->memoryResourceKeys.size());
     for (const auto& key : m_impl->memoryResourceKeys)
         if (auto found = m_impl->resourceSourcePaths.find(key); found != m_impl->resourceSourcePaths.end())
-            result.push_back(found->second.generic_string());
+            result.push_back(Utf8Generic(found->second));
     return result;
 }
 
@@ -1087,7 +1339,7 @@ void MaterialService::InvalidateAll()
         for (const auto& [resource, paths] : m_impl->resourceDependents) {
             const auto actual=m_impl->resourceSourcePaths.find(resource);
             resources.push_back(actual==m_impl->resourceSourcePaths.end()
-                ? std::filesystem::path(resource) : actual->second);
+                ? Utf8Path(resource) : actual->second);
         }
     }
     const auto textures = prism::TextureService::Acquire();
@@ -1095,8 +1347,12 @@ void MaterialService::InvalidateAll()
         try { textures->invalidate(resource); }
         catch (const std::exception& error) {
             TF_WARN("Material resource invalidation failed for '%s': %s",
-                    resource.c_str(), error.what());
+                    Utf8(resource).c_str(), error.what());
         }
+    }
+    {
+        std::lock_guard lock(m_impl->volumeMutex);
+        m_impl->volumeShaders.clear();
     }
     std::lock_guard<std::mutex> cacheLock(gMaterialCacheMutex);
     gEarlyCacheReloadGeneration.fetch_add(1, std::memory_order_acq_rel);

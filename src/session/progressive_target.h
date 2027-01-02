@@ -12,18 +12,22 @@
 #include "camera/camera_rays.h"
 #include "core/internal_export.h"
 #include "device/adaptive_sampling.h"
+#include "device/card_picture.h"
 #include "device/denoiser.h"
 #include "device/device.h"
+#include "background_tint.h"
 #include "output/aov.h"
 #include "refinement_tiles.h"
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace prism::session {
@@ -41,6 +45,27 @@ inline bool TracedAov(AovKind kind)
 // and camera); opaque to the loop, which compares and forwards it.
 using Frame = std::shared_ptr<const void>;
 
+// The order outputs are published in: the colour first, so a host that shows
+// it does not wait for the other outputs (PRISM_HYDRA_COLOR_FIRST=0: the
+// outputs' own order).
+template <class KindOf>
+std::vector<size_t> PublicationOrder(size_t count, KindOf kindOf)
+{
+    static const bool colorFirst = [] {
+        const char *value = std::getenv("PRISM_HYDRA_COLOR_FIRST");
+        return !(value && std::string_view(value) == "0");
+    }();
+    std::vector<size_t> order;
+    order.reserve(count);
+    for (size_t pass = colorFirst ? 0 : 1; pass < 2; ++pass)
+        for (size_t index = 0; index < count; ++index)
+            if (!colorFirst || (kindOf(index) == AovKind::Color) == (pass == 0)) order.push_back(index);
+    return order;
+}
+
+// How the preview while the camera moves is shaded (ProgressiveSettings).
+enum class PreviewMode { PathTraced, Filtered };
+
 // The settings of one accumulation (the delegate's render settings).
 struct ProgressiveSettings {
     int samples = 1;
@@ -51,20 +76,43 @@ struct ProgressiveSettings {
     float indirectClamp = 0.0f;
     // Camera rays go through the pixel centre (PixelSampling::Center).
     bool pixelCenters = false;
+    PixelFilter pixelFilter = PixelFilter::BlackmanHarris;
     float adaptiveThreshold = 0.0f;
     int adaptiveMinSamples = 1;
     double timeLimitSeconds = 0.0;
     device::NeeSettings nee;
-    // Escaped primary rays get zero colour and coverage (no visible dome).
+    // Escaped primary rays get zero coverage and no colour but volume emission (no visible dome).
     bool transparentEscapes = false;
     // Preview: sized to previewTargetMs (adaptivePreview) up to
     // previewMaxDimension (0: 96 on the CPU, 256 for the CPU preview that
     // covers a GPU's preparation; on GPU devices the full resolution with
     // adaptive previews, else 512), never below AdaptivePreviewDimension's
-    // floor.
+    // floor. Without previewEnabled the first pass is the full-resolution
+    // one.
+    bool previewEnabled = true;
     bool adaptivePreview = true;
     int previewTargetMs = 33;
     int previewMaxDimension = 0;
+    // The preview's shading (prism:preview:mode). Filtered: deterministic and
+    // noise-free (PreviewRequest::filtered), sized to previewTargetMs between
+    // previewMinScale of the view's long edge and the full view
+    // (previewMaxDimension, when set, caps it).
+    PreviewMode previewMode = PreviewMode::PathTraced;
+    float previewMinScale = 0.5f;
+    // After a filtered preview, the accumulation is shown once it has this
+    // many samples (0: from its first pass), and the first pass whole rather
+    // than tile by tile, for at most previewHoldMs of the full render
+    // (negative: 500 ms with previewHoldSamples, else 0).
+    int previewHoldSamples = 0;
+    int previewHoldMs = -1;
+    // CPU device: the hardware threads a pass leaves to the host and the
+    // coordinator, and its workers' priority.
+    int cpuReservedThreads = 2;
+    CpuWorkerPriority cpuWorkerPriority = CpuWorkerPriority::Normal;
+    // The pass, denoise and adaptive scratch stay between runs of the same
+    // size (an interactive host's camera moves), and only what must start at
+    // zero is cleared, in parallel. Images are the same either way.
+    bool keepPassScratch = false;
     bool textureStreamingPrepass = false;
     // Denoising (docs/denoising.md): `denoise` shows the colour denoised (the
     // target's PresentDenoisedColor); a bound Denoised output denoises
@@ -82,6 +130,7 @@ struct ProgressiveView {
     CameraRayParameters rays;
     float exposureScale = 1.0f;
     unsigned width = 0, height = 0;
+    device::ViewTextures textures = device::ViewTextures::Interactive; // RenderDevice::PrepareView's
 };
 
 // The tiles a pass finished since the last presentation (the delegate shows
@@ -95,6 +144,9 @@ struct PassTiles {
     float const *coverage = nullptr;
     // Pixels this pass traced (adaptive sampling skips converged ones).
     std::function<bool(size_t pixel)> traced;
+    // Glass before a transparent background: what to add to a pixel's colour, and its
+    // alpha in place of the coverage. Empty without.
+    std::function<BackgroundTint(size_t pixel)> tint;
 };
 
 // Where a front end's outputs go. `output` indexes the outputs given to Run.
@@ -143,6 +195,13 @@ public:
                                      bool smooth) = 0;
     virtual void PublishPreviewInt(size_t output, unsigned previewWidth, unsigned previewHeight,
                                    std::vector<int> const &values, size_t components, Frame const &frame) = 0;
+    // Whether every bound output of the next filtered preview may come from a picture that
+    // stays on the device; fills how the device finishes it.
+    virtual bool PrepareCardPreview(device::CardPreview &) { return false; }
+    // The device refused to keep that preview, which now goes through host memory.
+    virtual void CardPreviewRefused(std::string const &) {}
+    // Such a preview, in place of PublishPreviewFloat and PublishPreviewInt of every output.
+    virtual void PublishCardPreview(std::shared_ptr<device::CardPicture> const &, Frame const &) {}
     // A finished denoise: RGBA, top row first.
     virtual void PublishDenoised(size_t output, std::vector<float> const &rgba, unsigned width, unsigned height,
                                  Frame const &frame) = 0;
@@ -150,9 +209,10 @@ public:
     // row first).
     virtual void PresentDenoisedColor(std::vector<float> const &rgba, unsigned width, unsigned height,
                                       Frame const &frame) = 0;
-    // A geometric or id AOV of a pixel-centre hit (values: the AOV's floats,
-    // id: its integer).
-    virtual void ResolvePrimary(AovKind kind, RayHit const &hit, float *values, int *id) const = 0;
+    // A geometric, id or material AOV of a pixel-centre hit (values: the AOV's
+    // floats, id: its integer). `output`: an output of that kind.
+    virtual void ResolvePrimary(size_t output, AovKind kind, RayHit const &hit, float *values,
+                                int *id) const = 0;
 
     // Presentation while a pass runs (the delegate's refinement tiles): true
     // when some output shows the pass's tiles before it ends.
@@ -193,6 +253,40 @@ struct PreviewMeasurement {
 // `maxDimension`.
 PRISM_INTERNAL_API int AdaptivePreviewDimension(PreviewMeasurement const &last, int targetMilliseconds,
                                                 int maxDimension, int viewDimension, bool gpu);
+// The same for a filtered preview: between `floorDimension` (the view's long
+// edge times previewMinScale) and `maxDimension` (the view's), starting on a
+// GPU at the full size up to kFirstGpuFilteredPreview (one dispatch of
+// unmeasured cost) and on the CPU at the floor.
+constexpr int kFirstGpuFilteredPreview = 1024;
+PRISM_INTERNAL_API int AdaptiveFilteredPreviewDimension(PreviewMeasurement const &last, int targetMilliseconds,
+                                                        int maxDimension, int floorDimension, bool gpu);
+// The filtered preview's guides of one pixel: the primary hit's distance
+// along its ray and shading normal (zero: none).
+struct PreviewGuidePixel {
+    float normal[3] = {0.0f, 0.0f, 0.0f};
+    float distance = 0.0f;
+};
+// A pixel's guide as the filter reads it: a unit normal (zero: none, then
+// `none` is 1), ready for the per-tap weights.
+struct PreviewFilterGuide {
+    float normal[3] = {0.0f, 0.0f, 0.0f};
+    float distance = 0.0f;
+    uint32_t none = 1;
+};
+struct PreviewFilterScratch {
+    std::vector<float> value, work;
+    std::vector<PreviewFilterGuide> guides;
+};
+// A-trous passes of the filtered preview's filter.
+constexpr int kPreviewFilterPasses = 5;
+// The filtered preview's filter: an edge-aware a-trous wavelet filter (5x5
+// B3 kernel at growing steps) over one sample per pixel, in place on `colour`
+// (RGBA, the coverage kept). The weights come from the guides (normal and
+// distance) and from the luminance difference against the local noise, so
+// silhouettes, creases and shadow boundaries stay sharp.
+PRISM_INTERNAL_API void FilterPreviewOnHost(float *colour, PreviewGuidePixel const *guides,
+                                            unsigned width, unsigned height,
+                                            PreviewFilterScratch &scratch);
 
 // Statistics under the engine's mutex (the delegate reports them).
 struct ProgressiveStats {
@@ -210,8 +304,18 @@ struct ProgressiveStats {
     uint64_t previewTracedPixels = 0;
     uint64_t previewBoundAovCount = 0;
     unsigned previewWidth = 0, previewHeight = 0;
+    // The last preview's mode (PreviewMode: 0 path traced, 1 filtered).
+    int previewMode = 0;
+    // Filtered previews whose cost exceeded previewTargetMs.
+    uint64_t previewOverTarget = 0;
+    // Passes after a filtered preview that were not shown (previewHoldSamples)
+    // and tile presentations held back while the first pass ran.
+    uint64_t previewHeldPasses = 0;
     uint64_t firstPassPrimaryScratchBytes = 0;
     uint64_t colorPassScratchBytes = 0;
+    // The pass storage held between runs (keepPassScratch): colours, coverage,
+    // light AOVs and RNG states; 0 when none is kept.
+    uint64_t passScratchBytes = 0;
     uint64_t colorRngStorageBytes = 0;
     double lastPassTraceMilliseconds = 0;
     double lastPassCommitMilliseconds = 0;

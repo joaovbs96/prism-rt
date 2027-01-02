@@ -6,9 +6,11 @@
 #include "core/ray.h"
 #include "texture/texture.h"
 #include "core/internal_export.h"
+#include "material/program/texture_use.h"
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace prism { class MaterialOutputs; }
 
@@ -107,6 +109,8 @@ class Material {
         // shaders/integrator/dispersion.h): a path that reaches it keeps one
         // wavelength, and that wavelength's channel weights, from then on.
         virtual bool dispersive() const { return false; }
+        // A hair BSDF scatters at curve hits (RayHit::curve) instead of the surface's.
+        virtual bool hairBsdf() const { return false; }
         // The BSDF may transmit (refract): back faces of single-sided geometry
         // with such a material are never culled (prism:geometry:honorDoubleSided).
         virtual bool transmissive() const { return false; }
@@ -148,6 +152,8 @@ class Material {
         // MDL volume; SceneManager::metersPerUnit scales it in auto media
         // units).
         virtual bool hasMedium() const { return false; }
+        // With hasMedium: paths may scatter in it.
+        virtual bool scatteringMedium() const { return false; }
         // With hasMedium: the boundary may be index-matched (an interior IOR
         // near 1, or one that is not uniform), so random walks inside may
         // connect to lights through it (PRISM_FEATURE_MATCHED_BOUNDARY).
@@ -161,7 +167,7 @@ class Material {
         // With variesEmission: the back face may emit too (thin-walled).
         virtual bool mayEmitBackFace() const { return false; }
         // The radiance leaving a surface point toward -hit.d, expected over
-        // cutouts (hit prepared as for shading, after perturbNormal).
+        // cutouts (hit prepared as for shading).
         virtual Color3 emittedRadiance(const RayHit& hit) { return evaluate_emission(hit); }
         // Displacement of the surface (applied to the geometry when it is built).
         virtual bool hasDisplacement() const { return false; }
@@ -185,6 +191,9 @@ class Material {
         // The material's declared outputs (material AOVs, src/material/material_output_values.h);
         // null when it declares none.
         virtual prism::MaterialOutputs const* outputs() const { return nullptr; }
+        // The images the material reads and where (material/program/texture_use.h).
+        // An image it reads without listing it here may be read anywhere.
+        virtual std::vector<prism::TextureUse> textureUses() const { return {}; }
 
         virtual Float3 sample_direction(const RayHit& ray_hit, unsigned int &seed) = 0;
 
@@ -207,12 +216,6 @@ class Material {
             return Color3(0.0f);
         }
 
-        // The geometric normal of the hit, before shading (the interpolated
-        // normal stays the shading normal: no material perturbs it here).
-        void perturbNormal(RayHit& ray_hit) {
-            ray_hit.n_g = ray_hit.n.normalize();
-            ray_hit.n_s = Float3(0.0f);
-        }
 };
 
 class Diffuse : public Material {

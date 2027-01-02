@@ -53,6 +53,7 @@ std::optional<MeshSource> _MeshSource(HdContainerDataSourceHandle const &dataSou
         !_ReadArray(topology.GetFaceVertexIndices(), &source.faceVertexIndices)) return std::nullopt;
     _ReadArray(topology.GetHoleIndices(), &source.holeIndices);
     source.points = _Primvar(primvars, HdPrimvarsSchemaTokens->points, pointsTime);
+    if (pointsTime != 0.0f) source.cutPoints = _Primvar(primvars, HdPrimvarsSchemaTokens->points);
     source.normals = _Primvar(primvars, HdPrimvarsSchemaTokens->normals);
     source.uvs = _Primvar(primvars, TfToken("st"));
     PrimvarData const alternateUvs = _Primvar(primvars, TfToken("uv"));
@@ -90,7 +91,8 @@ std::optional<MeshSource> _MeshSource(HdContainerDataSourceHandle const &dataSou
 // The faces a mesh refines to at each subdivision level (RefinementFaces).
 // Reads only the topology.
 std::vector<size_t> _RefinementFaces(HdContainerDataSourceHandle const &dataSource,
-                                     bool displaced, _SubdivisionSettings const &subdivision)
+                                     bool displaced, _SubdivisionSettings const &subdivision,
+                                     std::vector<int> const &faceDisplacers)
 {
     HdMeshSchema meshSchema = HdMeshSchema::GetFromParent(dataSource);
     HdMeshTopologySchema topology = meshSchema.GetTopology();
@@ -100,7 +102,7 @@ std::vector<size_t> _RefinementFaces(HdContainerDataSourceHandle const &dataSour
     TfToken scheme;
     if (auto authored = meshSchema.GetSubdivisionScheme()) scheme = authored->GetTypedValue(0.0f);
     return prism::mesh::RefinementFaces(std::span<const int>(counts.cdata(), counts.size()), scheme.GetString(),
-                                        displaced, subdivision);
+                                        displaced, subdivision, faceDisplacers);
 }
 
 // Pure: reads only the prim's data source and touches no Snapshot, pool,
@@ -109,7 +111,7 @@ std::vector<size_t> _RefinementFaces(HdContainerDataSourceHandle const &dataSour
 // not negative, limits the subdivision level (see BudgetSubdivisionLevels).
 MeshConversion _ConvertMesh(HdContainerDataSourceHandle const &dataSource,
                             _SubdivisionSettings const &subdivision,
-                            Material const *displacer, int levelCap,
+                            prism::mesh::Displacers const &displacers, int levelCap,
                             float pointsTime, bool tangentIndependent)
 {
     bool motionBlur = false;
@@ -119,7 +121,7 @@ MeshConversion _ConvertMesh(HdContainerDataSourceHandle const &dataSource,
         result.info.motionBlur = motionBlur;
         return result;
     }
-    return prism::usd::ConvertMesh(*source, subdivision, displacer, levelCap, tangentIndependent);
+    return prism::usd::ConvertMesh(*source, subdivision, displacers, levelCap, tangentIndependent);
 }
 
 // The first step of _ConvertMesh for a mesh that will be displaced (see
@@ -148,7 +150,7 @@ bool _SameMeshSource(MeshSource const &a, MeshSource const &b)
     };
     // What edits change most often first: a miss usually stops at the points.
     if (a.motionBlur != b.motionBlur || a.deforms != b.deforms || a.primvars.size() != b.primvars.size() ||
-        !same(a.points, b.points) || a.faceVertexCounts != b.faceVertexCounts ||
+        !same(a.points, b.points) || !same(a.cutPoints, b.cutPoints) || a.faceVertexCounts != b.faceVertexCounts ||
         a.faceVertexIndices != b.faceVertexIndices || a.holeIndices != b.holeIndices)
         return false;
     for (size_t i = 0; i < a.primvars.size(); ++i)
@@ -265,14 +267,15 @@ bool _AppendMesh(HdSceneIndexBaseRefPtr const &sceneIndex,
             _UpdateTangentDecisions(sceneIndex, snapshot, {path}, true);
         auto const tangentState = snapshot->tangentMeshes.find(path);
         const bool tangentFree = tangentState != snapshot->tangentMeshes.end() && tangentState->second.wanted;
-        Material const *const displacer = _DisplacingMaterial(sceneIndex, prim.dataSource, materials, snapshot);
+        inlineMesh.displacers = _Displacers(sceneIndex, path, prim.dataSource, materials, snapshot);
+        MeshDisplacers const &displacers = inlineMesh.displacers;
         PrototypePool &pool = *snapshot->prototypePool;
         // The other bank's conversion of this mesh as it is now (see
         // PrototypePool::editConversions). Displaced meshes depend on their
         // material and moving ones on more than the frame's points: they
         // always convert.
         std::optional<MeshSource> source;
-        if (!displacer) {
+        if (displacers.empty()) {
             bool motionBlur = false;
             source = _MeshSource(prim.dataSource, &motionBlur);
             if (source && (source->motionBlur || source->deforms)) source.reset();
@@ -292,7 +295,7 @@ bool _AppendMesh(HdSceneIndexBaseRefPtr const &sceneIndex,
         }
         MeshConversion conversion;
         if (!inlineMesh.storage) {
-            conversion = _ConvertMesh(prim.dataSource, snapshot->subdivision, displacer, -1, 0.0f, tangentFree);
+            conversion = _ConvertMesh(prim.dataSource, snapshot->subdivision, displacers, -1, 0.0f, tangentFree);
             if (tangentState != snapshot->tangentMeshes.end()) tangentState->second.applied = tangentFree;
             snapshot->meshConversionSeconds += std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - conversionStart).count();
@@ -371,6 +374,101 @@ bool _AppendMesh(HdSceneIndexBaseRefPtr const &sceneIndex,
     // become the material's; others are mesh primvars (_ExtraPrimvars) the
     // material reads at each hit, their first value standing in where the
     // mesh could not keep them (an unexpected size).
+    Material *material = _DisplayMaterial(primvars, path, snapshot);
+    const SdfPath materialPath = _MaterialPath(prim.dataSource, snapshot->bindingPurposes);
+    if (!materialPath.IsEmpty())
+        _RecordMaterialUser(snapshot, materialPath, path);
+    const bool backFaces = _ShadesBackFaces(prim.dataSource);
+    if (std::shared_ptr<Material> resolved = _ResolveMaterial(
+            sceneIndex, materialPath, materials, snapshot, backFaces))
+        material = resolved.get();
+
+    // Hydra 2 represents authored material subsets as geomSubset children of
+    // the mesh. Bindings index the Embree triangle id, so expand each coarse
+    // face assignment to every triangle emitted by triangulation. Faces
+    // outside an authored subset retain the mesh's base material.
+    std::unordered_map<int, Material *> faceMaterials;
+    for (auto const &[subsetMaterialPath, faces] : _MaterialFaceSets(sceneIndex, path, snapshot->bindingPurposes)) {
+        if (!materials && !snapshot->materialsSeeded) continue;
+        _RecordMaterialUser(snapshot, subsetMaterialPath, path);
+        std::shared_ptr<Material> resolved = _ResolveMaterial(
+            sceneIndex, subsetMaterialPath, materials, snapshot, backFaces);
+        if (!resolved) continue;
+        Material *const subsetMaterial = resolved.get();
+        for (int const face : std::as_const(faces)) {
+            if (face >= 0 && static_cast<size_t>(face) < info.faceCount)
+                faceMaterials[face] = subsetMaterial;
+        }
+    }
+    SceneManager::PlacementMaterialBinding placementBinding;
+    placementBinding.fallback = material;
+    // Storage may be shared with other snapshots, so materials live only in
+    // this placement binding, never on the mesh.
+    // Triangles outside the subsets keep the fallback (a null entry).
+    if (!faceMaterials.empty()) {
+        std::vector<Material *> table(info.coarseFaces.size(), nullptr);
+        for (size_t triangle = 0; triangle < info.coarseFaces.size(); ++triangle) {
+            auto const found = faceMaterials.find(info.coarseFaces[triangle]);
+            if (found != faceMaterials.end()) table[triangle] = found->second;
+        }
+        placementBinding.triangles = TriangleMaterials(std::move(table));
+    }
+
+    std::shared_ptr<PrototypeStorage> storage = prepared->storage;
+    Snapshot::Prototype const *shared = nullptr;
+    auto& bucket = snapshot->prototypeHashBuckets[info.geometryHash];
+    for (auto const& candidatePath : bucket) {
+        const auto found = snapshot->prototypes.find(candidatePath);
+        if (found != snapshot->prototypes.end() &&
+            found->second.geometryHash == info.geometryHash &&
+            (found->second.storage == storage || _EqualMeshGeometry(
+                *static_cast<Mesh *>(storage->geometry.get()),
+                dynamic_cast<Mesh *>(found->second.geometry)))) {
+            shared = &found->second;
+            break;
+        }
+    }
+    if (shared) storage = shared->storage;
+    RTCScene prototypeScene = storage->scene;
+    Mesh* prototypeMesh = static_cast<Mesh*>(storage->geometry.get());
+    Snapshot::Prototype prototype{prototypeScene, prototypeMesh, info.coarseFaces,
+                                  placementBinding, info.geometryHash, storage, prepared->displacers};
+    if (!prototype.displacers.empty())
+        prototype.displacementDigest = _DisplacementDigest(sceneIndex, path, prim.dataSource,
+                                                           snapshot->bindingPurposes, &snapshot->displacementDigests);
+    snapshot->prototypes.emplace(path, prototype);
+    if (std::find(bucket.begin(), bucket.end(), path) == bucket.end()) bucket.push_back(path);
+    if (attachPlacement) {
+        const unsigned int geomId = _AttachPrototype(snapshot, path, prototype, world);
+        PrimKey const primKey{path, instancerPath};
+        const int primId = _EnsurePrimId(snapshot, primKey);
+        snapshot->geomToPrimId.emplace(geomId, primId);
+        snapshot->geomToCoarseFaces.emplace(geomId, prototype.coarseFaces);
+        snapshot->geomToInstanceId.emplace(geomId, instanceId);
+        if (!instanceChain.empty())
+            snapshot->geomToInstanceChain.emplace(geomId, instanceChain);
+        if (instanceId >= 0) ++snapshot->instanceCount;
+        _SetInstanceEnabled(snapshot, geomId, _PlacementEligible(
+            sceneIndex, path, prim.dataSource, instanceChain, renderTags));
+    }
+    if (!shared) {
+        snapshot->estimatedGeometryBytes +=
+            prototypeMesh->vertices.size() * sizeof(Float3) +
+            prototypeMesh->normals.size() * sizeof(Float3) +
+            prototypeMesh->texcoords.size() * sizeof(Float2) +
+            prototypeMesh->indices.size() * sizeof(unsigned int) +
+            prototypeMesh->tangents.size() * sizeof(float);
+        if (prepared->builtStorage) ++snapshot->prototypeBuildCount;
+        snapshot->geometries.emplace_back(storage, prototypeMesh);
+    }
+    return true;
+}
+
+// displayColor / displayOpacity of any interpolation: constant values become
+// the material's; others are primvars the material reads at each hit, their
+// first value standing in where the geometry could not keep them.
+Material *_DisplayMaterial(HdPrimvarsSchema const &primvars, SdfPath const &path, Snapshot *snapshot)
+{
     Material *material = snapshot->fallbackMaterial.get();
     PrimvarData opacityPv = _Primvar(primvars, TfToken("displayOpacity"));
     float opacity = 1.0f;
@@ -418,101 +516,7 @@ bool _AppendMesh(HdSceneIndexBaseRefPtr const &sceneIndex,
             snapshot->displayMaterialsByPath.emplace(path, material);
         }
     }
-    const SdfPath materialPath = _MaterialPath(prim.dataSource, snapshot->bindingPurposes);
-    if (!materialPath.IsEmpty())
-        _RecordMaterialUser(snapshot, materialPath, path);
-    if (std::shared_ptr<Material> resolved = _ResolveMaterial(
-            sceneIndex, materialPath, materials, snapshot))
-        material = resolved.get();
-
-    // Hydra 2 represents authored material subsets as geomSubset children of
-    // the mesh. Bindings index the Embree triangle id, so expand each coarse
-    // face assignment to every triangle emitted by triangulation. Faces
-    // outside an authored subset retain the mesh's base material.
-    std::unordered_map<int, Material *> faceMaterials;
-    for (SdfPath const &childPath : sceneIndex->GetChildPrimPaths(path)) {
-        HdSceneIndexPrim const child = sceneIndex->GetPrim(childPath);
-        HdGeomSubsetSchema const subset =
-            HdGeomSubsetSchema::GetFromParent(child.dataSource);
-        if (!subset) continue;
-        if (auto type = subset.GetType()) {
-            if (type->GetTypedValue(0.0f) !=
-                HdGeomSubsetSchemaTokens->typeFaceSet) continue;
-        }
-        VtIntArray faces;
-        if (!_ReadArray(subset.GetIndices(), &faces)) continue;
-        const SdfPath subsetMaterialPath = _MaterialPath(child.dataSource, snapshot->bindingPurposes);
-        if (subsetMaterialPath.IsEmpty() ||
-            (!materials && !snapshot->materialsSeeded)) continue;
-        _RecordMaterialUser(snapshot, subsetMaterialPath, path);
-        std::shared_ptr<Material> resolved = _ResolveMaterial(
-            sceneIndex, subsetMaterialPath, materials, snapshot);
-        if (!resolved) continue;
-        Material *const subsetMaterial = resolved.get();
-        for (int const face : std::as_const(faces)) {
-            if (face >= 0 && static_cast<size_t>(face) < info.faceCount)
-                faceMaterials[face] = subsetMaterial;
-        }
-    }
-    SceneManager::PlacementMaterialBinding placementBinding;
-    placementBinding.fallback = material;
-    // Storage may be shared with other snapshots, so materials live only in
-    // this placement binding, never on the mesh.
-    // Triangles outside the subsets keep the fallback (a null entry).
-    if (!faceMaterials.empty()) {
-        std::vector<Material *> table(info.coarseFaces.size(), nullptr);
-        for (size_t triangle = 0; triangle < info.coarseFaces.size(); ++triangle) {
-            auto const found = faceMaterials.find(info.coarseFaces[triangle]);
-            if (found != faceMaterials.end()) table[triangle] = found->second;
-        }
-        placementBinding.triangles = TriangleMaterials(std::move(table));
-    }
-
-    std::shared_ptr<PrototypeStorage> storage = prepared->storage;
-    Snapshot::Prototype const *shared = nullptr;
-    auto& bucket = snapshot->prototypeHashBuckets[info.geometryHash];
-    for (auto const& candidatePath : bucket) {
-        const auto found = snapshot->prototypes.find(candidatePath);
-        if (found != snapshot->prototypes.end() &&
-            found->second.geometryHash == info.geometryHash &&
-            (found->second.storage == storage || _EqualMeshGeometry(
-                *static_cast<Mesh *>(storage->geometry.get()),
-                dynamic_cast<Mesh *>(found->second.geometry)))) {
-            shared = &found->second;
-            break;
-        }
-    }
-    if (shared) storage = shared->storage;
-    RTCScene prototypeScene = storage->scene;
-    Mesh* prototypeMesh = static_cast<Mesh*>(storage->geometry.get());
-    Snapshot::Prototype prototype{prototypeScene, prototypeMesh, info.coarseFaces,
-                                  placementBinding, info.geometryHash, storage};
-    snapshot->prototypes.emplace(path, prototype);
-    if (std::find(bucket.begin(), bucket.end(), path) == bucket.end()) bucket.push_back(path);
-    if (attachPlacement) {
-        const unsigned int geomId = _AttachPrototype(snapshot, path, prototype, world);
-        PrimKey const primKey{path, instancerPath};
-        const int primId = _EnsurePrimId(snapshot, primKey);
-        snapshot->geomToPrimId.emplace(geomId, primId);
-        snapshot->geomToCoarseFaces.emplace(geomId, prototype.coarseFaces);
-        snapshot->geomToInstanceId.emplace(geomId, instanceId);
-        if (!instanceChain.empty())
-            snapshot->geomToInstanceChain.emplace(geomId, instanceChain);
-        if (instanceId >= 0) ++snapshot->instanceCount;
-        _SetInstanceEnabled(snapshot, geomId, _PlacementEligible(
-            sceneIndex, path, prim.dataSource, instanceChain, renderTags));
-    }
-    if (!shared) {
-        snapshot->estimatedGeometryBytes +=
-            prototypeMesh->vertices.size() * sizeof(Float3) +
-            prototypeMesh->normals.size() * sizeof(Float3) +
-            prototypeMesh->texcoords.size() * sizeof(Float2) +
-            prototypeMesh->indices.size() * sizeof(unsigned int) +
-            prototypeMesh->tangents.size() * sizeof(float);
-        if (prepared->builtStorage) ++snapshot->prototypeBuildCount;
-        snapshot->geometries.emplace_back(storage, prototypeMesh);
-    }
-    return true;
+    return material;
 }
 
 Material *_BaseMaterial(HdSceneIndexBaseRefPtr const &sceneIndex,
@@ -622,14 +626,18 @@ void _CollectMeshes(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
                        candidates, snapshot, evictedMeshes);
 }
 
-// Whether the material bound to a mesh can displace it: only a network with a
-// connected displacement terminal can. Reads the network, compiles nothing.
-bool _MaterialMayDisplace(HdSceneIndexBaseRefPtr const &scene,
+// Whether a material bound to a mesh or its subsets can displace it: only a network with
+// a connected displacement terminal can. Reads the networks, compiles nothing.
+bool _MaterialMayDisplace(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
                           HdContainerDataSourceHandle const &ds, TfTokenVector const &purposes)
 {
-    const SdfPath materialPath = _MaterialPath(ds, purposes);
-    if (materialPath.IsEmpty()) return false;
-    return MaterialService::MayDisplace(scene->GetPrim(materialPath).dataSource);
+    auto mayDisplace = [&](SdfPath const &materialPath) {
+        return !materialPath.IsEmpty() && MaterialService::MayDisplace(scene->GetPrim(materialPath).dataSource);
+    };
+    if (mayDisplace(_MaterialPath(ds, purposes))) return true;
+    for (MaterialFaceSet const &set : _MaterialFaceSets(scene, path, purposes))
+        if (mayDisplace(set.material)) return true;
+    return false;
 }
 
 // prism:geometry:sharedTangents auto: whether every material bound to a mesh (its own
@@ -800,7 +808,8 @@ MeshPreparation _PrepareMeshes(HdSceneIndexBaseRefPtr const &scene,
     if (speculative) {
         size_t count = 0;
         for (size_t i = 0; i < candidates.size(); ++i)
-            count += deferred[i] = _MaterialMayDisplace(scene, candidates[i].second, snapshot->bindingPurposes);
+            count += deferred[i] = _MaterialMayDisplace(scene, candidates[i].first, candidates[i].second,
+                                                        snapshot->bindingPurposes);
         speculative = count < candidates.size();
         if (!speculative) std::fill(deferred.begin(), deferred.end(), 0);
     }
@@ -852,15 +861,15 @@ MeshPreparation _PrepareMeshes(HdSceneIndexBaseRefPtr const &scene,
         }
     }
     // Displacing materials, resolved before the parallel conversion.
-    std::vector<Material const *> displacers(candidates.size(), nullptr);
+    std::vector<MeshDisplacers> displacers(candidates.size());
     for (size_t i = 0; !speculative && i < candidates.size(); ++i)
-        displacers[i] = _DisplacingMaterial(scene, candidates[i].second, materials, snapshot);
+        displacers[i] = _Displacers(scene, candidates[i].first, candidates[i].second, materials, snapshot);
     uint64_t build = 0;
     // Prototypes converted earlier with the same material are reused.
     auto lookUp = [&](size_t i) {
         auto const entry = pool.conversions.find(candidates[i].second.get());
         std::shared_ptr<PrototypeStorage> storage =
-            entry != pool.conversions.end() && entry->second.displacer == displacers[i] &&
+            entry != pool.conversions.end() && entry->second.displacers == displacers[i] &&
                 entry->second.tangentIndependent == bool(tangentFree[i])
                 ? entry->second.storage.lock() : nullptr;
         if (!storage) return false;
@@ -872,7 +881,8 @@ MeshPreparation _PrepareMeshes(HdSceneIndexBaseRefPtr const &scene,
     std::vector<size_t> misses;
     // Meshes waiting for their materials that no pooled conversion can stand
     // in for: everything of their conversion but the displacement is done
-    // meanwhile (prism::mesh::PrepareMesh).
+    // meanwhile (prism::mesh::PrepareMesh). Not of those with subsets: which
+    // of their faces are displaced is known with the materials.
     std::vector<size_t> preparing;
     {
         std::lock_guard lock(pool.mutex);
@@ -883,7 +893,9 @@ MeshPreparation _PrepareMeshes(HdSceneIndexBaseRefPtr const &scene,
                 continue;
             }
             auto const entry = pool.conversions.find(candidates[i].second.get());
-            if (entry == pool.conversions.end() || entry->second.storage.expired()) preparing.push_back(i);
+            if ((entry == pool.conversions.end() || entry->second.storage.expired()) &&
+                _MaterialFaceSets(scene, candidates[i].first, snapshot->bindingPurposes).empty())
+                preparing.push_back(i);
         }
     }
 
@@ -894,8 +906,8 @@ MeshPreparation _PrepareMeshes(HdSceneIndexBaseRefPtr const &scene,
     for (size_t const i : misses) fixedLevel[i] = false;
     for (size_t i = 0; i < candidates.size(); ++i) if (deferred[i]) fixedLevel[i] = false;
     auto refine = [&](size_t i) {
-        refinementFaces[i] = _RefinementFaces(candidates[i].second, deferred[i] && speculative
-            ? true : displacers[i] && displacers[i]->hasDisplacement(), snapshot->subdivision);
+        refinementFaces[i] = _RefinementFaces(candidates[i].second, (deferred[i] && speculative) ||
+            !displacers[i].empty(), snapshot->subdivision, displacers[i].faces);
         if (fixedLevel[i]) {
             auto const found = preparation.meshes.find(candidates[i].first);
             const size_t level = found != preparation.meshes.end()
@@ -939,7 +951,7 @@ MeshPreparation _PrepareMeshes(HdSceneIndexBaseRefPtr const &scene,
             // A prepared mesh finishes with the displacement; one whose
             // displacer or level differs from the plan converts afresh.
             const size_t index = indices[i];
-            if (isPrepared[index] && displacers[index] && levelCaps[index] == plannedCaps[index]) {
+            if (isPrepared[index] && !displacers[index].empty() && levelCaps[index] == plannedCaps[index]) {
                 out[i] = std::move(prepared[index]);
                 prism::mesh::FinishMesh(out[i], displacers[index]);
             } else {
@@ -960,10 +972,10 @@ MeshPreparation _PrepareMeshes(HdSceneIndexBaseRefPtr const &scene,
     if (speculative) {
         if (!awaitMaterials()) return preparation;
         for (size_t i = 0; i < candidates.size(); ++i)
-            displacers[i] = _DisplacingMaterial(scene, candidates[i].second, materials, snapshot);
+            displacers[i] = _Displacers(scene, candidates[i].first, candidates[i].second, materials, snapshot);
         bool confirmed = true;
         for (size_t i = 0; i < candidates.size(); ++i)
-            confirmed &= deferred[i] || !displacers[i];
+            confirmed &= deferred[i] || displacers[i].empty();
         std::vector<size_t> later;
         if (confirmed) {
             std::lock_guard lock(pool.mutex);
@@ -1062,6 +1074,8 @@ MeshPreparation _PrepareMeshes(HdSceneIndexBaseRefPtr const &scene,
         }
         preparation.meshes[path] = std::move(prepared);
     }
+    for (size_t i = 0; i < candidates.size(); ++i)
+        if (!displacers[i].empty()) preparation.meshes[candidates[i].first].displacers = displacers[i];
 
     const RTCDevice device = snapshot->device;
     const auto commitStart = std::chrono::steady_clock::now();

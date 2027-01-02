@@ -166,6 +166,9 @@ int main(int argc, char **argv) {
         engine.SetCameraPath(SdfPath("/World/Camera"));
         engine.SetRendererSetting(TfToken("prism:sampling:samples"), VtValue(4));
         engine.SetRendererSetting(TfToken("prism:sampling:seed"), VtValue(0));
+        // The exposure check compares exact pixel ratios: the denoiser is not
+        // linear in its input, so the colour stays undenoised.
+        engine.SetRendererSetting(TfToken("prism:denoise:enabled"), VtValue(false));
         engine.SetRendererAovs({HdAovTokens->color, HdAovTokens->normal});
         auto const display = GfRange2f(GfVec2f(0,0), GfVec2f(96,64));
         engine.SetFraming(CameraUtilFraming(display,

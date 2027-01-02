@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: PrismRT
 message: "If you use PrismRT in your work, please cite it as below."
 type: software
-version: 1.0.0
+version: 1.1.0
 abstract: "A physically based path tracer for OpenUSD, glTF and OBJ scenes with MaterialX materials, rendering on the CPU and on the GPU (Vulkan, Metal)."
 authors:
   - family-names: Silva

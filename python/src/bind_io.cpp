@@ -2,6 +2,8 @@
 // loaders, and the studio backdrop.
 #include "bindings.h"
 
+#include "core/scene_file_loader.h"
+
 #include <nanobind/stl/array.h>
 #include <nanobind/stl/pair.h>
 #include <prism/backdrop.h>
@@ -285,12 +287,14 @@ void BindLoaders(nb::module_& m)
         .ro("materials", &gltf::LoadResult::materials)
         .ro("failed_materials", &gltf::LoadResult::failedMaterials)
         .finish(false);
-    Struct<obj::LoadResult>(m, "ObjLoadResult")
-        .ro("mesh", &obj::LoadResult::mesh)
-        .ro("instance", &obj::LoadResult::instance)
-        .ro("triangles", &obj::LoadResult::triangles)
-        .ro("materials", &obj::LoadResult::materials)
-        .ro("failed_materials", &obj::LoadResult::failedMaterials)
+    Struct<ObjLoadResult>(m, "ObjLoadResult")
+        .ro("meshes", &ObjLoadResult::meshes)
+        .ro("instances", &ObjLoadResult::instances)
+        .ro("mesh", &ObjLoadResult::mesh)
+        .ro("instance", &ObjLoadResult::instance)
+        .ro("triangles", &ObjLoadResult::triangles)
+        .ro("materials", &ObjLoadResult::materials)
+        .ro("failed_materials", &ObjLoadResult::failedMaterials)
         .finish(false);
     m.def(
         "load_gltf",
@@ -304,6 +308,18 @@ void BindLoaders(nb::module_& m)
         nb::call_guard<nb::gil_scoped_release>(),
         "Adds a .gltf/.glb file's default scene: its meshes, instances, materials and lights; the result lists "
         "its cameras.");
+    m.def(
+        "scene_file_loader",
+        [] {
+            switch (ChosenSceneFileLoader()) {
+            case SceneFileLoader::Native: return "native";
+            case SceneFileLoader::Plugin: return "usd";
+            case SceneFileLoader::InstalledPlugin: break;
+            }
+            return "installed";
+        },
+        "The loader of .gltf, .glb and .obj files, as in the command line: native, usd (OpenUSD's plugin) or "
+        "installed (the plugin when there is one). Raises InvalidArgumentError for another PRISM_SCENE_LOADER.");
     m.def("find_gltf_camera",
           [](std::vector<gltf::CameraInfo> const& cameras, std::string const& name) -> gltf::CameraInfo {
               return gltf::FindCamera(cameras, name);
@@ -314,7 +330,7 @@ void BindLoaders(nb::module_& m)
           "The camera with the image's aspect ratio, as --camera renders it.");
     // --env and --env-color (prism/scene.h).
     m.def("environment_from_file",
-          [](std::filesystem::path const& path, float exposure) { return EnvironmentFromFile(path.string(), exposure); },
+          [](std::filesystem::path const& path, float exposure) { return EnvironmentFromFile(Utf8(path), exposure); },
           "path"_a, "exposure"_a = 0.0f,
           "--env FILE --env-exposure STOPS: the lat-long image as an untransformed dome at intensity 1.");
     m.def("constant_environment", &ConstantEnvironment, "color"_a, "exposure"_a = 0.0f,
@@ -332,7 +348,12 @@ void BindLoaders(nb::module_& m)
           "scene"_a, "path"_a, "name"_a = std::string(), "search_path"_a = std::filesystem::path(),
           "export_mtlx"_a = std::filesystem::path(), nb::call_guard<nb::gil_scoped_release>(),
           "One material of a .mtl file, converted to MaterialX.");
-    m.def("load_obj", [](PyScene& s, std::filesystem::path const& path) { return obj::Load(s.get(), path); },
+    m.def("load_obj",
+          [](PyScene& s, std::filesystem::path const& path) {
+              const obj::LoadResult r = obj::Load(s.get(), path);
+              return ObjLoadResult{r.meshes, r.instances, r.mesh, r.instance, r.triangles, r.materials,
+                                   r.failedMaterials};
+          },
           "scene"_a, "path"_a, nb::call_guard<nb::gil_scoped_release>(),
           "Adds an OBJ file: one mesh, one instance and its MTL materials.");
 
@@ -346,6 +367,8 @@ void BindLoaders(nb::module_& m)
     nb::class_<Backdrop>(m, "Backdrop", "The studio backdrop added to a scene (add_backdrop).")
         .def_prop_ro("style", [](Backdrop const& b) { return std::string(BackdropStyleName(b.style)); })
         .def_prop_ro("shape", [](Backdrop const& b) { return std::string(BackdropShapeName(b.shape)); })
+        .def_prop_ro("light_bounce",
+                     [](Backdrop const& b) { return std::string(BackdropLightBounceName(b.lightBounce)); })
         .def_prop_ro("up_axis", [](Backdrop const& b) { return std::string(UpAxisName(b.upAxis)); })
         .def_ro("azimuth", &Backdrop::azimuth, "Degrees the backdrop turns about the up axis: the quarter turn towards the facing point, if any, plus the azimuth.")
         .def_prop_ro("bounds", [boundsTuple](Backdrop const& b) { return boundsTuple(b.bounds); },
@@ -372,12 +395,15 @@ void BindLoaders(nb::module_& m)
         "add_backdrop",
         [](PyScene& s, std::string const& style, std::string const& upAxis, std::optional<BoundsPair> const& bounds,
            double aspectRatio, bool dome, double azimuth, std::optional<std::array<double, 3>> const& facing,
-           std::string const& shape) {
+           std::string const& shape, std::string const& lightBounce) {
             BackdropOptions options;
             if (!ParseBackdropStyle(style, &options.style))
                 Throw(ErrorCode::InvalidArgument, "backdrop style must be none, light or dark, not '" + style + "'");
             if (!ParseBackdropShape(shape, &options.shape))
                 Throw(ErrorCode::InvalidArgument, "backdrop shape must be cyclorama or wall, not '" + shape + "'");
+            if (!ParseBackdropLightBounce(lightBounce, &options.lightBounce))
+                Throw(ErrorCode::InvalidArgument,
+                      "backdrop light bounce must be color or neutral, not '" + lightBounce + "'");
             if (!ParseUpAxis(upAxis, &options.upAxis))
                 Throw(ErrorCode::InvalidArgument, "up axis must be y or z, not '" + upAxis + "'");
             if (bounds) {
@@ -393,7 +419,8 @@ void BindLoaders(nb::module_& m)
             return AddBackdrop(s.get(), options);
         },
         "scene"_a, "style"_a = "light", "up_axis"_a = "y", "bounds"_a = nb::none(), "aspect_ratio"_a = 1.5,
-        "dome"_a = true, "azimuth"_a = 0.0, "facing"_a = nb::none(), "shape"_a = "cyclorama", "Adds the studio backdrop under the scene's geometry (prism::AddBackdrop).");
+        "dome"_a = true, "azimuth"_a = 0.0, "facing"_a = nb::none(), "shape"_a = "cyclorama",
+        "light_bounce"_a = BackdropLightBounceName(BackdropOptions{}.lightBounce), "Adds the studio backdrop under the scene's geometry (prism::AddBackdrop).");
     m.def("remove_backdrop", [](PyScene& s, Backdrop const& b) { RemoveBackdrop(s.get(), b); }, "scene"_a,
           "backdrop"_a, "Removes the backdrop; the scene's own lights render again.");
 }

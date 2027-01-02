@@ -7,7 +7,13 @@
 // imports, before any DLL initializer runs. TBB uses the same allocator
 // either way.
 #if defined(_WIN32)
+#if __has_include(<oneapi/tbb/scalable_allocator.h>)
 #include <oneapi/tbb/scalable_allocator.h>
+#else
+// Classic TBB (2020.x; cmake/compat/classic-tbb): the same function in the old
+// header location.
+#include <tbb/scalable_allocator.h>
+#endif
 
 // A use of an import keeps it in the import table. Nothing else refers to the
 // variable, so the link names it (/INCLUDE in cmake/PrismCore.cmake) to keep

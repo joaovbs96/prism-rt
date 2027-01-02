@@ -22,8 +22,8 @@ def testUsdviewInputFunction(appController):
     view.makeCurrent()
     assert view.SetRendererPlugin("HdPrismRendererPlugin"), "PrismRT plugin unavailable"
     for name, default, low, high in [
-        ("prism:preview:maxDimension", 96, 16, 1024),
-        ("prism:preview:refinementDelayMs", 100, 0, 2000),
+        ("prism:preview:maxDimension", 0, 16, 1024),
+        ("prism:preview:refinementDelayMs", 30, 0, 2000),
         ("prism:preview:targetMs", 33, 1, 1000),
     ]:
         assert view.GetRendererSetting(name) == default

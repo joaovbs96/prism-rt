@@ -5,8 +5,9 @@
 //                             prism:* settings and materialBindingPurposes,
 //                             and follows a new active prim (as usdview's
 //                             render settings menu sets it)
-//   --mode-toggle FIXTURES    switching prism:paths:mnee or causticPass
-//                             reaches the render device
+//   --mode-toggle FIXTURES    switching prism:paths:mnee, causticPass or
+//                             prism:sampling:pixelFilter reaches the render
+//                             device
 //   --check-products DIR      the two-product fixture's EXR channels
 //   --check-crop FULL CROP    a data window crop matches its region of the
 //                             full frame
@@ -353,8 +354,8 @@ std::vector<GfVec4f> RenderMode(std::filesystem::path const &scene, char const *
     return Pixels(engine);
 }
 
-// A settings-only switch of the manifold NEE or the caustic pass reaches the
-// render device: the delegate applies it to the scene in place (no new scene
+// A settings-only switch of the manifold NEE, the caustic pass or the pixel
+// filter reaches the render device: the delegate applies it to the scene in place (no new scene
 // generation), and the device keeps decisions built from these modes until
 // it is told that the scene changed. The switched render must then match a
 // fresh render in that mode, not repeat the render before the switch (with
@@ -367,7 +368,9 @@ void ModeToggle(std::filesystem::path const &fixtures)
     for (Case const &c : {Case{"caustic_mirror.usda", "prism:paths:causticPass", "off", "on"},
                           Case{"caustic_mirror.usda", "prism:paths:causticPass", "on", "off"},
                           Case{"mnee_caustic.usda", "prism:paths:mnee", "off", "on"},
-                          Case{"mnee_caustic.usda", "prism:paths:mnee", "on", "off"}}) {
+                          Case{"mnee_caustic.usda", "prism:paths:mnee", "on", "off"},
+                          Case{"caustic_mirror.usda", "prism:sampling:pixelFilter", "box", "blackmanHarris"},
+                          Case{"caustic_mirror.usda", "prism:sampling:pixelFilter", "blackmanHarris", "box"}}) {
         const std::string name = std::string(c.scene) + " " + c.key + " " + c.from + " -> " + c.to;
         std::vector<GfVec4f> before;
         const auto switched = RenderMode(fixtures / c.scene, c.key, c.to, c.from, &before);

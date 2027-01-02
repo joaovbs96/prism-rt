@@ -62,6 +62,7 @@ bool IsMultiChannelFormat(std::string const& path);
 // whose AOV was not rendered, or that the format cannot hold, are left out
 // with a message in *warnings. Throws Error(InvalidArgument) for a result
 // with nothing to write and Error(Internal) when the file cannot be written.
+// `path` is UTF-8.
 void Write(std::string const& path, RenderResult const& result, Renderer const& renderer,
            WriteOptions const& options = {}, std::vector<std::string>* warnings = nullptr);
 
