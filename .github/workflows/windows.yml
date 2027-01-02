@@ -885,6 +885,17 @@ jobs:
           ./tools/ci/test_viewer_setup.ps1 -Setup $env:VIEWER_SETUP -Version $env:PACKAGE_VERSION `
             -Folder "$env:RUNNER_TEMP\viewer installed é\PrismRT Viewer"
 
+      # For tries on a computer with a graphics card. The checks below cannot take it away.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: viewer-windows
+          path: |
+            ${{ env.VIEWER_ZIP }}
+            ${{ env.VIEWER_SETUP }}
+          retention-days: 14
+          compression-level: 0 # both are already compressed
+          if-no-files-found: error
+
       # The package's SDK: a C++ program that finds it with find_package(Prism CONFIG) on the extracted
       # folder alone and renders on the CPU.
       - name: Build a program against the package's SDK
